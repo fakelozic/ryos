@@ -35,6 +35,16 @@ pub const Note = struct {
     urgency: Urgency = .normal,
     /// The app offered a "default" action (what a click does).
     has_default: bool = false,
+    /// The icon to show: the image-path hint, else app_icon. A theme icon name or a path
+    /// ("file://" taken off).
+    icon: [256]u8 = undefined,
+    icon_len: u16 = 0,
+    /// The desktop-entry hint: the sending app's .desktop id, for its Icon=.
+    entry: [96]u8 = undefined,
+    entry_len: u8 = 0,
+    /// The image-data hint, kept in `Center.images` under this number (0: none). It comes
+    /// before `icon`, as the spec orders them.
+    image: u32 = 0,
     /// When it was sent (wall clock seconds), for "5 min ago".
     at: i64 = 0,
     /// Still popped up, and until when (monotonic ns; maxInt: until clicked).
@@ -50,11 +60,36 @@ pub const Note = struct {
     pub fn bodyText(n: *const Note) []const u8 {
         return n.body[0..n.body_len];
     }
+    pub fn iconText(n: *const Note) []const u8 {
+        return n.icon[0..n.icon_len];
+    }
+    pub fn entryText(n: *const Note) []const u8 {
+        return n.entry[0..n.entry_len];
+    }
     /// The bold line: the summary, or the app's name when there is none.
     pub fn title(n: *const Note) []const u8 {
         return if (n.summary_len > 0) n.summaryText() else n.appText();
     }
 };
+
+/// An image-data hint (spec: `(iiibiiay)`): 8-bit RGB or RGBA rows.
+pub const Image = struct {
+    serial: u32 = 0,
+    width: u32 = 0,
+    height: u32 = 0,
+    stride: u32 = 0,
+    alpha: bool = false,
+    /// Owned (page allocator); `len` bytes of it are the image.
+    buf: []u8 = &.{},
+    len: usize = 0,
+
+    pub fn data(img: *const Image) []const u8 {
+        return img.buf[0..img.len];
+    }
+};
+
+/// The biggest image-data kept, per side (it is drawn at icon size).
+const max_image_side = 1024;
 
 /// Why a notification closed (spec: NotificationClosed reasons).
 pub const Reason = enum(u32) { expired = 1, dismissed = 2, closed = 3 };
@@ -69,6 +104,37 @@ pub const Center = struct {
     next_id: u32 = 1,
     /// Notifications came since the bell was last opened.
     unread: bool = false,
+    /// Image-data hints of the notes in the list: one more slot than notes, so a new one
+    /// always finds a free slot.
+    images: [history_len + 1]Image = @splat(.{}),
+    image_serial: u32 = 0,
+
+    /// The image-data kept under `serial`.
+    pub fn image(c: *const Center, serial: u32) ?*const Image {
+        if (serial == 0) return null;
+        for (&c.images) |*img| if (img.serial == serial) return img;
+        return null;
+    }
+
+    /// Copies an image-data hint into a slot no note in the list uses. Returns its serial,
+    /// 0 if it couldn't.
+    fn keepImage(c: *Center, raw: Image, pixels: []const u8) u32 {
+        const slot = for (&c.images) |*img| {
+            var used = false;
+            for (c.notes[0..c.count]) |*n| used = used or (img.serial != 0 and n.image == img.serial);
+            if (!used) break img;
+        } else return 0;
+        if (slot.buf.len < pixels.len) {
+            if (slot.buf.len > 0) std.heap.page_allocator.free(slot.buf);
+            slot.buf = &.{};
+            slot.buf = std.heap.page_allocator.alloc(u8, pixels.len) catch return 0;
+        }
+        @memcpy(slot.buf[0..pixels.len], pixels);
+        c.image_serial +%= 1;
+        if (c.image_serial == 0) c.image_serial = 1;
+        slot.* = .{ .serial = c.image_serial, .width = raw.width, .height = raw.height, .stride = raw.stride, .alpha = raw.alpha, .buf = slot.buf, .len = pixels.len };
+        return slot.serial;
+    }
 
     /// Connects and asks for the name. Without a bus there are no notifications, nothing else.
     pub fn open(c: *Center) void {
@@ -154,6 +220,7 @@ pub const Center = struct {
             const a = w.beginArray(4);
             w.string("body");
             w.string("actions");
+            w.string("icon-static");
             w.endArray(a);
             _ = conn.send(&w);
             return false;
@@ -195,7 +262,7 @@ pub const Center = struct {
         var r = m.body();
         const app = try r.string();
         const replaces = try r.uint32();
-        _ = try r.string(); // icon: not shown
+        const app_icon = try r.string();
         const summary = try r.string();
         const body = try r.string();
         var note: Note = .{ .at = now_wall };
@@ -207,7 +274,10 @@ pub const Center = struct {
             if (key_turn and std.mem.eql(u8, s, "default")) note.has_default = true;
             key_turn = !key_turn;
         }
-        // Hints: only urgency.
+        // Hints: urgency, the images and the sender's desktop entry.
+        var image_path: []const u8 = "";
+        var image_raw: ?Image = null;
+        var image_pixels: []const u8 = "";
         const hints_end = try r.arrayEnd(8);
         while (r.pos < hints_end) {
             try r.alignTo(8);
@@ -215,7 +285,38 @@ pub const Center = struct {
             const sig = try r.variant();
             if (std.mem.eql(u8, key, "urgency") and std.mem.eql(u8, sig, "y")) {
                 note.urgency = std.enums.fromInt(Urgency, try r.byte()) orelse .normal;
+            } else if (std.mem.eql(u8, sig, "s") and (std.mem.eql(u8, key, "image-path") or std.mem.eql(u8, key, "image_path"))) {
+                image_path = try r.string();
+            } else if (std.mem.eql(u8, sig, "s") and std.mem.eql(u8, key, "desktop-entry")) {
+                const entry = try r.string();
+                const n = @min(entry.len, note.entry.len);
+                @memcpy(note.entry[0..n], entry[0..n]);
+                note.entry_len = @intCast(n);
+            } else if (std.mem.eql(u8, sig, "(iiibiiay)") and (std.mem.eql(u8, key, "image-data") or std.mem.eql(u8, key, "image_data") or std.mem.eql(u8, key, "icon_data"))) {
+                try r.alignTo(8);
+                const w = try r.int32();
+                const h = try r.int32();
+                const stride = try r.int32();
+                const alpha = try r.boolean();
+                const bits = try r.int32();
+                const channels = try r.int32();
+                const end = try r.arrayEnd(1);
+                const pixels = r.data[r.pos..end];
+                r.pos = end;
+                const want: i32 = if (alpha) 4 else 3;
+                if (w > 0 and h > 0 and w <= max_image_side and h <= max_image_side and bits == 8 and channels == want and
+                    stride >= w * channels and @as(u64, @intCast(stride)) * @as(u64, @intCast(h - 1)) + @as(u64, @intCast(w * channels)) <= pixels.len)
+                {
+                    image_raw = .{ .width = @intCast(w), .height = @intCast(h), .stride = @intCast(stride), .alpha = alpha };
+                    image_pixels = pixels;
+                }
             } else try r.skip(sig);
+        }
+        // The spec's order: image-data, then image-path, then app_icon.
+        const icon = iconName(if (image_path.len > 0) image_path else app_icon);
+        if (icon.len <= note.icon.len) {
+            @memcpy(note.icon[0..icon.len], icon);
+            note.icon_len = @intCast(icon.len);
         }
         const timeout = try r.int32();
 
@@ -226,6 +327,7 @@ pub const Center = struct {
         const ms: u64 = if (timeout > 0) @intCast(timeout) else if (timeout == 0 or note.urgency == .critical) 0 else default_ms;
         note.until = if (ms == 0) std.math.maxInt(u64) else now_mono + ms * std.time.ns_per_ms;
 
+        if (image_raw) |raw| note.image = c.keepImage(raw, image_pixels);
         // Replacing one still in the list keeps its id and place.
         if (replaces != 0) {
             for (c.notes[0..c.count]) |*n| if (n.id == replaces) {
@@ -354,6 +456,20 @@ const introspection =
     \\</interface></node>
 ;
 
+/// An icon from a notification: a theme name or a path. A plain "file:///path" URI becomes
+/// its path; other URIs (and file URIs with %-escapes) aren't loaded.
+pub fn iconName(text: []const u8) []const u8 {
+    if (std.mem.startsWith(u8, text, "file://")) {
+        const p = text["file://".len..];
+        // Only plain local paths; percent-escapes would need a copy, and real icon paths
+        // rarely have them.
+        if (p.len > 0 and p[0] == '/' and std.mem.findScalar(u8, p, '%') == null) return p;
+        return "";
+    }
+    if (std.mem.findScalar(u8, text, ':') != null and !std.mem.startsWith(u8, text, "/")) return "";
+    return text;
+}
+
 /// Copies `text` for showing: markup tags dropped, the five entities decoded, line breaks and
 /// tabs made spaces, runs of spaces one, cut to fit `out` on a character boundary.
 pub fn clean(text: []const u8, out: []u8) usize {
@@ -472,6 +588,73 @@ test "replacing keeps the id, the history is bounded, expiry ends pop-ups" {
     try std.testing.expectEqual(@as(usize, max_toasts), c.toasts(&shown));
     try std.testing.expect(c.expire(default_ms * std.time.ns_per_ms + 1));
     try std.testing.expectEqual(@as(usize, 0), c.toasts(&shown));
+}
+
+fn iconMessage(buf: []u8, app_icon: []const u8, image_path: ?[]const u8, image: ?struct { w: i32, h: i32, stride: i32, alpha: bool, bytes: []const u8 }) wire.Message {
+    var w: wire.Writer = .{ .buf = buf };
+    wire.begin(&w, .call, 0, 7, .{ .path = path, .interface = name, .member = "Notify", .signature = "susssasa{sv}i" });
+    w.string("notify-send");
+    w.uint32(0);
+    w.string(app_icon);
+    w.string("Hi");
+    w.string("");
+    const a = w.beginArray(4);
+    w.endArray(a);
+    const h = w.beginArray(8);
+    if (image_path) |ip| {
+        w.beginStruct();
+        w.string("image-path");
+        w.variant("s");
+        w.string(ip);
+    }
+    if (image) |img| {
+        w.beginStruct();
+        w.string("image-data");
+        w.variant("(iiibiiay)");
+        w.beginStruct();
+        w.int32(img.w);
+        w.int32(img.h);
+        w.int32(img.stride);
+        w.boolean(img.alpha);
+        w.int32(8);
+        w.int32(if (img.alpha) 4 else 3);
+        const bytes = w.beginArray(1);
+        for (img.bytes) |b| w.byte(b);
+        w.endArray(bytes);
+    }
+    w.endArray(h);
+    w.int32(-1);
+    wire.finish(&w);
+    return wire.parse(buf[0..w.len]) catch unreachable;
+}
+
+test "icons: app_icon, image-path over it, file URIs, the desktop entry, image-data kept" {
+    var c: Center = .{};
+    var buf: [2048]u8 align(8) = undefined;
+    _ = try c.notify(&iconMessage(&buf, "dialog-information", null, null), 0, 0);
+    try std.testing.expectEqualStrings("dialog-information", c.notes[0].iconText());
+    try std.testing.expectEqual(@as(u32, 0), c.notes[0].image);
+    _ = try c.notify(&iconMessage(&buf, "dialog-information", "file:///usr/share/pixmaps/a.png", null), 0, 0);
+    try std.testing.expectEqualStrings("/usr/share/pixmaps/a.png", c.notes[1].iconText());
+    _ = try c.notify(&iconMessage(&buf, "https://example.com/x.png", null, null), 0, 0);
+    try std.testing.expectEqualStrings("", c.notes[2].iconText());
+    _ = try c.notify(&notifyMessage(&buf, 0, "x", &.{}, null, -1), 0, 0);
+    try std.testing.expectEqualStrings("tape", c.notes[3].entryText());
+    // A 2x1 RGB image with a padded stride: kept, with its numbers.
+    const id = try c.notify(&iconMessage(&buf, "", null, .{ .w = 2, .h = 1, .stride = 8, .alpha = false, .bytes = &.{ 255, 0, 0, 0, 0, 255, 0, 0 } }), 0, 0);
+    const n = &c.notes[4];
+    try std.testing.expectEqual(id, n.id);
+    const img = c.image(n.image).?;
+    try std.testing.expectEqual(@as(u32, 2), img.width);
+    try std.testing.expectEqual(@as(u32, 8), img.stride);
+    try std.testing.expectEqualSlices(u8, &.{ 255, 0, 0, 0, 0, 255, 0, 0 }, img.data());
+    // Too short for what it claims: dropped, the notification still shows.
+    _ = try c.notify(&iconMessage(&buf, "", null, .{ .w = 4, .h = 4, .stride = 16, .alpha = true, .bytes = &.{ 1, 2, 3 } }), 0, 0);
+    try std.testing.expectEqual(@as(u32, 0), c.notes[5].image);
+    // Many images: slots are reused, never more than the list holds plus one.
+    for (0..history_len * 2) |_| _ = try c.notify(&iconMessage(&buf, "", null, .{ .w = 1, .h = 1, .stride = 3, .alpha = false, .bytes = &.{ 1, 2, 3 } }), 0, 0);
+    for (c.notes[0..c.count]) |*note| try std.testing.expect(c.image(note.image) != null);
+    for (&c.images) |*im| if (im.buf.len > 0) std.heap.page_allocator.free(im.buf);
 }
 
 test "a Notify short of its arguments never reaches the list" {

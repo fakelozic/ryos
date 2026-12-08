@@ -4,6 +4,7 @@ Name=Settings
 GenericName=Themes, look, panel
 Comment=Theme, window corners, frost, glass, panel and focus for the ryos desktop
 Exec=ryos settings
+Icon=preferences-system
 Keywords=theme;corners;blur;frost;glass;panel;focus;shortcuts;appearance;
 Categories=Settings;DesktopSettings;
 StartupWMClass=io.github.fakelozic.ryos.settings

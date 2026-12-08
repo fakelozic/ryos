@@ -9,6 +9,7 @@ const theme = @import("theme.zig");
 const kbd = @import("kbd.zig");
 const ui = @import("ui.zig");
 const apps_mod = @import("apps.zig");
+const appicon = @import("appicon.zig");
 
 pub const namespace = "ryos-launcher";
 pub const max_results = 6;
@@ -121,7 +122,7 @@ pub const Launcher = struct {
         return if (row < l.count) row else null;
     }
 
-    pub fn paint(l: *const Launcher, canvas: *draw.Canvas, s: f32, fonts: *const ui.Fonts, t: *const theme.Theme, glass_alpha: f32, apps: *const apps_mod.Apps) void {
+    pub fn paint(l: *const Launcher, canvas: *draw.Canvas, s: f32, fonts: *const ui.Fonts, t: *const theme.Theme, glass_alpha: f32, apps: *const apps_mod.Apps, icons: ?*appicon.Set) void {
         canvas.clear();
         const w: f32 = @floatFromInt(canvas.width);
         const h: f32 = @floatFromInt(canvas.height);
@@ -156,7 +157,7 @@ pub const Launcher = struct {
             if (i == l.sel) canvas.box(row, 10 * s, theme.Theme.c(t.accent, 0.18), null, 0);
             const e = &apps.entries.items[entry];
             const ic: draw.Box = .{ .x = row.x + 10 * s, .y = row.y + 8 * s, .w = 28 * s, .h = 28 * s };
-            ui.appIcon(canvas, fonts, t, ic, e.id, e.name, 12 * s);
+            ui.appIcon(canvas, fonts, t, icons, ic, e.id, e.name, apps.iconFor(entry, ""), 12 * s);
             const npx = 13 * s;
             const mid = row.y + row.h / 2;
             const small_px = 11 * s;
@@ -246,4 +247,49 @@ test "keys move the choice round and Enter opens it" {
     const act = l.key(.{ .sym = kbd.sym.enter }, &a);
     try std.testing.expectEqual(l.results[1], act.open);
     try std.testing.expect(l.key(.{ .sym = kbd.sym.escape }, &a) == .close);
+}
+
+test "at scale 2 the launcher draws the theme's icon at 56 pixels, else the letter" {
+    const icon_theme = @import("icon_theme.zig");
+    const gpa = std.testing.allocator;
+    var fx = try icon_theme.Fixture.create("launcher-hidpi");
+    defer fx.destroy();
+    try fx.file("icons/T/index.theme", "[Icon Theme]\nName=T\nDirectories=scalable/apps\n[scalable/apps]\nSize=48\nMinSize=8\nMaxSize=512\nType=Scalable\nContext=Applications\n");
+    try fx.file("icons/T/scalable/apps/green.svg", "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'><rect width='8' height='8' fill='#00ff00'/></svg>");
+    const dirs = [_][]const u8{fx.abs("icons")};
+    defer gpa.free(dirs[0]);
+    var set: appicon.Set = .init(gpa, .{ .dirs = &dirs }, "T");
+    defer set.deinit();
+
+    var a: apps_mod.Apps = .init();
+    defer a.deinit();
+    try a.entries.append(a.arena.allocator(), .{ .id = "g", .name = "Green", .exec = "g", .icon = "green" });
+    try a.entries.append(a.arena.allocator(), .{ .id = "n", .name = "None", .exec = "n", .icon = "missing" });
+    var l: Launcher = .{};
+    l.reset(&a);
+    const fonts = try ui.Fonts.init();
+    const w = width * 2;
+    const h = l.height() * 2;
+    const px = try gpa.alloc(u32, w * h);
+    defer gpa.free(px);
+    const mask = try gpa.alloc(f32, w * h);
+    defer gpa.free(mask);
+    const acc = try gpa.alloc(f32, (w + 2) * h);
+    defer gpa.free(acc);
+    var c: draw.Canvas = .{ .pixels = px, .width = w, .height = h, .mask = mask, .acc = acc };
+    l.paint(&c, 2, &fonts, &theme.doomsday, 0.62, &a, &set);
+    // First row's icon box: x = (pad + 10) * 2, y = (pad + input_h + item_gap + 8) * 2, 56 square.
+    const x0 = (pad + 10) * 2;
+    const y0 = (pad + input_h + item_gap + 8) * 2;
+    try std.testing.expectEqual(@as(u32, 0xff00ff00), px[y0 * w + x0]);
+    try std.testing.expectEqual(@as(u32, 0xff00ff00), px[(y0 + 55) * w + x0 + 55]);
+    try std.testing.expect(px[(y0 + 56) * w + x0 + 56] != 0xff00ff00);
+    try std.testing.expect(px[(y0 - 1) * w + x0] != 0xff00ff00);
+    // It was decoded once, at 56.
+    try std.testing.expect(set.peek("green", 56).? != null);
+    // The second row has no icon file: its letter circle, the app's colour at its centre.
+    const y1 = y0 + (item_h + item_gap) * 2;
+    try std.testing.expect(set.peek("missing", 56).? == null);
+    try std.testing.expect(px[(y1 + 28) * w + x0 + 28] != 0xff00ff00);
+    try std.testing.expect(px[(y1 + 28) * w + x0 + 28] >> 24 == 0xff);
 }

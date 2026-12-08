@@ -77,15 +77,17 @@ int ryos_jpeg_decode(const uint8_t *data, size_t len, uint32_t min_w, uint32_t m
     return 1;
 }
 
-// Decodes a PNG of any kind to RGBA. Returns 1 on success.
-int ryos_png_decode(const uint8_t *data, size_t len, uint8_t **out, uint32_t *w, uint32_t *h) {
+// Decodes a PNG of any kind to RGBA. Refuses images wider or taller than `max_side` before
+// allocating anything (an icon's 2 MB file could hold a 100-megapixel picture). Returns 1 on
+// success.
+int ryos_png_decode(const uint8_t *data, size_t len, uint32_t max_side, uint8_t **out, uint32_t *w, uint32_t *h) {
     png_image image;
     memset(&image, 0, sizeof image);
     image.version = PNG_IMAGE_VERSION;
     *out = NULL;
     if (!png_image_begin_read_from_memory(&image, data, len)) return 0;
     image.format = PNG_FORMAT_RGBA;
-    if (image.width == 0 || image.height == 0 || image.width > 16384 || image.height > 16384) {
+    if (image.width == 0 || image.height == 0 || image.width > max_side || image.height > max_side) {
         png_image_free(&image);
         return 0;
     }

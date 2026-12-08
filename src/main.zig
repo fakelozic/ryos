@@ -4,7 +4,10 @@
 //!   ryos launcher      opens or closes the running shell's launcher (a key binding runs it)
 //!   ryos show-desktop  hides this desktop's windows, or brings them back
 //!   ryos lock          locks the session until the user's password is typed
-//!   ryos settings      the Settings window (theme, corners, frost, glass, panel, focus)
+//!   ryos settings      the Settings window (theme, corners, frost, glass, panel, focus, icons);
+//!                      `--new` opens another one even when one is open
+//!   ryos icon NAME [PX [OUT.pam]]  where the icon theme in use finds icon NAME at PX pixels
+//!                      (default 48); with OUT, also the pixels the panel draws, as a PAM image
 //!   ryos theme         print the theme; `theme next`, `theme list`, `theme nord` change it
 //!   ryos version
 
@@ -16,6 +19,9 @@ const config = @import("config.zig");
 const ctl = @import("ctl.zig");
 const lock = @import("lock.zig");
 const settings_app = @import("settings_app.zig");
+const settings = @import("settings.zig");
+const icon_theme = @import("icon_theme.zig");
+const appicon = @import("appicon.zig");
 
 const version = "0.0.1";
 
@@ -39,13 +45,15 @@ pub fn main(init: std.process.Init.Minimal) u8 {
         return 0;
     }
     if (std.mem.eql(u8, command, "settings")) {
-        settings_app.run() catch |err| {
+        const new_window = if (args.next()) |a| std.mem.eql(u8, a, "--new") else false;
+        settings_app.run(new_window) catch |err| {
             say("ryos settings: {s}\n", .{@errorName(err)});
             return 1;
         };
         return 0;
     }
     if (std.mem.eql(u8, command, "theme")) return themeCommand(args.next());
+    if (std.mem.eql(u8, command, "icon")) return iconCommand(args.next(), args.next(), args.next());
     if (std.meta.stringToEnum(ctl.Command, command)) |c| {
         if (ctl.send(c)) return 0;
         say("ryos {s}: the shell isn't running\n", .{command});
@@ -55,7 +63,7 @@ pub fn main(init: std.process.Init.Minimal) u8 {
         say("ryos {s}\n", .{version});
         return 0;
     }
-    say("usage: ryos [shell | launcher | show-desktop | lock | settings | theme [next|list|<id>] | version]\n", .{});
+    say("usage: ryos [shell | launcher | show-desktop | lock | settings [--new] | theme [next|list|<id>] | icon NAME [PX] | version]\n", .{});
     return 2;
 }
 
@@ -79,6 +87,56 @@ fn themeCommand(arg: ?[]const u8) u8 {
         return 1;
     };
     say("{s}\n", .{t.name});
+    return 0;
+}
+
+/// `ryos icon NAME [PX [OUT]]`: the file the icon theme in use (Settings) gives for NAME, and
+/// the themes looked in. With OUT, the decoded pixels too (straight RGBA, PAM), to compare
+/// with other renderers.
+fn iconCommand(name: ?[]const u8, size: ?[]const u8, out: ?[]const u8) u8 {
+    const icon = name orelse {
+        say("usage: ryos icon NAME [PX]\n", .{});
+        return 2;
+    };
+    const px = std.fmt.parseInt(u32, size orelse "48", 10) catch 48;
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const bases = icon_theme.Bases.fromProcess(arena.allocator()) catch return 1;
+    const s = settings.read();
+    const id = if (s.iconTheme().len > 0) s.iconTheme() else icon_theme.defaultTheme(bases);
+    var lookup: icon_theme.Lookup = .init(arena.allocator(), bases, id);
+    defer lookup.deinit();
+    var ids: [16][]const u8 = undefined;
+    for (lookup.themeIds(&ids)) |t| say("theme {s}\n", .{t});
+    const found = lookup.find(icon, px) orelse {
+        say("{s}: not found\n", .{icon});
+        return 1;
+    };
+    say("{s}\n", .{found.path.slice()});
+    const out_path = out orelse return 0;
+    const pixels = appicon.load(arena.allocator(), found.path.z(), px) catch |err| {
+        say("{s}: {s}\n", .{ found.path.slice(), @errorName(err) });
+        return 1;
+    };
+    var aw: std.Io.Writer.Allocating = .init(arena.allocator());
+    aw.writer.print("P7\nWIDTH {d}\nHEIGHT {d}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n", .{ px, px }) catch return 1;
+    for (pixels.pixels) |v| {
+        const a = v >> 24;
+        var rgba: [4]u8 = .{ 0, 0, 0, @intCast(a) };
+        // Straight alpha, as other tools write it.
+        if (a > 0) for (0..3) |c| {
+            const ch = (v >> @intCast(16 - 8 * c)) & 0xff;
+            rgba[c] = @intCast(@min((ch * 255 + a / 2) / a, 255));
+        };
+        aw.writer.writeAll(&rgba) catch return 1;
+    }
+    const path = sys.Path.from(out_path) catch return 1;
+    const fd = sys.open(path.z(), .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644) catch {
+        say("can't write {s}\n", .{out_path});
+        return 1;
+    };
+    defer sys.close(fd);
+    sys.writeAll(fd, aw.written()) catch return 1;
     return 0;
 }
 
@@ -118,4 +176,6 @@ test {
     _ = @import("settings_app.zig");
     _ = @import("dbus/wire.zig");
     _ = @import("dbus/conn.zig");
+    _ = @import("icon_theme.zig");
+    _ = @import("appicon.zig");
 }

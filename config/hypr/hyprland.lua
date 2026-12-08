@@ -15,7 +15,7 @@ local mainMod  = "SUPER"
 -- Started once Hyprland is up (its Wayland socket exists). Errors go to the state folder.
 -- If it crashes it starts again a second later (a clean exit ends it).
 hl.on("hyprland.start", function()
-    hl.exec_cmd('until ryos shell 2>>"${XDG_STATE_HOME:-$HOME/.local/state}/ryos-shell.log"; do sleep 1; done')
+    hl.exec_cmd('mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}"; until ryos shell 2>>"${XDG_STATE_HOME:-$HOME/.local/state}/ryos-shell.log"; do sleep 1; done')
 end)
 
 hl.config({
@@ -65,6 +65,8 @@ hl.config({
         disable_hyprland_logo    = true,
         disable_splash_rendering = true,
         background_color         = 0xff080b07,
+        -- If the lock screen dies, `ryos lock` may take over the still-locked session.
+        allow_session_lock_restore = true,
     },
 })
 
@@ -101,6 +103,7 @@ hl.bind(mainMod .. " + Space",  hl.dsp.exec_cmd("ryos launcher"), { description 
 hl.bind(mainMod .. " + S",      hl.dsp.exec_cmd("ryos settings"), { description = "settings" })
 -- Next theme (the prototype's Alt+T). `ryos theme list` shows them all.
 hl.bind(mainMod .. " + T",      hl.dsp.exec_cmd("ryos theme next"), { description = "next theme" })
+hl.bind(mainMod .. " + L",      hl.dsp.exec_cmd("ryos lock"), { description = "lock screen" })
 -- Show the desktop (the panel's right edge), again to bring the windows back.
 hl.bind(mainMod .. " + D",      hl.dsp.exec_cmd("ryos show-desktop"), { description = "show desktop" })
 hl.bind(mainMod .. " + Q",      hl.dsp.window.close(), { description = "close window" })

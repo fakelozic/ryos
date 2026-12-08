@@ -6,7 +6,9 @@ panel, launcher, notifications, lock screen and a Settings app, drawn to match
 
 Work in progress. See [PLAN.md](PLAN.md) and [docs/DE_CONTRACTS.md](docs/DE_CONTRACTS.md).
 
-- Build: `zig build` (Zig 0.17), tests: `zig build test`
+- Build: `zig build` (Zig 0.17), tests: `zig build test`. Needs the -devel packages of
+  libxkbcommon, pam, libpng, libjpeg-turbo, librsvg2 and cairo; app icons come from the icon
+  theme chosen in Settings (default Papirus-Dark, else hicolor).
 - Try it nested: `scripts/nested.sh`
 
 Fonts: Inter (SIL OFL 1.1) and JetBrains Mono Nerd Font (SIL OFL 1.1), licences in `assets/`.

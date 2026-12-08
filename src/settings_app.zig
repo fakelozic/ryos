@@ -1,7 +1,9 @@
 //! `ryos settings`: the Settings window (design/prototype.src.html, `.set` and `settingsHTML`).
 //!
 //! A plain xdg_toplevel drawn on the CPU like the shell's surfaces. Left: the page list
-//! (Appearance, Panel, Windows, Shortcuts). Right: the page. Every change is written at once
+//! (Appearance, Panel, Windows, Shortcuts). Right: the page. Appearance ends with the icon
+//! themes (not in the prototype): each installed theme with app icons, previewed with the
+//! pinned apps' icons from it. Every change is written at once
 //! (~/.config/ryos/settings, or ~/.config/ryos/theme for the theme grid); `ryos shell` watches
 //! those files and applies them, so a slider changes the desktop while it is dragged.
 //!
@@ -21,6 +23,9 @@ const hypr = @import("hypr.zig");
 const image = @import("image.zig");
 const wallgen = @import("wallgen.zig");
 const clock = @import("clock.zig");
+const appicon = @import("appicon.zig");
+const icon_theme = @import("icon_theme.zig");
+const apps_mod = @import("apps.zig");
 const Shm = @import("shm.zig").Shm;
 
 const p = wire.p;
@@ -78,6 +83,13 @@ const track_h: f32 = 8;
 const sw_w: f32 = 38;
 const sw_h: f32 = 22;
 /// .keys: 11.5px mono, line-height 2.
+/// The icon theme rows: the name on the left, preview icons on the right.
+const icon_row_h: f32 = 24 + 2 * row_pad_y;
+const icon_preview: f32 = 24;
+const icon_preview_gap: f32 = 6;
+pub const max_icon_themes = 32;
+pub const max_preview_icons = 5;
+
 const keys_px: f32 = 11.5;
 const keys_line: f32 = 23;
 
@@ -122,6 +134,8 @@ pub const Target = union(enum) {
     panel: settings.Panel,
     slider: Slider,
     follow_mouse,
+    /// Index into View.icon_themes.
+    icon_theme: u8,
 };
 
 const Kind = union(enum) {
@@ -138,6 +152,8 @@ const Kind = union(enum) {
     value: struct { text: []const u8, mono: bool },
     keys: u8,
     note: []const u8,
+    /// A row of the icon theme list (index into View.icon_themes).
+    icon_theme: u8,
 };
 
 const Item = struct { box: Box, kind: Kind };
@@ -263,6 +279,9 @@ pub const View = struct {
     shortcuts: []const Shortcut = &.{},
     /// The clock row's text (Panel page).
     clock_text: []const u8 = "",
+    /// Installed icon themes with app icons, and the one used when none is chosen.
+    icon_themes: []const icon_theme.Info = &.{},
+    icon_default: []const u8 = "",
 
     items: [80]Item = undefined,
     count: usize = 0,
@@ -320,6 +339,15 @@ pub const View = struct {
                 y = v.heading(x0, y, cw, "Glass");
                 y = v.sliderRow(x0, y, cw, "Frost", "blur behind the panel, launcher and terminals", .frost);
                 y = v.sliderRow(x0, y, cw, "Glass darkness", "", .glass);
+                if (v.icon_themes.len > 0) {
+                    y += 14 - row_gap;
+                    y = v.heading(x0, y, cw, "Icons");
+                    for (v.icon_themes, 0..) |_, i| {
+                        if (i >= max_icon_themes) break;
+                        v.add(.{ .x = x0, .y = y, .w = cw, .h = icon_row_h }, .{ .icon_theme = @intCast(i) });
+                        y += icon_row_h + row_gap;
+                    }
+                }
             },
             .panel => {
                 y = v.heading(x0, y, cw, "Panel");
@@ -411,10 +439,17 @@ pub const View = struct {
                 .button => |bt| return bt.target,
                 .slider => |sl| return .{ .slider = sl },
                 .toggle => return .follow_mouse,
+                .icon_theme => |i| return .{ .icon_theme = i },
                 else => {},
             }
         }
         return null;
+    }
+
+    /// The icon theme in use: the one chosen, else the default.
+    pub fn iconThemeId(v: *const View) []const u8 {
+        const chosen = v.s.iconTheme();
+        return if (chosen.len > 0) chosen else v.icon_default;
     }
 
     pub fn sliderBox(v: *const View, which: Slider) ?Box {
@@ -499,6 +534,28 @@ const Previews = struct {
     }
 };
 
+/// Each listed icon theme's lookups and icons, made when its row is first drawn.
+pub const IconPreviews = struct {
+    gpa: std.mem.Allocator = std.heap.c_allocator,
+    bases: icon_theme.Bases = .{ .dirs = &.{} },
+    /// The icons each row shows (the pinned apps' icons).
+    names: []const []const u8 = &.{},
+    sets: [max_icon_themes]?appicon.Set = @splat(null),
+
+    fn set(ip: *IconPreviews, i: usize, id: []const u8) ?*appicon.Set {
+        if (i >= max_icon_themes) return null;
+        if (ip.sets[i] == null) ip.sets[i] = .init(ip.gpa, ip.bases, id);
+        return &ip.sets[i].?;
+    }
+
+    pub fn free(ip: *IconPreviews) void {
+        for (&ip.sets) |*s| if (s.*) |*set_| {
+            set_.deinit();
+            s.* = null;
+        };
+    }
+};
+
 /// Draws `src` (w x h, opaque) into `box` on the canvas, cut to a rounded box.
 fn blit(canvas: *draw.Canvas, src: []const u32, w: usize, h: usize, box: Box, radius: f32) void {
     const area = canvas.clip(box);
@@ -519,7 +576,7 @@ fn blit(canvas: *draw.Canvas, src: []const u32, w: usize, h: usize, box: Box, ra
     };
 }
 
-pub fn paint(v: *const View, canvas: *draw.Canvas, sc: f32, previews: *Previews) void {
+pub fn paint(v: *const View, canvas: *draw.Canvas, sc: f32, previews: *Previews, icons: ?*IconPreviews) void {
     const t = theme.all[v.theme_index];
     const f = v.fonts;
     // .set: background bg1; .nav: the glass at .55 over it, a line on its right.
@@ -590,7 +647,36 @@ pub fn paint(v: *const View, canvas: *draw.Canvas, sc: f32, previews: *Previews)
             .value => |val| if (!val.mono) valueText(canvas, f, t, val.text, false, b, sc),
             .keys => |i| paintKeys(canvas, f, t, &v.shortcuts[i], b, sc),
             .note => |text| _ = canvas.text(&f.mono, text, b.x, baseline(b.y, b.h, keys_px * sc), keys_px * sc, theme.Theme.c(t.ink2, 0.7)),
+            .icon_theme => |i| paintIconTheme(v, canvas, sc, b, i, icons),
         }
+    }
+}
+
+/// One icon theme row: its name (and "default" for the default), a border when it is in use,
+/// and the preview icons from it on the right.
+fn paintIconTheme(v: *const View, canvas: *draw.Canvas, sc: f32, b: Box, i: u8, icons: ?*IconPreviews) void {
+    const t = theme.all[v.theme_index];
+    const f = v.fonts;
+    const info = v.icon_themes[i];
+    const on = std.mem.eql(u8, info.id, v.iconThemeId());
+    canvas.box(b, 11 * sc, rgb(t.bg2), if (on) rgb(t.accent) else null, 1.5 * sc);
+    const px = row_px * sc;
+    const room = b.w - 2 * row_pad_x * sc - @as(f32, max_preview_icons) * (icon_preview + icon_preview_gap) * sc;
+    const base = baseline(b.y, b.h, px);
+    var x = ui.label(canvas, &f.ui, info.name, b.x + row_pad_x * sc, base, px, @max(room - 60 * sc, 40 * sc), rgb(if (on) t.ink else t.ink2));
+    if (std.mem.eql(u8, info.id, v.icon_default)) {
+        x += 8 * sc;
+        _ = canvas.text(&f.ui, "default", x, base, small_px * sc, rgb(t.ink2));
+    }
+    const ip = icons orelse return;
+    const set = ip.set(i, info.id) orelse return;
+    const size = icon_preview * sc;
+    const n = @min(ip.names.len, max_preview_icons);
+    var ix = b.x + b.w - row_pad_x * sc - @as(f32, @floatFromInt(n)) * size - @as(f32, @floatFromInt(n -| 1)) * icon_preview_gap * sc;
+    const iy = b.y + (b.h - size) / 2;
+    for (ip.names[0..n]) |name| {
+        if (set.get(name, @intFromFloat(@round(size)))) |icon| appicon.blit(canvas, icon, ix, iy);
+        ix += size + icon_preview_gap * sc;
     }
 }
 
@@ -688,6 +774,7 @@ const App = struct {
 
     view: View,
     previews: Previews = .{},
+    icons: IconPreviews = .{},
     shortcuts: [64]Shortcut = undefined,
     clock_buf: [16]u8 = undefined,
 
@@ -804,6 +891,10 @@ const App = struct {
             .corners => |cn| s.corners = cn,
             .panel => |pn| s.panel = pn,
             .follow_mouse => s.follow_mouse = !s.follow_mouse,
+            .icon_theme => |i| {
+                if (i >= self.view.icon_themes.len) return;
+                s.setIconTheme(self.view.icon_themes[i].id);
+            },
             .slider => |sl| {
                 self.dragging = sl;
                 self.slideTo(sl, self.pointer_x);
@@ -920,7 +1011,7 @@ const App = struct {
                 self.base = try gpa.alloc(u32, w * h);
             }
             var base: draw.Canvas = .{ .pixels = self.base, .width = w, .height = h, .mask = self.mask, .acc = self.acc };
-            paint(&self.view, &base, sc, &self.previews);
+            paint(&self.view, &base, sc, &self.previews, &self.icons);
         }
         const pixels = shm.pixels(i);
         @memcpy(pixels, self.base);
@@ -980,8 +1071,27 @@ fn focusOpen() bool {
     return false;
 }
 
-pub fn run() Error!void {
-    if (focusOpen()) return;
+/// The pinned apps' icons (what the icon theme rows show), topped up with common ones.
+fn previewNames(arena: std.mem.Allocator) []const []const u8 {
+    var apps: apps_mod.Apps = .init();
+    apps.load();
+    var names: std.ArrayList([]const u8) = .empty;
+    for (apps.pinned.items) |e| {
+        if (names.items.len == max_preview_icons) break;
+        const name = arena.dupe(u8, apps.iconFor(e, "")) catch break;
+        names.append(arena, name) catch break;
+    }
+    apps.deinit();
+    for ([_][]const u8{ "utilities-terminal", "web-browser", "system-file-manager", "preferences-system", "accessories-text-editor" }) |name| {
+        if (names.items.len == max_preview_icons) break;
+        names.append(arena, name) catch break;
+    }
+    return names.items;
+}
+
+/// `new_window`: open another window even when one is already open (`ryos settings --new`).
+pub fn run(new_window: bool) Error!void {
+    if (!new_window and focusOpen()) return;
     const fonts = try ui.Fonts.init();
     var self: App = .{ .view = .{ .fonts = &fonts } };
     const s = settings.read();
@@ -992,6 +1102,18 @@ pub fn run() Error!void {
         self.view.theme_index = @intCast(i);
     };
     self.tickClock();
+
+    // The icon themes: listed once; their previews are drawn when first shown.
+    var icon_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer icon_arena.deinit();
+    const ia = icon_arena.allocator();
+    if (icon_theme.Bases.fromProcess(ia)) |bases| {
+        self.icons.bases = bases;
+        self.view.icon_themes = icon_theme.listThemes(ia, bases) catch &.{};
+        self.view.icon_default = icon_theme.defaultTheme(bases);
+        self.icons.names = previewNames(ia);
+    } else |_| {}
+    defer self.icons.free();
 
     const c = &self.conn;
     try c.connect();
@@ -1083,9 +1205,45 @@ test "the Appearance page lays out as the prototype and clicks find their contro
     const glass = v.sliderBox(.glass).?;
     try std.testing.expectApproxEqAbs(@as(f32, 468), glass.x, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 491.2 + 12), glass.y, 0.01);
-    // It all fits the 560 high window: no scrolling.
+    // Without icon themes it all fits the 560 high window: no scrolling.
     try std.testing.expect(v.content_h <= 560);
     try std.testing.expectEqual(@as(f32, 0), v.maxScroll());
+}
+
+test "the icon themes are listed under Appearance, clicks pick one, the default is marked" {
+    const fonts = try ui.Fonts.init();
+    const themes = [_]icon_theme.Info{
+        .{ .id = "breeze-dark", .name = "Breeze Dark" },
+        .{ .id = "Papirus-Dark", .name = "Papirus-Dark" },
+        .{ .id = "Papirus-Dark-Doom", .name = "Papirus-Dark-Doom" },
+        .{ .id = "hicolor", .name = "Hicolor (no theme)" },
+    };
+    var v: View = .{ .fonts = &fonts, .icon_themes = &themes, .icon_default = "Papirus-Dark" };
+    v.build();
+    // Below the prototype's last row (Glass darkness ends at 531): now the page scrolls.
+    try std.testing.expect(v.content_h > 560);
+    const glass = v.sliderBox(.glass).?;
+    var rows: [4]f32 = undefined;
+    var n: usize = 0;
+    for (v.items[0..v.count]) |it| switch (it.kind) {
+        .icon_theme => |i| {
+            rows[i] = it.box.y;
+            n += 1;
+        },
+        else => {},
+    };
+    try std.testing.expectEqual(@as(usize, 4), n);
+    try std.testing.expect(rows[0] > glass.y + 20);
+    try std.testing.expectApproxEqAbs(icon_row_h + row_gap, rows[1] - rows[0], 0.01);
+    try std.testing.expectEqual(Target{ .icon_theme = 2 }, v.hit(300, rows[2] + 5).?);
+    // In use: the chosen one, else the default.
+    try std.testing.expectEqualStrings("Papirus-Dark", v.iconThemeId());
+    v.s.setIconTheme("Papirus-Dark-Doom");
+    try std.testing.expectEqualStrings("Papirus-Dark-Doom", v.iconThemeId());
+    // Scrolled to the end, the last row is in the window.
+    v.scroll = v.maxScroll();
+    v.build();
+    try std.testing.expect(rows[3] - v.scroll + icon_row_h <= 560);
 }
 
 test "sliders map the pointer like Chrome's range input" {
@@ -1183,7 +1341,7 @@ test "every page paints, at scale 1 and 2" {
         for ([_]Page{ .look, .panel, .windows, .keys }) |pg| {
             var v: View = .{ .fonts = &fonts, .page = pg, .shortcuts = &lines, .clock_text = "12:34:56" };
             v.build();
-            paint(&v, &c, @floatFromInt(scale), &previews);
+            paint(&v, &c, @floatFromInt(scale), &previews, null);
             // Opaque everywhere (the window has no see-through parts).
             try std.testing.expectEqual(@as(u32, 0xff), c.pixels[c.width * c.height / 2] >> 24);
         }
@@ -1201,10 +1359,10 @@ test "the cached frame has no clock, so a tick never draws over an old time" {
     defer freeCanvas(gpa, &b);
     var v: View = .{ .fonts = &fonts, .page = .panel, .clock_text = "10:00:00" };
     v.build();
-    paint(&v, &a, 1, &previews);
+    paint(&v, &a, 1, &previews, null);
     v.clock_text = "11:11:11";
     v.build();
-    paint(&v, &b, 1, &previews);
+    paint(&v, &b, 1, &previews, null);
     try std.testing.expectEqualSlices(u32, a.pixels, b.pixels);
     // The clock goes on top, inside the box it reports.
     const box = paintClock(&v, &b, 1).?;

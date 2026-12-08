@@ -1,10 +1,11 @@
 //! Pieces every ryos surface draws the same way: the frosted glass box (prototype `.frost`),
-//! round letter icons for apps, and text helpers.
+//! app icons (the real icon from the icon theme, else a round letter), and text helpers.
 
 const std = @import("std");
 const draw = @import("draw.zig");
 const font = @import("font.zig");
 const theme = @import("theme.zig");
+const appicon = @import("appicon.zig");
 
 pub const Fonts = struct {
     ui: font.Font,
@@ -57,9 +58,22 @@ pub fn frost(canvas: *draw.Canvas, frame: draw.Box, radius: f32, t: *const theme
     };
 }
 
-/// A round app icon: the app's colour and its first letter in the theme's base colour.
-/// `letter_px` is the letter's size in buffer pixels.
-pub fn appIcon(canvas: *draw.Canvas, fonts: *const Fonts, t: *const theme.Theme, box: draw.Box, key: []const u8, name: []const u8, letter_px: f32) void {
+/// An app's icon in `box`: the icon called `icon` (a theme name or a path) from `icons`,
+/// drawn at the box's size in buffer pixels. Without one, a round icon in the app's colour
+/// with its first letter in the theme's base colour (`letter_px`: the letter's size).
+pub fn appIcon(canvas: *draw.Canvas, fonts: *const Fonts, t: *const theme.Theme, icons: ?*appicon.Set, box: draw.Box, key: []const u8, name: []const u8, icon: []const u8, letter_px: f32) void {
+    if (icons) |set| if (icon.len > 0) {
+        const px: u32 = @intFromFloat(@max(@round(box.w), 1));
+        if (set.get(icon, px)) |img| {
+            appicon.blit(canvas, img, box.x, box.y);
+            return;
+        }
+    };
+    letterIcon(canvas, fonts, t, box, key, name, letter_px);
+}
+
+/// The round letter icon (what apps without an icon get).
+pub fn letterIcon(canvas: *draw.Canvas, fonts: *const Fonts, t: *const theme.Theme, box: draw.Box, key: []const u8, name: []const u8, letter_px: f32) void {
     canvas.circle(box, theme.Theme.c(theme.appColor(key), 1));
     var letter: [4]u8 = undefined;
     const l = initial(name, &letter);

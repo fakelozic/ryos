@@ -1,5 +1,8 @@
 //! Drawing notifications: the pop-ups top right (prototype `.toast`: 290 wide, 14 from the
-//! corner, bold title over grey text) and the bell's list above the panel.
+//! corner, bold title over grey text) and the bell's list above the panel. Each has the
+//! sender's icon on its left (the prototype has none; 24 px in a pop-up, 20 in the list):
+//! the image-data hint, else image-path or app_icon, else the desktop entry's Icon=, else the
+//! app's letter.
 
 const std = @import("std");
 const draw = @import("draw.zig");
@@ -7,6 +10,8 @@ const font = @import("font.zig");
 const theme = @import("theme.zig");
 const ui = @import("ui.zig");
 const notify = @import("notify.zig");
+const appicon = @import("appicon.zig");
+const apps_mod = @import("apps.zig");
 
 pub const toast_namespace = "ryos-toast";
 pub const menu_namespace = "ryos-menu";
@@ -21,6 +26,9 @@ const title_px = 12.5;
 const body_px = 12;
 const line_h = 16;
 const body_lines = 3;
+const toast_icon = 24;
+const menu_icon = 20;
+const icon_gap = 10;
 
 pub const menu_w = 340;
 const menu_pad = 8;
@@ -31,15 +39,53 @@ pub const menu_items = 6;
 
 const Fonts = ui.Fonts;
 
+/// Where notification icons come from. Any part may be missing (tests): then letters.
+pub const Icons = struct {
+    set: ?*appicon.Set = null,
+    center: ?*const notify.Center = null,
+    apps: ?*const apps_mod.Apps = null,
+
+    /// The note's icon at `px` buffer pixels, if it has one.
+    fn get(src: Icons, n: *const notify.Note, px: u32) ?appicon.Icon {
+        const set = src.set orelse return null;
+        if (n.image != 0) {
+            var kb: [32]u8 = undefined;
+            // A NUL can't be in an icon name, so this never meets a real one.
+            const key = std.fmt.bufPrint(&kb, "\x00note-image:{d}", .{n.image}) catch unreachable;
+            if (set.peek(key, px)) |cached| return cached;
+            if (src.center) |c| if (c.image(n.image)) |img| {
+                set.remember(key, px, appicon.fromRaw(set.gpa, img.data(), img.width, img.height, img.stride, img.alpha, px) catch null);
+                if (set.peek(key, px)) |kept| if (kept) |icon| return icon;
+            };
+        }
+        if (n.icon_len > 0) if (set.get(n.iconText(), px)) |icon| return icon;
+        if (src.apps) |a| {
+            const entry = a.find(n.entryText()) orelse a.forAppId(n.entryText()) orelse a.forAppId(n.appText());
+            if (entry) |e| if (set.get(a.iconFor(e, ""), px)) |icon| return icon;
+        }
+        return null;
+    }
+
+    fn paint(src: Icons, canvas: *draw.Canvas, fonts: *const Fonts, t: *const theme.Theme, n: *const notify.Note, box: draw.Box, letter_px: f32) void {
+        const px: u32 = @intFromFloat(@max(@round(box.w), 1));
+        if (src.get(n, px)) |icon| return appicon.blit(canvas, icon, box.x, box.y);
+        const who = if (n.app_len > 0) n.appText() else n.title();
+        ui.letterIcon(canvas, fonts, t, box, who, who, letter_px);
+    }
+};
+
 fn bodyLines(fonts: *const Fonts, n: *const notify.Note, width: f32, most: usize) usize {
     var lines: [body_lines][]const u8 = undefined;
     return ui.wrap(&fonts.ui, n.bodyText(), body_px, width, lines[0..most]);
 }
 
+/// The text column of a pop-up: right of the icon.
+const toast_text_w = toast_w - 2 * toast_pad_x - toast_icon - icon_gap;
+
 fn toastHeight(fonts: *const Fonts, n: *const notify.Note) u32 {
-    const lines = bodyLines(fonts, n, toast_w - 2 * toast_pad_x, body_lines);
+    const lines = bodyLines(fonts, n, toast_text_w, body_lines);
     const body: u32 = if (lines > 0) @intCast(3 + lines * line_h) else 0;
-    return 2 * toast_pad_y + line_h + body;
+    return 2 * toast_pad_y + @max(line_h + body, toast_icon);
 }
 
 /// The pop-ups' surface: all of them stacked, gaps between.
@@ -63,7 +109,7 @@ pub fn toastAt(fonts: *const Fonts, shown: []const *const notify.Note, y: f32) ?
     return null;
 }
 
-pub fn paintToasts(canvas: *draw.Canvas, s: f32, fonts: *const Fonts, t: *const theme.Theme, alpha: f32, shown: []const *const notify.Note) void {
+pub fn paintToasts(canvas: *draw.Canvas, s: f32, fonts: *const Fonts, t: *const theme.Theme, alpha: f32, shown: []const *const notify.Note, icons: Icons) void {
     var top: f32 = 0;
     for (shown) |n| {
         const h: f32 = @floatFromInt(toastHeight(fonts, n));
@@ -71,7 +117,10 @@ pub fn paintToasts(canvas: *draw.Canvas, s: f32, fonts: *const Fonts, t: *const 
         ui.glass(canvas, frame, 14 * s, s, t, alpha);
         // Critical ones get an accent edge on the left.
         if (n.urgency == .critical) canvas.box(.{ .x = frame.x + 5 * s, .y = frame.y + 12 * s, .w = 2.5 * s, .h = frame.h - 24 * s }, 1.2 * s, theme.Theme.c(t.accent, 1), null, 0);
-        noteText(canvas, s, fonts, t, n, frame.x + toast_pad_x * s, frame.y + toast_pad_y * s, (toast_w - 2 * toast_pad_x) * s, body_lines, null);
+        const ix = frame.x + toast_pad_x * s;
+        const iy = frame.y + toast_pad_y * s;
+        icons.paint(canvas, fonts, t, n, .{ .x = ix, .y = iy, .w = toast_icon * s, .h = toast_icon * s }, 11 * s);
+        noteText(canvas, s, fonts, t, n, ix + (toast_icon + icon_gap) * s, iy, toast_text_w * s, body_lines, null);
         top += h + toast_gap;
     }
 }
@@ -98,10 +147,12 @@ fn noteText(canvas: *draw.Canvas, s: f32, fonts: *const Fonts, t: *const theme.T
 
 // ---- the bell's list ----
 
+const item_text_w = menu_w - 2 * menu_pad - 2 * item_pad - menu_icon - icon_gap;
+
 fn itemHeight(fonts: *const Fonts, n: *const notify.Note) u32 {
-    const lines = bodyLines(fonts, n, menu_w - 2 * menu_pad - 2 * item_pad, item_lines);
+    const lines = bodyLines(fonts, n, item_text_w, item_lines);
     const body: u32 = if (lines > 0) @intCast(3 + lines * line_h) else 0;
-    return 2 * item_pad + line_h + body;
+    return 2 * item_pad + @max(line_h + body, menu_icon);
 }
 
 /// The newest notifications, newest first, at most `menu_items`.
@@ -138,7 +189,7 @@ pub fn menuAt(fonts: *const Fonts, items: []const *const notify.Note, x: f32, y:
     return .none;
 }
 
-pub fn paintMenu(canvas: *draw.Canvas, s: f32, fonts: *const Fonts, t: *const theme.Theme, alpha: f32, items: []const *const notify.Note, hover: MenuHit, now_wall: i64) void {
+pub fn paintMenu(canvas: *draw.Canvas, s: f32, fonts: *const Fonts, t: *const theme.Theme, alpha: f32, items: []const *const notify.Note, hover: MenuHit, now_wall: i64, icons: Icons) void {
     const frame: draw.Box = .{ .x = 0, .y = 0, .w = @floatFromInt(canvas.width), .h = @floatFromInt(canvas.height) };
     ui.glass(canvas, frame, 14 * s, s, t, alpha);
     const px = 13 * s;
@@ -166,7 +217,10 @@ pub fn paintMenu(canvas: *draw.Canvas, s: f32, fonts: *const Fonts, t: *const th
         };
         canvas.box(row, 10 * s, theme.Theme.c(t.hl, if (hovered) 0.09 else 0.04), null, 0);
         var age_buf: [24]u8 = undefined;
-        noteText(canvas, s, fonts, t, n, row.x + item_pad * s, row.y + item_pad * s, row.w - 2 * item_pad * s, item_lines, age(now_wall - n.at, &age_buf));
+        const ix = row.x + item_pad * s;
+        const iy = row.y + item_pad * s;
+        icons.paint(canvas, fonts, t, n, .{ .x = ix, .y = iy, .w = menu_icon * s, .h = menu_icon * s }, 10 * s);
+        noteText(canvas, s, fonts, t, n, ix + (menu_icon + icon_gap) * s, iy, item_text_w * s, item_lines, age(now_wall - n.at, &age_buf));
         top += h + 2;
     }
 }
@@ -196,4 +250,46 @@ test "wrapping keeps words whole and puts the rest on the last line" {
     // The third line has the rest (it is cut with "…" when drawn).
     try std.testing.expect(std.mem.endsWith(u8, lines[2], "twelve"));
     for (lines[0..2]) |l| try std.testing.expect(font.textWidth(&fonts.ui, l, 12 / fonts.ui.units_per_em) <= 80);
+}
+
+test "notification icons: image-data before app_icon, else the letter; heights fit the icon" {
+    const gpa = std.testing.allocator;
+    const fonts = try Fonts.init();
+    var center: notify.Center = .{};
+    defer for (&center.images) |*im| if (im.buf.len > 0) std.heap.page_allocator.free(im.buf);
+    var set: appicon.Set = .init(gpa, .{ .dirs = &.{} }, "hicolor");
+    defer set.deinit();
+    // A note with a red 1x1 image-data and an app_icon that doesn't exist.
+    var n: notify.Note = .{ .id = 1, .showing = true };
+    @memcpy(n.icon[0..7], "missing");
+    n.icon_len = 7;
+    center.images[0] = .{ .serial = 5, .width = 1, .height = 1, .stride = 3, .alpha = false, .buf = try std.heap.page_allocator.alloc(u8, 3), .len = 3 };
+    @memcpy(center.images[0].buf[0..3], &[_]u8{ 255, 0, 0 });
+    n.image = 5;
+    const src: Icons = .{ .set = &set, .center = &center };
+    const icon = src.get(&n, 24).?;
+    try std.testing.expectEqual(@as(u32, 0xffff0000), icon.pixels[12 * 24 + 12]);
+    // Without the image: nothing found, so the caller draws a letter.
+    n.image = 0;
+    try std.testing.expect(src.get(&n, 24) == null);
+    // A pop-up with no body is still as tall as its icon plus padding.
+    try std.testing.expect(toastHeight(&fonts, &n) >= 2 * toast_pad_y + toast_icon);
+    try std.testing.expect(itemHeight(&fonts, &n) >= 2 * item_pad + menu_icon);
+    // Painting with and without icon sources doesn't trip.
+    const shown = [_]*const notify.Note{&n};
+    const w = toast_w;
+    const h = toastsHeight(&fonts, &shown);
+    const px = try gpa.alloc(u32, w * h);
+    defer gpa.free(px);
+    const mask = try gpa.alloc(f32, w * h);
+    defer gpa.free(mask);
+    const acc = try gpa.alloc(f32, (w + 2) * h);
+    defer gpa.free(acc);
+    var c: draw.Canvas = .{ .pixels = px, .width = w, .height = h, .mask = mask, .acc = acc };
+    @memset(px, 0);
+    paintToasts(&c, 1, &fonts, &theme.doomsday, 0.62, &shown, .{});
+    n.image = 5;
+    @memset(px, 0);
+    paintToasts(&c, 1, &fonts, &theme.doomsday, 0.62, &shown, src);
+    try std.testing.expectEqual(@as(u32, 0xffff0000), px[(toast_pad_y + 12) * w + toast_pad_x + 12]);
 }

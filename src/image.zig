@@ -6,7 +6,7 @@ const draw = @import("draw.zig");
 const linux = sys.linux;
 
 extern fn ryos_jpeg_decode(data: [*]const u8, len: usize, min_w: u32, min_h: u32, out: *?[*]u8, w: *u32, h: *u32) c_int;
-extern fn ryos_png_decode(data: [*]const u8, len: usize, out: *?[*]u8, w: *u32, h: *u32) c_int;
+extern fn ryos_png_decode(data: [*]const u8, len: usize, max_side: u32, out: *?[*]u8, w: *u32, h: *u32) c_int;
 extern fn ryos_image_free(pixels: ?[*]u8) void;
 
 /// Decoded RGBA, straight alpha, rows packed. Free with `deinit`.
@@ -59,10 +59,20 @@ pub fn decode(data: []const u8, want_w: u32, want_h: u32) Error!Image {
     const ok = if (std.mem.startsWith(u8, data, "\xff\xd8\xff"))
         ryos_jpeg_decode(data.ptr, data.len, want_w, want_h, &out, &w, &h)
     else if (std.mem.startsWith(u8, data, "\x89PNG\r\n\x1a\n"))
-        ryos_png_decode(data.ptr, data.len, &out, &w, &h)
+        ryos_png_decode(data.ptr, data.len, 16384, &out, &w, &h)
     else
         return error.Unsupported;
     if (ok == 0 or out == null) return error.BadImage;
+    return .{ .rgba = out.?, .width = w, .height = h };
+}
+
+/// Decodes a PNG, refusing one wider or taller than `max_side` before decoding it.
+pub fn decodePng(data: []const u8, max_side: u32) Error!Image {
+    if (!std.mem.startsWith(u8, data, "\x89PNG\r\n\x1a\n")) return error.Unsupported;
+    var out: ?[*]u8 = null;
+    var w: u32 = 0;
+    var h: u32 = 0;
+    if (ryos_png_decode(data.ptr, data.len, max_side, &out, &w, &h) == 0 or out == null) return error.BadImage;
     return .{ .rgba = out.?, .width = w, .height = h };
 }
 

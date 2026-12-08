@@ -1,5 +1,6 @@
 //! `zig build` builds ryos into zig-out/bin, `zig build test` runs every test.
-//! Links glibc (localtime), libjpeg and libpng (wallpaper), libxkbcommon (keyboard) and PAM (lock).
+//! Links glibc (localtime), libjpeg and libpng (wallpaper, PNG icons), librsvg and cairo (SVG
+//! icons), libxkbcommon (keyboard) and PAM (lock).
 
 const std = @import("std");
 
@@ -53,6 +54,10 @@ pub fn build(b: *std.Build) void {
     module.addCSourceFile(.{ .file = b.path("src/c/image.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-O2" } });
     module.linkSystemLibrary("libjpeg", .{});
     module.linkSystemLibrary("libpng16", .{});
+    // SVG icons through the system librsvg (src/c/svg.c), drawn with cairo.
+    module.addCSourceFile(.{ .file = b.path("src/c/svg.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-O2" } });
+    module.linkSystemLibrary("librsvg-2.0", .{});
+    module.linkSystemLibrary("cairo", .{});
     module.linkSystemLibrary("xkbcommon", .{});
     module.linkSystemLibrary("pam", .{});
     const exe = b.addExecutable(.{ .name = "ryos", .root_module = module });

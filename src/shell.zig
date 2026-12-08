@@ -28,6 +28,8 @@ const tray = @import("tray.zig");
 const notify = @import("notify.zig");
 const notes_ui = @import("notes_ui.zig");
 const settings = @import("settings.zig");
+const appicon = @import("appicon.zig");
+const icon_theme = @import("icon_theme.zig");
 
 const p = wire.p;
 const linux = sys.linux;
@@ -138,6 +140,13 @@ const Stashed = struct {
     }
 };
 
+/// A window class with no .desktop match, looked up again by its initial class once.
+const Initial = struct {
+    class: [96]u8 = undefined,
+    class_len: usize = 0,
+    entry: ?usize = null,
+};
+
 const hide_workspace = "special:ryos-desktop";
 const minimize_workspace = "special:ryos-minimized";
 
@@ -215,6 +224,11 @@ const Shell = struct {
     workspaces: hypr.Workspaces = .{},
     windows: windows_mod.Windows = .{},
     apps: apps_mod.Apps,
+    /// App icons from the icon theme (Settings: Icons), drawn at the size they are shown.
+    icons: appicon.Set,
+    /// Windows whose class matched no app, and what their Hyprland initial class matched.
+    initial: [16]Initial = undefined,
+    initial_count: usize = 0,
     tasks: [max_tasks]Task = undefined,
     task_count: usize = 0,
 
@@ -444,7 +458,13 @@ const Shell = struct {
     /// and where the panel is.
     fn useSettings(self: *Shell, s: settings.Settings) Error!void {
         const moved = s.panel != S.panel;
+        const icons_changed = !std.mem.eql(u8, s.iconTheme(), S.iconTheme());
         S = s;
+        if (icons_changed) {
+            // Every icon is looked up and drawn again from the new theme.
+            self.icons.setTheme(s.iconTheme());
+            say("ryos shell: icon theme {s}\n", .{self.icons.themeName()});
+        }
         draw.corner_exponent = s.cornerExponent();
         if (!settings.applyHypr(s, T, true)) say("ryos shell: Hyprland didn't take the settings\n", .{});
         self.restyle();
@@ -578,7 +598,7 @@ const Shell = struct {
     }
 
     fn renderLauncher(self: *Shell, canvas: *draw.Canvas, s: f32) void {
-        self.launcher.paint(canvas, s, &self.fonts, T, glassAlpha(), &self.apps);
+        self.launcher.paint(canvas, s, &self.fonts, T, glassAlpha(), &self.apps, &self.icons);
     }
 
     // ---- notifications ----
@@ -605,7 +625,7 @@ const Shell = struct {
     fn renderToasts(self: *Shell, canvas: *draw.Canvas, s: f32) void {
         var shown: [notify.max_toasts]*const notify.Note = undefined;
         const n = self.notes.toasts(&shown);
-        notes_ui.paintToasts(canvas, s, &self.fonts, T, glassAlpha(), shown[0..n]);
+        notes_ui.paintToasts(canvas, s, &self.fonts, T, glassAlpha(), shown[0..n], self.noteIcons());
     }
 
     fn toggleMenu(self: *Shell) Error!void {
@@ -641,7 +661,11 @@ const Shell = struct {
     fn renderMenu(self: *Shell, canvas: *draw.Canvas, s: f32) void {
         var items: [notes_ui.menu_items]*const notify.Note = undefined;
         const n = notes_ui.recent(&self.notes, &items);
-        notes_ui.paintMenu(canvas, s, &self.fonts, T, glassAlpha(), items[0..n], self.menu_hover, @intCast(@divTrunc(sys.wallNs(), std.time.ns_per_s)));
+        notes_ui.paintMenu(canvas, s, &self.fonts, T, glassAlpha(), items[0..n], self.menu_hover, @intCast(@divTrunc(sys.wallNs(), std.time.ns_per_s)), self.noteIcons());
+    }
+
+    fn noteIcons(self: *Shell) notes_ui.Icons {
+        return .{ .set = &self.icons, .center = &self.notes, .apps = &self.apps };
     }
 
     fn menuItems(self: *Shell, out: *[notes_ui.menu_items]*const notify.Note) []const *const notify.Note {
@@ -1013,8 +1037,33 @@ const Shell = struct {
     }
 
     /// The task key a window's app id groups under: its .desktop id, or the app id itself.
-    fn taskKeyFor(self: *const Shell, app_id: []const u8) []const u8 {
-        return if (self.apps.forAppId(app_id)) |e| self.apps.entries.items[e].id else app_id;
+    fn taskKeyFor(self: *Shell, app_id: []const u8) []const u8 {
+        return if (self.entryFor(app_id)) |e| self.apps.entries.items[e].id else app_id;
+    }
+
+    /// The app a window belongs to: by its class (the Wayland app id), else by the initial
+    /// class Hyprland remembers for it (asked once per unknown class).
+    fn entryFor(self: *Shell, class: []const u8) ?usize {
+        if (self.apps.forAppId(class)) |e| return e;
+        if (class.len == 0 or class.len > 96) return null;
+        for (self.initial[0..self.initial_count]) |*known| {
+            if (std.mem.eql(u8, known.class[0..known.class_len], class)) return known.entry;
+        }
+        var entry: ?usize = null;
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        if (hypr.clients(arena.allocator())) |list| for (list) |cl| {
+            if (std.mem.eql(u8, cl.class, class) and cl.initialClass.len > 0) {
+                entry = self.apps.forWindow(class, cl.initialClass);
+                break;
+            }
+        };
+        if (self.initial_count == self.initial.len) self.initial_count = 0;
+        var known: Initial = .{ .entry = entry, .class_len = class.len };
+        @memcpy(known.class[0..class.len], class);
+        self.initial[self.initial_count] = known;
+        self.initial_count += 1;
+        return entry;
     }
 
     fn rebuildTasks(self: *Shell) void {
@@ -1034,7 +1083,7 @@ const Shell = struct {
             };
             const i = found orelse blk: {
                 if (n == max_tasks) continue;
-                var t: Task = .{ .entry = self.apps.forAppId(w.appId()) };
+                var t: Task = .{ .entry = self.entryFor(w.appId()) };
                 if (t.entry == null) {
                     const len = @min(w.app_id_len, t.app_id.len);
                     @memcpy(t.app_id[0..len], w.app_id[0..len]);
@@ -1154,7 +1203,7 @@ const Shell = struct {
             }
             const key = t.key(&self.apps);
             const ic: draw.Box = .{ .x = box.x + 5 * s, .y = box.y + 5 * s, .w = 26 * s, .h = 26 * s };
-            ui.appIcon(canvas, &self.fonts, T, ic, key, self.taskName(t), 11 * s);
+            ui.appIcon(canvas, &self.fonts, T, &self.icons, ic, key, self.taskName(t), self.apps.iconFor(t.entry, t.app_id[0..t.app_id_len]), 11 * s);
             if (t.windows > 0) {
                 const mw: f32 = if (t.active) 14 else 5;
                 const mark: draw.Box = .{ .x = box.x + (box.w - mw * s) / 2, .y = box.y + box.h - 4 * s, .w = mw * s, .h = 3 * s };
@@ -1383,12 +1432,18 @@ fn makeLayer(self: *Shell, s: *Surface, layer: u32, namespace: []const u8) Error
 }
 
 pub fn run() Error!void {
+    var bases_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer bases_arena.deinit();
+    const bases = icon_theme.Bases.fromProcess(bases_arena.allocator()) catch return error.OutOfMemory;
+    const first_settings = settings.read();
     var self: Shell = .{
         .conn = undefined,
         .fonts = try ui.Fonts.init(),
         .apps = .init(),
+        .icons = .init(std.heap.c_allocator, bases, first_settings.iconTheme()),
     };
     defer self.apps.deinit();
+    defer self.icons.deinit();
     self.apps.load();
     const c = &self.conn;
     try c.connect();

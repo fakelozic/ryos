@@ -17,6 +17,8 @@
 //!   glass       20-95        -> the shell's glass alpha 0.20-0.95 (panel and pop-ups)
 //!   panel       bottom/top   -> where `ryos shell` puts the panel
 //!   focus-follows-mouse      -> input.follow_mouse 1 / 0
+//!   icon-theme  a theme id   -> the icons the panel, launcher and notifications draw
+//!                               (empty: Papirus-Dark if installed, else hicolor)
 
 const std = @import("std");
 const config = @import("config.zig");
@@ -55,6 +57,25 @@ pub const Settings = struct {
     glass: u8 = 62,
     panel: Panel = .bottom,
     follow_mouse: bool = true,
+    /// The icon theme's id (its folder name), zero-padded; empty means the default.
+    icon_theme_buf: [max_icon_theme]u8 = @splat(0),
+    icon_theme_len: u8 = 0,
+
+    pub const max_icon_theme = 64;
+
+    pub fn iconTheme(s: *const Settings) []const u8 {
+        return s.icon_theme_buf[0..s.icon_theme_len];
+    }
+
+    /// Sets the icon theme. A name that isn't a plain folder name (or too long) is ignored.
+    pub fn setIconTheme(s: *Settings, id: []const u8) void {
+        if (id.len >= max_icon_theme) return;
+        for (id) |ch| if (ch == '/' or ch < ' ' or ch == '=' or ch == '#') return;
+        if (std.mem.eql(u8, id, ".") or std.mem.eql(u8, id, "..")) return;
+        s.icon_theme_buf = @splat(0);
+        @memcpy(s.icon_theme_buf[0..id.len], id);
+        s.icon_theme_len = @intCast(id.len);
+    }
 
     /// Reads the file's text. Unknown keys and bad values are skipped (their default stays);
     /// numbers out of range are clamped.
@@ -79,6 +100,8 @@ pub const Settings = struct {
                 s.panel = std.meta.stringToEnum(Panel, value) orelse continue;
             } else if (std.mem.eql(u8, key, "focus-follows-mouse")) {
                 s.follow_mouse = if (std.mem.eql(u8, value, "yes")) true else if (std.mem.eql(u8, value, "no")) false else continue;
+            } else if (std.mem.eql(u8, key, "icon-theme")) {
+                s.setIconTheme(value);
             }
         }
         return s;
@@ -94,8 +117,9 @@ pub const Settings = struct {
             \\glass = {d}
             \\panel = {s}
             \\focus-follows-mouse = {s}
+            \\icon-theme = {s}
             \\
-        , .{ @tagName(s.corners), s.radius, s.frost, s.glass, @tagName(s.panel), if (s.follow_mouse) "yes" else "no" }) catch unreachable;
+        , .{ @tagName(s.corners), s.radius, s.frost, s.glass, @tagName(s.panel), if (s.follow_mouse) "yes" else "no", s.iconTheme() }) catch unreachable;
     }
 
     pub fn eql(a: Settings, b: Settings) bool {
@@ -185,7 +209,8 @@ pub fn applyHypr(s: Settings, t: *const theme.Theme, save_file: bool) bool {
 }
 
 test "settings survive a write and read back" {
-    const s: Settings = .{ .corners = .square, .radius = 0, .frost = 60, .glass = 20, .panel = .top, .follow_mouse = false };
+    var s: Settings = .{ .corners = .square, .radius = 0, .frost = 60, .glass = 20, .panel = .top, .follow_mouse = false };
+    s.setIconTheme("Papirus-Dark-Doom");
     var buf: [512]u8 = undefined;
     try std.testing.expect(Settings.parse(s.format(&buf)).eql(s));
     const d: Settings = .{};
@@ -211,6 +236,11 @@ test "bad lines keep defaults, numbers are clamped" {
     try std.testing.expectEqual(Panel.bottom, s.panel);
     try std.testing.expect(s.follow_mouse);
     try std.testing.expect(Settings.parse("").eql(.{}));
+    // Icon themes: a folder name. A path is refused and the earlier value stays.
+    const icons = Settings.parse("icon-theme = Papirus-Dark\nicon-theme = ../../etc\n");
+    try std.testing.expectEqualStrings("Papirus-Dark", icons.iconTheme());
+    try std.testing.expectEqualStrings("", Settings.parse("icon-theme =\n").iconTheme());
+    try std.testing.expectEqualStrings("Breeze Dark", Settings.parse("icon-theme = Breeze Dark").iconTheme());
 }
 
 test "the prototype's controls map to Hyprland's options" {

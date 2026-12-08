@@ -19,6 +19,8 @@ pub const Entry = struct {
     generic: []const u8 = "",
     /// Keywords=, searched by the launcher too.
     keywords: []const u8 = "",
+    /// Icon=: a theme icon name ("brave-browser") or an absolute path.
+    icon: []const u8 = "",
     /// Runs in a terminal (Terminal=true).
     terminal: bool = false,
     hidden: bool = false,
@@ -78,6 +80,7 @@ pub const Apps = struct {
                 e.wm_class = gpa.dupe(u8, e.wm_class) catch return;
                 e.generic = gpa.dupe(u8, e.generic) catch return;
                 e.keywords = gpa.dupe(u8, e.keywords) catch return;
+                e.icon = gpa.dupe(u8, e.icon) catch return;
                 a.entries.append(gpa, e) catch return;
             }
         }
@@ -107,18 +110,50 @@ pub const Apps = struct {
         return null;
     }
 
-    /// The entry a window with this Wayland app id belongs to, if any.
+    /// The entry a window with this class (Wayland app id) belongs to, if any. In order:
+    /// StartupWMClass, then the desktop file id, each exactly and then ignoring case, then the
+    /// id's last part ("org.kde.dolphin" for "dolphin").
     pub fn forAppId(a: *const Apps, app_id: []const u8) ?usize {
         if (app_id.len == 0) return null;
+        if (a.byClass(app_id, false)) |i| return i;
         if (a.find(app_id)) |i| return i;
+        if (a.byClass(app_id, true)) |i| return i;
         for (a.entries.items, 0..) |e, i| if (std.ascii.eqlIgnoreCase(e.id, app_id)) return i;
-        for (a.entries.items, 0..) |e, i| if (e.wm_class.len > 0 and std.ascii.eqlIgnoreCase(e.wm_class, app_id)) return i;
-        // "org.example.Foo" for app id "foo".
         for (a.entries.items, 0..) |e, i| {
             const last = if (std.mem.lastIndexOfScalar(u8, e.id, '.')) |dot| e.id[dot + 1 ..] else e.id;
             if (std.ascii.eqlIgnoreCase(last, app_id)) return i;
         }
         return null;
+    }
+
+    /// The entry whose StartupWMClass is `class`. Several can say the same (Brave ships
+    /// brave-browser.desktop and com.brave.Browser.desktop): a pinned one wins, then the one
+    /// whose id is the class, then the first found.
+    fn byClass(a: *const Apps, class: []const u8, ignore_case: bool) ?usize {
+        var first: ?usize = null;
+        for (a.entries.items, 0..) |e, i| {
+            if (e.wm_class.len == 0) continue;
+            const same = if (ignore_case) std.ascii.eqlIgnoreCase(e.wm_class, class) else std.mem.eql(u8, e.wm_class, class);
+            if (!same) continue;
+            if (std.mem.findScalar(usize, a.pinned.items, i) != null) return i;
+            if (std.ascii.eqlIgnoreCase(e.id, class)) first = i else if (first == null) first = i;
+        }
+        return first;
+    }
+
+    /// The entry for a Hyprland window: its class, else its initial class.
+    pub fn forWindow(a: *const Apps, class: []const u8, initial_class: []const u8) ?usize {
+        return a.forAppId(class) orelse a.forAppId(initial_class);
+    }
+
+    /// The icon name to draw for a window's app: the entry's Icon=, else the class itself
+    /// (many apps name their icon after it).
+    pub fn iconFor(a: *const Apps, entry: ?usize, app_id: []const u8) []const u8 {
+        if (entry) |i| {
+            const e = &a.entries.items[i];
+            return if (e.icon.len > 0) e.icon else e.id;
+        }
+        return app_id;
     }
 };
 
@@ -173,6 +208,7 @@ pub fn parse(text: []const u8) ?Entry {
         if (std.mem.eql(u8, key, "GenericName")) e.generic = value;
         if (std.mem.eql(u8, key, "Comment")) comment = value;
         if (std.mem.eql(u8, key, "Keywords")) e.keywords = value;
+        if (std.mem.eql(u8, key, "Icon")) e.icon = value;
         if (std.mem.eql(u8, key, "Terminal")) e.terminal = std.mem.eql(u8, value, "true");
         if (std.mem.eql(u8, key, "NoDisplay") or std.mem.eql(u8, key, "Hidden")) {
             if (std.mem.eql(u8, value, "true")) e.hidden = true;
@@ -225,15 +261,41 @@ test "a desktop entry is read from its own group only" {
     try std.testing.expect(parse("[Desktop Entry]\nType=Link\nName=x\nExec=y\n") == null);
 }
 
-test "windows find their app by id, class or last part of the id" {
+test "windows find their app: StartupWMClass, then file id, then ignoring case, then last part" {
     var a: Apps = .init();
     defer a.deinit();
     const gpa = a.arena.allocator();
-    try a.entries.append(gpa, .{ .id = "com.mitchellh.ghostty", .name = "Ghostty", .exec = "ghostty" });
-    try a.entries.append(gpa, .{ .id = "brave-browser", .name = "Brave", .exec = "brave", .wm_class = "brave-browser" });
+    try a.entries.append(gpa, .{ .id = "com.mitchellh.ghostty", .name = "Ghostty", .exec = "ghostty", .icon = "com.mitchellh.ghostty" });
+    try a.entries.append(gpa, .{ .id = "brave-browser", .name = "Brave", .exec = "brave", .wm_class = "brave-browser", .icon = "brave-browser" });
     try a.entries.append(gpa, .{ .id = "org.kde.dolphin", .name = "Dolphin", .exec = "dolphin" });
+    // A second file for the same app (Brave ships two): StartupWMClass decides before ids.
+    try a.entries.append(gpa, .{ .id = "com.brave.Browser", .name = "Brave", .exec = "brave", .wm_class = "brave-browser" });
+    try std.testing.expectEqual(@as(?usize, 1), a.forAppId("brave-browser"));
+    try a.pinned.append(gpa, 3);
+    try std.testing.expectEqual(@as(?usize, 3), a.forAppId("brave-browser"));
+    a.pinned.clearRetainingCapacity();
+    // A class that is another entry's file id but this one's StartupWMClass.
+    try a.entries.append(gpa, .{ .id = "discord", .name = "Old Discord", .exec = "discord" });
+    try a.entries.append(gpa, .{ .id = "com.discordapp.Discord", .name = "Discord", .exec = "flatpak run com.discordapp.Discord", .wm_class = "discord", .icon = "com.discordapp.Discord" });
+    try a.entries.append(gpa, .{ .id = "t3code", .name = "T3 Code", .exec = "t3", .wm_class = "t3code", .icon = "/home/u/.local/share/icons/t3.png" });
     try std.testing.expectEqual(@as(?usize, 0), a.forAppId("com.mitchellh.ghostty"));
+    try std.testing.expectEqual(@as(?usize, 1), a.forAppId("brave-browser"));
     try std.testing.expectEqual(@as(?usize, 1), a.forAppId("Brave-browser"));
+    try std.testing.expectEqual(@as(?usize, 5), a.forAppId("discord"));
+    try std.testing.expectEqual(@as(?usize, 0), a.forAppId("COM.MITCHELLH.GHOSTTY"));
     try std.testing.expectEqual(@as(?usize, 2), a.forAppId("dolphin"));
     try std.testing.expectEqual(@as(?usize, null), a.forAppId("unknown"));
+    try std.testing.expectEqual(@as(?usize, null), a.forAppId(""));
+    // Hyprland's initial class when the class has changed since.
+    try std.testing.expectEqual(@as(?usize, 6), a.forWindow("T3 Code - project", "t3code"));
+    // Icons: Icon=, else the id; a window without an entry uses its class.
+    try std.testing.expectEqualStrings("brave-browser", a.iconFor(1, "x"));
+    try std.testing.expectEqualStrings("org.kde.dolphin", a.iconFor(2, "x"));
+    try std.testing.expectEqualStrings("/home/u/.local/share/icons/t3.png", a.iconFor(6, "x"));
+    try std.testing.expectEqualStrings("kdesystemsettings", a.iconFor(null, "kdesystemsettings"));
+}
+
+test "Icon= is read" {
+    const e = parse("[Desktop Entry]\nType=Application\nName=Brave\nExec=brave\nIcon=brave-browser\nIcon[de]=nope\n").?;
+    try std.testing.expectEqualStrings("brave-browser", e.icon);
 }

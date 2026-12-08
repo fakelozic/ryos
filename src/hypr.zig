@@ -211,6 +211,8 @@ test "hyprctl answers are read for ids" {
 pub const Client = struct {
     address: []const u8 = "",
     class: []const u8 = "",
+    /// The class the window first had (an app may change it later).
+    initialClass: []const u8 = "",
     workspace: struct { id: i64 = 0 } = .{},
 };
 
@@ -266,18 +268,20 @@ pub fn focusWindow(address: []const u8) void {
     _ = request(text, &answer);
 }
 
-test "clients keep the address, class and workspace id, nothing else" {
+test "clients keep the address, class, initial class and workspace id, nothing else" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const text =
         \\[{"address": "0x19f8d950", "mapped": true, "workspace": {"address": "1", "id": 1, "name": "1"}, "class": "tape"},
-        \\ {"address": "0x19f65600", "workspace": {"id": -98, "name": "special:ryos-desktop"}, "class": "com.mitchellh.ghostty"}]
+        \\ {"address": "0x19f65600", "workspace": {"id": -98, "name": "special:ryos-desktop"}, "class": "com.mitchellh.ghostty", "initialClass": "ghostty"}]
     ;
     const list = parseClients(arena.allocator(), text).?;
     try std.testing.expectEqual(@as(usize, 2), list.len);
     try std.testing.expectEqualStrings("0x19f8d950", list[0].address);
     try std.testing.expectEqual(@as(i64, 1), list[0].workspace.id);
     try std.testing.expectEqual(@as(i64, -98), list[1].workspace.id);
+    try std.testing.expectEqualStrings("", list[0].initialClass);
+    try std.testing.expectEqualStrings("ghostty", list[1].initialClass);
     try std.testing.expect(validAddress("0x19f65600"));
     try std.testing.expect(!validAddress("0x19\"); os.exit()"));
 }
