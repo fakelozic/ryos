@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Desktop Prototype</title>
+<style>
+:root{
+  --accent:#98bc66; --accent-dim:var(--accdim); --ink:#f2f6ec; --ink-2:#b8c2ac; --base:#080b07;
+  --r:14px;              /* window corner radius (changed by controls) */
+  --blur:28px;           /* frost strength */
+  --glass:.62;           /* panel darkness */
+  --cs:squircle;         /* corner-shape: squircle = G2, round = G1 */
+  --gap:10px;
+  --doomwall:#080b07 url(data:image/jpeg;base64,%%WALL%%) center/cover no-repeat;
+}
+html,body{margin:0;background:transparent}
+*{box-sizing:border-box}
+.stage{position:relative;width:100%;aspect-ratio:16/9;overflow:hidden;border-radius:var(--radius,12px);corner-shape:squircle;
+  font-family:"Inter","Noto Sans",system-ui,sans-serif;color:var(--ink);user-select:none;outline:none}
+.screen{position:absolute;left:0;top:0;width:1280px;height:720px;transform-origin:0 0;
+  background:var(--wall);transition:background .3s}
+.rounded{border-radius:var(--r);corner-shape:var(--cs)}
+.frost{
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.06 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E") 0 0/160px 160px,
+    linear-gradient(160deg,rgba(var(--hl),.06),rgba(var(--hl),.015) 40%,transparent 65%),
+    rgba(var(--glass-rgb),var(--glass));
+  backdrop-filter:blur(var(--blur)) saturate(1.45);
+  border:1px solid rgba(var(--hl),.10);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 3px 12px rgba(0,0,0,.22);
+}
+/* ── Windows ── */
+.win{position:absolute;overflow:hidden;transition:box-shadow .12s,opacity .15s,transform .15s;
+  box-shadow:0 3px 12px rgba(0,0,0,.24),0 0 0 1px rgba(var(--hl),.08)}
+.win.focus{box-shadow:0 4px 14px rgba(0,0,0,.3),0 0 0 1.5px rgba(var(--acc-rgb),.75)}
+.win.anim{transition:left .18s ease,top .18s ease,width .18s ease,height .18s ease,box-shadow .12s}
+.win.hidden{opacity:0;transform:scale(.97);pointer-events:none}
+.win .body{position:absolute;inset:0;padding:14px 16px;font-size:13px;line-height:1.5}
+.term{font-family:"IBM Plex Mono","JetBrains Mono",ui-monospace,monospace}
+.term .p{color:var(--accent)} .term .d{color:var(--ink-2)}
+.browser .bar{height:38px;margin:-14px -16px 12px;padding:8px 12px;background:var(--bg2);display:flex;gap:8px;align-items:center}
+.browser .url{flex:1;height:22px;background:var(--bg1);border-radius:7px;corner-shape:var(--cs);font-size:11px;color:var(--ink-2);padding:3px 10px}
+.browser .card{height:70px;margin:10px 0;background:var(--bg3);border-radius:10px;corner-shape:var(--cs)}
+.t3 .side{position:absolute;left:0;top:0;bottom:0;width:150px;background:rgba(var(--glass-rgb),.9);border-right:1px solid var(--line);padding:14px 10px;font-size:11px;color:var(--ink-2)}
+.t3 .side div{padding:5px 8px;border-radius:7px;corner-shape:var(--cs)}
+.t3 .side .on{background:var(--sel);color:var(--ink)}
+.t3 .main{position:absolute;left:150px;right:0;top:0;bottom:0;padding:16px}
+.t3 .bubble{margin-left:auto;max-width:70%;background:var(--bubble);border:1px solid var(--accdim);padding:8px 12px;border-radius:12px;corner-shape:var(--cs);font-size:12px}
+.t3 .compose{position:absolute;left:16px;right:16px;bottom:14px;height:56px;background:var(--input);border:1px solid var(--line);border-radius:14px;corner-shape:var(--cs);font-size:12px;color:var(--ph);padding:10px 12px}
+.files .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:8px}
+.files .f{height:62px;background:var(--bg3);border-radius:10px;corner-shape:var(--cs);display:flex;align-items:end;padding:6px;font-size:10px;color:var(--ink-2)}
+.files .f::before{content:"";position:absolute}
+.set{display:flex;padding:0!important;background:var(--bg1)}
+.set .nav{width:150px;padding:14px 10px;background:rgba(var(--glass-rgb),.55);border-right:1px solid var(--line);font-size:12px;color:var(--ink-2)}
+.set .nav div{padding:6px 9px;border-radius:8px;corner-shape:var(--cs);cursor:pointer}
+.set .nav div.on{background:var(--sel);color:var(--ink)}
+.set .pg{flex:1;padding:16px 18px;overflow:auto}
+.set h3{margin:0 0 12px;font:600 15px Inter,sans-serif;color:var(--ink)}
+.set .row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;margin-bottom:6px;background:var(--bg2);border-radius:11px;corner-shape:var(--cs);font-size:12.5px}
+.set .row small{display:block;color:var(--ink-2);font-size:11px;margin-top:2px}
+.set .seg{display:flex;gap:3px;background:var(--bg1);padding:3px;border-radius:9px;corner-shape:var(--cs)}
+.set .seg button{font:500 11.5px Inter,sans-serif;color:var(--ink-2);background:none;border:0;padding:5px 10px;border-radius:7px;corner-shape:var(--cs);cursor:pointer}
+.set .seg button.on{background:var(--accent);color:var(--base)}
+.set .themes{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px}
+.set .th{cursor:pointer;border-radius:12px;corner-shape:var(--cs);padding:6px;background:var(--bg2);border:1.5px solid transparent;font-size:11px;color:var(--ink-2);text-align:center}
+.set .th.on{border-color:var(--accent);color:var(--ink)}
+.set .th i{display:block;height:46px;border-radius:8px;corner-shape:var(--cs);margin-bottom:5px;background-size:cover!important}
+.set input[type=range]{width:140px;accent-color:var(--accent)}
+.set .sw{width:38px;height:22px;border-radius:11px;background:var(--line);position:relative;cursor:pointer;transition:background .15s}
+.set .sw::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--ink);transition:left .15s}
+.set .sw.on{background:var(--accent)} .set .sw.on::after{left:19px;background:var(--base)}
+.set .keys{font:11.5px "IBM Plex Mono",monospace;color:var(--ink-2);line-height:2}
+.set .keys kbd{background:var(--bg3);color:var(--ink);padding:1px 6px;border-radius:5px}
+.tag{position:absolute;right:10px;top:8px;font-size:10px;color:var(--ink-2);opacity:.7;font-family:"IBM Plex Mono",monospace}
+/* ── Panel ── */
+.panel{position:absolute;left:8px;right:8px;bottom:8px;height:44px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;padding:0 8px;border-radius:14px;corner-shape:var(--cs);font-size:12px;z-index:900}
+.tasks{display:flex;gap:3px;align-items:center;justify-content:center}
+.pl,.pr{display:flex;align-items:center;gap:10px;min-width:0}
+.pr{justify-content:flex-end}
+.task{position:relative;width:36px;height:36px;display:grid;place-items:center;border-radius:10px;corner-shape:var(--cs);cursor:pointer}
+.task:hover{background:rgba(var(--hl),.08)}
+.task.active{background:rgba(var(--acc-rgb),.16)}
+.task .ic{width:26px;height:26px;border-radius:50%;corner-shape:round;display:grid;place-items:center;font:700 11px Inter,sans-serif;color:var(--base)}
+.task.run::after{content:"";position:absolute;bottom:1px;left:50%;transform:translateX(-50%);width:5px;height:3px;border-radius:2px;background:var(--ink-2)}
+.task.active::after{width:14px;background:var(--accent)}
+.task .n{position:absolute;top:1px;right:1px;min-width:13px;height:13px;border-radius:7px;background:var(--accent);color:var(--base);font:700 8px "IBM Plex Mono",monospace;display:grid;place-items:center;padding:0 2px}
+.tip{position:absolute;bottom:58px;padding:5px 9px;border-radius:8px;corner-shape:var(--cs);font-size:11px;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .1s;z-index:999;transform:translateX(-50%)}
+.tip.show{opacity:1}
+.panel.top ~ .tip{bottom:auto;top:58px}
+.sep{width:1px;height:22px;background:rgba(var(--hl),.12)}
+.tray{display:flex;gap:2px;align-items:center;color:var(--ink-2)}
+.showdesk{width:8px;height:30px;border-left:1px solid rgba(var(--hl),.12);cursor:pointer;margin-left:2px}
+.showdesk:hover{background:rgba(var(--hl),.1)}
+.panel.top{bottom:auto;top:10px}
+.btn{width:30px;height:30px;display:grid;place-items:center;border-radius:10px;corner-shape:var(--cs);cursor:pointer;color:var(--ink)}
+.btn:hover{background:rgba(var(--hl),.08)}
+.desks{display:flex;gap:2px;align-items:center}
+.desk{position:relative;width:26px;height:26px;display:grid;place-items:center;border-radius:5px;corner-shape:var(--cs);
+  font:400 14px "JetBrains Mono","IBM Plex Mono",monospace;color:var(--ink);opacity:1;cursor:pointer}
+.desk span{opacity:.35;transition:opacity .12s}
+.desk.used span{opacity:.75}
+.desk.on span{opacity:1}
+.desk::before{content:"";position:absolute;inset:0;border-radius:inherit;corner-shape:inherit;background:var(--ink);opacity:0;transition:opacity .12s}
+.desk:hover::before{opacity:.08}
+.desk.on::before{opacity:.16}
+/* old .title */.title{display:none;min-width:150px;max-width:220px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
+.ram{display:flex;align-items:center;gap:6px;color:var(--ink-2);font:500 11px "IBM Plex Mono",monospace}
+.ram .bar{width:46px;height:6px;border-radius:3px;background:rgba(var(--hl),.12);overflow:hidden}
+.ram .bar i{display:block;height:100%;width:38%;background:var(--accent)}
+.clock{font:400 14px "JetBrains Mono","IBM Plex Mono",monospace;color:var(--ink);padding:0 4px;font-variant-numeric:tabular-nums}
+/* ── Launcher ── */
+.launcher{position:absolute;left:50%;top:150px;width:460px;transform:translateX(-50%) scale(.98);opacity:0;pointer-events:none;transition:.14s;padding:10px;z-index:950}
+.launcher.open{opacity:1;transform:translateX(-50%);pointer-events:auto}
+.launcher input{width:100%;height:42px;border:0;outline:0;background:rgba(var(--hl),.06);color:var(--ink);font:15px "Inter",sans-serif;padding:0 14px;border-radius:11px;corner-shape:var(--cs)}
+.launcher .item{display:flex;gap:10px;align-items:center;padding:8px 10px;margin-top:4px;border-radius:10px;corner-shape:var(--cs);font-size:13px;cursor:pointer}
+.launcher .item .ic{width:28px;height:28px;border-radius:50%;corner-shape:round;display:grid;place-items:center;font-size:12px;font-weight:700;color:var(--base)}
+.launcher .item.sel{background:rgba(var(--acc-rgb),.18)}
+.launcher .item small{color:var(--ink-2);margin-left:auto;font-size:11px}
+/* ── Toast, lock, snap preview, hint ── */
+.toast{position:absolute;right:14px;top:14px;width:290px;padding:12px 14px;border-radius:14px;corner-shape:var(--cs);font-size:12px;z-index:960;transform:translateX(330px);transition:transform .25s ease}
+.toast.show{transform:none}
+.toast b{display:block;font-size:12.5px;margin-bottom:3px}
+.toast span{color:var(--ink-2)}
+.lock{position:absolute;inset:0;z-index:990;display:grid;place-items:center;opacity:0;pointer-events:none;transition:opacity .25s;
+  background:rgba(var(--glass-rgb),.35);backdrop-filter:blur(40px) saturate(1.3)}
+.lock.on{opacity:1;pointer-events:auto}
+.lock .big{font:300 96px "Inter",sans-serif;letter-spacing:.02em;text-align:center}
+.lock .sub{text-align:center;color:var(--ink-2);margin-top:6px}
+.lock .pw{margin:28px auto 0;width:240px;height:40px;border-radius:12px;corner-shape:var(--cs);display:grid;place-items:center;color:var(--ink-2);font-size:12px}
+.snap{position:absolute;border-radius:var(--r);corner-shape:var(--cs);background:rgba(var(--acc-rgb),.14);border:1.5px solid rgba(var(--acc-rgb),.6);opacity:0;transition:opacity .1s;pointer-events:none;z-index:800}
+.hint{position:absolute;left:14px;top:12px;font:11px "IBM Plex Mono",monospace;color:rgba(242,246,236,.7);z-index:850;line-height:1.6;padding:8px 10px;border-radius:10px;corner-shape:var(--cs)}
+.hint kbd{background:rgba(var(--hl),.1);padding:0 4px;border-radius:4px;color:var(--ink)}
+.osd{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);padding:14px 20px;border-radius:16px;corner-shape:var(--cs);font:600 22px "IBM Plex Mono",monospace;opacity:0;transition:opacity .2s;z-index:970;pointer-events:none}
+.osd.show{opacity:1}
+/* ── Prototype controls (outside the fake screen) ── */
+.full{margin:0;background:#000;overflow:hidden}
+.full .stage{position:fixed;inset:0;width:auto;aspect-ratio:auto;border-radius:0}
+.full .ctl{position:fixed;top:10px;right:10px;z-index:2000;margin:0;max-width:560px;padding:10px 12px;border-radius:14px;corner-shape:squircle;
+  background:rgba(10,12,10,.82);backdrop-filter:blur(20px);color:#eee;opacity:.18;transition:opacity .15s;--secondary:#222;--border:#3a3a3a;--primary:#98bc66;--primary-foreground:#000}
+.full .ctl:hover{opacity:1}
+.ctl{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;margin-top:10px;font:12px var(--font-sans,system-ui);color:var(--foreground,#eee)}
+.ctl label{display:flex;gap:6px;align-items:center}
+.ctl button{font:inherit;color:inherit;background:var(--secondary,#222);border:1px solid var(--border,#333);padding:4px 10px;border-radius:8px;corner-shape:squircle;cursor:pointer}
+.ctl button.on{background:var(--primary,#98bc66);color:var(--primary-foreground,#000)}
+.ctl input[type=range]{width:90px}
+.ctl .grp{display:flex;gap:4px}
+</style>
+</head>
+<body>
+<div class="stage" id="stage" tabindex="0">
+ <div class="screen" id="screen">
+  <div class="hint frost" id="hint">
+   Click once, then: <kbd>Alt</kbd>+<kbd>1-6</kbd> desktop · <kbd>Alt</kbd>+<kbd>⇧</kbd>+<kbd>1-6</kbd> send window<br>
+   <kbd>Alt</kbd>+<kbd>Space</kbd> launcher · <kbd>Alt</kbd>+drag move · <kbd>Alt</kbd>+right-drag resize<br>
+   <kbd>Alt</kbd>+<kbd>←</kbd>/<kbd>→</kbd> halves · <kbd>Alt</kbd>+<kbd>C</kbd> centre · <kbd>Alt</kbd>+<kbd>M</kbd> main+side · <kbd>Alt</kbd>+<kbd>F</kbd> full · <kbd>Alt</kbd>+<kbd>L</kbd> lock · <kbd>Alt</kbd>+<kbd>T</kbd> theme · Themes &amp; look: Settings (S icon)
+  </div>
+  <div class="snap" id="snap"></div>
+
+  <div class="panel frost" id="panel">
+   <div class="pl">
+   <div class="clock" id="clock">--:--:--</div>
+   <div class="btn" id="launchBtn" title="Launcher (Alt+Space)">
+    <svg width="16" height="16" viewBox="0 0 16 16"><g fill="currentColor"><rect x="1" y="1" width="6" height="6" rx="2"/><rect x="9" y="1" width="6" height="6" rx="2"/><rect x="1" y="9" width="6" height="6" rx="2"/><rect x="9" y="9" width="6" height="6" rx="2"/></g></svg>
+   </div>
+   <div class="sep"></div>
+   <div class="desks" id="desks" title="Scroll to switch desktop"></div>
+   </div>
+   <div class="tasks" id="tasks"></div>
+   <div class="pr">
+   <div class="ram" title="RAM in use"><div class="bar"><i></i></div>5.9G</div>
+   <div class="tray">
+    <div class="btn" title="Network"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12.55a11 11 0 0 1 14 0"/><path d="M8.5 16.4a6 6 0 0 1 7 0"/><path d="M12 20h.01"/></svg></div>
+    <div class="btn" title="Sound"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg></div>
+    <div class="btn" id="bellBtn" title="Show a notification"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></div>
+   </div>
+   <div class="showdesk" id="showdesk" title="Show desktop"></div>
+   </div>
+   <div class="title" id="ftitle" hidden>—</div>
+  </div>
+  <div class="tip frost" id="tip"></div>
+
+  <div class="launcher frost rounded" id="launcher" style="--r:18px">
+   <input id="q" placeholder="Open an app…" autocomplete="off">
+   <div id="results"></div>
+  </div>
+
+  <div class="toast frost" id="toast"><b>tape</b><span>“Me at the zoo” finished downloading. Ready to watch.</span></div>
+  <div class="osd frost" id="osd">2</div>
+  <div class="lock" id="lock"><div><div class="big" id="lockclock">--:--</div><div class="sub" id="lockdate"></div><div class="pw frost">Click to unlock</div></div></div>
+ </div>
+</div>
+
+
+<script>
+const stage=document.getElementById('stage'), screen=document.getElementById('screen');
+let W=1280,H=720;const PANEL=64;
+/* Full-screen mode (open with #full): real screen size, 1:1 pixels, controls float top-right */
+const FULL=location.hash==='#full';
+function fullSize(w,h){W=w;H=h;screen.style.width=W+'px';screen.style.height=H+'px';}
+if(FULL){document.body.classList.add('full');
+ // The window may not be full screen yet when this runs, so start from the monitor size and follow resizes.
+ fullSize(window.screen.width,window.screen.height);
+ addEventListener('resize',()=>fullSize(innerWidth,innerHeight));}
+let scale=1;
+function fit(){scale=FULL?1:stage.clientWidth/W;screen.style.transform=`scale(${scale})`;}
+new ResizeObserver(fit).observe(stage);fit();
+
+/* ── apps ── */
+const APPS=[
+ {id:'ghostty',name:'Ghostty',kind:'term',c:'#98bc66',k:'Terminal'},
+ {id:'t3',name:'T3 Code',kind:'t3',c:'#d5e6a8',k:'AI coding'},
+ {id:'brave',name:'Brave',kind:'browser',c:'#e07a6a',k:'Browser'},
+ {id:'librewolf',name:'LibreWolf',kind:'browser',c:'#7fa9d9',k:'Browser'},
+ {id:'files',name:'Files',kind:'files',c:'#d9b45a',k:'File manager'},
+ {id:'tape',name:'tape',kind:'files',c:'#98bc66',k:'Watch later'},
+ {id:'lull',name:'lull',kind:'term',c:'#b9a5e0',k:'Music'},
+ {id:'tomat',name:'tomat',kind:'term',c:'#e09a6a',k:'Timer'},
+ {id:'settings',name:'Settings',kind:'settings',c:'#b8c2ac',k:'Themes, look, panel',w:640,h:560},
+ {id:'code',name:'VS Code',kind:'files',c:'#5aa0e0',k:'Editor'},
+ {id:'discord',name:'Discord',kind:'files',c:'#8c9eff',k:'Chat'},
+ {id:'telegram',name:'Telegram',kind:'files',c:'#6cc4ec',k:'Chat'},
+];
+const PINNED=['files','brave','librewolf','ghostty','t3','code','discord','telegram','lull','tomat','tape','settings'];
+const BODY={
+ term:a=>`<div class="body term" style="background:rgba(var(--glass-rgb),.6);backdrop-filter:blur(var(--blur)) saturate(1.3)"><span class="tag">${a.name.toLowerCase()}</span>
+<div><span class="p">you@fedora</span> <span class="d">~/developer/zig/ryos</span></div><div>$ zig build run -- --nested</div>
+<div class="d">info: wlroots 0.20.2 · backend wayland · 1280x720@60</div><div class="d">info: renderer: gles3 · corners g2 · blur dual-kawase</div>
+<div><span class="p">you@fedora</span> <span class="d">~/developer/zig/ryos</span></div><div>$ <span style="background:var(--ink);color:var(--base)">&nbsp;</span></div></div>`,
+ browser:a=>`<div class="body browser" style="background:var(--bg1)"><div class="bar"><span style="width:10px;height:10px;border-radius:50%;background:${a.c}"></span><div class="url">https://ziglang.org/documentation/0.17.1/</div></div>
+<div style="font:600 18px Inter,sans-serif">Zig Language Reference</div><div class="card"></div><div class="card"></div><div class="card" style="height:40px"></div></div>`,
+ t3:a=>`<div class="body t3" style="background:rgba(var(--glass-rgb),.94);padding:0"><div class="side"><div style="color:var(--ink);font-weight:600;margin-bottom:6px">Threads</div><div class="on">My PC</div><div>rite</div><div>tape</div><div>Our desktop</div></div>
+<div class="main"><div class="bubble">make every window corner G2</div><div style="font-size:12px;margin-top:12px;color:var(--ink-2)">The renderer draws each window through a superellipse mask…</div><div class="compose">Ask anything…</div></div></div>`,
+ settings:a=>`<div class="body set">${settingsHTML()}</div>`,
+ files:a=>`<div class="body files" style="background:var(--bg1)"><div style="font:600 14px Inter,sans-serif">${a.name}</div><div class="grid">${'<div class="f"></div>'.repeat(8)}</div></div>`,
+};
+
+/* ── state ── */
+let wins=[], cur=1, focused=null, z=10, ffm=true;
+function mk(appId,desk,x,y,w,h){
+ const a=APPS.find(p=>p.id===appId);
+ const el=document.createElement('div');el.className='win rounded';el.innerHTML=BODY[a.kind](a);
+ const o={el,a,desk,x,y,w,h};
+ el.addEventListener('mouseenter',()=>{if(ffm)focus(o,false)});
+ el.addEventListener('mousedown',e=>{focus(o,true);if(e.altKey){e.preventDefault();drag(o,e)}});
+ el.addEventListener('contextmenu',e=>{if(e.altKey)e.preventDefault()});
+ screen.insertBefore(el,document.getElementById('snap'));wins.push(o);place(o);return o;
+}
+function place(o){Object.assign(o.el.style,{left:o.x+'px',top:o.y+'px',width:o.w+'px',height:o.h+'px'});o.el.classList.toggle('hidden',o.desk!==cur||!!o.min)}
+function focus(o,raise){
+ if(focused)focused.el.classList.remove('focus');focused=o;
+ if(o){o.el.classList.add('focus');if(raise)o.el.style.zIndex=++z;}
+ document.getElementById('ftitle').textContent=o?o.a.name:'—';
+ if(typeof drawTasks==='function')drawTasks();
+}
+function drawDesks(){
+ const d=document.getElementById('desks');d.innerHTML='';
+ for(let i=1;i<=6;i++){const b=document.createElement('div');b.className='desk'+(i===cur?' on':'')+(wins.some(w=>w.desk===i)?' used':'');b.innerHTML='<span>'+i+'</span>';b.onclick=()=>go(i);d.appendChild(b)}
+}
+function osd(t){const e=document.getElementById('osd');e.textContent=t;e.classList.add('show');clearTimeout(osd.t);osd.t=setTimeout(()=>e.classList.remove('show'),500)}
+function go(i,quiet){cur=i;wins.forEach(place);const top=wins.filter(w=>w.desk===cur&&!w.min).sort((a,b)=>(+b.el.style.zIndex||0)-(+a.el.style.zIndex||0))[0];focus(top||null,false);drawDesks();drawTasks();if(!quiet)osd(i)}
+function send(i){if(!focused)return;focused.desk=i;place(focused);focus(null);drawDesks();drawTasks();osd('→ '+i)}
+
+/* ── drag / resize with Alt ── */
+function drag(o,e){
+ const sx=e.clientX,sy=e.clientY,ox=o.x,oy=o.y,ow=o.w,oh=o.h,resize=e.button===2;
+ o.el.classList.remove('anim');
+ const mv=ev=>{const dx=(ev.clientX-sx)/scale,dy=(ev.clientY-sy)/scale;
+  if(resize){o.w=Math.max(220,ow+dx);o.h=Math.max(140,oh+dy)}else{o.x=ox+dx;o.y=oy+dy}place(o)};
+ const up=()=>{removeEventListener('mousemove',mv);removeEventListener('mouseup',up)};
+ addEventListener('mousemove',mv);addEventListener('mouseup',up);
+}
+/* ── snapping ── */
+const G=()=>parseInt(getComputedStyle(document.documentElement).getPropertyValue('--gap'));
+function area(){const g=G(),top=panelTop()?PANEL:0;return{x:g,y:g+top,w:W-2*g,h:H-PANEL-2*g}}
+function panelTop(){return document.getElementById('panel').classList.contains('top')}
+function setRect(o,r){o.el.classList.add('anim');Object.assign(o,r);place(o);flash(r);setTimeout(()=>o.el.classList.remove('anim'),220)}
+function flash(r){const s=document.getElementById('snap');Object.assign(s.style,{left:r.x+'px',top:r.y+'px',width:r.w+'px',height:r.h+'px',opacity:1});setTimeout(()=>s.style.opacity=0,180)}
+let mainSide=0;
+function snap(k){if(!focused)return;const A=area(),g=G(),o=focused;
+ if(k==='L')setRect(o,{x:A.x,y:A.y,w:(A.w-g)/2,h:A.h});
+ if(k==='R')setRect(o,{x:A.x+(A.w+g)/2,y:A.y,w:(A.w-g)/2,h:A.h});
+ if(k==='C')setRect(o,{x:A.x+A.w*.1,y:A.y+A.h*.06,w:A.w*.8,h:A.h*.88});
+ if(k==='F'){if(o.saved){setRect(o,o.saved);o.saved=null}else{o.saved={x:o.x,y:o.y,w:o.w,h:o.h};setRect(o,A)}}
+ if(k==='M'){const others=wins.filter(w=>w.desk===cur&&w!==o);const mw=(A.w-g)*.65;
+  setRect(o,{x:A.x,y:A.y,w:mw,h:A.h});const n=others.length;
+  others.forEach((w,i)=>setRect(w,{x:A.x+mw+g,y:A.y+i*(A.h+g)/n,w:A.w-mw-g,h:(A.h+g)/n-g}));}
+}
+
+/* ── launcher ── */
+const L=document.getElementById('launcher'),q=document.getElementById('q'),res=document.getElementById('results');let sel=0,list=[];
+function fuzzy(s,t){s=s.toLowerCase();t=t.toLowerCase();let i=0;for(const c of t){if(c===s[i])i++}return i===s.length}
+function renderL(){list=APPS.filter(a=>fuzzy(q.value,a.name+' '+a.k)).slice(0,6);sel=Math.min(sel,Math.max(0,list.length-1));
+ res.innerHTML=list.map((a,i)=>`<div class="item${i===sel?' sel':''}" data-i="${i}"><div class="ic" style="background:${a.c}">${a.name[0].toUpperCase()}</div>${a.name}<small>${a.k}</small></div>`).join('')||'<div class="item" style="color:var(--ink-2)">Nothing matches</div>';
+ res.querySelectorAll('[data-i]').forEach(e=>e.onclick=()=>{sel=+e.dataset.i;openSel()})}
+function openL(){L.classList.add('open');q.value='';sel=0;renderL();setTimeout(()=>q.focus(),10)}
+function closeL(){L.classList.remove('open');stage.focus()}
+function openSel(){const a=list[sel];if(!a)return;closeL();const n=wins.filter(w=>w.desk===cur).length;
+ const o=mk(a.id,cur,200+n*40,60+n*30,a.w||620,a.h||400);focus(o,true);drawDesks()}
+q.addEventListener('input',()=>{sel=0;renderL()});
+q.addEventListener('keydown',e=>{if(e.key==='ArrowDown'){sel=Math.min(sel+1,list.length-1);renderL();e.preventDefault()}
+ if(e.key==='ArrowUp'){sel=Math.max(sel-1,0);renderL();e.preventDefault()}
+ if(e.key==='Enter')openSel(); if(e.key==='Escape')closeL(); e.stopPropagation()});
+document.getElementById('launchBtn').onclick=()=>L.classList.contains('open')?closeL():openL();
+
+/* ── toast, lock, clock ── */
+function toast(){const t=document.getElementById('toast');t.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('show'),3200)}
+document.getElementById('bellBtn').onclick=toast;
+const lock=document.getElementById('lock');lock.onclick=()=>lock.classList.remove('on');
+function tick(){const d=new Date(),t=d.toTimeString().slice(0,5);document.getElementById('clock').textContent=d.toTimeString().slice(0,8);document.getElementById('lockclock').textContent=t;
+ document.getElementById('lockdate').textContent=d.toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'})}
+tick();setInterval(tick,1000);
+
+/* ── keys (Alt stands in for Meta, which KDE keeps for itself) ── */
+stage.addEventListener('keydown',e=>{
+ if(!e.altKey)return;const k=e.code;hideHint();
+ if(/^Digit[1-6]$/.test(k)){e.preventDefault();const n=+k.slice(5);e.shiftKey?send(n):go(n);return}
+ const map={Space:()=>openL(),ArrowLeft:()=>snap('L'),ArrowRight:()=>snap('R'),KeyC:()=>snap('C'),KeyM:()=>snap('M'),KeyF:()=>snap('F'),KeyL:()=>lock.classList.add('on'),KeyN:()=>toast(),KeyT:()=>{const n=TNAMES[(TNAMES.indexOf(theme)+1)%TNAMES.length];setTheme(n);osd(n)}};
+ if(map[k]){e.preventDefault();map[k]()}
+});
+stage.addEventListener('mousedown',()=>{if(document.activeElement!==q)stage.focus()});
+
+/* ── settings (live, shared by every Settings window) ── */
+const root=document.documentElement.style;
+const S={cs:'squircle',r:14,blur:28,glass:62,pos:'bottom',ffm:true,page:'look'};
+function seg(key,opts){return `<div class="seg">${opts.map(([v,l])=>`<button data-k="${key}" data-v="${v}" class="${S[key]===v?'on':''}">${l}</button>`).join('')}</div>`}
+function settingsHTML(){
+ const nav=[['look','Appearance'],['panel','Panel'],['windows','Windows'],['keys','Shortcuts']].map(([k,l])=>`<div data-k="page" data-v="${k}" class="${S.page===k?'on':''}">${l}</div>`).join('');
+ let pg='';
+ if(S.page==='look'){pg=`<h3>Theme</h3><div class="themes">${TNAMES.map(n=>`<div class="th ${theme===n?'on':''}" data-theme="${n}"><i style="background:${THEMES[n].wall.startsWith('var(')?'#080b07 url(data:image/jpeg;base64,%%WALL%%) center/cover':THEMES[n].wall}"></i>${n}</div>`).join('')}</div>
+  <h3>Corners</h3>
+  <div class="row"><div>Corner shape<small>G2 flows into the edge; G1 is a plain circle arc</small></div>${seg('cs',[['squircle','G2'],['round','G1'],['square','Square']])}</div>
+  <div class="row"><div>Window corner size<small>${S.r}px</small></div><input type="range" data-k="r" min="0" max="32" value="${S.r}"></div>
+  <h3 style="margin-top:14px">Glass</h3>
+  <div class="row"><div>Frost<small>blur behind the panel, launcher and terminals</small></div><input type="range" data-k="blur" min="0" max="60" value="${S.blur}"></div>
+  <div class="row"><div>Glass darkness</div><input type="range" data-k="glass" min="20" max="95" value="${S.glass}"></div>`}
+ if(S.page==='panel'){pg=`<h3>Panel</h3><div class="row"><div>Position</div>${seg('pos',[['bottom','Bottom'],['top','Top']])}</div>
+  <div class="row"><div>Clock<small>shows seconds</small></div><span style="font:13px 'JetBrains Mono',monospace">${new Date().toTimeString().slice(0,8)}</span></div>`}
+ if(S.page==='windows'){pg=`<h3>Windows</h3><div class="row"><div>Focus follows the mouse<small>pointing at a window focuses it; click raises it</small></div><div class="sw ${S.ffm?'on':''}" data-k="ffm" data-v="toggle"></div></div>
+  <div class="row"><div>Desktops<small>switch with Alt+1-6 or scroll over the numbers</small></div><span>6</span></div>`}
+ if(S.page==='keys'){pg=`<h3>Shortcuts</h3><div class="keys">
+  <kbd>Alt</kbd>+<kbd>1-6</kbd> go to desktop<br><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>1-6</kbd> send window<br>
+  <kbd>Alt</kbd>+<kbd>Space</kbd> launcher<br><kbd>Alt</kbd>+drag move · <kbd>Alt</kbd>+right-drag resize<br>
+  <kbd>Alt</kbd>+<kbd>←</kbd>/<kbd>→</kbd> left/right half<br><kbd>Alt</kbd>+<kbd>C</kbd> centre · <kbd>Alt</kbd>+<kbd>M</kbd> main+side · <kbd>Alt</kbd>+<kbd>F</kbd> full<br>
+  <kbd>Alt</kbd>+<kbd>T</kbd> next theme · <kbd>Alt</kbd>+<kbd>L</kbd> lock · <kbd>Alt</kbd>+<kbd>N</kbd> test notification<br>
+  <span style="opacity:.7">On the real desktop these use the Meta key.</span></div>`}
+ return `<div class="nav">${nav}</div><div class="pg">${pg}</div>`;
+}
+function applyS(){
+ root.setProperty('--cs',S.cs==='square'?'round':S.cs);root.setProperty('--r',(S.cs==='square'?0:S.r)+'px');
+ root.setProperty('--blur',S.blur+'px');root.setProperty('--glass',S.glass/100);ffm=S.ffm;
+ document.getElementById('panel').classList.toggle('top',S.pos==='top');document.getElementById('hint').style.top=S.pos==='top'?'66px':'12px';
+}
+function refreshSettings(keepRanges){wins.filter(w=>w.a.id==='settings').forEach(w=>{
+ const b=w.el.querySelector('.set');if(keepRanges&&b.contains(document.activeElement)&&document.activeElement.type==='range'){
+  b.querySelectorAll('.row small').forEach(()=>{});const sm=document.activeElement.closest('.row').querySelector('small');if(sm&&document.activeElement.dataset.k==='r')sm.textContent=S.r+'px';return}
+ b.innerHTML=settingsHTML()})}
+screen.addEventListener('click',e=>{
+ const t=e.target.closest('[data-theme],[data-k]');if(!t||t.type==='range')return;
+ if(t.dataset.theme){setTheme(t.dataset.theme)}
+ else if(t.dataset.v==='toggle'){S[t.dataset.k]=!S[t.dataset.k]}
+ else{S[t.dataset.k]=t.dataset.v}
+ applyS();refreshSettings();});
+screen.addEventListener('input',e=>{const t=e.target;if(t.type!=='range')return;S[t.dataset.k]=+t.value;applyS();refreshSettings(true)});
+
+
+
+/* ── task manager (KDE-style icons: pinned + running, click to switch) ── */
+const tip=document.getElementById('tip');
+function drawTasks(){
+ const t=document.getElementById('tasks');t.innerHTML='';
+ const ids=[...PINNED,...wins.map(w=>w.a.id).filter(id=>!PINNED.includes(id))].filter((v,i,a)=>a.indexOf(v)===i);
+ for(const id of ids){
+  const a=APPS.find(x=>x.id===id),mine=wins.filter(w=>w.a.id===id);
+  const b=document.createElement('div');
+  b.className='task'+(mine.length?' run':'')+(focused&&focused.a.id===id?' active':'');
+  b.innerHTML=`<div class="ic" style="background:${a.c}">${a.name[0].toUpperCase()}</div>`+(mine.length>1?`<span class="n">${mine.length}</span>`:'');
+  b.onclick=()=>taskClick(a,mine);
+  b.onmouseenter=()=>{const r=b.getBoundingClientRect(),sr=screen.getBoundingClientRect();
+   tip.textContent=mine.length?mine.map(w=>`${a.name} · desktop ${w.desk}${w.min?' (hidden)':''}`).join('  |  '):a.name+' — click to open';
+   tip.style.left=((r.left+r.width/2-sr.left)/scale)+'px';tip.classList.add('show')};
+  b.onmouseleave=()=>tip.classList.remove('show');
+  t.appendChild(b);
+ }
+}
+function taskClick(a,mine){
+ tip.classList.remove('show');
+ if(!mine.length){const n=wins.filter(w=>w.desk===cur).length;const o=mk(a.id,cur,200+n*40,60+n*30,a.w||620,a.h||400);focus(o,true);drawDesks();return}
+ // already focused and only one: minimise (like KDE); several: cycle through them
+ const i=mine.indexOf(focused);
+ if(i>=0&&mine.length===1){focused.min=true;place(focused);focus(null);return}
+ const o=mine[(i+1)%mine.length];o.min=false;
+ if(o.desk!==cur){cur=o.desk;wins.forEach(place);drawDesks();osd(cur)}
+ place(o);focus(o,true);
+}
+let shown=null;
+document.getElementById('showdesk').onclick=()=>{
+ const here=wins.filter(w=>w.desk===cur);
+ if(shown){shown.forEach(w=>{w.min=false;place(w)});shown=null}else{shown=here.filter(w=>!w.min);shown.forEach(w=>{w.min=true;place(w)});focus(null)}};
+
+let wheelAcc=0;
+document.getElementById('desks').addEventListener('wheel',e=>{e.preventDefault();wheelAcc+=e.deltaY;
+ while(wheelAcc>=100){wheelAcc-=100;go(Math.min(6,cur+1))} while(wheelAcc<=-100){wheelAcc+=100;go(Math.max(1,cur-1))}},{passive:false});
+/* ── themes ── */
+const THEMES={
+ 'Doomsday':{accent:'#98bc66',ink:'#f2f6ec',ink2:'#b8c2ac',base:'#080b07',glass:'8,11,7',hl:'220,240,200',acc:'152,188,102',bg1:'#0f1210',bg2:'#161a17',bg3:'#1a1f1b',line:'#2e3826',sel:'#223016',bubble:'#141c10',accdim:'#3a5124',input:'#0b1009',ph:'#8f9a84',
+  wall:'var(--doomwall)'},
+ 'Forge':{accent:'#f0b429',ink:'#fdf2e9',ink2:'#d6b9a8',base:'#120506',glass:'22,6,8',hl:'255,220,200',acc:'240,180,41',bg1:'#1a0709',bg2:'#2a0b0e',bg3:'#3a1014',line:'#5c1a1f',sel:'#4a1216',bubble:'#2a0b0e',accdim:'#8a1c22',input:'#160608',ph:'#8f6a62',
+  wall:'radial-gradient(circle at 50% 40%,#e8fdff 0,#7fe6ff 1.2%,#36c9f055 4%,transparent 11%),radial-gradient(ellipse at 25% 25%,#b3121bcc,transparent 60%),radial-gradient(ellipse at 85% 85%,#f0b42955,transparent 50%),linear-gradient(160deg,#3a0a0e,#120506 70%)'},
+ 'Rooftop':{accent:'#e23636',ink:'#f4f6fb',ink2:'#b8c2dc',base:'#0a0f1e',glass:'10,15,30',hl:'220,228,255',acc:'226,54,54',bg1:'#0d1426',bg2:'#142042',bg3:'#1b2a55',line:'#2a3a6e',sel:'#3a1828',bubble:'#142042',accdim:'#1f4fa8',input:'#0a0f1e',ph:'#6b7aa3',
+  wall:'repeating-conic-gradient(from 90deg at 100% 0%,#ffffff12 0 .35deg,transparent .35deg 7.5deg),repeating-radial-gradient(circle at 100% 0%,transparent 0 70px,#ffffff10 70px 71.5px),radial-gradient(ellipse at 20% 75%,#c4161c99,transparent 55%),radial-gradient(ellipse at 90% 10%,#1f4fa8aa,transparent 60%),#0a0f1e'},
+ 'Tokyo Night':{accent:'#7aa2f7',ink:'#c0caf5',ink2:'#a9b1d6',base:'#1a1b26',glass:'22,22,30',hl:'192,202,245',acc:'122,162,247',bg1:'#1a1b26',bg2:'#24283b',bg3:'#292e42',line:'#414868',sel:'#292e42',bubble:'#24283b',accdim:'#3d59a1',input:'#16161e',ph:'#565f89',
+  wall:'radial-gradient(ellipse at 75% 15%,#3d59a1aa,transparent 55%),radial-gradient(ellipse at 15% 85%,#bb9af766,transparent 50%),radial-gradient(ellipse at 60% 100%,#ff9e6433,transparent 40%),linear-gradient(#0e0e14,#1a1b26)'},
+ 'Gruvbox Hard':{accent:'#fe8019',ink:'#ebdbb2',ink2:'#bdae93',base:'#1d2021',glass:'29,32,33',hl:'235,219,178',acc:'254,128,25',bg1:'#1d2021',bg2:'#282828',bg3:'#3c3836',line:'#504945',sel:'#3c3836',bubble:'#282828',accdim:'#af3a03',input:'#1d2021',ph:'#7c6f64',
+  wall:'radial-gradient(ellipse at 20% 20%,#d65d0e44,transparent 55%),radial-gradient(ellipse at 85% 80%,#98971a33,transparent 50%),radial-gradient(ellipse at 60% 40%,#45858822,transparent 50%),#1d2021'},
+ 'Nord':{accent:'#88c0d0',ink:'#eceff4',ink2:'#d8dee9',base:'#2e3440',glass:'46,52,64',hl:'236,239,244',acc:'136,192,208',bg1:'#2e3440',bg2:'#3b4252',bg3:'#434c5e',line:'#4c566a',sel:'#434c5e',bubble:'#3b4252',accdim:'#5e81ac',input:'#2e3440',ph:'#667080',
+  wall:'radial-gradient(ellipse 60% 35% at 35% 20%,#a3be8c55,transparent 70%),radial-gradient(ellipse 50% 30% at 70% 30%,#88c0d055,transparent 70%),radial-gradient(ellipse at 80% 15%,#b48ead44,transparent 50%),linear-gradient(#191c23,#2e3440 70%)'},
+ 'Solitude':{accent:'#a8adb0',ink:'#cacccc',ink2:'#a5aeb4',base:'#101315',glass:'16,19,21',hl:'203,194,190',acc:'168,173,176',bg1:'#101315',bg2:'#181c1f',bg3:'#1f2427',line:'#343d41',sel:'#343d41',bubble:'#181c1f',accdim:'#4b4e55',input:'#0c0e10',ph:'#4b4e55',
+  wall:'radial-gradient(ellipse at 50% 120%,#5d636766,transparent 60%),radial-gradient(ellipse at 20% 10%,#34 3d4144,transparent 50%),linear-gradient(#080a0b,#101315 60%,#181c1f)'.replace('#34 3d4144','#343d4144')},
+};
+const TNAMES=Object.keys(THEMES);let theme='Doomsday';
+function setTheme(n){theme=n;const t=THEMES[n],r=document.documentElement.style;
+ const m={accent:'--accent',ink:'--ink',ink2:'--ink-2',base:'--base',glass:'--glass-rgb',hl:'--hl',acc:'--acc-rgb',bg1:'--bg1',bg2:'--bg2',bg3:'--bg3',line:'--line',sel:'--sel',bubble:'--bubble',accdim:'--accdim',input:'--input',ph:'--ph',wall:'--wall'};
+ for(const k in m)r.setProperty(m[k],t[k]);
+ if(typeof refreshSettings==='function')refreshSettings();}
+setTheme('Doomsday');
+
+function hideHint(){const h=document.getElementById('hint');h.style.transition='opacity .4s';h.style.opacity=0;h.style.pointerEvents='none'}
+setTimeout(hideHint,15000);
+/* ── starting layout ── */
+const k=W/1280,mkS=(id,d,x,y,w,h)=>mk(id,d,x*k,y*k,w*k,h*k);
+mkS('t3',1,40,150,700,470);
+mkS('ghostty',1,700,190,520,330);
+mkS('brave',2,120,60,900,560);
+mkS('files',3,300,120,600,420);
+go(1,true);
+</script>
+</body>
+</html>

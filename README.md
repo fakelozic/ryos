@@ -1,0 +1,13 @@
+# ryos
+
+A personal desktop: Fedora Minimal + Hyprland (built from source) + a shell written in Zig:
+panel, launcher, notifications, lock screen and a Settings app, drawn to match
+`design/prototype.src.html`.
+
+Work in progress. See [PLAN.md](PLAN.md) and [docs/DE_CONTRACTS.md](docs/DE_CONTRACTS.md).
+
+- Build: `zig build` (Zig 0.17), tests: `zig build test`
+- Try it nested: `scripts/nested.sh`
+
+Fonts: Inter (SIL OFL 1.1) and JetBrains Mono Nerd Font (SIL OFL 1.1), licences in `assets/`.
+Code: GPL-3.0, see [LICENSE](LICENSE).

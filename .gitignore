@@ -1,0 +1,4 @@
+zig-out/
+.zig-cache/
+design/prototype.html
+design/wall.b64
