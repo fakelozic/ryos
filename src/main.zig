@@ -174,6 +174,7 @@ test {
     _ = @import("shm.zig");
     _ = @import("settings.zig");
     _ = @import("settings_app.zig");
+    _ = @import("display.zig");
     _ = @import("dbus/wire.zig");
     _ = @import("dbus/conn.zig");
     _ = @import("icon_theme.zig");

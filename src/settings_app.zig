@@ -1,7 +1,10 @@
 //! `ryos settings`: the Settings window (design/prototype.src.html, `.set` and `settingsHTML`).
 //!
 //! A plain xdg_toplevel drawn on the CPU like the shell's surfaces. Left: the page list
-//! (Appearance, Panel, Windows, Shortcuts). Right: the page. Appearance ends with the icon
+//! (Appearance, Panel, Windows, Display, Shortcuts). Right: the page. Display is not in the
+//! prototype: each monitor's modes and scale from Hyprland, drawn with the prototype's rows,
+//! segmented buttons and theme cells. A display change has to be kept within 15 s, or it
+//! goes back by itself (a mode the monitor can't show leaves the screen black). Appearance ends with the icon
 //! themes (not in the prototype): each installed theme with app icons, previewed with the
 //! pinned apps' icons from it. Every change is written at once
 //! (~/.config/ryos/settings, or ~/.config/ryos/theme for the theme grid); `ryos shell` watches
@@ -26,6 +29,7 @@ const clock = @import("clock.zig");
 const appicon = @import("appicon.zig");
 const icon_theme = @import("icon_theme.zig");
 const apps_mod = @import("apps.zig");
+const display = @import("display.zig");
 const Shm = @import("shm.zig").Shm;
 
 const p = wire.p;
@@ -93,8 +97,25 @@ pub const max_preview_icons = 5;
 const keys_px: f32 = 11.5;
 const keys_line: f32 = 23;
 
-pub const Page = enum { look, panel, windows, keys };
-const page_names = [_][]const u8{ "Appearance", "Panel", "Windows", "Shortcuts" };
+pub const Page = enum { look, panel, windows, display, keys };
+const page_names = [_][]const u8{ "Appearance", "Panel", "Windows", "Display", "Shortcuts" };
+
+/// Display page: monitors shown (settings keeps as many), modes listed for each, the mode
+/// grid (3 columns, 8 apart, the theme cells' look), the scales offered (hundredths).
+pub const max_monitors = settings.max_displays;
+pub const max_modes = 60;
+const mode_cols = 3;
+const mode_h: f32 = 8 + 18 + 16.5 + 8;
+/// The mode cell index that means "the monitor's preferred mode".
+pub const auto_mode: u8 = 255;
+const scale_choices = [_]struct { pct: u16, label: []const u8 }{
+    .{ .pct = 100, .label = "100%" },
+    .{ .pct = 125, .label = "125%" },
+    .{ .pct = 150, .label = "150%" },
+    .{ .pct = 200, .label = "200%" },
+};
+/// How long a display change waits to be kept.
+pub const confirm_s = 15;
 
 pub const Slider = enum {
     radius,
@@ -136,7 +157,15 @@ pub const Target = union(enum) {
     follow_mouse,
     /// Index into View.icon_themes.
     icon_theme: u8,
+    /// A mode cell: index into View.monitors, and into its modes (auto_mode: preferred).
+    mode: ModeCell,
+    scale: struct { mon: u8, pct: u16 },
+    /// Keep the display change / go back now.
+    keep,
+    revert,
 };
+
+pub const ModeCell = struct { mon: u8, index: u8 };
 
 const Kind = union(enum) {
     nav: Page,
@@ -154,6 +183,7 @@ const Kind = union(enum) {
     note: []const u8,
     /// A row of the icon theme list (index into View.icon_themes).
     icon_theme: u8,
+    mode: ModeCell,
 };
 
 const Item = struct { box: Box, kind: Kind };
@@ -282,12 +312,18 @@ pub const View = struct {
     /// Installed icon themes with app icons, and the one used when none is chosen.
     icon_themes: []const icon_theme.Info = &.{},
     icon_default: []const u8 = "",
+    /// Hyprland's monitors (Display page), disabled ones left out.
+    monitors: []const display.Monitor = &.{},
+    /// Seconds before a display change goes back; 0 when nothing waits to be kept.
+    confirm_left: u8 = 0,
 
-    items: [80]Item = undefined,
+    items: [320]Item = undefined,
     count: usize = 0,
     /// The page's content height, padding included (for scrolling).
     content_h: f32 = 0,
     radius_buf: [16]u8 = undefined,
+    confirm_buf: [32]u8 = undefined,
+    now_buf: [max_monitors][64]u8 = undefined,
 
     fn add(v: *View, box: Box, kind: Kind) void {
         if (v.count == v.items.len) return;
@@ -365,6 +401,7 @@ pub const View = struct {
                 y += h + row_gap;
                 y = v.valueRow(x0, y, cw, "Desktops", "switch with Super+1-6 or scroll over the numbers", "6", false);
             },
+            .display => y = v.buildDisplay(x0, y, cw),
             .keys => {
                 y = v.heading(x0, y, cw, "Shortcuts");
                 for (v.shortcuts, 0..) |_, i| {
@@ -382,6 +419,63 @@ pub const View = struct {
         }
         // The last row's gap is the bottom padding's start.
         v.content_h = y - top - row_gap + 2 * pg_pad_y;
+    }
+
+    fn buildDisplay(v: *View, x0: f32, start: f32, cw: f32) f32 {
+        var y = start;
+        if (v.confirm_left > 0) {
+            const left = std.fmt.bufPrint(&v.confirm_buf, "going back in {d} s", .{v.confirm_left}) catch "";
+            y = v.segRow(x0, y, cw, "Keep this display setting?", left, &.{
+                .{ .label = "Keep", .on = true, .target = .keep },
+                .{ .label = "Go back", .on = false, .target = .revert },
+            });
+            y += 14 - row_gap;
+        }
+        if (v.monitors.len == 0) {
+            y = v.heading(x0, y, cw, "Display");
+            v.add(.{ .x = x0, .y = y, .w = cw, .h = keys_line }, .{ .note = "Hyprland didn't list its monitors." });
+            return y + keys_line + row_gap;
+        }
+        for (v.monitors, 0..) |*m, mi| {
+            if (mi >= max_monitors) break;
+            if (mi > 0) y += 14 - row_gap;
+            y = v.heading(x0, y, cw, m.name);
+            const now = display.Mode{ .w = @intCast(std.math.clamp(m.width, 0, 99999)), .h = @intCast(std.math.clamp(m.height, 0, 99999)), .hz = @intFromFloat(@round(std.math.clamp(m.refreshRate, 0, 999) * 100)) };
+            var size_buf: [24]u8 = undefined;
+            var rate_buf: [16]u8 = undefined;
+            var scale_buf: [8]u8 = undefined;
+            const now_text = std.fmt.bufPrint(&v.now_buf[mi], "{s}, {s}, scale {s}", .{ now.size(&size_buf), now.rate(&rate_buf), settings.formatScale(m.scalePct(), &scale_buf) }) catch "";
+            y = v.valueRow(x0, y, cw, "Now", m.description, now_text, false);
+            const chosen = v.s.display(m.name);
+            const scale_on = if (chosen) |d| d.scale else m.scalePct();
+            var buttons: [scale_choices.len]Btn = undefined;
+            for (scale_choices, &buttons) |c, *b| b.* = .{ .label = c.label, .on = c.pct == scale_on, .target = .{ .scale = .{ .mon = @intCast(mi), .pct = c.pct } } };
+            y = v.segRow(x0, y, cw, "Scale", "bigger text and windows", &buttons);
+            // The modes: "Automatic" (preferred), then each listed one, biggest first.
+            y += 14 - row_gap;
+            y = v.heading(x0, y, cw, "Resolution");
+            const n = @min(m.availableModes.len, max_modes) + 1;
+            const col = (cw - (mode_cols - 1) * grid_gap) / mode_cols;
+            for (0..n) |k| {
+                const r: f32 = @floatFromInt(k / mode_cols);
+                const c: f32 = @floatFromInt(k % mode_cols);
+                const index: u8 = if (k == 0) auto_mode else @intCast(k - 1);
+                v.add(.{ .x = x0 + c * (col + grid_gap), .y = y + r * (mode_h + grid_gap), .w = col, .h = mode_h }, .{ .mode = .{ .mon = @intCast(mi), .index = index } });
+            }
+            const rows: f32 = @floatFromInt((n + mode_cols - 1) / mode_cols);
+            y += rows * mode_h + (rows - 1) * grid_gap + row_gap;
+        }
+        return y;
+    }
+
+    /// Whether a mode cell is the monitor's choice. Automatic is on when nothing (or
+    /// "preferred") is chosen.
+    pub fn modeOn(v: *const View, cell: ModeCell) bool {
+        if (cell.mon >= v.monitors.len) return false;
+        const m = &v.monitors[cell.mon];
+        const d = v.s.display(m.name) orelse return cell.index == auto_mode;
+        if (cell.index == auto_mode) return d.isPreferred();
+        return display.chosenIndex(m, &v.s) == cell.index;
     }
 
     fn heading(v: *View, x: f32, y: f32, w: f32, text: []const u8) f32 {
@@ -440,6 +534,7 @@ pub const View = struct {
                 .slider => |sl| return .{ .slider = sl },
                 .toggle => return .follow_mouse,
                 .icon_theme => |i| return .{ .icon_theme = i },
+                .mode => |cell| return .{ .mode = cell },
                 else => {},
             }
         }
@@ -648,6 +743,7 @@ pub fn paint(v: *const View, canvas: *draw.Canvas, sc: f32, previews: *Previews,
             .keys => |i| paintKeys(canvas, f, t, &v.shortcuts[i], b, sc),
             .note => |text| _ = canvas.text(&f.mono, text, b.x, baseline(b.y, b.h, keys_px * sc), keys_px * sc, theme.Theme.c(t.ink2, 0.7)),
             .icon_theme => |i| paintIconTheme(v, canvas, sc, b, i, icons),
+            .mode => |cell| paintMode(v, canvas, sc, b, cell),
         }
     }
 }
@@ -678,6 +774,30 @@ fn paintIconTheme(v: *const View, canvas: *draw.Canvas, sc: f32, b: Box, i: u8, 
         if (set.get(name, @intFromFloat(@round(size)))) |icon| appicon.blit(canvas, icon, ix, iy);
         ix += size + icon_preview_gap * sc;
     }
+}
+
+/// One mode cell (the theme cells' look): "1920 × 1080" over "60 Hz", a border when chosen.
+fn paintMode(v: *const View, canvas: *draw.Canvas, sc: f32, b: Box, cell: ModeCell) void {
+    const t = theme.all[v.theme_index];
+    const f = v.fonts;
+    const on = v.modeOn(cell);
+    canvas.box(b, 12 * sc, rgb(t.bg2), if (on) rgb(t.accent) else null, 1.5 * sc);
+    var size_buf: [24]u8 = undefined;
+    var rate_buf: [16]u8 = undefined;
+    var top: []const u8 = "Automatic";
+    var bottom: []const u8 = "the monitor's own";
+    if (cell.index != auto_mode) {
+        const m = &v.monitors[cell.mon];
+        const mode = display.Mode.parse(m.availableModes[cell.index]) orelse return;
+        top = mode.size(&size_buf);
+        bottom = mode.rate(&rate_buf);
+    }
+    const px = row_px * sc;
+    const spx = small_px * sc;
+    const tw = font.textWidth(&f.ui, top, px / f.ui.units_per_em);
+    _ = canvas.text(&f.ui, top, b.x + (b.w - tw) / 2, baseline(b.y + 8 * sc, 18 * sc, px), px, rgb(if (on) t.ink else t.ink2));
+    const bw = font.textWidth(&f.ui, bottom, spx / f.ui.units_per_em);
+    _ = canvas.text(&f.ui, bottom, b.x + (b.w - bw) / 2, baseline(b.y + 26 * sc, 16.5 * sc, spx), spx, rgb(t.ink2));
 }
 
 /// A row's right-aligned value: "6", or the clock (13px JetBrains Mono).
@@ -785,8 +905,33 @@ const App = struct {
     /// Settings changed and not written yet (writes are spaced while a slider moves).
     unsaved: bool = false,
     saved_at: u64 = 0,
+    /// Hyprland's monitors for the Display page; the arena is reset on each reload.
+    monitors_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+    /// A display change waiting to be kept: the displays before it, and when it goes back.
+    confirm: ?Confirm = null,
 
     pub const HandleError = Error;
+
+    pub const Confirm = struct {
+        before: settings.Settings,
+        /// Monotonic ns.
+        until: u64,
+
+        /// Whole seconds left, rounded up; 0 when the time is up.
+        pub fn secondsLeft(cf: Confirm, now: u64) u8 {
+            if (now >= cf.until) return 0;
+            const left = (cf.until - now + std.time.ns_per_s - 1) / std.time.ns_per_s;
+            return @intCast(@min(left, 255));
+        }
+
+        /// `current` with the displays from before the change.
+        pub fn restore(cf: Confirm, current: settings.Settings) settings.Settings {
+            var back = current;
+            back.displays = cf.before.displays;
+            back.display_count = cf.before.display_count;
+            return back;
+        }
+    };
 
     pub fn handle(self: *App, m: wire.Message) Error!void {
         const c = &self.conn;
@@ -877,6 +1022,7 @@ const App = struct {
                 self.view.page = pg;
                 self.view.scroll = 0;
                 if (pg == .keys) self.loadShortcuts();
+                if (pg == .display) self.loadMonitors();
                 if (pg == .panel) self.tickClock();
                 self.dirty = true;
                 return;
@@ -900,9 +1046,93 @@ const App = struct {
                 self.slideTo(sl, self.pointer_x);
                 return;
             },
+            .mode => |cell| {
+                if (cell.mon >= self.view.monitors.len) return;
+                const m = &self.view.monitors[cell.mon];
+                if (cell.index != auto_mode and cell.index >= m.availableModes.len) return;
+                self.changeDisplay(display.withMode(s, m, if (cell.index == auto_mode) null else cell.index));
+                return;
+            },
+            .scale => |sv| {
+                if (sv.mon >= self.view.monitors.len) return;
+                self.changeDisplay(display.withScale(s, &self.view.monitors[sv.mon], sv.pct));
+                return;
+            },
+            .keep => {
+                self.confirm = null;
+                self.view.confirm_left = 0;
+                self.dirty = true;
+                return;
+            },
+            .revert => {
+                self.revertDisplay();
+                return;
+            },
         }
         self.change(s);
         self.save();
+    }
+
+    /// Applies a display change at once (`ryos shell` sends it to Hyprland), to be kept
+    /// within confirm_s seconds. A second change while one waits keeps the first "before".
+    fn changeDisplay(self: *App, s: settings.Settings) void {
+        if (s.eql(self.view.s)) return;
+        const now = sys.monoNs();
+        if (self.confirm) |*cf| {
+            cf.until = now + confirm_s * std.time.ns_per_s;
+        } else {
+            self.confirm = .{ .before = self.view.s, .until = now + confirm_s * std.time.ns_per_s };
+        }
+        self.change(s);
+        self.save();
+        self.tickConfirm(now);
+    }
+
+    /// Puts the displays back as they were before the change (other settings stay).
+    fn revertDisplay(self: *App) void {
+        const cf = self.confirm orelse return;
+        self.confirm = null;
+        self.view.confirm_left = 0;
+        self.change(cf.restore(self.view.s));
+        self.save();
+        self.dirty = true;
+        self.refreshMonitors();
+    }
+
+    /// Counts down; goes back when the time is up. Reads the monitors again each second, so
+    /// "Now" shows what Hyprland made of the change.
+    fn tickConfirm(self: *App, now: u64) void {
+        const cf = self.confirm orelse return;
+        const left = cf.secondsLeft(now);
+        if (left == 0) {
+            self.revertDisplay();
+            return;
+        }
+        if (left != self.view.confirm_left) {
+            self.view.confirm_left = left;
+            self.refreshMonitors();
+            self.dirty = true;
+        }
+    }
+
+    fn refreshMonitors(self: *App) void {
+        if (self.view.page == .display) self.loadMonitors();
+    }
+
+    fn loadMonitors(self: *App) void {
+        _ = self.monitors_arena.reset(.retain_capacity);
+        const a = self.monitors_arena.allocator();
+        const all = display.list(a) orelse {
+            self.view.monitors = &.{};
+            return;
+        };
+        var n: usize = 0;
+        for (all) |m| if (!m.disabled) {
+            all[n] = m;
+            n += 1;
+        };
+        self.view.monitors = all[0..n];
+        self.dirty = true;
     }
 
     fn slideTo(self: *App, sl: Slider, x: f32) void {
@@ -1140,6 +1370,7 @@ pub fn run(new_window: bool) Error!void {
         const now = sys.monoNs();
         if (self.unsaved and (self.dragging == null or now -| self.saved_at >= 40 * std.time.ns_per_ms)) self.save();
         if (self.view.page == .panel) self.tickClock();
+        self.tickConfirm(now);
         if (self.dirty or self.clock_dirty) try self.paintFrame();
         try c.flushBlocking();
 
@@ -1153,14 +1384,22 @@ pub fn run(new_window: bool) Error!void {
             wait = std.time.ns_per_s - wall % std.time.ns_per_s + std.time.ns_per_ms;
         }
         if (self.unsaved) wait = @min(wait, 40 * std.time.ns_per_ms);
+        if (self.confirm) |cf| {
+            // Wake when the shown number of seconds changes.
+            const to_end = cf.until -| sys.monoNs();
+            wait = @min(wait, to_end % std.time.ns_per_s + std.time.ns_per_ms);
+        }
         try sys.poll(&fds, wait);
         if (fds[1].revents & linux.POLL.IN != 0) if (watch) |*w| self.reread(w.changes(&.{ "theme", settings.file_name }));
         if (fds[0].revents & (linux.POLL.HUP | linux.POLL.ERR) != 0 and fds[0].revents & linux.POLL.IN == 0) return error.Closed;
         if (fds[0].revents & linux.POLL.IN != 0) while (try c.fill()) {};
     }
     self.dragging = null;
+    // Closed while a display change waited: it wasn't kept.
+    self.revertDisplay();
     self.save();
     self.previews.free();
+    self.monitors_arena.deinit();
 }
 
 fn say(comptime fmt: []const u8, args: anytype) void {
@@ -1175,7 +1414,8 @@ test "the Appearance page lays out as the prototype and clicks find their contro
     v.build();
     // Nav: Appearance at 10,14; Shortcuts the fourth, 30 apart.
     try std.testing.expectEqual(Target{ .page = .look }, v.hit(20, 20).?);
-    try std.testing.expectEqual(Target{ .page = .keys }, v.hit(20, 14 + 3 * 30 + 5).?);
+    try std.testing.expectEqual(Target{ .page = .display }, v.hit(20, 14 + 3 * 30 + 5).?);
+    try std.testing.expectEqual(Target{ .page = .keys }, v.hit(20, 14 + 4 * 30 + 5).?);
     try std.testing.expect(v.hit(145, 20) == null);
     // Theme grid: 4 columns of (454 - 24) / 4 = 107.5 from x 168, first row at y 46.15.
     try std.testing.expectEqual(Target{ .theme = 0 }, v.hit(170, 50).?);
@@ -1338,8 +1578,11 @@ test "every page paints, at scale 1 and 2" {
     for ([_]u32{ 1, 2 }) |scale| {
         var c = try testCanvas(gpa, 640 * scale, 560 * scale);
         defer freeCanvas(gpa, &c);
-        for ([_]Page{ .look, .panel, .windows, .keys }) |pg| {
-            var v: View = .{ .fonts = &fonts, .page = pg, .shortcuts = &lines, .clock_text = "12:34:56" };
+        var arena: std.heap.ArenaAllocator = .init(gpa);
+        defer arena.deinit();
+        const mons = display.parse(arena.allocator(), test_monitors).?;
+        for ([_]Page{ .look, .panel, .windows, .display, .keys }) |pg| {
+            var v: View = .{ .fonts = &fonts, .page = pg, .shortcuts = &lines, .clock_text = "12:34:56", .monitors = mons, .confirm_left = 9 };
             v.build();
             paint(&v, &c, @floatFromInt(scale), &previews, null);
             // Opaque everywhere (the window has no see-through parts).
@@ -1377,4 +1620,124 @@ test "the cached frame has no clock, so a tick never draws over an old time" {
     v.page = .look;
     v.build();
     try std.testing.expect(paintClock(&v, &b, 1) == null);
+}
+
+const test_monitors =
+    \\[{"name": "Virtual-1", "description": "Red Hat Inc. QEMU Monitor", "width": 1280, "height": 800,
+    \\  "refreshRate": 74.994, "scale": 1, "disabled": false,
+    \\  "availableModes": ["1920x1080@60.00Hz", "1280x800@74.99Hz", "3840x2160@60.00Hz", "1440x900@59.89Hz", "1024x768@60.00Hz"]},
+    \\ {"name": "HDMI-A-1", "description": "", "width": 2560, "height": 1440, "refreshRate": 143.97, "scale": 1.25,
+    \\  "availableModes": ["2560x1440@143.97Hz", "2560x1440@60.00Hz"]}]
+;
+
+/// Where the first item of `kind`'s tag is (for clicking it in a test).
+fn findMode(v: *const View, cell: ModeCell) ?Box {
+    for (v.items[0..v.count]) |it| switch (it.kind) {
+        .mode => |c| if (c.mon == cell.mon and c.index == cell.index) return it.box,
+        else => {},
+    };
+    return null;
+}
+
+fn centre(b: Box) [2]f32 {
+    return .{ b.x + b.w / 2, b.y + b.h / 2 };
+}
+
+test "Display lists each monitor's modes and scales; clicks pick them" {
+    const fonts = try ui.Fonts.init();
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const mons = display.parse(arena.allocator(), test_monitors).?;
+    var v: View = .{ .fonts = &fonts, .page = .display, .monitors = mons };
+    v.build();
+    // Automatic plus five modes, three to a row; the second monitor below the first.
+    const auto0 = findMode(&v, .{ .mon = 0, .index = auto_mode }).?;
+    const m0 = findMode(&v, .{ .mon = 0, .index = 0 }).?;
+    const m2 = findMode(&v, .{ .mon = 0, .index = 2 }).?;
+    try std.testing.expectApproxEqAbs(auto0.y, m0.y, 0.01);
+    try std.testing.expect(m2.y > m0.y + mode_h);
+    try std.testing.expect(findMode(&v, .{ .mon = 0, .index = 5 }) == null);
+    const hdmi = findMode(&v, .{ .mon = 1, .index = 1 }).?;
+    try std.testing.expect(hdmi.y > m2.y);
+    // The grid fills the page's width: 454 at the default size.
+    const last_col = findMode(&v, .{ .mon = 0, .index = 1 }).?;
+    try std.testing.expectApproxEqAbs(@as(f32, 640 - 18), last_col.x + last_col.w, 0.01);
+    const c = centre(m2);
+    try std.testing.expectEqual(Target{ .mode = .{ .mon = 0, .index = 2 } }, v.hit(c[0], c[1]).?);
+    // Nothing chosen: Automatic is on; the scale shown is the monitor's own.
+    try std.testing.expect(v.modeOn(.{ .mon = 0, .index = auto_mode }));
+    try std.testing.expect(!v.modeOn(.{ .mon = 0, .index = 0 }));
+    var scale_on: [2]?u16 = .{ null, null };
+    for (v.items[0..v.count]) |it| switch (it.kind) {
+        .button => |bt| switch (bt.target) {
+            .scale => |sv| if (bt.on) {
+                scale_on[sv.mon] = sv.pct;
+            },
+            else => {},
+        },
+        else => {},
+    };
+    try std.testing.expectEqual(@as(?u16, 100), scale_on[0]);
+    try std.testing.expectEqual(@as(?u16, 125), scale_on[1]);
+    // The page is taller than the window: it scrolls.
+    try std.testing.expect(v.maxScroll() > 0);
+    // A choice moves the mark.
+    v.s = display.withMode(v.s, &mons[0], 2);
+    v.build();
+    try std.testing.expect(v.modeOn(.{ .mon = 0, .index = 2 }));
+    try std.testing.expect(!v.modeOn(.{ .mon = 0, .index = auto_mode }));
+    try std.testing.expect(v.modeOn(.{ .mon = 1, .index = auto_mode }));
+}
+
+test "a display change waiting to be kept shows Keep and Go back on top" {
+    const fonts = try ui.Fonts.init();
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const mons = display.parse(arena.allocator(), test_monitors).?;
+    var v: View = .{ .fonts = &fonts, .page = .display, .monitors = mons };
+    v.build();
+    const before = findMode(&v, .{ .mon = 0, .index = 0 }).?;
+    v.confirm_left = 12;
+    v.build();
+    var keep: ?Box = null;
+    var back: ?Box = null;
+    for (v.items[0..v.count]) |it| switch (it.kind) {
+        .button => |bt| switch (bt.target) {
+            .keep => keep = it.box,
+            .revert => back = it.box,
+            else => {},
+        },
+        .row => |r| if (std.mem.eql(u8, r.title, "Keep this display setting?")) {
+            try std.testing.expectEqualStrings("going back in 12 s", r.small);
+        },
+        else => {},
+    };
+    try std.testing.expect(keep.?.y < before.y);
+    try std.testing.expectEqual(Target.keep, v.hit(centre(keep.?)[0], centre(keep.?)[1]).?);
+    try std.testing.expectEqual(Target.revert, v.hit(centre(back.?)[0], centre(back.?)[1]).?);
+    // Everything else moved down to make room.
+    try std.testing.expect(findMode(&v, .{ .mon = 0, .index = 0 }).?.y > before.y);
+    // No monitors (not in Hyprland): a note instead.
+    var empty: View = .{ .fonts = &fonts, .page = .display };
+    empty.build();
+    try std.testing.expect(empty.hit(300, 60) == null);
+}
+
+test "the countdown rounds up, and going back restores only the displays" {
+    const s0: settings.Settings = .{};
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const mons = display.parse(arena.allocator(), test_monitors).?;
+    const cf: App.Confirm = .{ .before = s0, .until = 20 * std.time.ns_per_s };
+    try std.testing.expectEqual(@as(u8, 15), cf.secondsLeft(5 * std.time.ns_per_s));
+    try std.testing.expectEqual(@as(u8, 1), cf.secondsLeft(20 * std.time.ns_per_s - 1));
+    try std.testing.expectEqual(@as(u8, 0), cf.secondsLeft(20 * std.time.ns_per_s));
+    try std.testing.expectEqual(@as(u8, 0), cf.secondsLeft(30 * std.time.ns_per_s));
+    // Changed a mode, then the panel while waiting: going back keeps the panel.
+    var now = display.withMode(s0, &mons[0], 0);
+    now.panel = .top;
+    const back = cf.restore(now);
+    try std.testing.expectEqual(settings.Panel.top, back.panel);
+    try std.testing.expect(back.sameDisplays(&s0));
+    try std.testing.expectEqual(@as(usize, 0), back.displayList().len);
 }

@@ -176,6 +176,8 @@ const Shell = struct {
     cursor: u32 = 0,
     keyboard: u32 = 0,
     viewporter: u32 = 0,
+    /// The chosen displays have been sent to Hyprland once (see useTheme).
+    applied_monitors: bool = false,
 
     wall: Surface = .{},
     bar: Surface = .{},
@@ -438,7 +440,10 @@ const Shell = struct {
     fn useTheme(self: *Shell, t: *const theme.Theme, announce: bool) Error!void {
         const changed = t != T;
         T = t;
-        _ = settings.applyHypr(S, t, true);
+        // Monitors only the first time: Hyprland's config already ran the saved file, this
+        // catches a choice saved while the shell wasn't running.
+        _ = settings.applyHypr(S, t, true, !self.applied_monitors);
+        self.applied_monitors = true;
         if (!changed) return;
         self.restyle();
         self.wall.dirty = true;
@@ -458,6 +463,8 @@ const Shell = struct {
     /// and where the panel is.
     fn useSettings(self: *Shell, s: settings.Settings) Error!void {
         const moved = s.panel != S.panel;
+        const monitors = !s.sameDisplays(&S);
+        const dropped = s.droppedDisplay(&S);
         const icons_changed = !std.mem.eql(u8, s.iconTheme(), S.iconTheme());
         S = s;
         if (icons_changed) {
@@ -466,7 +473,13 @@ const Shell = struct {
             say("ryos shell: icon theme {s}\n", .{self.icons.themeName()});
         }
         draw.corner_exponent = s.cornerExponent();
-        if (!settings.applyHypr(s, T, true)) say("ryos shell: Hyprland didn't take the settings\n", .{});
+        if (!settings.applyHypr(s, T, true, monitors)) say("ryos shell: Hyprland didn't take the settings\n", .{});
+        if (dropped) {
+            // A monitor's choice was taken away (a display change went back): its hl.monitor
+            // stays in Hyprland until the config runs again, now without it.
+            var answer: [64]u8 = undefined;
+            _ = hypr.request("reload", &answer);
+        }
         self.restyle();
         self.repaintPopups();
         if (moved) {
@@ -1508,7 +1521,7 @@ pub fn run() Error!void {
             // (config/hypr/hyprland.lua also runs ~/.config/ryos/hyprland.lua for this).
             if (self.workspaces.reloaded) {
                 self.workspaces.reloaded = false;
-                _ = settings.applyHypr(S, T, false);
+                _ = settings.applyHypr(S, T, false, false);
             }
         }
         if (control) |*s| while (s.next()) |command| switch (command) {

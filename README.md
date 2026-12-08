@@ -10,6 +10,8 @@ Work in progress. See [PLAN.md](PLAN.md) and [docs/DE_CONTRACTS.md](docs/DE_CONT
   libxkbcommon, pam, libpng, libjpeg-turbo, librsvg2 and cairo; app icons come from the icon
   theme chosen in Settings (default Papirus-Dark: Fedora package papirus-icon-theme-dark;
   else hicolor).
+- Fonts at run time: an emoji font (Fedora: google-noto-color-emoji-fonts), or Hyprland's own
+  dialogs and apps show boxes for emoji. Fedora Minimal and Cloud don't install one.
 - Try it nested: `scripts/nested.sh`
 
 Fonts: Inter (SIL OFL 1.1) and JetBrains Mono Nerd Font (SIL OFL 1.1), licences in `assets/`.
