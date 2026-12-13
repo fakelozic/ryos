@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Calculator
+GenericName=Calculator
+Comment=Type a sum, see the answer
+Exec=tally
+Icon=tally
+Terminal=false
+Categories=Utility;Calculator;
+Keywords=tally;sum;maths;percent;calc;
+StartupWMClass=tally

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=glance
+GenericName=Image Viewer
+Comment=Look at pictures
+Exec=glance %F
+Icon=glance
+Terminal=false
+Categories=Graphics;Viewer;
+MimeType=image/png;image/jpeg;image/webp;image/gif;
+StartupWMClass=glance
+NoDisplay=true

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+GenericName=File Manager
+Comment=Look through folders
+Exec=buzz %u
+Icon=buzz
+Terminal=false
+Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
+Keywords=buzz;folder;file;manager;trash;
+StartupWMClass=buzz

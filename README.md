@@ -14,5 +14,18 @@ Work in progress. See [PLAN.md](PLAN.md) and [docs/DE_CONTRACTS.md](docs/DE_CONT
   dialogs and apps show boxes for emoji. Fedora Minimal and Cloud don't install one.
 - Try it nested: `scripts/nested.sh`
 
+## Apps
+
+Three apps for the desktop, each its own Zig package on [zui](https://github.com/fakelozic/zui)
+(pinned to `037b6e0`), built and tested apart from the shell: in the app's folder,
+`zig build -Doptimize=ReleaseSafe` and `zig build test`. They use the desktop's fonts (KDE's
+choice, else fontconfig's defaults) and draw their own window corners, without a title bar.
+
+- [`apps/buzz`](apps/buzz): files.
+- [`apps/glance`](apps/glance): pictures ([README](apps/glance/README.md)).
+- [`apps/tally`](apps/tally): a calculator.
+
+Each has a `.desktop` file and icons in `packaging/`.
+
 Fonts: Inter (SIL OFL 1.1) and JetBrains Mono Nerd Font (SIL OFL 1.1), licences in `assets/`.
 Code: GPL-3.0, see [LICENSE](LICENSE).

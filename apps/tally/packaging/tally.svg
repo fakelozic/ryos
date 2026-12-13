@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="case" x1=".2" y1="0" x2=".7" y2="1">
+      <stop stop-color="#88f3e4"/>
+      <stop offset=".46" stop-color="#41cfc7"/>
+      <stop offset="1" stop-color="#159aab"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2=".4" y2="1">
+      <stop stop-color="#102336"/>
+      <stop offset="1" stop-color="#23475a"/>
+    </linearGradient>
+    <linearGradient id="key" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#fffef6"/>
+      <stop offset="1" stop-color="#ddf2ef"/>
+    </linearGradient>
+    <linearGradient id="equals" x1="0" y1="0" x2=".4" y2="1">
+      <stop stop-color="#ffac5c"/>
+      <stop offset="1" stop-color="#ff623e"/>
+    </linearGradient>
+  </defs>
+  <rect x="15" y="11" width="98" height="111" rx="22" fill="#071d2c" opacity=".23"/>
+  <rect x="15" y="8" width="98" height="111" rx="22" fill="#086579"/>
+  <rect x="15" y="7" width="98" height="107" rx="22" fill="url(#case)"/>
+  <path d="M16 29Q17 8 38 8H90Q111 8 112 29Q109 10 90 10H38Q19 10 16 29" fill="#d5fff4" opacity=".85"/>
+  <rect x="24" y="17" width="80" height="36" rx="11" fill="#d1fff9" opacity=".55"/>
+  <rect x="24" y="16" width="80" height="35" rx="11" fill="#0c3443"/>
+  <rect x="26" y="19" width="76" height="31" rx="9" fill="url(#glass)"/>
+  <path d="M35 19H57L37 50H35Q26 50 26 41V28Q26 19 35 19M63 19H70L50 50H43Z" fill="#b3f6ff" opacity=".07"/>
+  <g fill="#a6ffdf" transform="translate(56 23) skewX(-5)">
+    <path d="M0 0H4V9H11V0H15V22H11V13H2Q0 13 0 11Z"/>
+    <path d="M20 0H33Q35 0 35 2V11Q35 13 33 13H24V18H35V22H20V11Q20 9 22 9H31V4H20Z"/>
+  </g>
+  <circle cx="94" cy="43" r="2" fill="#a6ffdf"/>
+  <g fill="#075367" opacity=".43">
+    <rect x="24" y="60" width="23" height="22" rx="7"/>
+    <rect x="52" y="60" width="23" height="22" rx="7"/>
+    <rect x="24" y="86" width="23" height="22" rx="7"/>
+    <rect x="52" y="86" width="23" height="22" rx="7"/>
+    <rect x="80" y="60" width="24" height="48" rx="8"/>
+  </g>
+  <g fill="#a0c6ca">
+    <rect x="24" y="58" width="23" height="22" rx="7"/>
+    <rect x="52" y="58" width="23" height="22" rx="7"/>
+    <rect x="24" y="84" width="23" height="22" rx="7"/>
+    <rect x="52" y="84" width="23" height="22" rx="7"/>
+  </g>
+  <g fill="url(#key)">
+    <rect x="24" y="57" width="23" height="20" rx="7"/>
+    <rect x="52" y="57" width="23" height="20" rx="7"/>
+    <rect x="24" y="83" width="23" height="20" rx="7"/>
+    <rect x="52" y="83" width="23" height="20" rx="7"/>
+  </g>
+  <path d="M30 67H41M35.5 61.5V72.5M58 67H69M31.5 89L39.5 97M39.5 89L31.5 97M58.5 93H68.5" fill="none" stroke="#164354" stroke-width="3.4" stroke-linecap="round"/>
+  <circle cx="63.5" cy="87.8" r="1.85" fill="#164354"/>
+  <circle cx="63.5" cy="98.2" r="1.85" fill="#164354"/>
+  <rect x="80" y="58" width="24" height="48" rx="8" fill="#ba4131"/>
+  <rect x="80" y="57" width="24" height="46" rx="8" fill="url(#equals)"/>
+  <path d="M86.5 76.5H97.5M86.5 83.5H97.5" stroke="#fffdf2" stroke-width="4" stroke-linecap="round"/>
+</svg>

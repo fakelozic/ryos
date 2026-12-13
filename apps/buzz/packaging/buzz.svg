@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="tab" x1=".2" y1="0" x2=".5" y2=".84">
+      <stop stop-color="#ffa635"/>
+      <stop offset=".52" stop-color="#ed6c17"/>
+      <stop offset="1" stop-color="#b34411"/>
+    </linearGradient>
+    <linearGradient id="honey" x1=".25" y1="0" x2=".55" y2="1">
+      <stop stop-color="#ffec87"/>
+      <stop offset=".48" stop-color="#ffcd41"/>
+      <stop offset="1" stop-color="#ff9c21"/>
+    </linearGradient>
+    <linearGradient id="wing" x1=".5" y1="0" x2=".5" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#fff2d2"/>
+    </linearGradient>
+    <linearGradient id="ink" x1=".2" y1="0" x2=".5" y2="1">
+      <stop stop-color="#51333a"/>
+      <stop offset="1" stop-color="#281e29"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="42" width="112" height="73" rx="16" fill="#371925" opacity=".22"/>
+  <path d="M8 32Q8 17 23 17H43Q49 17 53 21L60 28H105Q120 28 120 43V96Q120 112 104 112H24Q8 112 8 96Z" fill="url(#tab)"/>
+  <path d="M9 33Q9 18 24 18H43Q48 18 52 22L59 29H105Q119 29 119 42Q117 32 105 32H58L51 25Q47 21 42 21H24Q12 21 9 33Z" fill="#ffc453"/>
+  <rect x="17" y="34" width="94" height="51" rx="8" fill="#ffe0a8"/>
+  <rect x="17" y="37" width="94" height="50" rx="8" fill="#fffcef"/>
+  <path d="M7 58Q7 46 20 46H55Q61 46 66 42L70 39Q74 36 80 36H108Q121 36 121 49V96Q121 112 105 112H23Q7 112 7 96Z" fill="#d86a12"/>
+  <path d="M7 58Q7 46 20 46H55Q61 46 66 42L70 39Q74 36 80 36H108Q121 36 121 49V92Q121 108 105 108H23Q7 108 7 92Z" fill="url(#honey)"/>
+  <path d="M7 60Q7 46 20 46H55Q61 46 66 42L70 39Q74 36 80 36H108Q121 36 121 50Q119 39 108 39H81Q75 39 71 42L67 45Q62 49 56 49H20Q9 49 7 60Z" fill="#fff5af"/>
+  <g transform="translate(65 80) rotate(-16)">
+    <path d="M-1 -9C-20 -11 -25 -23 -17 -27C-8 -32 -2 -20 -1 -9M-1 -9C0 -24 7 -30 13 -26C21 -20 11 -10 -1 -9" fill="#cb7620" opacity=".42"/>
+    <path d="M-1 -10C-22 -14 -25 -26 -17 -30C-8 -34 -2 -23 -1 -10M-1 -10C0 -25 7 -33 14 -28C22 -22 11 -12 -1 -10" fill="url(#wing)"/>
+    <rect x="-20" y="-9" width="41" height="25" rx="12.5" fill="#c97117" opacity=".6"/>
+    <path d="M-25 0L-17 -4V4Z" fill="#382430"/>
+    <rect x="-20" y="-12" width="41" height="25" rx="12.5" fill="url(#ink)"/>
+    <path d="M-10 -11.75Q-8 -12 -4 -12Q-9 0 -4 13Q-8 13 -10 12.75Q-15 0 -10 -11.75M1 -12H7Q2 0 7 13H1Q-4 0 1 -12" fill="#ffbd21"/>
+    <circle cx="13.5" cy="-2" r="2.1" fill="#fff9df"/>
+  </g>
+</svg>
