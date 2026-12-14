@@ -4,7 +4,8 @@
 //!
 //! Without KDE's settings it asks fontconfig for `sans-serif` and `monospace`; without
 //! fontconfig it takes the first of a list of common paths. The same file is in buzz, glance
-//! and tally; it belongs in zui (`text.system`) once zui is pinned past `037b6e0`.
+//! and tally (tally's also has `loadRoles`, for several weights); it belongs in zui
+//! (`text.system`) once zui is pinned past `037b6e0`.
 
 const std = @import("std");
 const zui = @import("zui");
@@ -33,9 +34,50 @@ pub fn load(fonts: *text.Fonts, env: sys.Environ, kinds: []const Kind) !void {
         asks[i] = .start(env, want);
     }
     for (kinds, 0..) |kind, i| {
-        const found = asks[i].finish() orelse fallback(kind) orelse return error.NoFont;
+        const found = asks[i].finish(null) orelse fallback(kind) orelse return error.NoFont;
         try add(fonts, found, settings.of(kind).weight);
     }
+}
+
+/// One face an app wants from the desktop's fonts: the text or the monospace font, at a weight
+/// of its own (null: the desktop's), and for `display` the family's display cut if it has one
+/// ("Inter Display" for Inter: tighter, for big sizes).
+pub const Role = struct {
+    kind: Kind,
+    weight: ?u16 = null,
+    display: bool = false,
+};
+
+/// Adds one face per role, in that order (face 0 is the first). Every lookup runs at once, so
+/// six cost about what one does. A display cut the desktop doesn't have is the family itself.
+pub fn loadRoles(fonts: *text.Fonts, env: sys.Environ, roles: []const Role) !void {
+    var config: [max_config]u8 = undefined;
+    const settings = readConfig(env, &config);
+    const most = text.Fonts.max_faces;
+    std.debug.assert(roles.len <= most);
+    var asks: [most]Ask = undefined;
+    var names: [most][96]u8 = undefined;
+    var display: [most]?[]const u8 = @splat(null);
+    for (roles, 0..) |r, i| {
+        var want = wantFor(settings, r);
+        if (r.display) display[i] = std.fmt.bufPrint(&names[i], "{s} Display", .{want.family}) catch null;
+        if (display[i]) |d| want.family = d;
+        asks[i] = .start(env, want);
+    }
+    for (roles, 0..) |r, i| {
+        const want = wantFor(settings, r);
+        const found = if (display[i]) |d|
+            asks[i].finish(d) orelse Ask.start(env, want).finish(null)
+        else
+            asks[i].finish(null);
+        try add(fonts, found orelse fallback(r.kind) orelse return error.NoFont, want.weight);
+    }
+}
+
+fn wantFor(settings: Settings, r: Role) Want {
+    var want = settings.of(r.kind);
+    if (r.weight) |w| want.weight = w;
+    return want;
 }
 
 /// A face from a mapped file: a variable font at the asked weight, a static one as it is.
@@ -178,15 +220,16 @@ const Ask = struct {
         defer sys.close(fds[1]);
         // The face's index and its file: an index above 0 is a face of a collection, which
         // zui's parser doesn't read.
-        const pid = spawn.spawn(program.z(), &.{ "fc-match", "-f", "%{index}:%{file}", pat }, .{ .environ = env, .stdout = fds[1] }) catch {
+        const pid = spawn.spawn(program.z(), &.{ "fc-match", "-f", "%{index}:%{family[0]}:%{file}", pat }, .{ .environ = env, .stdout = fds[1] }) catch {
             sys.close(fds[0]);
             return .{};
         };
         return .{ .pid = pid, .out = fds[0] };
     }
 
-    /// The file, mapped and parsed, or null.
-    fn finish(a: Ask) ?[]const u8 {
+    /// The file, mapped and parsed, or null. With `family`, null too when fontconfig found
+    /// another family instead (it always finds something).
+    fn finish(a: Ask, family: ?[]const u8) ?[]const u8 {
         const pid = a.pid orelse return null;
         defer sys.close(a.out);
         var buf: [4200]u8 = undefined;
@@ -202,9 +245,11 @@ const Ask = struct {
         const exit = spawn.wait(pid) catch return null;
         if (!exit.success()) return null;
         const line = std.mem.trim(u8, buf[0..len], " \n");
-        const colon = std.mem.findScalar(u8, line, ':') orelse return null;
-        if (!std.mem.eql(u8, line[0..colon], "0")) return null;
-        const path = sys.Path.from(line[colon + 1 ..]) catch return null;
+        const index, const rest = std.mem.cutScalar(u8, line, ':') orelse return null;
+        if (!std.mem.eql(u8, index, "0")) return null;
+        const got, const file = std.mem.cutScalar(u8, rest, ':') orelse return null;
+        if (family) |f| if (!std.ascii.eqlIgnoreCase(f, got)) return null;
+        const path = sys.Path.from(file) catch return null;
         return mapFont(path.z());
     }
 };
@@ -263,6 +308,20 @@ test "a pattern escapes fontconfig's special characters" {
     try std.testing.expectEqualStrings("A\\-B\\:C\\,D:weight=medium", pattern(.{ .family = "A-B:C,D", .weight = 500 }, &buf).?);
     var small: [8]u8 = undefined;
     try std.testing.expect(pattern(.{ .family = "Inter" }, &small) == null);
+}
+
+test "roles: a display cut when there is one, the family when there isn't" {
+    var fonts: text.Fonts = .{};
+    loadRoles(&fonts, .of(std.testing.environ), &.{
+        .{ .kind = .sans, .weight = 300, .display = true },
+        .{ .kind = .sans, .weight = 600 },
+        .{ .kind = .mono },
+    }) catch |err| {
+        try std.testing.expectEqual(error.NoFont, err);
+        return;
+    };
+    try std.testing.expectEqual(3, fonts.count);
+    for (fonts.faces[0..3]) |f| try std.testing.expect(f.font.glyphIndex('7') != 0);
 }
 
 test "this machine's desktop fonts load, or there are none to load" {

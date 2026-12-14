@@ -207,39 +207,48 @@ pub const Clip = struct {
         return o.has[@backingInt(kind)] != 0xff;
     }
 
-    /// Reads it. The caller frees it. Waits for the other app, two seconds at most.
-    pub fn read(c: *Clip, from: From, kind: Kind, most: usize) !?[]u8 {
+    /// What `start` found.
+    pub const Started = union(enum) {
+        /// Nothing of that kind is there.
+        none,
+        /// Our own, at once; the caller frees it.
+        now: []u8,
+        /// Another app's, on its way.
+        reading: Reading,
+    };
+
+    /// Asks for what is there without waiting for it. Our own comes at once; another app's
+    /// comes through the `Reading`, which gives up after two seconds or past `most` bytes.
+    pub fn start(c: *Clip, from: From, kind: Kind, most: usize) !Started {
         const i = @backingInt(kind);
         // Asking ourselves over the pipe would wait for ever.
         const own = if (from == .drag) &c.dragging else &c.copied;
-        if (own.id != 0) return if (own.data[i]) |d| try c.gpa.dupe(u8, d) else null;
-        const o = c.offer(if (from == .drag) c.dragged else c.selection) orelse return null;
-        if (o.has[i] == 0xff) return null;
+        if (own.id != 0) return if (own.data[i]) |d| .{ .now = try c.gpa.dupe(u8, d) } else .none;
+        const o = c.offer(if (from == .drag) c.dragged else c.selection) orelse return .none;
+        if (o.has[i] == 0xff) return .none;
         var ends: [2]i32 = undefined;
         _ = try sys.check(linux.pipe2(&ends, .{ .CLOEXEC = true, .NONBLOCK = true }));
-        defer sys.close(ends[0]);
+        errdefer sys.close(ends[0]);
         // The connection closes the writing end once it is sent.
         try p.wl_data_offer.receive(c.conn, o.id, names[i][o.has[i]], @fromBackingInt(ends[1]));
-        try c.conn.flushBlocking();
+        return .{ .reading = .{ .fd = ends[0], .most = most, .until = sys.monoNs() + 2000 * ms } };
+    }
 
-        var out: std.ArrayList(u8) = .empty;
-        errdefer out.deinit(c.gpa);
-        const until = sys.monoNs() + 2000 * ms;
+    /// Reads it. The caller frees it. Waits for the other app, two seconds at most: `start`
+    /// doesn't wait.
+    pub fn read(c: *Clip, from: From, kind: Kind, most: usize) !?[]u8 {
+        var r = switch (try c.start(from, kind, most)) {
+            .none => return null,
+            .now => |bytes| return bytes,
+            .reading => |reading| reading,
+        };
+        defer r.deinit(c.gpa);
+        try c.conn.flushBlocking();
         while (true) {
-            try out.ensureUnusedCapacity(c.gpa, 4096);
-            const n = sys.read(ends[0], out.unusedCapacitySlice()) catch |err| switch (err) {
-                error.WouldBlock => {
-                    const now = sys.monoNs();
-                    if (now >= until) return error.TimedOut;
-                    var fds = [_]linux.pollfd{.{ .fd = ends[0], .events = linux.POLL.IN, .revents = 0 }};
-                    try sys.poll(&fds, until - now);
-                    continue;
-                },
-                else => return err,
-            };
-            if (n == 0) return try out.toOwnedSlice(c.gpa);
-            out.items.len += n;
-            if (out.items.len > most) return error.TooBig;
+            const now = sys.monoNs();
+            if (try r.step(c.gpa, now)) return try r.got.toOwnedSlice(c.gpa);
+            var fds = [_]linux.pollfd{.{ .fd = r.fd, .events = linux.POLL.IN, .revents = 0 }};
+            try sys.poll(&fds, r.until - now);
         }
     }
 
@@ -254,6 +263,40 @@ pub const Clip = struct {
             try p.wl_data_offer.finish(c.conn, id);
         }
         try c.drop(id);
+    }
+};
+
+/// Data on its way from another app, which writes it into `fd` and closes its end when done.
+/// The app's loop waits on `fd` and calls `step` each time it wakes.
+pub const Reading = struct {
+    /// The reading end of the pipe, nonblocking; the Reading closes it.
+    fd: sys.fd_t,
+    /// What has arrived so far.
+    got: std.ArrayList(u8) = .empty,
+    /// The most bytes taken: past them it fails with TooBig.
+    most: usize,
+    /// When it is given up, monotonic ns: it fails with TimedOut.
+    until: u64,
+
+    pub fn deinit(r: *Reading, gpa: std.mem.Allocator) void {
+        sys.close(r.fd);
+        r.got.deinit(gpa);
+        r.fd = -1;
+    }
+
+    /// Takes what has arrived, without waiting. True once it is all in `got`.
+    pub fn step(r: *Reading, gpa: std.mem.Allocator, now: u64) !bool {
+        while (true) {
+            try r.got.ensureUnusedCapacity(gpa, 4096);
+            const n = sys.read(r.fd, r.got.unusedCapacitySlice()) catch |err| switch (err) {
+                error.WouldBlock => return if (now >= r.until) error.TimedOut else false,
+                error.Interrupted => continue,
+                else => return err,
+            };
+            if (n == 0) return true;
+            r.got.items.len += n;
+            if (r.got.items.len > r.most) return error.TooBig;
+        }
     }
 };
 
@@ -282,4 +325,39 @@ test "every name leads to its kind" {
     try std.testing.expectEqual(Kind.text, Kind.of("UTF8_STRING").?);
     try std.testing.expectEqual(Kind.uris, Kind.of("text/uri-list").?);
     try std.testing.expectEqual(null, Kind.of("image/png"));
+}
+
+test "a paste is taken as it arrives, and is whole when the other app closes its end" {
+    const gpa = std.testing.allocator;
+    var ends: [2]i32 = undefined;
+    _ = try sys.check(linux.pipe2(&ends, .{ .CLOEXEC = true, .NONBLOCK = true }));
+    var r: Reading = .{ .fd = ends[0], .most = 8, .until = 100 };
+    defer r.deinit(gpa);
+    try std.testing.expect(!try r.step(gpa, 0));
+    try sys.writeAll(ends[1], "12+");
+    try std.testing.expect(!try r.step(gpa, 0));
+    try sys.writeAll(ends[1], "3");
+    sys.close(ends[1]);
+    try std.testing.expect(try r.step(gpa, 1));
+    try std.testing.expectEqualStrings("12+3", r.got.items);
+}
+
+test "a paste that is too long, or too slow, is given up" {
+    const gpa = std.testing.allocator;
+    for ([_]bool{ true, false }) |long| {
+        var ends: [2]i32 = undefined;
+        _ = try sys.check(linux.pipe2(&ends, .{ .CLOEXEC = true, .NONBLOCK = true }));
+        defer sys.close(ends[1]);
+        var r: Reading = .{ .fd = ends[0], .most = 4096, .until = 100 };
+        defer r.deinit(gpa);
+        if (long) {
+            const big: [5000]u8 = @splat('1');
+            try sys.writeAll(ends[1], &big);
+            try std.testing.expectError(error.TooBig, r.step(gpa, 0));
+        } else {
+            try sys.writeAll(ends[1], "1");
+            try std.testing.expect(!try r.step(gpa, 99));
+            try std.testing.expectError(error.TimedOut, r.step(gpa, 100));
+        }
+    }
 }

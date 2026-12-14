@@ -121,30 +121,93 @@ pub fn cutCorners(pixels: []u32, width: usize, height: usize, scale: draw.Scale,
         .{ .x0 = 0, .y0 = h - reach, .x1 = reach, .y1 = h },
         .{ .x0 = w - reach, .y0 = h - reach, .x1 = w, .y1 = h },
     };
+    const table = corner_table.get(&shape, reach);
     for (redraw) |r| {
         const area = r.meet(draw.DeviceRect.whole(width, height));
         if (area.isEmpty()) continue;
-        for (corners) |c| cut(pixels, width, &shape, area.meet(c));
+        for (corners) |c| cut(pixels, width, &shape, area.meet(c), table);
         canvas.clip = area;
         canvas.box(box, .{ .radius = radius, .border = .{ .width = 1, .color = outline } });
     }
 }
 
+/// What `cut` does to each pixel of the top-left corner square, kept while the shape stays the
+/// same: the other three corners are its mirror images. Mirrored about the shape's centre, a
+/// pixel's distance is the same float (`|px - cx|` of whole and half numbers is exact).
+const CornerTable = struct {
+    const size = 128;
+    const keep: u16 = 0xffff;
+    shape: ?draw.canvas.Shape = null,
+    reach: i32 = 0,
+    /// `fade`'s factor (0 clears), or `keep` for a pixel wholly inside.
+    k: [size * size]u16 = undefined,
+
+    fn get(t: *CornerTable, shape: *const draw.canvas.Shape, reach: i32) ?*const CornerTable {
+        if (reach > size or reach <= 0) return null;
+        // The mirror of the top-left corner must be a whole pixel away: 2 * cx and 2 * cy whole.
+        if (@floor(2 * shape.cx) != 2 * shape.cx or @floor(2 * shape.cy) != 2 * shape.cy) return null;
+        if (@floor(shape.cx - shape.hw) != shape.cx - shape.hw or @floor(shape.cy - shape.hh) != shape.cy - shape.hh) return null;
+        if (t.shape) |s| if (std.meta.eql(s, shape.*) and t.reach == reach) return t;
+        const x0: i32 = @intFromFloat(shape.cx - shape.hw);
+        const y0: i32 = @intFromFloat(shape.cy - shape.hh);
+        for (0..@intCast(reach)) |j| for (0..@intCast(reach)) |i| {
+            const x = x0 + @as(i32, @intCast(i));
+            const y = y0 + @as(i32, @intCast(j));
+            const d = shape.distance(@as(f32, @floatFromInt(x)) + 0.5, @as(f32, @floatFromInt(y)) + 0.5);
+            const cover = std.math.clamp(0.5 - d, 0, 1);
+            t.k[j * size + i] = if (cover >= 1) keep else if (cover <= 0) 0 else @intFromFloat(@round(cover * 256));
+        };
+        t.shape = shape.*;
+        t.reach = reach;
+        return t;
+    }
+
+    /// The factor for pixel (`x`, `y`), or null when its mirror lies outside the table.
+    fn at(t: *const CornerTable, x: i32, y: i32) ?u16 {
+        const s = t.shape.?;
+        const x0: i32 = @intFromFloat(s.cx - s.hw);
+        const y0: i32 = @intFromFloat(s.cy - s.hh);
+        const mx: i32 = @intFromFloat(2 * s.cx);
+        const my: i32 = @intFromFloat(2 * s.cy);
+        // Pixel x mirrors to 2cx - 1 - x.
+        const fx = if (@as(f32, @floatFromInt(x)) + 0.5 < s.cx) x else mx - 1 - x;
+        const fy = if (@as(f32, @floatFromInt(y)) + 0.5 < s.cy) y else my - 1 - y;
+        const i = fx - x0;
+        const j = fy - y0;
+        if (i < 0 or j < 0 or i >= t.reach or j >= t.reach) return null;
+        return t.k[@as(usize, @intCast(j)) * size + @as(usize, @intCast(i))];
+    }
+};
+
+var corner_table: CornerTable = .{};
+
 /// Scales each pixel of `r` by how much of it lies inside `shape`: 0 outside, a fraction on the
 /// curve. Premultiplied pixels, so all four channels scale together.
-fn cut(pixels: []u32, stride: usize, shape: *const draw.canvas.Shape, r: draw.DeviceRect) void {
+fn cut(pixels: []u32, stride: usize, shape: *const draw.canvas.Shape, r: draw.DeviceRect, table: ?*const CornerTable) void {
     if (r.isEmpty()) return;
     var y = r.y0;
     while (y < r.y1) : (y += 1) {
         var x = r.x0;
         while (x < r.x1) : (x += 1) {
+            const i = @as(usize, @intCast(y)) * stride + @as(usize, @intCast(x));
+            if (table) |t| if (t.at(x, y)) |k| {
+                if (k != CornerTable.keep) pixels[i] = scaleBy(pixels[i], k);
+                continue;
+            };
             const d = shape.distance(@as(f32, @floatFromInt(x)) + 0.5, @as(f32, @floatFromInt(y)) + 0.5);
             const cover = std.math.clamp(0.5 - d, 0, 1);
             if (cover >= 1) continue;
-            const i = @as(usize, @intCast(y)) * stride + @as(usize, @intCast(x));
             pixels[i] = fade(pixels[i], cover);
         }
     }
+}
+
+/// `fade` with its factor already worked out (0 clears).
+fn scaleBy(px: u32, k: u32) u32 {
+    if (k == 0) return 0;
+    const rb = ((px & 0x00ff00ff) * k >> 8) & 0x00ff00ff;
+    const ag = ((px >> 8 & 0x00ff00ff) * k) & 0xff00ff00;
+    return rb | ag;
 }
 
 fn fade(px: u32, cover: f32) u32 {

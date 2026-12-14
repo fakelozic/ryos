@@ -1,42 +1,72 @@
-//! tally: a small calculator. Type or click; the answer is there as you go.
+//! tally: the calculator. A window without a title bar (`chrome.zig`): the history on the left,
+//! the sum and its answer at the top, the keys under it. Click or type; the answer is there as
+//! you go. `screen.zig` draws it with zui.Ui; this file is its loop, which zui.run's would be but
+//! for what tally adds: its own corners and edges, the zoom (Ctrl + − 0), the modes (Ctrl+1
+//! Basic, Ctrl+2 Science, which change the window's width), the clipboard, the wheel over the
+//! history, and the desktop's light or dark colours.
+//!
+//! `tally "340+15%"` opens with that sum already in it.
 
 const std = @import("std");
 const zui = @import("zui");
-const app_mod = @import("app.zig");
+const screen = @import("screen.zig");
+const history = @import("history.zig");
 const clip_mod = @import("clip.zig");
-const eval = @import("eval.zig");
-const look = @import("look.zig");
 const chrome = @import("chrome.zig");
-const desktop_fonts = @import("desktop_fonts.zig");
+const dark_mod = @import("dark.zig");
+const shared_mod = @import("shared.zig");
+const fonts_mod = @import("fonts.zig");
+const engine = @import("engine.zig");
 
 const text = zui.text;
+const draw = zui.draw;
 const surface = zui.surface;
 const input = zui.input;
 const sys = zui.os.sys;
+const runner = zui.runner;
+const Ui = zui.Ui;
 
 /// See zui's examples/hello: less resident thread-local memory.
 pub const std_options: std.Options = .{ .signal_stack_size = 1 << 17 };
 
-const zoom = app_mod.zoom;
-
-fn zoomed(comptime v: comptime_int) u32 {
-    return @intFromFloat(@round(@as(f32, v) * zoom));
-}
+/// How far one notch of a mouse wheel moves the history, in its own pixels: a little under two
+/// of its rows, as GTK's `pow(page, 2/3)` gives for a list this tall.
+const wheel_step: f32 = 48;
 
 const Main = struct {
-    app: app_mod.App,
+    gpa: std.mem.Allocator,
     display: *surface.Display,
     seat: *input.Seat,
     clip: clip_mod.Clip,
     window: surface.Toplevel = undefined,
+    ui: Ui,
+    renderer: text.Renderer,
+    app: *screen.App,
+    dark: dark_mod.Watch,
+    /// The dark watch's place in the loop.
+    watched: ?usize = null,
+    /// The data folder's watch, for another window's saves (`shared.zig`), and its place in the
+    /// loop.
+    shared: shared_mod.Watch = .{},
+    shared_slot: ?usize = null,
+    /// A paste from another app on its way (Ctrl+V), and its place in the loop. A new Ctrl+V
+    /// replaces it.
+    pasting: ?clip_mod.Reading = null,
+    pasting_slot: ?usize = null,
     closing: bool = false,
-    look: look.Watch,
-    /// Its place in the loop.
-    looked: ?usize = null,
     /// The window edge under the pointer (`xdg_toplevel.ResizeEdge`), or 0.
     edge: u32 = 0,
-    /// What the blur behind the window was last cut to.
-    shown: chrome.Shown = .{},
+    /// The size, scale and zoom (in hundredths) the last build was for.
+    built: [4]u32 = .{ 0, 0, 0, 0 },
+    /// The smallest size last given to the window (null: give it again).
+    least: ?[2]u32 = null,
+    /// Whether the corners were cut in the last frame: when that changes every pixel is drawn
+    /// again, so the corners come or go everywhere.
+    rounded: ?bool = null,
+
+    fn zoom(m: *const Main) f32 {
+        return m.app.saved.settings.zoom;
+    }
 
     pub fn handle(m: *Main, msg: zui.wl.Message) !void {
         _ = try m.display.handle(msg);
@@ -44,140 +74,337 @@ const Main = struct {
             .close => m.closing = true,
             else => {},
         };
-        if (try m.clip.handle(msg)) |_| {}
+        _ = try m.clip.handle(msg);
         if (try m.seat.handle(msg)) |event| try m.take(event);
     }
 
     fn take(m: *Main, event: input.Event) !void {
         const now = sys.monoNs();
+        const at = runner.stamp(event, now);
         switch (event) {
-            .key => |*e| try m.want(m.app.key(e, now)),
+            .key => |*k| try m.key(k, at),
             .pointer => |*f| {
+                const window = m.window.surface.id;
                 if (f.left != 0) m.edge = 0;
-                if (f.surface != 0) m.edge = chrome.edgeAt(&m.window, f.x, f.y);
+                if (f.surface == window) m.edge = chrome.edgeAt(&m.window, f.x, f.y);
+                // The edges resize before anything inside sees the press.
                 if (m.edge != 0 and f.pressed(input.pointer.button.left)) {
                     return m.window.resize(m.seat.id, m.seat.lastSerial(), m.edge);
                 }
+                if (f.surface == window or f.entered) _ = try m.seat.setCursor(chrome.cursor(m.edge) orelse .default);
+                const z = m.zoom();
+                if (f.target() == window and (f.scroll.dy != 0 or f.scroll.steps120[1] != 0)) {
+                    const dy = if (f.scroll.steps120[1] != 0)
+                        @as(f32, @floatFromInt(f.scroll.steps120[1])) / 120 * wheel_step
+                    else
+                        f.scroll.dy / z;
+                    if (m.app.wheel(f.x / z, f.y / z, dy)) m.ui.refresh();
+                }
+                // The view is drawn at the zoom: it sees the pointer in its own pixels.
                 var g = f.*;
-                g.x /= zoom;
-                g.y /= zoom;
-                try m.want(m.app.mouse(&g, now));
-                _ = try m.seat.setCursor(chrome.cursor(m.edge) orelse m.app.shape());
+                g.x /= z;
+                g.y /= z;
+                for (g.buttons_buf[0..g.button_count]) |*b| {
+                    b.x /= z;
+                    b.y /= z;
+                }
+                m.feed(.{ .pointer = g }, at);
             },
-            else => {},
+            else => m.feed(event, at),
         }
     }
 
-    fn want(m: *Main, w: app_mod.Want) !void {
-        switch (w) {
-            .nothing => {},
-            .close => m.closing = true,
-            .drag => try m.window.move(m.seat.id, m.seat.lastSerial()),
-            .copy => {
-                var buf: [eval.longest]u8 = undefined;
-                const s = m.app.copyText(&buf) orelse return;
+    fn feed(m: *Main, event: input.Event, at: u64) void {
+        var buf: [runner.max_events]zui.ui.Event = undefined;
+        for (runner.translate(event, m.window.surface.id, &buf)) |e| _ = m.ui.inputAt(e, at);
+    }
+
+    fn key(m: *Main, k: *const input.KeyEvent, at: u64) !void {
+        if (k.surface != m.window.surface.id or !k.down()) return;
+        const held = k.state == .repeated;
+        const app = m.app;
+        if (k.mods.ctrl and !k.mods.alt) {
+            if (k.key == .backspace) {
+                app.queue(.erase, at);
+            } else if (held) {
+                return;
+            } else if (k.isKey(.c) or k.isKey(.x)) {
+                var buf: [engine.max_text]u8 = undefined;
+                const s = app.copyText(&buf) orelse return;
                 m.clip.copy(.{ null, null, s }, m.seat.lastSerial()) catch {};
-            },
-            .paste => {
-                const s = (m.clip.read(.clipboard, .text, 1 << 16) catch null) orelse return;
-                defer m.app.gpa.free(s);
-                m.app.put(std.mem.trim(u8, s, " \t\r\n"));
+                return;
+            } else if (k.isKey(.v)) {
+                m.stopPaste();
+                // Another app's text comes later, through the loop (`pasteStep`): waiting for it
+                // here would hold up every event and frame.
+                switch (m.clip.start(.clipboard, .text, max_paste) catch .none) {
+                    .none => return,
+                    .now => |s| {
+                        defer m.gpa.free(s);
+                        app.paste(trimmed(s), at);
+                    },
+                    .reading => |r| {
+                        m.pasting = r;
+                        return;
+                    },
+                }
+            } else if (k.isKey(.q) or k.isKey(.w)) {
+                m.closing = true;
+                return;
+            } else if (k.key == .equal or k.key == .kp_plus) {
+                try m.zoomBy(1);
+                return;
+            } else if (k.key == .minus or k.key == .kp_minus) {
+                try m.zoomBy(-1);
+                return;
+            } else if (k.key == .digit_0 or k.key == .kp_0) {
+                try m.zoomBy(0);
+                return;
+            } else if (k.key == .digit_1 or k.key == .kp_1) {
+                app.setKeys(.basic);
+            } else if (k.key == .digit_2 or k.key == .kp_2) {
+                app.setKeys(.science);
+            } else return;
+            m.ui.refresh();
+            return;
+        }
+        if (k.mods.super) return;
+        switch (k.key) {
+            .enter, .kp_enter => if (!held) app.queue(.enter, at),
+            .escape => if (!held) app.queue(.escape, at),
+            .backspace => app.queue(.back, at),
+            .delete => app.queue(.erase, at),
+            else => {
+                // Alt with a key that types nothing is someone else's shortcut.
+                const s = k.text();
+                if (s.len == 0) return;
+                app.paste(s, at);
             },
         }
+        m.ui.refresh();
+    }
+
+    /// One step bigger (1), smaller (-1), or back to 1 (0).
+    fn zoomBy(m: *Main, step: i32) !void {
+        const z = &m.app.saved.settings.zoom;
+        const zooms = history.zooms;
+        var i: usize = std.mem.findScalar(f32, &zooms, z.*) orelse std.mem.findScalar(f32, &zooms, 1).?;
+        if (step == 0) {
+            i = std.mem.findScalar(f32, &zooms, 1).?;
+        } else if (step > 0) {
+            i = @min(i + 1, zooms.len - 1);
+        } else i -|= 1;
+        if (zooms[i] == z.*) return;
+        z.* = zooms[i];
+        m.app.save();
+        m.least = null;
+        try m.giveLeast(z.*);
+        m.ui.invalidate();
+    }
+
+    /// Drops the paste on its way, if there is one.
+    fn stopPaste(m: *Main) void {
+        if (m.pasting) |*r| r.deinit(m.gpa);
+        m.pasting = null;
+    }
+
+    /// Takes what has arrived of the paste, and pastes it once it is all there. Its place in
+    /// the loop is made afresh each time: a new Ctrl+V may have put another pipe in its place.
+    fn pasteStep(m: *Main, loop: *surface.Loop, now: u64) void {
+        if (m.pasting_slot) |i| loop.remove(i);
+        m.pasting_slot = null;
+        const r = if (m.pasting) |*r| r else return;
+        const done = r.step(m.gpa, now) catch return m.stopPaste();
+        if (done) {
+            m.app.paste(trimmed(r.got.items), now);
+            m.stopPaste();
+            m.ui.refresh();
+            return;
+        }
+        m.pasting_slot = loop.add(r.fd, std.os.linux.POLL.IN) catch return m.stopPaste();
+        loop.wakeAt(r.until);
     }
 
     pub fn update(m: *Main, loop: *surface.Loop) !void {
-        if (m.closing) return loop.stop();
-        const at = sys.monoNs();
-        if (m.looked) |i| if (loop.ready(i) != 0) {
-            m.look.again();
-            m.app.dirty = true;
-        };
-        _ = m.window.surface.check(at);
-        while (m.seat.repeat(at)) |event| try m.take(event);
-        if (try chrome.blur(&m.window, &m.shown)) m.app.dirty = true;
-        const size = m.window.size();
-        const now_size = [2]f32{ @as(f32, @floatFromInt(size[0])) / zoom, @as(f32, @floatFromInt(size[1])) / zoom };
-        if (!std.meta.eql(now_size, m.app.size)) {
-            m.app.size = now_size;
-            m.app.dirty = true;
-        }
+        if (m.closing or m.app.close_asked) return loop.stop();
+        const now = sys.monoNs();
+        if (m.watched) |i| if (loop.ready(i) != 0 and m.dark.again()) m.ui.refresh();
+        if (m.shared_slot) |i| if (loop.ready(i) != 0 and m.shared.again(m.app)) m.ui.refresh();
+        m.pasteStep(loop, now);
+        while (m.seat.repeat(now)) |event| try m.take(event);
+        _ = m.window.surface.check(now);
         const s = &m.window.surface;
-        if (m.app.copied != 0) {
-            if (at >= m.app.copied) {
-                m.app.copied = 0;
-                m.app.dirty = true;
-            } else loop.wakeAt(m.app.copied);
+        const scale = s.wanted();
+        const z = m.zoom();
+        const z100: u32 = @intFromFloat(@round(z * 100));
+        const round = chrome.rounded(&m.window);
+        if (m.rounded != round) {
+            m.rounded = round;
+            m.ui.invalidate();
         }
-        if (m.app.dirty or m.app.moving(at)) s.damageAll();
-        m.app.dirty = false;
+        // While the keys change mode the view asks for a width each frame; the window takes it,
+        // and the view is built again at it before anything is drawn.
+        for (0..2) |_| {
+            const size = m.window.size();
+            const fresh = size[0] != m.built[0] or size[1] != m.built[1] or scale.per120 != m.built[2] or z100 != m.built[3];
+            const ready = s.configured and size[0] > 0 and size[1] > 0 and !m.window.states.suspended and !s.waiting();
+            if (ready and (fresh or m.ui.needsFrameAt(now))) {
+                // The view's pixels are the window's divided by the zoom; drawn at the scale
+                // times the zoom they fill the window.
+                const view_size: [2]u32 = .{
+                    @intFromFloat(@ceil(@as(f32, @floatFromInt(size[0])) / z)),
+                    @intFromFloat(@ceil(@as(f32, @floatFromInt(size[1])) / z)),
+                };
+                const view_scale: draw.Scale = .{ .per120 = @intFromFloat(@round(@as(f32, @floatFromInt(scale.per120)) * z)) };
+                try m.build(view_size, view_scale, now);
+                m.built = .{ size[0], size[1], scale.per120, z100 };
+            }
+            const w = m.app.width_asked orelse break;
+            m.app.width_asked = null;
+            // Maximized or tiled, the compositor's size stands, and the keys fit in it; while
+            // the person drags an edge, theirs does.
+            if (!m.window.states.floating() or m.window.states.resizing) break;
+            // Narrowing needs Basic's smallest size first (`resizeTo` keeps to the smallest).
+            try m.giveLeast(z);
+            // The height stays as the person left it.
+            const want: u32 = @intFromFloat(@round(w * z));
+            if (!m.window.resizeTo(.{ want, m.window.windowSize()[1] })) break;
+        }
+        try m.giveLeast(z);
+        if (m.app.move_asked) {
+            m.app.move_asked = false;
+            try m.window.move(m.seat.id, m.seat.lastSerial());
+        }
+        s.animate(m.ui.animating);
         if (m.window.wantsFrame()) if (try m.window.begin()) |frame| {
             var canvas = frame.canvas();
-            canvas.scale = .{ .per120 = @intFromFloat(@round(@as(f32, @floatFromInt(frame.scale.per120)) * zoom)) };
-            m.app.paint(&canvas, at);
-            // It painted every pixel, so every corner is cut, not only the damaged ones.
-            chrome.finish(&m.window, frame.pixels, frame.width, frame.height, frame.scale, &.{zui.draw.DeviceRect.whole(frame.width, frame.height)});
+            canvas.scale = .{ .per120 = @intFromFloat(@round(@as(f32, @floatFromInt(frame.scale.per120)) * z)) };
+            const redraw = frame.redraw.items();
+            draw.replay(&canvas, &m.ui.list, redraw, .{
+                .background = m.app.bg,
+                .text = m.renderer.textRenderer(),
+            });
+            chrome.finish(&m.window, frame.pixels, frame.width, frame.height, frame.scale, redraw);
             try m.window.present(&frame);
-            // What moved gets one more frame, to land exactly where it is going.
-            if (m.app.moving(at)) s.damageAll();
         };
-        loop.wakeAt(m.seat.deadline());
         loop.wakeAt(s.deadline());
+        loop.wakeAt(m.seat.deadline());
+        if (m.ui.deadline()) |t| if (t > now) loop.wakeAt(t);
+    }
+
+    /// Gives the window the smallest size the keys need now (`App.leastKeys`), if it changed.
+    fn giveLeast(m: *Main, z: f32) !void {
+        const least = scaled(screen.minFor(m.app.leastKeys()), z);
+        if (m.least) |l| if (std.meta.eql(l, least)) return;
+        try m.window.setMinSize(least);
+        m.least = least;
+    }
+
+    fn build(m: *Main, size: [2]u32, scale: draw.Scale, now: u64) !void {
+        const env: screen.Env = .{ .dark = m.dark.dark };
+        for (0..m.ui.buildLimit()) |_| {
+            m.ui.beginFrame(.{ .size = size, .scale = scale, .now = now });
+            screen.view(&m.ui, m.app, env);
+            const out = m.ui.endFrame() catch |err| {
+                if (err == error.DuplicateId) std.log.err("two things have the id of \"{s}\"", .{m.ui.duplicate()});
+                return err;
+            };
+            m.window.surface.damageRegion(&out.damage);
+            if (!m.ui.needs) break;
+        }
     }
 };
 
+/// The most bytes a paste takes.
+const max_paste = 1 << 12;
+
+/// Pasted text without the spaces and line ends round it.
+fn trimmed(s: []const u8) []const u8 {
+    return std.mem.trim(u8, s, " \t\r\n");
+}
+
+/// A logical size at the zoom.
+fn scaled(v: [2]u32, zoom: f32) [2]u32 {
+    return .{
+        @intFromFloat(@round(@as(f32, @floatFromInt(v[0])) * zoom)),
+        @intFromFloat(@round(@as(f32, @floatFromInt(v[1])) * zoom)),
+    };
+}
+
 pub fn main(init: std.process.Init.Minimal) !void {
     const gpa = std.heap.c_allocator;
+    const env: sys.Environ = .of(init.environ);
     var fonts: text.Fonts = .{};
-    try desktop_fonts.load(&fonts, .of(init.environ), &.{ .sans, .mono });
+    try fonts_mod.desktop(&fonts, env);
     var cache: text.GlyphCache = try .init(gpa, .{});
-    var renderer: text.Renderer = .{ .fonts = &fonts, .cache = &cache };
+    defer cache.deinit();
+
+    var app: screen.App = .init(gpa);
+    defer app.deinit();
+    const data = history.folder(env);
+    if (data) |*d| app.load(d.slice());
+
+    // tally "340+15%" opens with that already in it.
+    var args = init.args.iterate();
+    _ = args.skip();
+    while (args.next()) |a| app.paste(a, 0);
 
     var display: surface.Display = undefined;
-    try display.init(.of(init.environ));
+    try display.init(env);
     defer display.deinit();
     var seat: input.Seat = undefined;
     try seat.init(&display.conn, &display.globals, .{});
     defer seat.deinit();
 
     var m: Main = .{
-        .app = .{ .gpa = gpa, .fonts = &fonts, .renderer = &renderer },
+        .gpa = gpa,
         .display = &display,
         .seat = &seat,
         .clip = try .init(gpa, &display.conn, &display.globals, seat.id),
-        .look = .init(.of(init.environ)),
+        .ui = .init(gpa, .{ .fonts = &fonts, .theme = &zui.ui.Theme.dark }),
+        .renderer = .{ .fonts = &fonts, .cache = &cache },
+        .app = &app,
+        .dark = .init(env),
     };
     defer m.clip.deinit();
-    defer m.app.deinit();
+    defer m.ui.deinit();
+    defer m.dark.deinit();
+    defer m.stopPaste();
+    m.shared = .init(app.data_dir);
+    defer m.shared.deinit();
 
-    // tally "340 + 15%" opens with that already in it.
-    var args = init.args.iterate();
-    _ = args.skip();
-    while (args.next()) |a| {
-        if (m.app.entry.items.len > 0) m.app.put(" ");
-        m.app.put(a);
-    }
-
+    const z = app.saved.settings.zoom;
+    const keys = app.saved.settings.keys;
     try m.window.init(&display, .{
         .title = "Calculator",
         .app_id = "tally",
-        .size = .{ zoomed(app_mod.width), zoomed(app_mod.height) },
-        .min_size = .{ zoomed(app_mod.width), zoomed(app_mod.min_height) },
+        .size = scaled(screen.sizeFor(keys), z),
+        .min_size = scaled(screen.minFor(keys), z),
         .decorations = chrome.decorations,
         .surface = .{ .format = .argb8888 },
     });
     defer m.window.deinit();
+    m.least = scaled(screen.minFor(keys), z);
     var loop: surface.Loop = .init(&display.conn);
-    if (m.look.fd >= 0) m.looked = try loop.add(m.look.fd, std.os.linux.POLL.IN);
+    if (m.dark.fd >= 0) m.watched = try loop.add(m.dark.fd, std.os.linux.POLL.IN);
+    if (m.shared.fd >= 0) m.shared_slot = try loop.add(m.shared.fd, std.os.linux.POLL.IN);
     try loop.run(&m);
+    // Another window may have saved since the loop last looked: take that first, so this
+    // window's save keeps it.
+    _ = m.shared.again(&app);
+    app.save();
 }
 
 test {
     _ = chrome;
-    _ = desktop_fonts;
-    _ = app_mod;
+    _ = @import("desktop_fonts.zig");
     _ = clip_mod;
-    _ = eval;
-    _ = look;
-    _ = @import("dots.zig");
+    _ = dark_mod;
+    _ = shared_mod;
+    _ = engine;
+    _ = history;
+    _ = @import("theme.zig");
+    _ = screen;
+    _ = @import("scenes.zig");
+    _ = @import("centre.zig");
 }
