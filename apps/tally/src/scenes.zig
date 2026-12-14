@@ -120,6 +120,15 @@ pub const Play = struct {
         }
     }
 
+    /// The person drags the window's edge to width `w`: the window takes it (the compositor's
+    /// size stands while they drag), and a frame 8 ms on is built at it.
+    pub fn edge(p: *Play, w: u32) !void {
+        try p.h.resize(.{ w, p.h.size[1] });
+        p.h.advance(ms(8));
+        _ = try p.h.frame(view, p);
+        try std.testing.expectEqual(@as(?f32, null), p.app.width_asked);
+    }
+
     pub fn geo(p: *Play) screen.Geo {
         return p.app.geo.?;
     }
@@ -600,9 +609,8 @@ test "the switch picks Science and asks the window to widen; Basic hides the sci
     defer h.deinit();
     defer app.deinit();
     try std.testing.expectEqual(history.Keys.science, app.saved.settings.keys);
-    // Part of the way: the window has widened some, the keys keep their size, the science keys
-    // are on their way in (not for clicking yet), and the window may still not be narrower than
-    // Basic's smallest.
+    // Part of the way: the window has widened some, the keys keep their size, and the science
+    // keys are on their way in (not for clicking yet).
     const basic_w = screen.sizeFor(.basic)[0];
     const science_w = screen.sizeFor(.science)[0];
     var g = app.geo.?;
@@ -610,15 +618,13 @@ test "the switch picks Science and asks the window to widen; Basic hides the sci
     try std.testing.expect(g.sci > 0 and g.sci < 1);
     try std.testing.expect(g.shows(sci));
     try std.testing.expectEqual(@as(f32, 48), g.d);
-    try std.testing.expectEqual(history.Keys.basic, app.leastKeys());
     var p: Play = .{ .h = &h, .app = &app, .env = .{}, .size = h.size };
     try p.settle();
-    // There: Science's width and smallest size, and the keys all their size.
+    // There: Science's width, and the keys all their size.
     g = app.geo.?;
     try std.testing.expectEqual(science_w, h.size[0]);
     try std.testing.expectEqual(@as(f32, 1), g.sci);
     try std.testing.expectEqual(@as(f32, 48), g.d);
-    try std.testing.expectEqual(history.Keys.science, app.leastKeys());
     try std.testing.expectEqual(@as(?f32, null), app.widen_base);
     // And back: narrower each frame, down to Basic's width, the science keys gone.
     app.setKeys(.basic);
@@ -635,7 +641,6 @@ test "the switch picks Science and asks the window to widen; Basic hides the sci
     try std.testing.expect(frames > 8);
     try std.testing.expectEqual(basic_w, h.size[0]);
     try std.testing.expect(!app.geo.?.shows(sci));
-    try std.testing.expectEqual(history.Keys.basic, app.leastKeys());
 }
 
 test "the window widens from the width it had: a wide Basic window grows by the science keys" {
@@ -655,4 +660,87 @@ test "the window widens from the width it had: a wide Basic window grows by the 
     try p.frame();
     try p.settle();
     try std.testing.expectEqual(@as(u32, 900), h.size[0]);
+}
+
+test "dragging the window wide enough opens the science keys, and too narrow closes them" {
+    const fonts = fonts_mod.forTests();
+    var h: Harness = undefined;
+    var app: screen.App = undefined;
+    try play(std.testing.allocator, .{ .name = "t" }, &h, &fonts, &app);
+    defer h.deinit();
+    defer app.deinit();
+    var p: Play = .{ .h = &h, .app = &app, .env = .{}, .size = h.size };
+    const eq_right = p.geo().cell(k_eq).right() - @as(f32, @floatFromInt(h.size[0]));
+
+    // Where they would just fit, not yet: an edge held there doesn't flicker them.
+    try p.edge(screen.science_fits);
+    try std.testing.expectEqual(history.Keys.basic, app.saved.settings.keys);
+    // A little wider, they come, and the window keeps the width the hand gave it.
+    try p.edge(screen.science_opens);
+    try std.testing.expectEqual(history.Keys.science, app.saved.settings.keys);
+    try p.settle();
+    try std.testing.expectEqual(screen.science_opens, h.size[0]);
+    var g = p.geo();
+    try std.testing.expectEqual(@as(f32, 1), g.sci);
+    try std.testing.expectEqual(@as(f32, 48), g.d);
+    try std.testing.expect(!g.going);
+
+    // Back to where they just fit, they stay.
+    try p.edge(screen.science_fits);
+    try std.testing.expectEqual(history.Keys.science, app.saved.settings.keys);
+    // Narrower, they go, sliding out at the left while the rest keep their size and place.
+    const narrow = screen.science_fits - 60;
+    try p.edge(narrow);
+    try std.testing.expectEqual(history.Keys.basic, app.saved.settings.keys);
+    var frames: usize = 0;
+    while (p.geo().sci > 0) : (frames += 1) {
+        if (frames == 100) return error.NotSettled;
+        g = p.geo();
+        try std.testing.expect(g.going);
+        try std.testing.expectEqual(@as(f32, 48), g.d);
+        try std.testing.expectEqual(eq_right, g.cell(k_eq).right() - @as(f32, @floatFromInt(h.size[0])));
+        h.advance(ms(16));
+        try p.frame();
+    }
+    try std.testing.expect(frames > 8);
+    try std.testing.expectEqual(narrow, h.size[0]);
+    try std.testing.expect(!p.geo().shows(sci));
+    try std.testing.expectEqual(@as(?f32, null), app.widen_base);
+}
+
+test "only a width crossing the line opens them: a wide Basic window made wider stays Basic" {
+    const fonts = fonts_mod.forTests();
+    var h: Harness = undefined;
+    var app: screen.App = undefined;
+    try play(std.testing.allocator, .{ .name = "t", .size = .{ 900, 500 } }, &h, &fonts, &app);
+    defer h.deinit();
+    defer app.deinit();
+    var p: Play = .{ .h = &h, .app = &app, .env = .{}, .size = h.size };
+    try p.edge(1000);
+    try std.testing.expectEqual(history.Keys.basic, app.saved.settings.keys);
+    // Made too narrow and wide again (back from maximised, say), they open.
+    try p.edge(screen.sizeFor(.basic)[0]);
+    try p.edge(1000);
+    try std.testing.expectEqual(history.Keys.science, app.saved.settings.keys);
+    try p.settle();
+    try std.testing.expectEqual(@as(u32, 1000), h.size[0]);
+}
+
+test "the keys a click brings don't count as the window crossing the line" {
+    const fonts = fonts_mod.forTests();
+    var h: Harness = undefined;
+    var app: screen.App = undefined;
+    try play(std.testing.allocator, .{ .name = "t" }, &h, &fonts, &app);
+    defer h.deinit();
+    defer app.deinit();
+    var p: Play = .{ .h = &h, .app = &app, .env = .{}, .size = h.size };
+    app.setKeys(.science);
+    try p.frame();
+    try p.settle();
+    try std.testing.expectEqual(screen.sizeFor(.science)[0], h.size[0]);
+    app.setKeys(.basic);
+    try p.frame();
+    try p.settle();
+    try std.testing.expectEqual(history.Keys.basic, app.saved.settings.keys);
+    try std.testing.expectEqual(screen.sizeFor(.basic)[0], h.size[0]);
 }

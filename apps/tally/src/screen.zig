@@ -332,6 +332,11 @@ pub const App = struct {
     widen_base: ?f32 = null,
     /// The width (view pixels) the window should take before this frame is built again.
     width_asked: ?f32 = null,
+    /// The width and scale the last frame was built at, to see the window's width cross the
+    /// science keys' (`fitKeys`).
+    fit_last: ?Fit = null,
+
+    const Fit = struct { w: u32, scale: draw.Scale };
 
     pub fn init(gpa: std.mem.Allocator) App {
         return .{ .gpa = gpa, .hist = .init(gpa), .undo = .init(gpa) };
@@ -356,12 +361,6 @@ pub const App = struct {
         if (app.saved.settings.keys == k) return;
         app.saved.settings.keys = k;
         app.save();
-    }
-
-    /// Whose smallest size the window has now: Basic's while the science keys come or go, so it
-    /// can narrow.
-    pub fn leastKeys(app: *const App) history.Keys {
-        return if (app.widen_base != null) .basic else app.saved.settings.keys;
     }
 
     /// Keeps everything now.
@@ -451,12 +450,24 @@ pub fn sizeFor(k: history.Keys) [2]u32 {
     return .{ @intFromFloat(Geo.tape_w + 2 * Geo.side + grid[0]), @intFromFloat(Geo.disp_h + grid[1] + Geo.under) };
 }
 
-/// The smallest: as wide as designed, so the keys keep their size, and as tall as the keys under
-/// the display at its least.
+/// The smallest size these keys fit in: as wide as designed, so the keys keep their size, and as
+/// tall as the keys under the display at its least.
 pub fn minFor(k: history.Keys) [2]u32 {
     const grid = Geo.keysSize(k);
     return .{ sizeFor(k)[0], @intFromFloat(Geo.disp_least + grid[1] + Geo.under) };
 }
+
+/// The window's smallest size, with either keys: Basic's, so a Science window can be made
+/// narrower than its keys need, and they go (`fitKeys`).
+pub fn least() [2]u32 {
+    return minFor(.basic);
+}
+
+/// Made narrower than this (view pixels), the window closes the science keys: they no longer fit.
+pub const science_fits = minFor(.science)[0];
+/// Made this wide, it opens them: a little past where they fit, so an edge held near the line
+/// doesn't open and close them with every pixel.
+pub const science_opens = science_fits + 8;
 
 pub const Geo = struct {
     win: Rect,
@@ -484,6 +495,10 @@ pub const Geo = struct {
     /// How far in the science keys are (`App.sci_t`): with less than 1 they are on their way, and
     /// can't be clicked.
     sci: f32,
+    /// The science keys are going. They can't be clicked, and if the window is already too
+    /// narrow for them (made so by hand) they slide out under the history column rather than
+    /// squeeze the rest.
+    going: bool,
 
     const col_gap = 4;
     const row_gap = 5;
@@ -515,17 +530,23 @@ pub const Geo = struct {
         return if (k == .science) split + 7 * col_gap else 3 * col_gap;
     }
 
+    /// The spaces between a row's keys with the science keys `sci` of the way in.
+    fn fixedOf(sci: f32) f32 {
+        return gapsOf(.basic) + sci * (gapsOf(.science) - gapsOf(.basic));
+    }
+
     /// How much wider the science keys make the grid (and the window).
     pub const science_extra = keysSize(.science)[0] - keysSize(.basic)[0];
 
     pub fn of(win_size: [2]u32, head_line: f32, keys_shown: history.Keys) Geo {
-        return at(win_size, head_line, if (keys_shown == .science) 1 else 0);
+        return at(win_size, head_line, if (keys_shown == .science) 1 else 0, false);
     }
 
-    /// The layout with the science keys `sci` of the way in. They come in at the left of the
-    /// rest, which keep their place at the right; a window that widens by `science_extra` times
-    /// `sci` keeps every key its size.
-    pub fn at(win_size: [2]u32, head_line: f32, sci: f32) Geo {
+    /// The layout with the science keys `sci` of the way in, coming or `going`. They come in at
+    /// the left of the rest, which keep their place at the right; a window that widens by
+    /// `science_extra` times `sci` keeps every key its size. A window too small shrinks the keys
+    /// to fit, except that keys going don't count: they slide out at the left instead.
+    pub fn at(win_size: [2]u32, head_line: f32, sci: f32, going: bool) Geo {
         const win: Rect = .{ .w = @floatFromInt(win_size[0]), .h = @floatFromInt(win_size[1]) };
         const tape: Rect = .{ .w = @min(tape_w, win.w), .h = win.h };
         const head_y: f32 = 18;
@@ -537,15 +558,15 @@ pub const Geo = struct {
         // The keys at their own size, smaller only where the window can't fit them (with the
         // display at its least). They sit at the bottom right, under the sum's end, and the
         // display takes everything over them.
-        const cols = 4 + 3 * sci;
-        const fixed = gapsOf(.basic) + sci * (gapsOf(.science) - gapsOf(.basic));
         const room_w = @max(main.w - 2 * side, 0);
         const room_h = @max(win.h - under - disp_least, 0);
         const row_h = @min(cell_h, @max(room_h - 4 * row_gap, 0) / 5);
-        const col_w = @min(cell_w, row_h * widest, @max(room_w - fixed, 0) / cols);
-        const grid_w = cols * col_w + fixed;
+        const fit = if (going) 0 else sci;
+        const col_w = @min(cell_w, row_h * widest, @max(room_w - fixedOf(fit), 0) / (4 + 3 * fit));
+        const grid_w = (4 + 3 * sci) * col_w + fixedOf(sci);
         const grid_h = 5 * row_h + 4 * row_gap;
-        const grid: Rect = .{ .x = main.x + side + @max(room_w - grid_w, 0), .y = win.h - under - grid_h, .w = grid_w, .h = grid_h };
+        // At the right of the room (past its left edge if keys going don't fit).
+        const grid: Rect = .{ .x = main.x + side + room_w - grid_w, .y = win.h - under - grid_h, .w = grid_w, .h = grid_h };
         const u = @max(28, @floor(@min(col_w, row_h)));
         return .{
             .win = win,
@@ -563,6 +584,7 @@ pub const Geo = struct {
             .row_h = row_h,
             .d = @floor(@min(u * 0.98, @min(col_w, row_h))),
             .sci = sci,
+            .going = going and sci > 0,
         };
     }
 
@@ -688,7 +710,9 @@ pub fn view(ui: *Ui, app: *App, env: Env) void {
     const quiet = theme.mixed(&theme.quiet_light, &theme.quiet_dark, app.dark_t.get(ui));
     const dot = theme.mixed(&theme.dot_light, &theme.dot_dark, app.dark_t.get(ui));
     app.bg = pal.bg;
-    const g = Geo.at(ui.info.size, lineOf(ui, headStyle()), scienceIn(ui, app));
+    fitKeys(ui, app);
+    const q = scienceIn(ui, app);
+    const g = Geo.at(ui.info.size, lineOf(ui, headStyle()), q, app.sci_t.to == 0);
     app.geo = g;
 
     ui.column(.{});
@@ -714,6 +738,29 @@ pub fn view(ui: *Ui, app: *App, env: Env) void {
     keypad(ui, app, g, &pal);
     toast(ui, app, g, &pal);
     card(ui, app, env, g, &pal, &quiet, &dot);
+}
+
+/// The science keys open by themselves when the window is made wide enough for them, and close
+/// when it is made too narrow: by the person dragging an edge, maximising, tiling, or back. Only
+/// a width that crosses the line counts, so Basic picked in a wide window stays. The window
+/// following a click (or another window's pick) is not being resized by anyone, and a zoom
+/// changes the view's width with its scale: neither counts.
+fn fitKeys(ui: *Ui, app: *App) void {
+    const now: App.Fit = .{ .w = ui.info.size[0], .scale = ui.info.scale };
+    const last = app.fit_last orelse now;
+    app.fit_last = now;
+    if (app.widen_base != null or last.scale.per120 != now.scale.per120) return;
+    const k: history.Keys = if (last.w < science_opens and now.w >= science_opens)
+        .science
+    else if (last.w >= science_fits and now.w < science_fits)
+        .basic
+    else
+        return;
+    if (app.saved.settings.keys == k) return;
+    app.setKeys(k);
+    // Straight to the keys' track, so `scienceIn` doesn't take it for a click and resize the
+    // window: the window has the width it was given.
+    app.sci_t.set(ui, if (k == .science) 1 else 0, 0);
 }
 
 /// How far in the science keys are this frame. While they come or go, the window is asked to
@@ -964,7 +1011,7 @@ fn keypad(ui: *Ui, app: *App, g: Geo, pal: *const theme.Palette) void {
         if (cell.w < 1 or cell.h < 1) continue;
         // The science keys on their way in or out: coming out from beside the history column,
         // fading, and not for clicking yet.
-        const moving = i >= main_count and g.sci < 1;
+        const moving = i >= main_count and (g.sci < 1 or g.going);
         if (moving and cell.right() <= g.main.x) continue;
         // Where the circle shows (its edges on whole pixels): the label goes in its middle.
         const f = g.face(i).snapped(ui.info.scale);

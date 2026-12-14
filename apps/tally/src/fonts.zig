@@ -9,17 +9,17 @@ const desktop_fonts = @import("desktop_fonts.zig");
 
 /// Where each face is in the fonts.
 pub const Face = enum(u8) {
-    /// Text, 400: history rows, the card, the column's foot.
+    /// Text, 500: history rows, the card, the column's foot.
     text = 0,
-    /// Text, 600: headings, Clear.
+    /// Text, 700: headings, Clear.
     strong,
-    /// Display, 300: Quiet's keys.
+    /// Display, 400: Quiet's keys.
     light,
-    /// Display, 400: the sum, the answer line, Dot's operators.
+    /// Display, 500: the sum, the answer line, Dot's operators.
     display,
-    /// Text, 500: the history's answers, Undo.
+    /// Text, 600: the history's answers, Undo.
     medium,
-    /// The monospace font: Dot's digits, sum, answer and history.
+    /// The monospace font, 500: Dot's digits, sum, answer and history.
     mono,
 
     pub fn id(f: Face) text.FaceId {
@@ -27,13 +27,15 @@ pub const Face = enum(u8) {
     }
 };
 
+/// One step heavier than the design's 300–600 (2026-12-14): thin strokes lose contrast on a
+/// dark background, and dark themes should avoid weights under 400.
 const roles = [_]desktop_fonts.Role{
-    .{ .kind = .sans, .weight = 400 },
-    .{ .kind = .sans, .weight = 600 },
-    .{ .kind = .sans, .weight = 300, .display = true },
-    .{ .kind = .sans, .weight = 400, .display = true },
     .{ .kind = .sans, .weight = 500 },
-    .{ .kind = .mono },
+    .{ .kind = .sans, .weight = 700 },
+    .{ .kind = .sans, .weight = 400, .display = true },
+    .{ .kind = .sans, .weight = 500, .display = true },
+    .{ .kind = .sans, .weight = 600 },
+    .{ .kind = .mono, .weight = 500 },
 };
 
 /// Every face from the desktop's fonts, in `Face`'s order.
@@ -45,7 +47,7 @@ pub fn desktop(fonts: *text.Fonts, env: zui.os.sys.Environ) !void {
 pub fn forTests() text.Fonts {
     var f: text.Fonts = .{};
     const inter = zui.ui.fonts.inter_variable;
-    const weights = [_]f32{ 400, 600, 300, 400, 500, 400 };
+    const weights = [_]f32{ 500, 700, 400, 500, 600, 500 };
     for (weights, 0..) |w, i| {
         const opsz: f32 = if (i == 2 or i == 3) 32 else 14;
         _ = f.addVariable(inter, &.{ .wght(w), .opsz(opsz) }) catch unreachable;

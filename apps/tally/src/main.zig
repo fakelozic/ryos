@@ -264,13 +264,10 @@ const Main = struct {
             // Maximized or tiled, the compositor's size stands, and the keys fit in it; while
             // the person drags an edge, theirs does.
             if (!m.window.states.floating() or m.window.states.resizing) break;
-            // Narrowing needs Basic's smallest size first (`resizeTo` keeps to the smallest).
-            try m.giveLeast(z);
             // The height stays as the person left it.
             const want: u32 = @intFromFloat(@round(w * z));
             if (!m.window.resizeTo(.{ want, m.window.windowSize()[1] })) break;
         }
-        try m.giveLeast(z);
         if (m.app.move_asked) {
             m.app.move_asked = false;
             try m.window.move(m.seat.id, m.seat.lastSerial());
@@ -292,9 +289,9 @@ const Main = struct {
         if (m.ui.deadline()) |t| if (t > now) loop.wakeAt(t);
     }
 
-    /// Gives the window the smallest size the keys need now (`App.leastKeys`), if it changed.
+    /// Gives the window its smallest size at the zoom (`screen.least`), if it changed.
     fn giveLeast(m: *Main, z: f32) !void {
-        const least = scaled(screen.minFor(m.app.leastKeys()), z);
+        const least = scaled(screen.least(), z);
         if (m.least) |l| if (std.meta.eql(l, least)) return;
         try m.window.setMinSize(least);
         m.least = least;
@@ -379,12 +376,12 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .title = "Calculator",
         .app_id = "tally",
         .size = scaled(screen.sizeFor(keys), z),
-        .min_size = scaled(screen.minFor(keys), z),
+        .min_size = scaled(screen.least(), z),
         .decorations = chrome.decorations,
         .surface = .{ .format = .argb8888 },
     });
     defer m.window.deinit();
-    m.least = scaled(screen.minFor(keys), z);
+    m.least = scaled(screen.least(), z);
     var loop: surface.Loop = .init(&display.conn);
     if (m.dark.fd >= 0) m.watched = try loop.add(m.dark.fd, std.os.linux.POLL.IN);
     if (m.shared.fd >= 0) m.shared_slot = try loop.add(m.shared.fd, std.os.linux.POLL.IN);
