@@ -215,23 +215,25 @@
   .toast .tt { display: grid; gap: 3px; }
   .toast .tt small { font-size: 12px; opacity: .6; }
   .toast .count { display: none; }
-  /* On the phone the undo is a card across the display, styled by the look, with a countdown of
-     the six seconds it lasts. It is bigger than a toast: clearing is rare and worth a clear way back. */
+  /* The undo is a card, styled by the look, with a countdown of the six seconds it lasts: across
+     the display on the phone, at the top of the history column on the PC. It is bigger than a
+     toast: clearing is rare and worth a clear way back. (The PC once had a small inverted pill
+     here; the user preferred the phone's card, so both use it.) */
   .phone .toast { left: 16px; right: 16px; top: calc(env(safe-area-inset-top) + 60px); bottom: auto; transform: translateY(-10px); white-space: normal; padding: 16px 14px 16px 20px; font-size: 16px; justify-content: space-between; overflow: hidden; }
   .phone .toast.on { transform: none; }
   body:not(.solo) .phone .toast { top: 92px; }
-  .phone .toast .count { display: block; position: absolute; left: 0; right: 0; bottom: 0; }
+  :is(.phone, .pc) .toast .count { display: block; position: absolute; left: 0; right: 0; bottom: 0; }
   .phone .toast button { padding: 10px 18px; font-size: 15px; }
-  .look-quiet .phone .toast { background: var(--bg); color: var(--ink); border-radius: 18px; box-shadow: inset 0 0 0 1px var(--faint), 0 10px 30px rgba(0,0,0,.28); }
-  .look-quiet .phone .toast button { background: none; color: var(--op-ink); font-weight: 500; }
-  .look-quiet .phone .toast .count { height: 2px; background: var(--op-ink); transform-origin: left; animation: count-line 6s linear forwards; }
+  .look-quiet :is(.phone, .pc) .toast { background: var(--bg); color: var(--ink); border-radius: 18px; box-shadow: inset 0 0 0 1px var(--faint), 0 10px 30px rgba(0,0,0,.28); }
+  .look-quiet :is(.phone, .pc) .toast button { background: none; color: var(--op-ink); font-weight: 500; }
+  .look-quiet :is(.phone, .pc) .toast .count { height: 2px; background: var(--op-ink); transform-origin: left; animation: count-line 6s linear forwards; }
   @keyframes count-line { to { transform: scaleX(0); } }
-  .look-dot .phone .toast { background: var(--key); color: var(--ink); border-radius: 26px; corner-shape: squircle; box-shadow: 0 10px 30px rgba(0,0,0,.3); font-family: "JetBrains Mono", "JetBrainsMono Nerd Font", ui-monospace, monospace; padding-bottom: 22px; }
-  .look-dot .phone .toast button { background: var(--eq); color: var(--eq-ink); border-radius: 14px; corner-shape: squircle; font-weight: 600; }
-  .look-dot .phone .toast .count { display: flex; gap: 5px; left: 20px; bottom: 10px; }
-  .look-dot .phone .toast .count i { width: 5px; height: 5px; border-radius: 50%; background: var(--eq); animation: count-dot 0s linear forwards; animation-delay: calc(var(--i) * .5s); }
+  .look-dot :is(.phone, .pc) .toast { background: var(--key); color: var(--ink); border-radius: 26px; corner-shape: squircle; box-shadow: 0 10px 30px rgba(0,0,0,.3); font-family: "JetBrains Mono", "JetBrainsMono Nerd Font", ui-monospace, monospace; padding-bottom: 22px; }
+  .look-dot :is(.phone, .pc) .toast button { background: var(--eq); color: var(--eq-ink); border-radius: 14px; corner-shape: squircle; font-weight: 600; }
+  .look-dot :is(.phone, .pc) .toast .count { display: flex; gap: 5px; left: 20px; bottom: 10px; }
+  .look-dot :is(.phone, .pc) .toast .count i { width: 5px; height: 5px; border-radius: 50%; background: var(--eq); animation: count-dot 0s linear forwards; animation-delay: calc(var(--i) * .5s); }
   @keyframes count-dot { to { background: var(--faint); } }
-  @media (prefers-reduced-motion: reduce) { .phone .toast .count, .phone .toast .count i { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { :is(.phone, .pc) .toast .count, :is(.phone, .pc) .toast .count i { animation: none; } }
   /* While history dissolves: the mask that eats it, and the line of dots at its edge. */
   .wiping { -webkit-mask-image: paint(wipe-mask), linear-gradient(transparent, #000 28px); mask-image: paint(wipe-mask), linear-gradient(transparent, #000 28px); mask-composite: intersect; -webkit-mask-composite: source-in; }
   .pc .wiping { mask-image: paint(wipe-mask); -webkit-mask-image: paint(wipe-mask); }
@@ -258,7 +260,16 @@
   .pc .tape .foot { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--muted); padding-top: 8px; }
   .pc .tape .foot button { border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; padding: 4px 8px; border-radius: 6px; }
   .pc .tape .foot button:hover { color: var(--ink); }
-  .pc .tape .toast { bottom: 44px; font-size: 12px; }
+  .pc .tape .toast { left: 8px; right: 8px; top: 44px; bottom: auto; transform: translateY(-8px); white-space: normal; padding: 12px 8px 12px 14px; font-size: 13px; justify-content: space-between; overflow: hidden; }
+  .pc .tape .toast.on { transform: none; }
+  .pc .tape .toast .tt small { font-size: 11px; }
+  .pc .tape .toast button { padding: 7px 12px; font-size: 13px; }
+  .look-quiet .pc .tape .toast { background: var(--tape); border-radius: 14px; }
+  .pc .tape .toast .tt > span { white-space: nowrap; }
+  .look-dot .pc .tape .toast { border-radius: 18px; padding: 12px 6px 18px 12px; gap: 8px; font-size: 12px; }
+  .look-dot .pc .tape .toast button { border-radius: 10px; padding: 6px 10px; font-size: 12px; }
+  .look-dot .pc .tape .toast .count { left: 14px; bottom: 8px; gap: 4px; }
+  .look-dot .pc .tape .toast .count i { width: 4px; height: 4px; }
   .pc .main { display: flex; flex-direction: column; min-width: 0; padding: 0 16px 14px; }
   .pc .disp { height: 158px; flex: none; padding: 10px 10px 8px; }
   .pc .expr { font-size: 38px; }
@@ -548,7 +559,7 @@
     } else {
       el.innerHTML = `<div class="tape"><h4>History</h4><div class="list"></div>
         <div class="foot"><button class="degbtn"></button><button class="clearbtn">Clear</button></div>
-        <div class="toast"><span></span><button>Undo</button></div></div>
+        <div class="toast"><span class="tt"><span></span><small></small></span><button>Undo</button><span class="count"></span></div></div>
         <div class="main"><div class="disp"><div class="scroll"></div><div class="expr" data-k="expr"></div><div class="res" data-k="res"></div></div><div class="keys"></div></div>
 `;
       const grid = el.querySelector('.keys');
@@ -750,7 +761,7 @@
     if (!c.hist.length) return;
     const n = c.hist.length;
     c.undo = c.hist; c.hist = []; save(c);
-    toast(c, 'History cleared', c.kind === 'phone' ? `${n} ${n === 1 ? 'sum' : 'sums'}` : '');
+    toast(c, 'History cleared', `${n} ${n === 1 ? 'sum' : 'sums'}`);
     // Let the sheet get out of the way first, then dissolve what is there.
     setTimeout(() => wipe(c, false, () => draw(c)), c.kind === 'phone' ? 220 : 0);
   }

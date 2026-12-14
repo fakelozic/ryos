@@ -1753,6 +1753,11 @@ fn capsule(out: *[14][2]f32, ang: f32, from: f32, to: f32, half: f32) void {
 
 // ── the undo ────────────────────────────────────────────────────────────────────────────────
 
+/// The undo after Clear: the phone calculator's card (`zroid-tools/apps/calculator/src/screen.zig`)
+/// in each look, at the top of the history column it cleared, with its text sized to the column.
+/// Quiet: the column's own colour with a soft shadow, Undo as orange text, and the six seconds
+/// as an orange line along the bottom. Dot: a key-grey card in the mono type, a red Undo button,
+/// and twelve red dots going out one each half second.
 fn toast(ui: *Ui, app: *App, g: Geo, pal: *const theme.Palette) void {
     const now = ui.time();
     app.undo_btn = null;
@@ -1765,30 +1770,74 @@ fn toast(ui: *Ui, app: *App, g: Geo, pal: *const theme.Palette) void {
     }
     const a = app.toast_t.get(ui);
     if (a <= 0) return;
-    const s = style(.text, 12);
-    const bs = style(.strong, 12);
-    const line = lineOf(ui, s);
-    const msg = "History cleared";
-    const mw = text.measure(ui.fonts, s, msg);
-    const bw = text.measure(ui.fonts, bs, "Undo") + 20;
-    const h: f32 = 8 + line + 8 + 4;
-    const w = 16 + mw + 10 + bw + 4;
-    const r: Rect = .{ .x = g.tape.x + (g.tape.w - w) / 2, .y = g.foot.y - 10 - h + 8 * (1 - a), .w = w, .h = h };
-    const br: Rect = .{ .x = r.right() - 4 - bw, .y = r.y + 4, .w = bw, .h = h - 8 };
+    const dot = app.saved.settings.look == .dot;
+    const tf: Face = if (dot) .mono else .text;
+    const bf: Face = if (dot) .mono else .medium;
+    const card_w = @max(g.tape.w - 16, 0);
+    const pad_l: f32 = 14;
+    const pad_r: f32 = if (dot) 8 else 4;
+    const btn_pad: f32 = if (dot) 12 else 10;
+    const bs = style(bf, 13);
+    const bw = text.measure(ui.fonts, bs, "Undo");
+    const btn_w = btn_pad + bw + btn_pad;
+    // The title as big as the phone's proportions allow (13), smaller if the column is narrow.
+    const room = card_w - pad_l - 8 - btn_w - pad_r;
+    const title = style(tf, fitSize(ui, tf, "History cleared", 13, 10, room));
+    const sub = style(tf, 11);
+    const pad_t: f32 = 12;
+    const pad_b: f32 = if (dot) 18 else 12;
+    const words_h = lineOf(ui, title) + 2 + lineOf(ui, sub);
+    const btn_h = 7 + lineOf(ui, bs) + 7;
+    const inner_h = @max(words_h, btn_h);
+    const panel: Rect = .{
+        .x = g.tape.x + 8,
+        .y = g.list.y + 4 - 8 * (1 - a),
+        .w = card_w,
+        .h = pad_t + inner_h + pad_b,
+    };
+    const br: Rect = .{ .x = panel.right() - pad_r - btn_w, .y = panel.y + pad_t + (inner_h - btn_h) / 2, .w = btn_w, .h = btn_h };
 
+    var hovered = false;
     app.undo_btn = if (app.toast_at != null) br else null;
     if (app.toast_at != null) {
         const hb = ui.handle("undo", br);
+        hovered = hb.hovered;
         if (clicked(ui, hb, br)) undoClear(app, ui);
-        element(ui, "toast");
-        box(ui, r, .{ .radius = h / 2, .exponent = draw.circle_exponent, .fill = faded(pal.ink, a) }, .{ .dy = 6, .blur = 18, .color = Color.black.withAlpha(0.25 * a) });
-        box(ui, br, .{ .radius = br.h / 2, .exponent = draw.circle_exponent, .fill = faded(pal.bg, (if (hb.hovered) @as(f32, 0.22) else 0.14) * a) }, null);
-    } else {
-        element(ui, "toast");
-        box(ui, r, .{ .radius = h / 2, .exponent = draw.circle_exponent, .fill = faded(pal.ink, a) }, .{ .dy = 6, .blur = 18, .color = Color.black.withAlpha(0.25 * a) });
     }
-    leftLine(ui, s, msg, r.x + 16, r.y + (h - line) / 2, null, faded(pal.bg, a));
-    leftLine(ui, bs, "Undo", br.x + 10, br.y + (br.h - line) / 2, null, faded(pal.bg, a));
+
+    element(ui, "toast");
+    const radius: f32 = if (dot) 18 else 14;
+    const exponent: f32 = if (dot) 4 else draw.circle_exponent;
+    const shadow: draw.Shadow = .{ .dy = 8, .blur = 24, .color = Color.black.withAlpha((if (dot) @as(f32, 0.3) else 0.28) * a) };
+    box(ui, panel, .{ .radius = radius, .exponent = exponent, .fill = faded(if (dot) pal.key else pal.tape, a) }, shadow);
+    const ty = panel.y + pad_t + (inner_h - words_h) / 2;
+    leftLine(ui, title, "History cleared", panel.x + pad_l, ty, null, faded(pal.ink, a));
+    var n_buf: [32]u8 = undefined;
+    const n_words = std.fmt.bufPrint(&n_buf, "{d} {s}", .{ app.toast_n, if (app.toast_n == 1) "sum" else "sums" }) catch "";
+    leftLine(ui, sub, n_words, panel.x + pad_l, ty + lineOf(ui, title) + 2, null, faded(pal.ink, 0.6 * a));
+    if (dot) {
+        box(ui, br, .{ .radius = 10, .exponent = 4, .fill = faded(pal.eq, (if (hovered) @as(f32, 0.85) else 1) * a) }, null);
+    } else if (hovered) {
+        box(ui, br, .{ .radius = br.h / 2, .exponent = draw.circle_exponent, .fill = faded(pal.op_ink, 0.12 * a) }, null);
+    }
+    leftLine(ui, bs, "Undo", br.x + btn_pad, br.y + (br.h - lineOf(ui, bs)) / 2, null, faded(if (dot) pal.eq_ink else pal.op_ink, a));
+
+    // The six seconds, counting down.
+    const at = app.toast_at orelse return;
+    if (dot) {
+        // Twelve dots, one going out each half second.
+        for (0..12) |k| {
+            const out = now -| at >= ms(500) * (k + 1);
+            circle(ui, panel.x + pad_l + 2 + @as(f32, @floatFromInt(k)) * 8, panel.bottom() - 8 - 2, 2, faded(if (out) pal.faint else pal.eq, a));
+            if (!out) ui.request(.{ .at = at + ms(500) * (k + 1) });
+        }
+    } else {
+        const gone = @as(f32, @floatFromInt(now -| at)) / @as(f32, @floatFromInt(ms(toast_ms)));
+        ui.list.pushClip(panel) catch |e| ui.fail(e);
+        box(ui, .{ .x = panel.x, .y = panel.bottom() - 2, .w = panel.w * @max(1 - gone, 0), .h = 2 }, .{ .fill = faded(pal.op_ink, a) }, null);
+        ui.list.popClip() catch |e| ui.fail(e);
+        ui.request(.frame);
+    }
 }
 
 /// How far Clear's wipe has gone in this frame, from 0 (all there) to 1 (all gone); the undo's

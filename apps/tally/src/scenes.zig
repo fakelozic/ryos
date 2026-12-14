@@ -61,6 +61,8 @@ pub const scenes = [_]Scene{
     .{ .name = "science-card", .keys = .science, .run = openCard },
     .{ .name = "quiet-wipe", .run = clearMid },
     .{ .name = "quiet-undo", .run = clearDone },
+    .{ .name = "dot-wipe", .look = .dot, .run = clearMid },
+    .{ .name = "dot-undo", .look = .dot, .run = clearDone },
     .{ .name = "dot-undone", .look = .dot, .run = undone },
     .{ .name = "quiet-scrolled", .run = scrolled },
     .{ .name = "quiet-long-sum", .run = longSum },
