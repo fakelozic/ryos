@@ -1,0 +1,690 @@
+//! Reading files and writing them back safely (PLAN.md §3, "Disk, conflicts and recovery").
+//!
+//! A save never leaves a half-written file under the real name:
+//!   1. It finds the real file: a symlink is followed, so the link stays a link and its target
+//!      gets the new bytes. A path that doesn't exist yet is created.
+//!   2. Unless forced, it checks the file is still what was read (`expected`): its bytes (size
+//!      and hash) must match. Size first, so a changed size costs no read.
+//!   3. It writes every byte to a hidden temporary file in the same folder, made exclusively,
+//!      gives it the file's permission bits, owner (where allowed) and extended attributes,
+//!      and syncs it.
+//!   4. It looks at the file once more, renames the temporary file over it, then syncs the
+//!      folder. Any failure before the rename removes the temporary file and leaves the
+//!      original exactly as it was.
+//!
+//! A file with other hard links can't be replaced by a rename: that would split the links.
+//! Saving refuses it (`HardLinked`); a forced save writes in place instead, as Vim does with
+//! backupcopy=auto: it keeps a backup copy beside it first, and puts the original back if the
+//! write fails.
+//!
+//! The check-to-rename race: between the last look (step 4) and the rename, another program
+//! can still change the file, and its change would be lost. Nothing in Linux renames only if
+//! the target is unchanged. The window is a few system calls long. A new file is safe:
+//! `renameat2(RENAME_NOREPLACE)` refuses to replace a file that appeared meanwhile.
+//!
+//! This file calls Linux directly (`std.os.linux`), not `std.Io`: each errno gets its own error,
+//! the device number is there (statx), and tests can inject failures (`Faults`). Folio is a
+//! Linux program; `io` is taken for the interface and not used.
+
+const std = @import("std");
+const Io = std.Io;
+const linux = std.os.linux;
+const Document = @import("Document.zig");
+
+/// The biggest file folio opens for editing.
+pub const max_bytes: usize = 64 << 20;
+
+/// What a file was when it was read or written: enough to notice someone else changed it.
+pub const Identity = struct {
+    /// The filesystem's device (major << 32 | minor). With `inode`, which file this is.
+    device: u64 = 0,
+    inode: u64,
+    size: u64,
+    mtime_ns: i96,
+    /// Hash of the bytes as on disk (`hash`).
+    hash: u64,
+};
+
+/// Why a file opens read-only.
+pub const Problem = enum { not_utf8, binary, too_big };
+
+pub const Opened = struct {
+    /// The whole file, owned by the caller (free with the allocator given to `load`). Empty
+    /// when the file is `too_big`: it isn't read at all then.
+    bytes: []u8,
+    identity: Identity,
+    /// Set when the file can only be shown, not edited.
+    problem: ?Problem = null,
+};
+
+pub const SaveOptions = struct {
+    /// `:w!`: write even if the disk changed since `expected`, and write a hard-linked file
+    /// in place.
+    force: bool = false,
+    /// Tests only: make system calls fail (see `Faults`).
+    faults: ?*Faults = null,
+};
+
+pub const LoadError = error{
+    /// No file at that path (or a folder on the way is missing).
+    FileNotFound,
+    /// No permission to read it, or to look in a folder on the way.
+    AccessDenied,
+    /// It is a folder.
+    IsDir,
+    /// Not a regular file (a device, a fifo, a socket).
+    NotSupported,
+    /// A part of the path is a file, not a folder.
+    NotDir,
+    NameTooLong,
+    /// Too many symlinks in a row (a loop).
+    SymLinkLoop,
+    /// The disk failed to read.
+    InputOutput,
+    /// Too many open files, or the kernel ran out of memory.
+    SystemResources,
+    /// The path holds a NUL byte.
+    BadPathName,
+    OutOfMemory,
+    /// Any other errno.
+    Unexpected,
+};
+
+/// Each error `save` returns. In all of them the document is untouched and the app still has
+/// every byte; unless the comment says otherwise, the file on disk is untouched too.
+pub const SaveError = error{
+    /// The file on disk is not what was read (`expected`): changed, deleted, or created when
+    /// `expected` was null. Nothing was written. `force` writes anyway.
+    ChangedOnDisk,
+    /// The file has other hard links, so replacing it would split them. Nothing was written.
+    /// `force` writes in place.
+    HardLinked,
+    /// No permission to write the file or its folder.
+    AccessDenied,
+    /// The disk is full.
+    NoSpaceLeft,
+    /// The disk quota is used up.
+    DiskQuota,
+    /// The path is a folder.
+    IsDir,
+    /// Not a regular file, or the filesystem can't do what a safe save needs (permissions on
+    /// the temporary file, a rename).
+    NotSupported,
+    /// A folder on the way doesn't exist.
+    FileNotFound,
+    /// A part of the path is a file, not a folder.
+    NotDir,
+    NameTooLong,
+    /// Too many symlinks in a row (a loop).
+    SymLinkLoop,
+    ReadOnlyFileSystem,
+    /// The file would be bigger than the filesystem allows.
+    FileTooBig,
+    /// The disk failed. When the folder sync fails after the rename, the new bytes are in place
+    /// but may not survive a power cut; the next save against the old identity then reports
+    /// `ChangedOnDisk` (`identify` gives the new one).
+    InputOutput,
+    /// Too many open files, or the kernel ran out of memory.
+    SystemResources,
+    /// The file is busy (a running program).
+    FileBusy,
+    /// The path holds a NUL byte.
+    BadPathName,
+    OutOfMemory,
+    /// Any other errno.
+    Unexpected,
+};
+
+/// Failure injection for tests: which system calls of a save fail, and how. Counters count from
+/// 0 and keep counting across one save.
+pub const Faults = struct {
+    /// Write number `n` writes only half of what it was given (at least one byte).
+    short_write: ?u32 = null,
+    /// Write number `n` fails with ENOSPC.
+    full_write: ?u32 = null,
+    /// Creating the temporary file fails with this errno.
+    create: ?linux.E = null,
+    /// Syncing the temporary file (or the file, in place) fails with this errno.
+    fsync: ?linux.E = null,
+    /// The rename fails with this errno.
+    rename: ?linux.E = null,
+    /// Syncing the folder after the rename fails with this errno.
+    dir_fsync: ?linux.E = null,
+    /// Runs once, after the check and before the last look: tests change the file here.
+    before_rename: ?Hook = null,
+    /// Call number `n` of any kind (create, write, truncate, chmod, fsync, rename) fails with
+    /// `errno`.
+    fail_call: ?u32 = null,
+    errno: linux.E = .IO,
+    /// Stop at call number `n`, as if the program died there: no cleaning up.
+    crash_call: ?u32 = null,
+
+    writes: u32 = 0,
+    calls: u32 = 0,
+    crashed: bool = false,
+
+    pub const Hook = struct { ctx: *anyopaque, run: *const fn (ctx: *anyopaque) void };
+
+    /// The injected outcome of the next call, if any.
+    fn next(f: *Faults, specific: ?linux.E) ?linux.E {
+        const n = f.calls;
+        f.calls += 1;
+        if (f.crash_call == n) {
+            f.crashed = true;
+            return .IO;
+        }
+        if (f.fail_call == n) return f.errno;
+        return specific;
+    }
+};
+
+/// Reads the whole file at `sub_path` (relative to `dir`) and what it is.
+pub fn load(io: Io, gpa: std.mem.Allocator, dir: Io.Dir, sub_path: []const u8) LoadError!Opened {
+    _ = io;
+    const path = try pathZ(gpa, sub_path);
+    defer gpa.free(path);
+    const fd = try openRead(dir.handle, path, true);
+    defer close(fd);
+    var st: linux.Statx = undefined;
+    try loadOk(linux.statx(fd, "", linux.AT.EMPTY_PATH, stat_mask, &st));
+    switch (st.mode & linux.S.IFMT) {
+        linux.S.IFREG => {},
+        linux.S.IFDIR => return error.IsDir,
+        else => return error.NotSupported,
+    }
+    var identity = identityOf(&st, 0);
+    if (st.size > max_bytes) return .{ .bytes = try gpa.alloc(u8, 0), .identity = identity, .problem = .too_big };
+    const data = try readAll(gpa, fd, st.size);
+    errdefer gpa.free(data);
+    if (data.len > max_bytes) {
+        gpa.free(data);
+        return .{ .bytes = try gpa.alloc(u8, 0), .identity = identity, .problem = .too_big };
+    }
+    identity.size = data.len;
+    identity.hash = hash(&.{data});
+    var problem: ?Problem = null;
+    if (std.mem.findScalar(u8, data, 0) != null) {
+        problem = .binary;
+    } else if (!std.unicode.utf8ValidateSlice(data)) {
+        problem = .not_utf8;
+    }
+    return .{ .bytes = data, .identity = identity, .problem = problem };
+}
+
+/// What the file at `sub_path` is now (its bytes read and hashed), to check it against an
+/// earlier identity: it changed when `size` or `hash` differ.
+pub fn identify(io: Io, gpa: std.mem.Allocator, dir: Io.Dir, sub_path: []const u8) LoadError!Identity {
+    const opened = try load(io, gpa, dir, sub_path);
+    gpa.free(opened.bytes);
+    return opened.identity;
+}
+
+/// The hash `Identity.hash` holds, of bytes given in pieces.
+pub fn hash(parts: []const []const u8) u64 {
+    var h: std.hash.Wyhash = .init(0);
+    for (parts) |p| h.update(p);
+    return h.final();
+}
+
+/// Writes `doc` (with its BOM) to `sub_path` and returns the new identity. With `expected`, the
+/// file must still be that one unless `options.force`; with `expected` null there must be no
+/// file yet. On error the document is unchanged and the caller still has every byte.
+pub fn save(io: Io, gpa: std.mem.Allocator, dir: Io.Dir, sub_path: []const u8, doc: *const Document, expected: ?Identity, options: SaveOptions) SaveError!Identity {
+    _ = io;
+    var no_faults: Faults = .{};
+    const faults = options.faults orelse &no_faults;
+    const body = doc.bytes(.{ .start = 0, .end = doc.len() });
+    const parts = [3][]const u8{ if (doc.bom) "\xEF\xBB\xBF" else "", body[0], body[1] };
+
+    var target = try resolve(gpa, dir.handle, sub_path);
+    defer target.deinit(gpa);
+    const before = try target.look();
+    if (before) |st| switch (st.mode & linux.S.IFMT) {
+        linux.S.IFREG => {},
+        linux.S.IFDIR => return error.IsDir,
+        else => return error.NotSupported,
+    };
+    if (!options.force) try check(gpa, &target, before, expected);
+    if (before) |st| if (st.nlink > 1) {
+        if (!options.force) return error.HardLinked;
+        return inPlace(gpa, &target, &parts, faults);
+    };
+    return replaceFile(&target, before, &parts, faults, !options.force);
+}
+
+/// A user-facing sentence for an error from `load` or `save`.
+pub fn describe(err: anyerror) []const u8 {
+    return switch (err) {
+        error.ChangedOnDisk => "The file changed on disk since it was read (:w! overwrites it)",
+        error.HardLinked => "The file has other hard links (:w! writes it in place)",
+        error.AccessDenied => "Permission denied",
+        error.NoSpaceLeft => "The disk is full",
+        error.DiskQuota => "The disk quota is used up",
+        error.IsDir => "That is a folder",
+        error.NotSupported => "Not a regular file, or this disk can't save it safely",
+        error.FileNotFound => "No such file or folder",
+        error.NotDir => "A part of the path is not a folder",
+        error.NameTooLong => "The name is too long",
+        error.SymLinkLoop => "Too many symlinks",
+        error.ReadOnlyFileSystem => "The disk is read-only",
+        error.FileTooBig => "The file is too big for this disk",
+        error.InputOutput => "The disk reported an error",
+        error.SystemResources => "Out of system resources",
+        error.FileBusy => "The file is busy",
+        error.BadPathName => "The name isn't valid",
+        error.OutOfMemory => "Out of memory",
+        else => "Unexpected error",
+    };
+}
+
+// ── Inside ──
+
+const stat_mask: linux.STATX = .{ .TYPE = true, .MODE = true, .NLINK = true, .UID = true, .GID = true, .MTIME = true, .CTIME = true, .INO = true, .SIZE = true };
+
+fn identityOf(st: *const linux.Statx, h: u64) Identity {
+    return .{
+        .device = @as(u64, st.dev_major) << 32 | st.dev_minor,
+        .inode = st.ino,
+        .size = st.size,
+        .mtime_ns = @as(i96, st.mtime.sec) * std.time.ns_per_s + st.mtime.nsec,
+        .hash = h,
+    };
+}
+
+/// The same file, unchanged in every way a writer leaves a trace.
+fn sameStat(a: *const linux.Statx, b: *const linux.Statx) bool {
+    return a.dev_major == b.dev_major and a.dev_minor == b.dev_minor and a.ino == b.ino and
+        a.size == b.size and a.mtime.sec == b.mtime.sec and a.mtime.nsec == b.mtime.nsec and
+        a.ctime.sec == b.ctime.sec and a.ctime.nsec == b.ctime.nsec;
+}
+
+fn pathZ(gpa: std.mem.Allocator, p: []const u8) error{ OutOfMemory, BadPathName }![:0]u8 {
+    if (std.mem.findScalar(u8, p, 0) != null or p.len == 0) return error.BadPathName;
+    return gpa.dupeSentinel(u8, p, 0);
+}
+
+fn close(fd: linux.fd_t) void {
+    _ = linux.close(fd);
+}
+
+fn saveError(e: linux.E) SaveError {
+    return switch (e) {
+        .ACCES, .PERM => error.AccessDenied,
+        .NOSPC => error.NoSpaceLeft,
+        .DQUOT => error.DiskQuota,
+        .ISDIR => error.IsDir,
+        .NOENT => error.FileNotFound,
+        .NOTDIR => error.NotDir,
+        .NAMETOOLONG => error.NameTooLong,
+        .LOOP => error.SymLinkLoop,
+        .ROFS => error.ReadOnlyFileSystem,
+        .FBIG => error.FileTooBig,
+        .IO => error.InputOutput,
+        .MFILE, .NFILE, .NOMEM => error.SystemResources,
+        .TXTBSY, .BUSY => error.FileBusy,
+        .OPNOTSUPP, .NOSYS, .INVAL, .XDEV => error.NotSupported,
+        else => error.Unexpected,
+    };
+}
+
+fn loadError(e: linux.E) LoadError {
+    return switch (e) {
+        .ACCES, .PERM => error.AccessDenied,
+        .NOENT => error.FileNotFound,
+        .ISDIR => error.IsDir,
+        .NOTDIR => error.NotDir,
+        .NAMETOOLONG => error.NameTooLong,
+        .LOOP => error.SymLinkLoop,
+        .IO => error.InputOutput,
+        .MFILE, .NFILE, .NOMEM => error.SystemResources,
+        .NXIO, .NODEV, .OPNOTSUPP => error.NotSupported,
+        else => error.Unexpected,
+    };
+}
+
+fn saveOk(rc: usize) SaveError!usize {
+    const e = linux.errno(rc);
+    return if (e == .SUCCESS) rc else saveError(e);
+}
+
+fn loadOk(rc: usize) LoadError!void {
+    const e = linux.errno(rc);
+    if (e != .SUCCESS) return loadError(e);
+}
+
+/// Opens for reading without blocking on a fifo; `follow`: through a final symlink.
+fn openRead(dirfd: linux.fd_t, path: [*:0]const u8, follow: bool) LoadError!linux.fd_t {
+    while (true) {
+        const rc = linux.openat(dirfd, path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true, .NONBLOCK = true, .NOCTTY = true, .NOFOLLOW = !follow }, 0);
+        switch (linux.errno(rc)) {
+            .SUCCESS => return @intCast(rc),
+            .INTR => continue,
+            else => |e| return loadError(e),
+        }
+    }
+}
+
+/// The whole of `fd`, expecting about `size` bytes; stops past `max_bytes`.
+fn readAll(gpa: std.mem.Allocator, fd: linux.fd_t, size: u64) LoadError![]u8 {
+    var buf = try gpa.alloc(u8, @min(size, max_bytes) + 1);
+    errdefer gpa.free(buf);
+    var n: usize = 0;
+    while (true) {
+        if (n == buf.len) {
+            if (buf.len > max_bytes) break;
+            buf = try gpa.realloc(buf, @min(buf.len * 2, max_bytes + 1));
+        }
+        const rc = linux.read(fd, buf.ptr + n, buf.len - n);
+        switch (linux.errno(rc)) {
+            .SUCCESS => {},
+            .INTR => continue,
+            .AGAIN => return error.NotSupported,
+            else => |e| return loadError(e),
+        }
+        if (rc == 0) break;
+        n += rc;
+    }
+    if (gpa.resize(buf, n)) return buf[0..n];
+    const exact = try gpa.dupe(u8, buf[0..n]);
+    gpa.free(buf);
+    return exact;
+}
+
+/// The file a save writes: a folder and a name in it, symlinks followed to their end.
+const Target = struct {
+    dir: linux.fd_t,
+    name: [:0]u8,
+
+    fn deinit(t: *Target, gpa: std.mem.Allocator) void {
+        close(t.dir);
+        gpa.free(t.name);
+    }
+
+    /// The file now, or null when there is none.
+    fn look(t: *const Target) SaveError!?linux.Statx {
+        var st: linux.Statx = undefined;
+        const rc = linux.statx(t.dir, t.name, linux.AT.SYMLINK_NOFOLLOW, stat_mask, &st);
+        switch (linux.errno(rc)) {
+            .SUCCESS => return st,
+            .NOENT => return null,
+            else => |e| return saveError(e),
+        }
+    }
+};
+
+/// Follows `sub_path` through symlinks (at most 40, as the kernel does) to the file to write.
+fn resolve(gpa: std.mem.Allocator, dirfd: linux.fd_t, sub_path: []const u8) SaveError!Target {
+    var path: [:0]u8 = try pathZ(gpa, sub_path);
+    defer gpa.free(path);
+    var hops: usize = 0;
+    while (true) : (hops += 1) {
+        if (hops > 40) return error.SymLinkLoop;
+        var st: linux.Statx = undefined;
+        const rc = linux.statx(dirfd, path, linux.AT.SYMLINK_NOFOLLOW, .{ .TYPE = true }, &st);
+        switch (linux.errno(rc)) {
+            .SUCCESS => {},
+            .NOENT => break,
+            else => |e| return saveError(e),
+        }
+        if (st.mode & linux.S.IFMT != linux.S.IFLNK) break;
+        var buf: [linux.PATH_MAX]u8 = undefined;
+        const n = try saveOk(linux.readlinkat(dirfd, path, &buf, buf.len));
+        const link = buf[0..n];
+        // A relative link is read from the folder the link is in.
+        const parent = if (link.len > 0 and link[0] == '/') null else std.fs.path.dirnamePosix(path);
+        const next = if (parent) |dir|
+            try std.mem.concatWithSentinel(gpa, u8, &.{ dir, "/", link }, 0)
+        else
+            try gpa.dupeSentinel(u8, link, 0);
+        gpa.free(path);
+        path = next;
+    }
+    if (path.len == 0 or path[path.len - 1] == '/') return error.IsDir;
+    const base = std.fs.path.basenamePosix(path);
+    if (base.len == 0 or std.mem.eql(u8, base, ".") or std.mem.eql(u8, base, "..")) return error.IsDir;
+    const parent_z = try gpa.dupeSentinel(u8, std.fs.path.dirnamePosix(path) orelse ".", 0);
+    defer gpa.free(parent_z);
+    const name = try gpa.dupeSentinel(u8, base, 0);
+    errdefer gpa.free(name);
+    const rc = linux.openat(dirfd, parent_z, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0);
+    const fd: linux.fd_t = @intCast(try saveOk(rc));
+    return .{ .dir = fd, .name = name };
+}
+
+/// The file must still hold the bytes `expected` describes.
+fn check(gpa: std.mem.Allocator, t: *const Target, now: ?linux.Statx, expected: ?Identity) SaveError!void {
+    const want = expected orelse {
+        if (now != null) return error.ChangedOnDisk;
+        return;
+    };
+    const st = now orelse return error.ChangedOnDisk;
+    if (st.size != want.size) return error.ChangedOnDisk;
+    const fd = openRead(t.dir, t.name, false) catch |err| return switch (err) {
+        error.FileNotFound => error.ChangedOnDisk,
+        error.SymLinkLoop => error.ChangedOnDisk, // it became a link
+        error.OutOfMemory => error.OutOfMemory,
+        error.AccessDenied => error.AccessDenied,
+        error.IsDir => error.IsDir,
+        error.NotSupported => error.NotSupported,
+        error.NotDir => error.NotDir,
+        error.NameTooLong => error.NameTooLong,
+        error.InputOutput => error.InputOutput,
+        error.SystemResources => error.SystemResources,
+        error.BadPathName => error.BadPathName,
+        error.Unexpected => error.Unexpected,
+    };
+    defer close(fd);
+    const data = readAll(gpa, fd, st.size) catch |err| return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.InputOutput => error.InputOutput,
+        error.NotSupported => error.NotSupported,
+        else => error.Unexpected,
+    };
+    defer gpa.free(data);
+    if (data.len != want.size or hash(&.{data}) != want.hash) return error.ChangedOnDisk;
+}
+
+/// The safe way: a temporary file, synced, renamed over the target, the folder synced.
+fn replaceFile(t: *const Target, before: ?linux.Statx, parts: []const []const u8, faults: *Faults, recheck: bool) SaveError!Identity {
+    var name_buf: [32]u8 = undefined;
+    const tmp, const fd = try createTemp(t.dir, &name_buf, if (before != null) 0o600 else 0o666, faults);
+    var renamed = false;
+    errdefer if (!renamed and !faults.crashed) {
+        _ = linux.unlinkat(t.dir, tmp, 0);
+    };
+    defer close(fd);
+    try writeAll(fd, 0, parts, faults);
+    if (before) |st| try copyMeta(fd, &st, t, faults);
+    try sync(fd, faults.fsync, faults);
+    if (faults.before_rename) |hook| hook.run(hook.ctx);
+    // The last look: the window after it is the race the header describes.
+    const now = try t.look();
+    if (recheck) {
+        if ((before == null) != (now == null)) return error.ChangedOnDisk;
+        if (before) |*b| if (!sameStat(b, &now.?)) return error.ChangedOnDisk;
+    }
+    if (faults.next(faults.rename)) |e| return saveError(e);
+    if (now == null) {
+        // A new file: never over one that appeared meanwhile.
+        const rc = linux.renameat2(t.dir, tmp, t.dir, t.name, .{ .NOREPLACE = true });
+        switch (linux.errno(rc)) {
+            .SUCCESS => {},
+            .EXIST => {
+                if (recheck) return error.ChangedOnDisk;
+                // Forced: over it, as `:w!` asks.
+                _ = try saveOk(linux.renameat(t.dir, tmp, t.dir, t.name));
+            },
+            // Filesystems without renameat2 flags.
+            .INVAL, .NOSYS, .OPNOTSUPP => _ = try saveOk(linux.renameat(t.dir, tmp, t.dir, t.name)),
+            else => |e| return saveError(e),
+        }
+    } else {
+        _ = try saveOk(linux.renameat(t.dir, tmp, t.dir, t.name));
+    }
+    renamed = true;
+    try syncDir(t.dir, faults);
+    var st: linux.Statx = undefined;
+    _ = try saveOk(linux.statx(t.dir, t.name, linux.AT.SYMLINK_NOFOLLOW, stat_mask, &st));
+    return identityOf(&st, hash(parts));
+}
+
+/// Writes in place, for a file with other hard links: a backup copy first, then truncate,
+/// write and sync. A failure puts the original bytes back from memory; only when that fails
+/// too is the backup left beside the file (`.folio-<hex>.bak`).
+fn inPlace(gpa: std.mem.Allocator, t: *const Target, parts: []const []const u8, faults: *Faults) SaveError!Identity {
+    const fd: linux.fd_t = while (true) {
+        const rc = linux.openat(t.dir, t.name, .{ .ACCMODE = .RDWR, .CLOEXEC = true, .NOFOLLOW = true, .NONBLOCK = true }, 0);
+        switch (linux.errno(rc)) {
+            .SUCCESS => break @intCast(rc),
+            .INTR => continue,
+            else => |e| return saveError(e),
+        }
+    };
+    defer close(fd);
+    var st: linux.Statx = undefined;
+    _ = try saveOk(linux.statx(fd, "", linux.AT.EMPTY_PATH, stat_mask, &st));
+    if (st.mode & linux.S.IFMT != linux.S.IFREG) return error.NotSupported;
+    if (st.size > max_bytes) return error.NotSupported;
+    const original = readAll(gpa, fd, st.size) catch |err| return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.InputOutput => error.InputOutput,
+        else => error.Unexpected,
+    };
+    defer gpa.free(original);
+
+    // The backup, whole and synced, before the file is touched.
+    var name_buf: [32]u8 = undefined;
+    const bak, const bfd = try createTemp(t.dir, &name_buf, 0o600, faults);
+    var keep_backup = false;
+    defer if (!keep_backup and !faults.crashed) {
+        _ = linux.unlinkat(t.dir, bak, 0);
+    };
+    {
+        defer close(bfd);
+        try writeAll(bfd, 0, &.{original}, faults);
+        try sync(bfd, faults.fsync, faults);
+    }
+
+    writeOver(fd, parts, faults) catch |err| {
+        if (faults.crashed) return err;
+        // Put the original back; without faults this time, as the disk had room for it.
+        var none: Faults = .{};
+        writeOver(fd, &.{original}, &none) catch {
+            keep_backup = true;
+        };
+        return err;
+    };
+    _ = try saveOk(linux.statx(fd, "", linux.AT.EMPTY_PATH, stat_mask, &st));
+    return identityOf(&st, hash(parts));
+}
+
+fn writeOver(fd: linux.fd_t, parts: []const []const u8, faults: *Faults) SaveError!void {
+    if (faults.next(null)) |e| return saveError(e);
+    _ = try saveOk(linux.ftruncate(fd, 0));
+    try writeAll(fd, 0, parts, faults);
+    try sync(fd, faults.fsync, faults);
+}
+
+/// A new hidden file in `dir`, made exclusively: `.folio-<16 hex digits>.tmp`.
+fn createTemp(dir: linux.fd_t, buf: *[32]u8, mode: linux.mode_t, faults: *Faults) SaveError!struct { [:0]const u8, linux.fd_t } {
+    var tries: usize = 0;
+    while (true) : (tries += 1) {
+        var r: [8]u8 = undefined;
+        _ = linux.getrandom(&r, r.len, 0);
+        const name = std.fmt.bufPrintSentinel(buf, ".folio-{x:0>16}.tmp", .{std.mem.readInt(u64, &r, .little)}, 0) catch unreachable;
+        if (faults.next(faults.create)) |e| return saveError(e);
+        const rc = linux.openat(dir, name, .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .CLOEXEC = true, .NOFOLLOW = true }, mode);
+        switch (linux.errno(rc)) {
+            .SUCCESS => return .{ name, @intCast(rc) },
+            .EXIST => if (tries < 16) continue else return error.Unexpected,
+            .INTR => continue,
+            else => |e| return saveError(e),
+        }
+    }
+}
+
+/// Every byte of `parts` at `offset` on: short writes go on where they stopped.
+fn writeAll(fd: linux.fd_t, offset: u64, parts: []const []const u8, faults: *Faults) SaveError!void {
+    var at = offset;
+    for (parts) |part| {
+        var done: usize = 0;
+        while (done < part.len) {
+            const n = @min(part.len - done, 1 << 20);
+            const k = faults.writes;
+            faults.writes += 1;
+            if (faults.next(if (faults.full_write == k) .NOSPC else null)) |e| return saveError(e);
+            // A short write: the kernel takes less than asked, as it may near a full disk.
+            const take = if (faults.short_write == k) @max(1, n / 2) else n;
+            const rc = linux.pwrite(fd, part.ptr + done, take, @intCast(at));
+            switch (linux.errno(rc)) {
+                .SUCCESS => {},
+                .INTR, .AGAIN => continue,
+                else => |e| return saveError(e),
+            }
+            // A write that takes nothing would loop forever.
+            if (rc == 0) return error.InputOutput;
+            done += rc;
+            at += rc;
+        }
+    }
+}
+
+fn sync(fd: linux.fd_t, fault: ?linux.E, faults: *Faults) SaveError!void {
+    if (faults.next(fault)) |e| return saveError(e);
+    _ = try saveOk(linux.fsync(fd));
+}
+
+/// After the rename. EINVAL means the folder can't be synced at all, not that the sync failed.
+fn syncDir(dir: linux.fd_t, faults: *Faults) SaveError!void {
+    const e = faults.next(faults.dir_fsync) orelse linux.errno(linux.fsync(dir));
+    switch (e) {
+        .SUCCESS, .INVAL => {},
+        else => return saveError(e),
+    }
+}
+
+/// The original's owner (where allowed), permission bits and extended attributes, on `fd`.
+fn copyMeta(fd: linux.fd_t, st: *const linux.Statx, t: *const Target, faults: *Faults) SaveError!void {
+    // Only root may give a file away; a group we belong to works. Failing that the owner is us.
+    _ = linux.fchown(fd, st.uid, st.gid);
+    if (faults.next(null)) |e| return saveError(e);
+    // After chown, which clears setuid and setgid.
+    _ = try saveOk(linux.fchmod(fd, st.mode & 0o7777));
+    copyAttributes(t, fd);
+}
+
+/// User attributes and the access ACL, as far as the filesystem keeps them.
+fn copyAttributes(t: *const Target, to: linux.fd_t) void {
+    const from = openRead(t.dir, t.name, false) catch return;
+    defer close(from);
+    var list: [4096]u8 = undefined;
+    const rc = linux.flistxattr(from, &list, list.len);
+    if (linux.errno(rc) != .SUCCESS) return;
+    var names = std.mem.tokenizeScalar(u8, list[0..rc], 0);
+    while (names.next()) |name| {
+        if (!std.mem.startsWith(u8, name, "user.") and !std.mem.eql(u8, name, "system.posix_acl_access")) continue;
+        var value: [4096]u8 = undefined;
+        const z: [*:0]const u8 = @ptrCast(name.ptr);
+        const n = linux.fgetxattr(from, z, &value, value.len);
+        if (linux.errno(n) != .SUCCESS) continue;
+        _ = linux.fsetxattr(to, z, &value, n, 0);
+    }
+}
+
+test "skeleton: load, edit, save, reload the same bytes" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "\xEF\xBB\xBFhi\r\n" });
+    const opened = try load(io, gpa, tmp.dir, "a.md");
+    defer gpa.free(opened.bytes);
+    var doc: Document = try .init(gpa, opened.bytes);
+    defer doc.deinit();
+    try doc.replace(.{ .start = 2, .end = 2 }, "!");
+    _ = try save(io, gpa, tmp.dir, "a.md", &doc, opened.identity, .{});
+    const back = try tmp.dir.readFileAlloc(io, "a.md", gpa, .limited(100));
+    defer gpa.free(back);
+    try std.testing.expectEqualStrings("\xEF\xBB\xBFhi!\r\n", back);
+    try std.testing.expectError(error.ChangedOnDisk, save(io, gpa, tmp.dir, "a.md", &doc, opened.identity, .{}));
+}

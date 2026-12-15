@@ -1,0 +1,34 @@
+# The cursor moves by whole clusters: a letter with its accent, an emoji family.
+start "e\u{301}x\u{1F468}\u{200D}\u{1F469}y\n"
+input l
+expect cursor 3
+input l
+expect cursor 4
+input l
+expect cursor 15
+input l
+expect cursor 15
+input x
+expect text "e\u{301}x\u{1F468}\u{200D}\u{1F469}\n"
+expect cursor 4
+input x
+expect text "e\u{301}x\n"
+expect cursor 3
+input h x
+expect text "x\n"
+# Backspace in Insert takes the whole cluster.
+input a "\u{1F1EE}\u{1F1F3}" <BS> "a\u{301}" <Esc>
+expect text "xa\u{301}\n"
+expect cursor 1
+# Typing a mark joins the letter before; the cursor stays on a boundary.
+input <Home> a "\u{302}" <Esc>
+expect text "x\u{302}a\u{301}\n"
+expect cursor 0
+input l
+expect cursor 3
+# A mark at a line's start has nothing to join: it is a cluster of its own.
+input <Home> i "\u{303}" <Esc>
+expect text "\u{303}x\u{302}a\u{301}\n"
+expect cursor 0
+input l
+expect cursor 2

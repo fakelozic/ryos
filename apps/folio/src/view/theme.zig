@@ -1,0 +1,253 @@
+//! The six colour schemes of design/write.html, copied once into typed tokens. The names are the
+//! reference's CSS variables (`--bg`, `--strip`, ...). F1 draws with Gruvbox Hard only; the
+//! others are here so F3's theme picker only has to choose.
+//!
+//! The reference builds each scheme from the base `#app` values plus the scheme's own block, so a
+//! scheme that leaves a variable out keeps the base one (Tokyo Night keeps Gruvbox's `--on`).
+
+const std = @import("std");
+const zui = @import("zui");
+
+const Color = zui.draw.Color;
+
+pub const Theme = struct {
+    /// The reference's `data-scheme` id.
+    id: []const u8,
+    /// What the theme menu calls it.
+    name: []const u8,
+    /// The editor's background.
+    bg: Color,
+    /// The sidebar, dialogs and the `:` line.
+    side: Color,
+    /// The window behind everything: the top bar and the status bar.
+    strip: Color,
+    /// Rules and borders.
+    line: Color,
+    text: Color,
+    muted: Color,
+    dim: Color,
+    amber: Color,
+    gold: Color,
+    blue: Color,
+    pink: Color,
+    green: Color,
+    red: Color,
+    aqua: Color,
+    /// A selection.
+    sel: Color,
+    /// The active line, the selected tab, hovered rows.
+    current: Color,
+    accent: Color,
+    /// Text on the mode badge.
+    on: Color,
+    /// The mode badge in Normal mode.
+    mode: Color,
+    /// The block cursor's colour before blending (`.cm-fat-cursor .CodeMirror-cursor`).
+    cursor: Color,
+    /// The badge's fill in every mode, when the scheme fixes it (Rosé Pine Dawn).
+    badge: ?Color = null,
+    /// A light scheme.
+    light: bool = false,
+
+    /// The block cursor as the reference draws it: `cursor` at 82% opacity, blended with
+    /// `mix-blend-mode: difference` over `under`. Each channel is 0.82·|under − cursor| + 0.18·under.
+    pub fn blockOver(t: *const Theme, under: Color) Color {
+        const k = 0.82;
+        return .{
+            .r = k * @abs(under.r - t.cursor.r) + (1 - k) * under.r,
+            .g = k * @abs(under.g - t.cursor.g) + (1 - k) * under.g,
+            .b = k * @abs(under.b - t.cursor.b) + (1 - k) * under.b,
+        };
+    }
+
+    /// The badge's fill in `mode` (the reference's `--mode`, blue in Insert).
+    pub fn badgeFor(t: *const Theme, insert: bool) Color {
+        if (t.badge) |b| return b;
+        return if (insert) t.blue else t.mode;
+    }
+
+    /// The dialog's border: `color-mix(in srgb, var(--text) 16%, var(--bg))`.
+    pub fn dialogBorder(t: *const Theme) Color {
+        return t.bg.mix(t.text, 0.16);
+    }
+};
+
+fn hex(h: u24) Color {
+    return .hex(h);
+}
+
+/// Gruvbox Hard, the default: `#app` with the `gruvbox` block.
+pub const gruvbox: Theme = .{
+    .id = "gruvbox",
+    .name = "Gruvbox Hard",
+    .bg = hex(0x1d2021),
+    .side = hex(0x191b1c),
+    .strip = hex(0x161819),
+    .line = hex(0x343535),
+    .text = hex(0xebdbb2),
+    .muted = hex(0xaf9f88),
+    .dim = hex(0x827968),
+    .amber = hex(0xfabd2f),
+    .gold = hex(0xfe8019),
+    .blue = hex(0x83a598),
+    .pink = hex(0xd3869b),
+    .green = hex(0xb8bb26),
+    .red = hex(0xfb4934),
+    .aqua = hex(0x8ec07c),
+    .sel = hex(0x393832),
+    .current = hex(0x292b2a),
+    .accent = hex(0xfabd2f),
+    .on = hex(0x1d2021),
+    .mode = hex(0xb8bb26),
+    .cursor = hex(0xebdbb2),
+};
+
+/// Tokyo Night (`night`). It keeps the base `--on`.
+pub const night: Theme = .{
+    .id = "night",
+    .name = "Tokyo Night",
+    .bg = hex(0x1a1b26),
+    .side = hex(0x161722),
+    .strip = hex(0x12131d),
+    .line = hex(0x292e42),
+    .text = hex(0xc0caf5),
+    .muted = hex(0x9aa5ce),
+    .dim = hex(0x606c93),
+    .amber = hex(0xe0af68),
+    .gold = hex(0xff9e64),
+    .blue = hex(0x7dcfff),
+    .pink = hex(0xbb9af7),
+    .green = hex(0x9ece6a),
+    .red = hex(0xf7768e),
+    .aqua = hex(0x73daca),
+    .sel = hex(0x283457),
+    .current = hex(0x232538),
+    .accent = hex(0x7aa2f7),
+    .on = hex(0x1d2021),
+    .mode = hex(0x7aa2f7),
+    .cursor = hex(0xc0caf5),
+};
+
+pub const nord: Theme = .{
+    .id = "nord",
+    .name = "Nord",
+    .bg = hex(0x2e3440),
+    .side = hex(0x292f3a),
+    .strip = hex(0x232933),
+    .line = hex(0x464f62),
+    .text = hex(0xe5e9f0),
+    .muted = hex(0xbdc7d9),
+    .dim = hex(0x8492a9),
+    .amber = hex(0x88c0d0),
+    .gold = hex(0xebcb8b),
+    .blue = hex(0x89acd7),
+    .pink = hex(0xb48ead),
+    .green = hex(0xa3be8c),
+    .red = hex(0xbf616a),
+    .aqua = hex(0xa3be8c),
+    .sel = hex(0x434c5e),
+    .current = hex(0x3b4252),
+    .accent = hex(0x88c0d0),
+    .on = hex(0x242933),
+    .mode = hex(0x8fbcbb),
+    .cursor = hex(0xe5e9f0),
+};
+
+/// Everforest (`forest`).
+pub const forest: Theme = .{
+    .id = "forest",
+    .name = "Everforest",
+    .bg = hex(0x272e33),
+    .side = hex(0x22292d),
+    .strip = hex(0x1e2529),
+    .line = hex(0x414c50),
+    .text = hex(0xd3c6aa),
+    .muted = hex(0xafbaa9),
+    .dim = hex(0x859289),
+    .amber = hex(0xdbbc7f),
+    .gold = hex(0xe69875),
+    .blue = hex(0x83c092),
+    .pink = hex(0xd699b6),
+    .green = hex(0xa7c080),
+    .red = hex(0xe67e80),
+    .aqua = hex(0xa7c080),
+    .sel = hex(0x475258),
+    .current = hex(0x323c41),
+    .accent = hex(0xa7c080),
+    .on = hex(0x232a2e),
+    .mode = hex(0xa7c080),
+    .cursor = hex(0xd3c6aa),
+};
+
+/// Catppuccin Mocha (`mocha`).
+pub const mocha: Theme = .{
+    .id = "mocha",
+    .name = "Catppuccin Mocha",
+    .bg = hex(0x1e1e2e),
+    .side = hex(0x181825),
+    .strip = hex(0x11111b),
+    .line = hex(0x363649),
+    .text = hex(0xcdd6f4),
+    .muted = hex(0xa6adc8),
+    .dim = hex(0x7f849c),
+    .amber = hex(0xf5c2e7),
+    .gold = hex(0xfab387),
+    .blue = hex(0x89b4fa),
+    .pink = hex(0xcba6f7),
+    .green = hex(0xa6e3a1),
+    .red = hex(0xf38ba8),
+    .aqua = hex(0x94e2d5),
+    .sel = hex(0x45475a),
+    .current = hex(0x2b2b40),
+    .accent = hex(0xcba6f7),
+    .on = hex(0x181825),
+    .mode = hex(0xcba6f7),
+    .cursor = hex(0xcdd6f4),
+};
+
+/// Rosé Pine Dawn (`dawn`), the light one. Its block cursor and its badge have their own colours.
+pub const dawn: Theme = .{
+    .id = "dawn",
+    .name = "Rosé Pine Dawn",
+    .bg = hex(0xfaf4ed),
+    .side = hex(0xfffaf3),
+    .strip = hex(0xf0e8e1),
+    .line = hex(0xd7cec9),
+    .text = hex(0x575279),
+    .muted = hex(0x6e6a86),
+    .dim = hex(0x8c8496),
+    .amber = hex(0xb4637a),
+    .gold = hex(0xa35527),
+    .blue = hex(0x286983),
+    .pink = hex(0x785c95),
+    .green = hex(0x497569),
+    .red = hex(0xb4637a),
+    .aqua = hex(0x397875),
+    .sel = hex(0xdfd6df),
+    .current = hex(0xede4df),
+    .accent = hex(0x904365),
+    .on = hex(0xfffaf3),
+    .mode = hex(0x907aa9),
+    .cursor = hex(0xa3977a),
+    .badge = hex(0x725c8e),
+    .light = true,
+};
+
+/// Every scheme, in the reference's menu order.
+pub const all = [_]*const Theme{ &gruvbox, &night, &nord, &forest, &mocha, &dawn };
+
+test "six schemes with their reference ids, Gruvbox first" {
+    try std.testing.expectEqual(@as(usize, 6), all.len);
+    try std.testing.expectEqualStrings("gruvbox", all[0].id);
+    try std.testing.expectEqualStrings("dawn", all[5].id);
+    try std.testing.expect(all[5].light and !all[0].light);
+}
+
+test "the block cursor over Gruvbox's active line is the reference's difference blend" {
+    // 0.82·|0x29 − 0xeb| + 0.18·0x29 = 166.5 for red, and so on: about #a79877.
+    const c = gruvbox.blockOver(gruvbox.current);
+    try std.testing.expectApproxEqAbs(@as(f32, 166.5 / 255.0), c.r, 0.5 / 255.0);
+    // Over the text colour itself only the 18% stays: the letter under the block goes dark.
+    const g = gruvbox.blockOver(gruvbox.text);
+    try std.testing.expectApproxEqAbs(gruvbox.text.r * 0.18, g.r, 0.001);
+}

@@ -1,0 +1,4 @@
+# :q refuses a dirty document; :q! and :x on a clean one quit.
+start "x\n"
+input :q<Enter>
+expect quit true

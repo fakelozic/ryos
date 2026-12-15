@@ -1,0 +1,13 @@
+start "x\n"
+input x
+expect dirty true
+input :q<Enter>
+expect quit false
+expect mode normal
+expect message err
+expect message-text "E37: No write since last change (add ! to override)"
+input :quit<Enter>
+expect quit false
+input :q!<Enter>
+expect quit true
+expect saves 0

@@ -1,0 +1,11 @@
+# A BOM and mixed endings come back byte for byte. Enter types the most common ending.
+start "\xEF\xBB\xBFa\r\nb\nc\r\n"
+input <End> a <Enter> "z" <Esc>
+expect bytes "\xEF\xBB\xBFa\r\nz\r\nb\nc\r\n"
+expect text "a\r\nz\r\nb\nc\r\n"
+input u
+expect bytes "\xEF\xBB\xBFa\r\nb\nc\r\n"
+expect dirty false
+# Here LF wins two to one.
+input j j <End> a <Enter> <Esc>
+expect bytes "\xEF\xBB\xBFa\r\nb\nc\r\n\r\n"

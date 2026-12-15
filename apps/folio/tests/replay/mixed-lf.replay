@@ -1,0 +1,5 @@
+# LF wins two to one: Enter types LF, and the lone CRLF stays.
+start "a\nb\r\nc\n"
+input <End> a <Enter> <Esc>
+expect text "a\n\nb\r\nc\n"
+expect lines 5

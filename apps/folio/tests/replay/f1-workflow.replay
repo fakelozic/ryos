@@ -1,0 +1,38 @@
+# PLAN.md F1: open binsar.md, edit with Vim keys, save, undo, quit.
+start-file ../../fixtures/journal/binsar.md
+expect pos 1:1
+expect dirty false
+# Down to "We left the guesthouse ..." and type at its start.
+input jjjj
+expect pos 5:1
+input i "Early. " <Esc>
+expect line 5 "Early. We left the guesthouse at half past five. When we reached"
+expect pos 5:7
+expect mode normal
+expect dirty true
+# On the next line, delete the first two stars of "**Binsar ridge**".
+input j
+expect pos 6:7
+input h h x x
+expect pos 6:5
+expect line 6 "the Binsar ridge**, the first light had caught the pines."
+input :w<Enter>
+expect saves 1
+expect dirty false
+expect message info
+# Undo goes back past the save (dirty), redo returns to it (clean).
+input u
+expect line 6 "the *Binsar ridge**, the first light had caught the pines."
+expect dirty true
+input <C-r>
+expect dirty false
+# Each x and the Insert session are one step each: three undos give back the file as read.
+input u u u
+expect bytes-file ../../fixtures/journal/binsar.md
+expect dirty true
+input :q<Enter>
+expect quit false
+expect message-text "E37: No write since last change (add ! to override)"
+input <C-r> <C-r> <C-r> :q<Enter>
+expect dirty false
+expect quit true

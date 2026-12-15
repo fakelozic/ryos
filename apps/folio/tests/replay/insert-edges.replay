@@ -1,0 +1,27 @@
+# Edges: the start and end of the text, empty lines, Tab, keys that do nothing.
+start "\nend"
+input x
+expect text "\nend"
+input a "a" <Esc>
+expect text "a\nend"
+expect pos 1:1
+input <Home> i <BS> <BS> <Esc>
+expect text "a\nend"
+input j <End> a <Del> <Del> <Tab> "!" <Esc>
+expect text "a\nend\t!"
+expect pos 2:5
+# Keys Normal mode doesn't know (yet) are dropped, and change nothing.
+input Q Z 3 <Enter> <Tab> <BS> <C-q> <A-x>
+expect text "a\nend\t!"
+expect pos 2:5
+expect dirty true
+# Ctrl+S saves from Normal and from Insert, and Insert goes on after it.
+input <C-s>
+expect saves 1
+input a <C-s> "?" <Esc>
+expect saves 2
+expect text "a\nend\t!?"
+expect dirty true
+input u
+expect text "a\nend\t!"
+expect dirty false

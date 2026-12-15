@@ -1,0 +1,111 @@
+//! folio: a keyboard-first Markdown and text editor for Linux, on zui.
+//!
+//!   zig build -Doptimize=safe     zig-out/bin/folio
+//!   zig build test                every test (core and app)
+//!   zig build test-core           src/core only: documents, editing, the disk (no window)
+//!   zig build test-app            the window, input routing and drawing (headless)
+//!   zig build run -- FILE         build and open FILE (inside a sandbox, see README)
+//!
+//! Two parts with one owner each while F1 is built (PLAN.md §7):
+//!   core  src/core/**   documents, editor commands, disk. Imports zui for text helpers only.
+//!   app   src/**        everything else: the zui window, input routing, drawing.
+//! Each part adds its own steps inside its own section below. Don't edit the other section.
+
+const std = @import("std");
+
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+    const release = optimize != .debug;
+    const zui = b.dependency("zui", .{ .target = target, .optimize = optimize }).module("zui");
+    const filters = b.option([]const []const u8, "test-filter", "Run only the tests whose names contain this") orelse &.{};
+    const strip = b.option(bool, "strip", "Leave out symbols (default: in release builds)") orelse release;
+
+    const version = b.addOptions();
+    version.addOption([]const u8, "version", "0.1.0-dev");
+    version.addOption([]const u8, "zui", "83e93d0950991557f1a9a237fc08c0afde941f358092a70cf0212c746e02cdf5");
+
+    const core = b.createModule(.{
+        .root_source_file = b.path("src/core/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    core.addImport("zui", zui);
+
+    const app = b.createModule(.{
+        .root_source_file = b.path("src/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .strip = strip,
+        .link_libc = true, // libxkbcommon is loaded with dlopen
+        .stack_protector = if (release) true else null,
+    });
+    app.addImport("zui", zui);
+    app.addImport("core", core);
+    app.addOptions("build_options", version);
+
+    const exe = b.addExecutable(.{ .name = "folio", .root_module = app });
+    exe.pie = true;
+    b.installArtifact(exe);
+
+    const run = b.addRunArtifact(exe);
+    run.addPassthruArgs();
+    b.step("run", "Build and run folio").dependOn(&run.step);
+
+    const test_all = b.step("test", "Run every test, and build the app");
+    test_all.dependOn(&exe.step);
+
+    // --- core (owner: core agent) -------------------------------------------------------------
+    {
+        const tests = b.addTest(.{ .name = "core", .root_module = core, .filters = filters });
+        const step = b.step("test-core", "Run the core tests (no window), replays included");
+        step.dependOn(&b.addRunArtifact(tests).step);
+        test_all.dependOn(step);
+
+        // `zig build replay`: every tests/replay/*.replay through the editor (src/core/replay.zig).
+        const replay_exe = b.addExecutable(.{ .name = "replay", .root_module = b.createModule(.{
+            .root_source_file = b.path("src/core/replay_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "zui", .module = zui }},
+        }) });
+        const replay = b.addRunArtifact(replay_exe);
+        // The runner lists the folder itself, and scripts read fixtures: run every time.
+        replay.has_side_effects = true;
+        replay.addDirectoryArg(b.path("tests/replay"));
+        const replay_step = b.step("replay", "Run the replay scripts in tests/replay");
+        replay_step.dependOn(&replay.step);
+        step.dependOn(&replay.step);
+    }
+
+    // --- app (owner: app agent) ---------------------------------------------------------------
+    {
+        // JetBrains Mono for tests and shots (src/test_fonts.zig); the app loads system fonts.
+        app.addAnonymousImport("jetbrains_regular", .{ .root_source_file = b.path("assets/fonts/JetBrainsMono-Regular.ttf") });
+        app.addAnonymousImport("jetbrains_bold", .{ .root_source_file = b.path("assets/fonts/JetBrainsMono-Bold.ttf") });
+
+        const tests = b.addTest(.{ .name = "app", .root_module = app, .filters = filters });
+        const step = b.step("test-app", "Run the app tests (headless)");
+        step.dependOn(&b.addRunArtifact(tests).step);
+        test_all.dependOn(step);
+
+        // zig build shots -- DIR: PNGs of the view without a screen (src/shots.zig).
+        const shots_mod = b.createModule(.{
+            .root_source_file = b.path("src/shots.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        });
+        shots_mod.addImport("zui", zui);
+        shots_mod.addImport("core", core);
+        shots_mod.addAnonymousImport("jetbrains_regular", .{ .root_source_file = b.path("assets/fonts/JetBrainsMono-Regular.ttf") });
+        shots_mod.addAnonymousImport("jetbrains_bold", .{ .root_source_file = b.path("assets/fonts/JetBrainsMono-Bold.ttf") });
+        const shots = b.addExecutable(.{ .name = "folio-shots", .root_module = shots_mod });
+        const run_shots = b.addRunArtifact(shots);
+        run_shots.addFileArg(b.path("fixtures/journal/binsar.md"));
+        run_shots.addPassthruArgs();
+        b.step("shots", "Draw the view at the reference's sizes: zig build shots -- DIR").dependOn(&run_shots.step);
+        // The shots must keep compiling.
+        step.dependOn(&shots.step);
+    }
+}

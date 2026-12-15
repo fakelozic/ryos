@@ -1,0 +1,5 @@
+start "ab\n"
+input x :xit<Enter>
+expect saves 1
+expect quit true
+expect bytes "b\n"

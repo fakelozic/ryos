@@ -1,0 +1,12 @@
+# :wq quits only when the write worked.
+start "note\n"
+input x
+fail-save
+input :wq<Enter>
+expect quit false
+expect dirty true
+expect message err
+input :wq<Enter>
+expect saves 1
+expect dirty false
+expect quit true

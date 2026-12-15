@@ -1,0 +1,32 @@
+# Vim's wanted column: kept across j and k, the end of every line after End.
+start "long line here\nab\n\nanother long line\n"
+input llllllll
+expect pos 1:9
+input j
+expect pos 2:2
+input j
+expect pos 3:1
+input j
+expect pos 4:9
+input k k k
+expect pos 1:9
+input <End>
+expect pos 1:14
+input j
+expect pos 2:2
+input j j
+expect pos 4:17
+# j on the last line doesn't move.
+input j j
+expect pos 5:1
+input j
+expect pos 5:1
+# In Insert the cursor may sit after the last character.
+input k i <End>
+expect pos 4:18
+input <Esc>
+expect pos 4:17
+input <Home> <Left> h
+expect pos 4:1
+input <Right> l <Down> <Up>
+expect pos 4:3

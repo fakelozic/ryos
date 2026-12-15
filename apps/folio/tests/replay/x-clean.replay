@@ -1,0 +1,5 @@
+# :x on a clean document quits without writing; on a dirty one it writes first.
+start "a\n"
+input :x<Enter>
+expect saves 0
+expect quit true

@@ -1,0 +1,291 @@
+//! Tests for Editor: what replays can't say (effects, the parser, messages, place), a burst of
+//! typing larger than zui's 4 KiB queue, and a fuzz harness that checks the cursor rules and
+//! undo after every input.
+
+const std = @import("std");
+const Document = @import("Document.zig");
+const Editor = @import("Editor.zig");
+const Input = @import("input.zig").Input;
+const Pick = @import("pick.zig").Pick;
+
+const testing = std.testing;
+const gpa = testing.allocator;
+
+const Fixture = struct {
+    doc: *Document,
+    ed: Editor,
+
+    fn init(start: []const u8) !Fixture {
+        const d = try gpa.create(Document);
+        errdefer gpa.destroy(d);
+        d.* = try .init(gpa, start);
+        return .{ .doc = d, .ed = .init(gpa, d) };
+    }
+
+    fn deinit(f: *Fixture) void {
+        f.ed.deinit();
+        f.doc.deinit();
+        gpa.destroy(f.doc);
+    }
+
+    fn text(f: *Fixture) []const u8 {
+        return f.doc.slice(.{ .start = 0, .end = f.doc.len() });
+    }
+};
+
+test "effects: save, save and quit, quit, and none" {
+    var f: Fixture = try .init("a\n");
+    defer f.deinit();
+    const e = &f.ed;
+    try testing.expectEqual(Editor.Effect{ .save = .{} }, try e.input(.chord('s', .{ .ctrl = true })));
+    _ = try e.input(.{ .text = ":w!" });
+    try testing.expectEqual(Editor.Effect{ .save = .{ .force = true } }, try e.input(.named(.enter)));
+    _ = try e.input(.{ .text = ":wq" });
+    try testing.expectEqual(Editor.Effect{ .save = .{ .then_quit = true } }, try e.input(.named(.enter)));
+    _ = try e.input(.{ .text = ":wq!" });
+    try testing.expectEqual(Editor.Effect{ .save = .{ .force = true, .then_quit = true } }, try e.input(.named(.enter)));
+    _ = try e.input(.{ .text = ":x" });
+    try testing.expectEqual(Editor.Effect.quit, try e.input(.named(.enter)));
+    _ = try e.input(.{ .text = ":q" });
+    try testing.expectEqual(Editor.Effect.quit, try e.input(.named(.enter)));
+    _ = try e.input(.{ .text = "x:x" });
+    try testing.expectEqual(Editor.Effect{ .save = .{ .then_quit = true } }, try e.input(.named(.enter)));
+    _ = try e.input(.{ .text = ":x!" });
+    try testing.expectEqual(Editor.Effect{ .save = .{ .force = true, .then_quit = true } }, try e.input(.named(.enter)));
+    _ = try e.input(.{ .text = ":q!" });
+    try testing.expectEqual(Editor.Effect.quit, try e.input(.named(.enter)));
+    // Ctrl+S in Insert; the session stays open.
+    _ = try e.input(.{ .text = "i" });
+    try testing.expectEqual(Editor.Effect{ .save = .{} }, try e.input(.chord('s', .{ .ctrl = true })));
+    try testing.expectEqual(Editor.Mode.insert, e.mode);
+    // Other chords do nothing anywhere.
+    try testing.expectEqual(Editor.Effect.none, try e.input(.chord('s', .{ .ctrl = true, .alt = true })));
+    _ = try e.input(.named(.escape));
+    try testing.expectEqual(Editor.Effect.none, try e.input(.chord('r', .{ .super = true })));
+    try testing.expectEqual(Editor.Effect.none, try e.input(.chord('z', .{ .ctrl = true })));
+}
+
+test "parse: one key, one command; nothing longer yet" {
+    const k = Input.Key;
+    try testing.expectEqual(Editor.Parse{ .command = .left }, Editor.parse(&.{k{ .char = 'h' }}));
+    try testing.expectEqual(Editor.Parse{ .command = .left }, Editor.parse(&.{k{ .named = .left }}));
+    try testing.expectEqual(Editor.Parse{ .command = .delete_char }, Editor.parse(&.{k{ .named = .delete }}));
+    try testing.expectEqual(Editor.Parse{ .command = .redo }, Editor.parse(&.{k{ .char = 'r', .mods = .{ .ctrl = true } }}));
+    try testing.expectEqual(Editor.Parse{ .command = .redo }, Editor.parse(&.{k{ .char = 'r', .mods = .{ .ctrl = true, .shift = true } }}));
+    try testing.expectEqual(Editor.Parse.invalid, Editor.parse(&.{k{ .char = 'r', .mods = .{ .alt = true } }}));
+    try testing.expectEqual(Editor.Parse.invalid, Editor.parse(&.{k{ .char = 'q' }}));
+    try testing.expectEqual(Editor.Parse.invalid, Editor.parse(&.{k{ .named = .tab }}));
+    try testing.expectEqual(Editor.Parse.invalid, Editor.parse(&.{ k{ .char = 'h' }, k{ .char = 'h' } }));
+    try testing.expectEqual(Editor.Parse{ .command = .cancel }, Editor.parse(&.{k{ .named = .escape }}));
+}
+
+test "say: messages that don't fit are cut at a character's end; wrote() says it like Vim" {
+    var f: Fixture = try .init("a\nb\n");
+    defer f.deinit();
+    const e = &f.ed;
+    var accents: [300]u8 = undefined;
+    for (0..150) |i| @memcpy(accents[i * 2 ..][0..2], "é");
+    e.say(.err, "{s}", .{&accents});
+    try testing.expectEqual(Editor.Message.Kind.err, e.message.kind);
+    try testing.expectEqual(@as(usize, 200), e.message.text().len);
+    try testing.expect(std.unicode.utf8ValidateSlice(e.message.text()));
+    e.say(.info, "{s}{s}", .{ "x", &accents });
+    try testing.expectEqual(@as(usize, 199), e.message.text().len);
+    try testing.expect(std.unicode.utf8ValidateSlice(e.message.text()));
+    e.wrote("binsar.md", false, 4);
+    try testing.expectEqualStrings("\"binsar.md\" 2L, 4B written", e.message.text());
+    e.wrote("new.md", true, 4);
+    try testing.expectEqualStrings("\"new.md\" [New] 2L, 4B written", e.message.text());
+    // The next input clears it.
+    _ = try e.input(.{ .text = "l" });
+    try testing.expectEqual(Editor.Message.Kind.none, e.message.kind);
+    try testing.expectEqualStrings("", e.message.text());
+    // No final newline still counts the last line; an empty text has none.
+    var g: Fixture = try .init("a\nb");
+    defer g.deinit();
+    g.ed.wrote("x", false, 3);
+    try testing.expectEqualStrings("\"x\" 2L, 3B written", g.ed.message.text());
+    var h: Fixture = try .init("");
+    defer h.deinit();
+    h.ed.wrote("x", false, 0);
+    try testing.expectEqualStrings("\"x\" 0L, 0B written", h.ed.message.text());
+}
+
+test "place: onto a boundary, off the line's end in Normal mode, anywhere in Insert" {
+    var f: Fixture = try .init("ab\r\ne\u{301}\n");
+    defer f.deinit();
+    const e = &f.ed;
+    e.place(3); // between CR and LF
+    try testing.expectEqual(@as(usize, 1), e.cursor);
+    e.place(6); // inside e + U+0301
+    try testing.expectEqual(@as(usize, 4), e.cursor);
+    e.place(100);
+    try testing.expectEqual(@as(usize, 8), e.cursor); // the empty last line
+    e.want_col = 3;
+    e.place(2);
+    try testing.expectEqual(@as(?usize, null), e.want_col);
+    try testing.expectEqual(@as(usize, 1), e.cursor);
+    _ = try e.input(.{ .text = "i" });
+    e.place(2);
+    try testing.expectEqual(@as(usize, 2), e.cursor);
+    try testing.expectEqual(@as(usize, 2), e.column());
+}
+
+test "command line: what it shows, and Backspace by characters" {
+    var f: Fixture = try .init("");
+    defer f.deinit();
+    const e = &f.ed;
+    _ = try e.input(.{ .text = ":wé" });
+    try testing.expectEqual(Editor.Mode.command, e.mode);
+    try testing.expectEqualStrings("wé", e.commandText());
+    _ = try e.input(.named(.backspace));
+    try testing.expectEqualStrings("w", e.commandText());
+    _ = try e.input(.named(.left)); // does nothing yet
+    try testing.expectEqualStrings("w", e.commandText());
+    _ = try e.input(.chord('s', .{ .ctrl = true }));
+    try testing.expectEqual(Editor.Mode.command, e.mode);
+    _ = try e.input(.named(.escape));
+    try testing.expectEqual(Editor.Mode.normal, e.mode);
+    // A new `:` starts empty.
+    _ = try e.input(.{ .text = ":" });
+    try testing.expectEqualStrings("", e.commandText());
+}
+
+test "typed bytes that aren't UTF-8 go in as U+FFFD" {
+    var f: Fixture = try .init("");
+    defer f.deinit();
+    _ = try f.ed.input(.{ .text = "ia\xffb\xe2\x82" });
+    try testing.expectEqualStrings("a\u{fffd}b\u{fffd}\u{fffd}", f.text());
+    // In Normal mode a bad byte is no command.
+    _ = try f.ed.input(.named(.escape));
+    _ = try f.ed.input(.{ .text = "\xff" });
+    try testing.expectEqual(Editor.Mode.normal, f.ed.mode);
+}
+
+test "a burst over 4 KiB arrives exactly once, whether in one piece or key by key" {
+    // PLAN.md F1 exit: zui's typing queue holds 4,096 bytes; the editor must take a longer burst
+    // however the app hands it over.
+    var burst: [6000]u8 = undefined;
+    var prng: std.Random.DefaultPrng = .init(0xb0257);
+    var n: usize = 0;
+    const r = prng.random();
+    while (n < burst.len - 4) {
+        const pick = r.uintLessThan(u8, 10);
+        const piece: []const u8 = switch (pick) {
+            0 => "é",
+            1 => "日",
+            2 => "\u{1F600}",
+            3 => " ",
+            else => &.{'a' + @as(u8, @intCast(r.uintLessThan(u8, 26)))},
+        };
+        @memcpy(burst[n..][0..piece.len], piece);
+        n += piece.len;
+    }
+    const text = burst[0..n];
+    for ([_]usize{ text.len, 1, 7, 4096 }) |chunk| {
+        var f: Fixture = try .init("[]\n");
+        defer f.deinit();
+        _ = try f.ed.input(.{ .text = "a" });
+        var at: usize = 0;
+        while (at < text.len) {
+            var end = @min(text.len, at + chunk);
+            while (end < text.len and text[end] & 0xc0 == 0x80) end += 1;
+            _ = try f.ed.input(.{ .text = text[at..end] });
+            at = end;
+        }
+        _ = try f.ed.input(.named(.escape));
+        const got = f.text();
+        try testing.expectEqualStrings("[", got[0..1]);
+        try testing.expectEqualStrings(text, got[1 .. got.len - 2]);
+        try testing.expectEqualStrings("]\n", got[got.len - 2 ..]);
+        // One undo step takes the whole burst back.
+        _ = try f.ed.input(.{ .text = "u" });
+        try testing.expectEqualStrings("[]\n", f.text());
+        try testing.expect(!f.doc.dirty());
+    }
+}
+
+test "out of memory while typing leaves a consistent editor" {
+    try testing.checkAllAllocationFailures(gpa, typingUnderPressure, .{});
+}
+
+fn typingUnderPressure(a: std.mem.Allocator) !void {
+    var d: Document = try .init(a, "one\r\ntwo\r\n");
+    defer d.deinit();
+    var e: Editor = .init(a, &d);
+    defer e.deinit();
+    const inputs = [_]Input{ .{ .text = "jA" }, .{ .text = "i" }, .{ .text = "x\xffy" }, .named(.enter), .named(.backspace), .named(.escape), .{ .text = "x:w" }, .named(.enter), .{ .text = "u" } };
+    for (inputs) |in| {
+        const before = d.version;
+        _ = e.input(in) catch |err| {
+            // Whatever the editor did, the document is whole and the cursor on it.
+            try testing.expect(e.cursor <= d.len());
+            try testing.expect(d.version == before or d.version == before + 1);
+            return err;
+        };
+    }
+}
+
+// ── Fuzzing ──
+
+/// Random keys and text into an editor; after each input, the rules hold. `pick` decides
+/// everything: the fuzzer or a seeded random.
+fn editorRun(pick: Pick, steps: usize) !void {
+    const starts = [_][]const u8{ "", "a\nb\n", "one\r\ntwo\r\n\r\nthree", "e\u{301}\u{1F468}\u{200D}\u{1F469}\n\n", "\xEF\xBB\xBFx\ny\r\nz", "\t \n" };
+    const texts = [_][]const u8{ "h", "j", "k", "l", "i", "a", "x", "u", ":", "w", "q", "!", "ab", "é", "\u{301}", "\u{1F600}", "\u{200D}", "\r", "\n", " ", "\xff", "Q", "ihi", ":q" };
+    const named = std.enums.values(@import("input.zig").Named);
+    const start = starts[pick.below(starts.len)];
+    var d: Document = try .init(gpa, start);
+    defer d.deinit();
+    var e: Editor = .init(gpa, &d);
+    defer e.deinit();
+    e.view_rows = pick.atMost(0, 4);
+    for (0..steps) |_| {
+        if (pick.stop()) break;
+        const in: Input = switch (pick.below(3)) {
+            0 => .{ .text = texts[pick.below(texts.len)] },
+            1 => .named(named[pick.below(named.len)]),
+            else => .chord(([_]u21{ 'r', 's', 'x' })[pick.below(3)], .{ .ctrl = pick.flip(), .alt = pick.flip() }),
+        };
+        const effect = try e.input(in);
+        // Whatever the effect, the app's answer is the same in this test: saves succeed.
+        if (effect == .save) d.markSaved(d.state);
+        try checkRules(&e);
+    }
+    // Leave Insert and the `:` line, then undo everything: back to the start.
+    _ = try e.input(.named(.escape));
+    _ = try e.input(.named(.escape));
+    while (try d.undo()) |_| {}
+    const all = try d.copy(gpa, .{ .start = 0, .end = d.len() });
+    defer gpa.free(all);
+    const body = if (std.mem.startsWith(u8, start, "\xEF\xBB\xBF")) start[3..] else start;
+    try testing.expectEqualStrings(body, all);
+}
+
+fn checkRules(e: *const Editor) !void {
+    const d = e.doc;
+    try testing.expect(e.cursor <= d.len());
+    try testing.expect(d.isBoundary(e.cursor));
+    if (e.mode == .normal) {
+        const r = d.lineRange(d.lineOf(e.cursor));
+        try testing.expect(e.cursor < r.end or r.start == r.end);
+        try testing.expectEqual(@as(u32, 0), d.depth);
+    } else if (e.mode == .insert) {
+        try testing.expectEqual(@as(u32, 1), d.depth);
+    }
+    try testing.expectEqual(@as(usize, 0), e.pending.len);
+    try testing.expect(e.message.len <= e.message.buf.len);
+}
+
+test "editor: random inputs keep the cursor rules and undo back to the start" {
+    var prng: std.Random.DefaultPrng = .init(0xed17);
+    for (0..300) |_| try editorRun(.{ .random = prng.random() }, 120);
+}
+
+test "fuzz: the editor's input" {
+    try testing.fuzz({}, fuzzEditor, .{ .corpus = &.{ "", "\x01\x00\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00\x00\x00\x00" } });
+}
+
+fn fuzzEditor(_: void, smith: *testing.Smith) anyerror!void {
+    try editorRun(.{ .smith = smith }, 400);
+}

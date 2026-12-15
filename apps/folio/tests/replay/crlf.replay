@@ -1,0 +1,23 @@
+# CRLF files stay CRLF: Enter types CRLF, Backspace and Delete take CRLF as one.
+start "one\r\ntwo\r\nthree"
+expect lines 3
+input j <End>
+expect pos 2:3
+# Normal mode never puts the cursor on the CR.
+input l
+expect pos 2:3
+input a <Enter> "new" <Esc>
+expect text "one\r\ntwo\r\nnew\r\nthree"
+expect pos 3:3
+input j <Home> i <BS> <Esc>
+expect text "one\r\ntwo\r\nnewthree"
+expect pos 3:3
+input k k <End> a <Del> <Esc>
+expect text "onetwo\r\nnewthree"
+expect pos 1:3
+expect lines 2
+input u
+expect text "one\r\ntwo\r\nnewthree"
+input u u
+expect text "one\r\ntwo\r\nthree"
+expect dirty false

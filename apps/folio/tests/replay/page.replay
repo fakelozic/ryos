@@ -1,0 +1,13 @@
+# Page Up and Down move by the view's rows and stop at the ends.
+start "1\n2\n3\n4\n5\n6\n7"
+rows 3
+input <PageDown>
+expect pos 4:1
+input <PageDown> <PageDown>
+expect pos 7:1
+input <PageUp>
+expect pos 4:1
+input <PageUp> <PageUp>
+expect pos 1:1
+input i <PageDown> "x" <Esc>
+expect text "1\n2\n3\nx4\n5\n6\n7"

@@ -1,0 +1,839 @@
+//! The writing view of design/write.html, drawn into a zui draw list: the top bar with the file's
+//! tab, the editor (line numbers, the active line, soft-wrapped rows, the cursor), the `:` line,
+//! the status bar, and the close prompt over a shade.
+//!
+//! **What is kept.** Each line's layout (`layout.LineLayout`) is cached until the document says
+//! the line changed (`Document.changedSince`), so moving the cursor or scrolling lays out nothing
+//! new. The scroll position is an anchor (a line and where its top is on screen), so nothing
+//! above the screen is ever measured.
+//!
+//! **What is redrawn.** `paint` adds every visible row as an element keyed by its line and row.
+//! zui's damage tracker compares each element with the last frame's, so a caret move redraws the
+//! two rows it touched and the status bar's position, and an unchanged frame redraws nothing.
+//!
+//! Clicks use `hit`, which walks the same rows and stops that `paint` draws.
+
+const std = @import("std");
+const zui = @import("zui");
+const core = @import("core");
+const layout = @import("layout.zig");
+const metrics = @import("metrics.zig");
+const theme_mod = @import("theme.zig");
+const icons = @import("icons.zig");
+
+const draw = zui.draw;
+const text = zui.text;
+const Rect = draw.Rect;
+const Color = draw.Color;
+const Document = core.Document;
+const Editor = core.Editor;
+const LineLayout = layout.LineLayout;
+
+const View = @This();
+
+/// The close prompt's three answers, in the order shown.
+pub const Choice = enum { save, discard, cancel };
+
+/// What the view shows besides the document.
+pub const Scene = struct {
+    doc: *const Document,
+    ed: *const Editor,
+    /// The tab's name ("binsar.md").
+    name: []const u8,
+    /// The status bar's name for the file: its folder and name ("journal/binsar.md").
+    label: []const u8,
+    /// The close prompt, when it is up: the choice selected.
+    prompt: ?Choice = null,
+};
+
+/// The faces `fonts` must hold: regular, then bold.
+pub const face_regular: text.FaceId = 0;
+pub const face_bold: text.FaceId = 1;
+
+gpa: std.mem.Allocator,
+fonts: *const text.Fonts,
+/// The font's family as the status bar names it.
+font_name: []const u8,
+theme: *const theme_mod.Theme = &theme_mod.gruvbox,
+m: metrics.Metrics = metrics.Metrics.forSize(0, 0),
+gutter: metrics.Gutter = .{ .width = 0, .numbers_right = 0 },
+/// The first line on screen, and where its top is, in pixels from the editor's top. Only line
+/// 0 can sit below the top (by its padding, `pad_top`).
+top_line: usize = 0,
+/// Starts past any padding, so the first `settle` puts line 0 at its padding.
+top_y: f32 = std.math.inf(f32),
+/// Laid-out lines by line number, valid for `version` and `wrap_w`.
+cache: std.AutoHashMapUnmanaged(usize, *LineLayout) = .empty,
+/// Layouts no line uses, kept for reuse (they keep their memory).
+spare: std.ArrayList(*LineLayout) = .empty,
+version: u64 = 0,
+wrap_w: f32 = 0,
+/// How many digits the line numbers were sized for.
+digits: usize = 0,
+/// A line's bytes when the document holds them in two pieces.
+scratch: std.ArrayList(u8) = .empty,
+/// What `lineLayout` gives when memory runs out.
+fallback: LineLayout = .{},
+/// Lines laid out since the view was made: tests check that cursor moves and scrolling add none.
+laid_out: u64 = 0,
+
+pub fn init(gpa: std.mem.Allocator, fonts: *const text.Fonts, font_name: []const u8) View {
+    return .{ .gpa = gpa, .fonts = fonts, .font_name = font_name };
+}
+
+pub fn deinit(v: *View) void {
+    var it = v.cache.valueIterator();
+    while (it.next()) |l| v.freeLayout(l.*);
+    v.cache.deinit(v.gpa);
+    for (v.spare.items) |l| v.freeLayout(l);
+    v.spare.deinit(v.gpa);
+    v.scratch.deinit(v.gpa);
+    v.* = undefined;
+}
+
+fn freeLayout(v: *View, l: *LineLayout) void {
+    l.deinit(v.gpa);
+    v.gpa.destroy(l);
+}
+
+fn docStyle(v: *const View) text.Style {
+    return .{ .face = face_regular, .size = v.m.doc };
+}
+
+/// Sets the window's logical size. Wrapping and the sizes follow it.
+pub fn resize(v: *View, doc: *const Document, width: f32, height: f32) void {
+    // At the very top, the top stays at the padding of the new size.
+    if (v.top_line == 0 and v.top_y >= v.m.pad_top) v.top_y = std.math.inf(f32);
+    v.m = .forSize(width, height);
+    v.digits = 0;
+    v.sync(doc);
+}
+
+/// Catches up with the document: forgets the layouts of lines that changed, moves the others to
+/// their new numbers, and sizes the gutter for the line count. Call it before anything else
+/// after the document may have changed.
+pub fn sync(v: *View, doc: *const Document) void {
+    const digits = digitCount(doc.lineCount());
+    if (digits != v.digits) {
+        v.digits = digits;
+        var buf: [24]u8 = undefined;
+        const widest = buf[0..digits];
+        @memset(widest, '9');
+        const w = text.measure(v.fonts, .{ .face = face_regular, .size = v.m.num_size }, widest);
+        v.gutter = v.m.gutter(w);
+    }
+    const wrap_w = @max(v.m.width - v.gutter.width - v.m.pad_right, 1);
+    if (wrap_w != v.wrap_w) {
+        v.wrap_w = wrap_w;
+        v.forgetAll();
+    } else if (doc.version != v.version) {
+        if (doc.changedSince(v.version)) |c| v.shift(c) else v.forgetAll();
+    }
+    v.version = doc.version;
+    // The anchor's line may be gone.
+    const last = doc.lineCount() - 1;
+    if (v.top_line > last) {
+        v.top_line = last;
+        v.top_y = 0;
+    }
+    v.settle(doc);
+}
+
+fn forgetAll(v: *View) void {
+    var it = v.cache.valueIterator();
+    while (it.next()) |l| v.spare.append(v.gpa, l.*) catch v.freeLayout(l.*);
+    v.cache.clearRetainingCapacity();
+}
+
+/// Applies `Document.Changes`: lines before `first` keep their layout, lines from `end - delta`
+/// on move by `delta`, the ones between are gone. The anchor moves with its line.
+fn shift(v: *View, c: Document.Changes) void {
+    const old_end: usize = @intCast(@as(isize, @intCast(c.end)) - c.delta);
+    var moved: std.ArrayList(struct { line: usize, l: *LineLayout }) = .empty;
+    defer moved.deinit(v.gpa);
+    var it = v.cache.iterator();
+    while (it.next()) |e| {
+        const line = e.key_ptr.*;
+        if (line < c.first) continue;
+        if (line >= old_end) {
+            moved.append(v.gpa, .{ .line = @intCast(@as(isize, @intCast(line)) + c.delta), .l = e.value_ptr.* }) catch {
+                v.freeLayout(e.value_ptr.*);
+                continue;
+            };
+        } else v.spare.append(v.gpa, e.value_ptr.*) catch v.freeLayout(e.value_ptr.*);
+    }
+    // Take out everything at or after `first`, then put back the ones that moved.
+    var keep: std.AutoHashMapUnmanaged(usize, *LineLayout) = .empty;
+    var all = v.cache.iterator();
+    while (all.next()) |e| if (e.key_ptr.* < c.first) keep.put(v.gpa, e.key_ptr.*, e.value_ptr.*) catch v.freeLayout(e.value_ptr.*);
+    for (moved.items) |e| keep.put(v.gpa, e.line, e.l) catch v.freeLayout(e.l);
+    v.cache.deinit(v.gpa);
+    v.cache = keep;
+    if (v.top_line >= old_end) v.top_line = @intCast(@as(isize, @intCast(v.top_line)) + c.delta) else if (v.top_line >= c.first) v.top_line = @min(v.top_line, c.end -| 1);
+}
+
+/// The bytes of line `line`, in one piece.
+fn lineBytes(v: *View, doc: *const Document, line: usize) []const u8 {
+    const parts = doc.bytes(doc.lineRange(line));
+    if (parts[1].len == 0) return parts[0];
+    v.scratch.clearRetainingCapacity();
+    v.scratch.appendSlice(v.gpa, parts[0]) catch return parts[0];
+    v.scratch.appendSlice(v.gpa, parts[1]) catch return parts[0];
+    return v.scratch.items;
+}
+
+/// Line `line` laid out (cached). Out of memory gives an empty line, so drawing goes on.
+pub fn lineLayout(v: *View, doc: *const Document, line: usize) *const LineLayout {
+    if (v.cache.get(line)) |l| return l;
+    const l = v.spare.pop() orelse blk: {
+        const fresh = v.gpa.create(LineLayout) catch return v.emptyLayout();
+        fresh.* = .{};
+        break :blk fresh;
+    };
+    const bytes = v.lineBytes(doc, line);
+    l.layout(v.gpa, v.fonts, v.docStyle(), bytes, v.wrap_w) catch {
+        v.spare.append(v.gpa, l) catch v.freeLayout(l);
+        return v.emptyLayout();
+    };
+    v.laid_out += 1;
+    v.cache.put(v.gpa, line, l) catch {
+        v.spare.append(v.gpa, l) catch v.freeLayout(l);
+        return v.emptyLayout();
+    };
+    return l;
+}
+
+/// What a line that couldn't be laid out (no memory) shows: one empty row.
+var empty_rows = [1]layout.Row{.{ .first = 0, .end = 0 }};
+
+fn emptyLayout(v: *View) *const LineLayout {
+    v.fallback.rows.items = &empty_rows;
+    return &v.fallback;
+}
+
+fn lineHeight(v: *View, doc: *const Document, line: usize) f32 {
+    return @as(f32, @floatFromInt(v.lineLayout(doc, line).rows.items.len)) * v.m.line_h;
+}
+
+/// The editor's text area, under the top bar and over the status bar.
+pub fn editorRect(v: *const View) Rect {
+    return .{ .x = 0, .y = v.m.editorTop(), .w = v.m.width, .h = v.m.editorHeight() };
+}
+
+/// How many whole rows the editor shows (`Editor.view_rows`).
+pub fn rowsShown(v: *const View) usize {
+    return @intFromFloat(@max(@floor(v.m.editorHeight() / v.m.line_h), 1));
+}
+
+// ── Scrolling ──
+
+/// Scrolls by `dy` pixels (positive: the text moves up, towards the end).
+pub fn scrollBy(v: *View, doc: *const Document, dy: f32) void {
+    v.top_y -= dy;
+    v.settle(doc);
+}
+
+/// Puts the anchor on the line whose top is nearest above the editor's top, then keeps it within
+/// the document: line 0 no lower than its padding, the end no higher than the reference lets it
+/// (the last line's bottom, plus `pad_bottom`, at the editor's bottom).
+fn settle(v: *View, doc: *const Document) void {
+    v.normalize(doc);
+    const limit = v.lowest(doc);
+    if (v.top_line > limit.line or (v.top_line == limit.line and v.top_y < limit.y)) {
+        v.top_line = limit.line;
+        v.top_y = limit.y;
+    }
+}
+
+const Anchor = struct { line: usize, y: f32 };
+
+fn normalize(v: *View, doc: *const Document) void {
+    const count = doc.lineCount();
+    while (true) {
+        const h = v.lineHeight(doc, v.top_line);
+        if (v.top_y + h <= 0 and v.top_line + 1 < count) {
+            v.top_y += h;
+            v.top_line += 1;
+        } else if (v.top_y > 0 and v.top_line > 0) {
+            v.top_line -= 1;
+            v.top_y -= v.lineHeight(doc, v.top_line);
+        } else break;
+    }
+    if (v.top_line == 0 and v.top_y > v.m.pad_top) v.top_y = v.m.pad_top;
+}
+
+/// The anchor scrolled as far as it goes: walking up from the end until the rows fill the
+/// editor above the bottom padding.
+fn lowest(v: *View, doc: *const Document) Anchor {
+    var line = doc.lineCount() - 1;
+    var y = v.m.editorHeight() - v.m.pad_bottom - v.lineHeight(doc, line);
+    while (y > 0 and line > 0) {
+        line -= 1;
+        y -= v.lineHeight(doc, line);
+    }
+    // The whole document fits: it doesn't scroll.
+    if (line == 0 and y > v.m.pad_top) return .{ .line = 0, .y = v.m.pad_top };
+    return .{ .line = line, .y = y };
+}
+
+/// Scrolls as little as needed to show the row the cursor is on.
+pub fn reveal(v: *View, doc: *const Document, cursor: usize) void {
+    const line = doc.lineOf(cursor);
+    const at: u32 = @intCast(cursor - doc.lineRange(line).start);
+    const row: f32 = @floatFromInt(v.lineLayout(doc, line).caret(at).row);
+    const shown = v.m.editorHeight();
+    const lh = v.m.line_h;
+    if (line < v.top_line) {
+        v.top_line = line;
+        v.top_y = -row * lh;
+        if (line == 0 and row == 0) v.top_y = v.m.pad_top;
+        return v.settle(doc);
+    }
+    // The cursor row's top, walking down from the anchor (stopping once past the bottom).
+    var y = v.top_y;
+    var l = v.top_line;
+    while (l < line and y < shown) : (l += 1) y += v.lineHeight(doc, l);
+    const top = y + row * lh;
+    if (l == line and top < 0) {
+        v.top_y -= top;
+        if (line == 0 and row == 0) v.top_y = @max(v.top_y, v.m.pad_top);
+    } else if (l < line or top + lh > shown) {
+        v.top_line = line;
+        v.top_y = shown - (row + 1) * lh;
+    } else return;
+    v.settle(doc);
+}
+
+// ── Clicks ──
+
+/// The document offset a click at window point (`x`, `y`) puts the cursor at: the nearest
+/// boundary in the row under it. Above the first line is its first row; below the last line
+/// its last row.
+pub fn hit(v: *View, doc: *const Document, x: f32, y: f32) usize {
+    var line_y = v.m.editorTop() + v.top_y;
+    var line = v.top_line;
+    const count = doc.lineCount();
+    if (y < line_y) {
+        const l = v.lineLayout(doc, line);
+        return doc.lineRange(line).start + l.hit(0, x - v.gutter.width);
+    }
+    while (true) : (line += 1) {
+        const l = v.lineLayout(doc, line);
+        const h = @as(f32, @floatFromInt(l.rows.items.len)) * v.m.line_h;
+        if (y < line_y + h or line + 1 == count) {
+            const r: usize = @intFromFloat(std.math.clamp(@floor((y - line_y) / v.m.line_h), 0, @as(f32, @floatFromInt(l.rows.items.len - 1))));
+            return doc.lineRange(line).start + l.hit(r, x - v.gutter.width);
+        }
+        line_y += h;
+    }
+}
+
+/// Which of the close prompt's answers is at window point (`x`, `y`), if any.
+pub fn promptAt(v: *const View, x: f32, y: f32) ?Choice {
+    const g = v.promptGeometry();
+    for (0..3) |i| if (g.button(i).contains(x, y)) return @fromBackingInt(@intCast(i));
+    return null;
+}
+
+/// Whether window point (`x`, `y`) is on the tab's close button.
+pub fn onTabClose(v: *const View, name: []const u8, x: f32, y: f32) bool {
+    return v.tabGeometry(name).close.contains(x, y);
+}
+
+/// Whether window point (`x`, `y`) is on the top bar's empty part, where a press drags the window.
+pub fn onBar(v: *const View, name: []const u8, x: f32, y: f32) bool {
+    return y < v.m.bar_h and !v.tabGeometry(name).tab.contains(x, y);
+}
+
+// ── Drawing ──
+
+/// Element keys (rows use `rowKey`).
+const Key = enum(u64) { back = 1, bar, tab, badge, file, right, command, shade, prompt };
+
+fn rowKey(line: usize, row: usize) u64 {
+    return (1 << 63) | (@as(u64, line) << 16) | @min(row, 0xffff);
+}
+
+/// Where a line box of face `face` at `size` starts so that it is centred on a box from `y`, `h`
+/// high (CSS centres the line box; the glyphs sit where the font's ascent puts them). The
+/// baseline is put on a whole pixel, as Chromium puts it: the reference's text is never between
+/// two rows.
+fn centredTop(v: *const View, face: text.FaceId, size: f32, y: f32, h: f32) f32 {
+    const f = v.fonts.get(face);
+    const ascent = f.ascent(size);
+    const baseline = y + (h - f.lineHeight(size)) / 2 + ascent;
+    return @round(baseline) - ascent;
+}
+
+/// Fills `list` with the whole view.
+pub fn paint(v: *View, list: *draw.List, s: Scene) error{OutOfMemory}!void {
+    // Scrolling through a long file lays out every line it passes: past this many, start again
+    // with only what is on screen (and the end, for `lowest`).
+    if (v.cache.count() > max_cached) v.forgetAll();
+    const m = &v.m;
+    const t = v.theme;
+    list.reset();
+    try list.element(@backingInt(Key.back));
+    try list.box(.{ .x = 0, .y = 0, .w = m.width, .h = m.bar_h }, .{ .fill = t.strip }, null);
+    try list.box(v.editorRect(), .{ .fill = t.bg }, null);
+    try list.box(.{ .x = 0, .y = m.footerTop(), .w = m.width, .h = m.footer_h }, .{ .fill = t.strip }, null);
+
+    try v.paintTab(list, s.name);
+    try v.paintRows(list, s);
+    if (s.ed.mode == .command) try v.paintCommand(list, s.ed);
+    try v.paintStatus(list, s);
+    if (s.prompt) |choice| try v.paintPrompt(list, s.name, choice);
+}
+
+const TabGeometry = struct { tab: Rect, icon: Rect, name_x: f32, close: Rect };
+
+fn tabGeometry(v: *const View, name: []const u8) TabGeometry {
+    const m = &v.m;
+    const name_w = text.measure(v.fonts, .{ .size = m.small }, name);
+    const x = m.inset;
+    const y: f32 = 5;
+    const icon_y = y + (m.slot - m.tab_icon) / 2;
+    const icon: Rect = .{ .x = x + m.tab_pad, .y = icon_y, .w = m.tab_icon, .h = m.tab_icon };
+    const name_x = icon.right() + m.tab_gap_in;
+    const close: Rect = .{ .x = name_x + name_w + m.tab_gap, .y = icon_y, .w = m.tab_icon, .h = m.tab_icon };
+    return .{
+        .tab = .{ .x = x, .y = y, .w = close.right() + m.tab_pad - x, .h = m.slot },
+        .icon = icon,
+        .name_x = name_x,
+        .close = close,
+    };
+}
+
+fn paintTab(v: *View, list: *draw.List, name: []const u8) !void {
+    const m = &v.m;
+    const t = v.theme;
+    const g = v.tabGeometry(name);
+    try list.element(@backingInt(Key.tab));
+    try list.box(g.tab, .{ .radius = m.tab_radius, .exponent = curve_exponent, .fill = t.current }, null);
+    try icons.add(list, .markdown, g.icon, t.accent);
+    const style: text.Style = .{ .size = m.small };
+    _ = try text.addText(list, v.fonts, style, g.name_x, v.centredTop(face_regular, m.small, g.tab.y, g.tab.h), t.text, name, null);
+    try icons.add(list, .close, g.close, t.text);
+}
+
+/// The reference's `--curve`, CSS `corner-shape: superellipse(1.55)`: the exponent 2^1.55. It
+/// shapes the tab and the mode badge (and in the reference every other button).
+pub const curve_exponent: f32 = 2.9282032;
+/// The mode badge's corners: `--curve` too (`#mode` is in the reference's `corner-shape` list).
+/// Sharing the tab's curve lets the window's corner run parallel to both (`chrome.radius`).
+pub const badge_exponent: f32 = curve_exponent;
+
+fn paintRows(v: *View, list: *draw.List, s: Scene) !void {
+    const m = &v.m;
+    const t = v.theme;
+    const doc = s.doc;
+    const area = v.editorRect();
+    const cursor_line = doc.lineOf(s.ed.cursor);
+    const doc_style = v.docStyle();
+    const num_style: text.Style = .{ .size = m.num_size };
+    const num_h = 1.56 * m.num_size;
+    var line = v.top_line;
+    var y = area.y + v.top_y;
+    while (line < doc.lineCount() and y < area.bottom()) : (line += 1) {
+        const l = v.lineLayout(doc, line);
+        const start = doc.lineRange(line).start;
+        const bytes = v.lineBytes(doc, line);
+        const active = line == cursor_line;
+        for (l.rows.items, 0..) |row, ri| {
+            defer y += m.line_h;
+            if (y + m.line_h <= area.y) continue;
+            if (y >= area.bottom()) break;
+            try list.element(rowKey(line, ri));
+            try list.pushClip(area);
+            const box: Rect = .{ .x = 0, .y = y, .w = m.width, .h = m.line_h };
+            if (active) try list.box(box, .{ .fill = t.current }, null);
+            if (ri == 0) {
+                var buf: [24]u8 = undefined;
+                const num = std.fmt.bufPrint(&buf, "{d}", .{line + 1}) catch unreachable;
+                const w = text.measure(v.fonts, num_style, num);
+                _ = try text.render.addMeasured(list, v.fonts, num_style, v.gutter.numbers_right - w, v.centredTop(face_regular, m.num_size, y, num_h), if (active) t.accent else t.dim, num, w, null);
+            }
+            const top = v.centredTop(face_regular, m.doc, y, m.line_h);
+            const x0 = v.gutter.width - l.rowX(row);
+            try v.addRun(list, l, bytes, row.first, row.end, x0, top, t.text);
+            // The `:` line and the prompt take the keyboard: the reference hides the cursor then.
+            if (active and s.prompt == null and s.ed.mode != .command) {
+                const at: u32 = @intCast(s.ed.cursor - start);
+                const c = l.caret(at);
+                if (c.row == ri) {
+                    const cx = v.gutter.width + c.x;
+                    if (s.ed.mode == .insert) {
+                        try list.box(.{ .x = cx, .y = y, .w = 2, .h = m.line_h }, .{ .fill = t.text }, null);
+                    } else {
+                        const block: Rect = .{ .x = cx, .y = y, .w = c.w, .h = m.line_h };
+                        try list.box(block, .{ .fill = t.blockOver(t.current) }, null);
+                        // The letter under the block, as the difference blend shows it.
+                        const end = if (at < bytes.len) layout.clusterEnd(bytes, at) else at;
+                        if (end > at and bytes[at] != '\t') {
+                            try list.pushClip(block);
+                            _ = try text.addText(list, v.fonts, doc_style, cx, top, t.blockOver(t.text), bytes[at..end], null);
+                            try list.popClip();
+                        }
+                    }
+                }
+            }
+            try list.popClip();
+        }
+    }
+}
+
+/// Draws stops `first` to `end` of `l` (a row), as runs between tabs, shifted by `x0`.
+fn addRun(v: *View, list: *draw.List, l: *const LineLayout, bytes: []const u8, first: u32, end: u32, x0: f32, top: f32, color: Color) !void {
+    const stops = l.stops.items;
+    var i = first;
+    while (i < end) {
+        if (stops[i].kind == .tab) {
+            i += 1;
+            continue;
+        }
+        var j = i;
+        while (j < end and stops[j].kind != .tab) j += 1;
+        const from = stops[i].at;
+        const to = if (j < stops.len) stops[j].at else @as(u32, @intCast(bytes.len));
+        const right = if (j < stops.len) stops[j].x else l.end_x;
+        _ = try text.render.addMeasured(list, v.fonts, v.docStyle(), x0 + stops[i].x, top, color, bytes[from..to], right - stops[i].x, null);
+        i = j;
+    }
+}
+
+fn paintCommand(v: *View, list: *draw.List, ed: *const Editor) !void {
+    const m = &v.m;
+    const t = v.theme;
+    const h = m.cmdHeight();
+    const y = m.footerTop() - h;
+    try list.element(@backingInt(Key.command));
+    try list.box(.{ .x = 0, .y = y, .w = m.width, .h = h }, .{ .fill = t.side }, null);
+    try list.box(.{ .x = 0, .y = y, .w = m.width, .h = 1 }, .{ .fill = t.line }, null);
+    const top = v.centredTop(face_regular, m.doc, y + 1 + m.cmd_pad_v, m.line_h);
+    const style = v.docStyle();
+    const colon_w = try text.addText(list, v.fonts, style, m.cmd_pad_h, top, t.text, ":", null);
+    const x = m.cmd_pad_h + colon_w;
+    const w = try text.addText(list, v.fonts, style, x, top, t.text, ed.command.items, m.width - x - m.cmd_pad_h);
+    // The input's caret.
+    try list.box(.{ .x = x + w, .y = y + 1 + m.cmd_pad_v + (m.line_h - m.doc * 1.2) / 2, .w = 1, .h = m.doc * 1.2 }, .{ .fill = t.text }, null);
+}
+
+const BadgeGeometry = struct { badge: Rect, icon: Rect, name: []const u8, name_x: f32, name_w: f32 };
+
+/// The status bar's mode badge: `1.75em` high, centred in the bar, `--inset` from the left;
+/// padded `.76em` each side, then the icon (`1.26em`), a gap (`.55em`) and the mode's name.
+fn badgeGeometry(v: *const View, mode: Editor.Mode) BadgeGeometry {
+    const m = &v.m;
+    const name = switch (mode) {
+        .normal => "NORMAL",
+        .insert => "INSERT",
+        .command => "COMMAND",
+    };
+    const bh = m.badgeH();
+    const pad = 0.76 * m.foot;
+    const icon = 1.26 * m.foot;
+    const gap = 0.55 * m.foot;
+    const name_w = text.measure(v.fonts, .{ .face = face_bold, .size = m.foot }, name);
+    const badge: Rect = .{ .x = m.inset, .y = m.footerTop() + (m.footer_h - bh) / 2, .w = 2 * pad + icon + gap + name_w, .h = bh };
+    return .{
+        .badge = badge,
+        .icon = .{ .x = badge.x + pad, .y = badge.y + (bh - icon) / 2, .w = icon, .h = icon },
+        .name = name,
+        .name_x = badge.x + pad + icon + gap,
+        .name_w = name_w,
+    };
+}
+
+/// The file's tab in the top bar, as drawn (before snapping).
+pub fn tabRect(v: *const View, name: []const u8) Rect {
+    return v.tabGeometry(name).tab;
+}
+
+/// The mode badge in the status bar, as drawn (before snapping).
+pub fn badgeRect(v: *const View, mode: Editor.Mode) Rect {
+    return v.badgeGeometry(mode).badge;
+}
+
+fn paintStatus(v: *View, list: *draw.List, s: Scene) !void {
+    const m = &v.m;
+    const t = v.theme;
+    const ed = s.ed;
+    const y = m.footerTop();
+    const foot: text.Style = .{ .size = m.foot };
+    const bold: text.Style = .{ .face = face_bold, .size = m.foot };
+
+    // The mode badge.
+    const g = v.badgeGeometry(ed.mode);
+    const badge = g.badge;
+    try list.element(@backingInt(Key.badge));
+    try list.box(badge, .{ .radius = m.badge_radius, .exponent = badge_exponent, .fill = t.badgeFor(ed.mode == .insert) }, null);
+    try icons.add(list, .vim, g.icon, t.on);
+    _ = try text.render.addMeasured(list, v.fonts, bold, g.name_x, v.centredTop(face_bold, m.foot, badge.y, badge.h), t.on, g.name, g.name_w, null);
+
+    // The position and font on the right, laid out first so the left side can stop short of them.
+    const doc = s.doc;
+    const line = doc.lineOf(ed.cursor);
+    const l = v.lineLayout(doc, line);
+    const col = l.column(@intCast(ed.cursor - doc.lineRange(line).start));
+    var buf: [48]u8 = undefined;
+    const pos = std.fmt.bufPrint(&buf, "{d}:{d}", .{ line + 1, col + 1 }) catch unreachable;
+    const pos_w = text.measure(v.fonts, bold, pos);
+    const font_w = text.measure(v.fonts, foot, v.font_name);
+    const pos_x = m.width - m.inset - pos_w;
+    const font_x = pos_x - m.foot_gap - font_w;
+    try list.element(@backingInt(Key.right));
+    _ = try text.render.addMeasured(list, v.fonts, foot, font_x, v.centredTop(face_regular, m.foot, y, m.footer_h), t.muted, v.font_name, font_w, null);
+    _ = try text.render.addMeasured(list, v.fonts, bold, pos_x, v.centredTop(face_bold, m.foot, y, m.footer_h), t.text, pos, pos_w, null);
+
+    // The file, whether it changed, and the editor's message.
+    try list.element(@backingInt(Key.file));
+    const top = v.centredTop(face_regular, m.foot, y, m.footer_h);
+    const most = font_x - m.foot_gap;
+    var x = badge.right() + m.foot_gap - 0.35 * m.foot;
+    x += try text.addText(list, v.fonts, foot, x, top, t.text, s.label, @max(most - x, 0));
+    if (doc.dirty()) x += try text.addText(list, v.fonts, foot, x, top, t.muted, " [+]", @max(most - x, 0));
+    const msg = ed.message.text();
+    if (ed.message.kind != .none and msg.len > 0) {
+        x += m.foot_gap;
+        const color = if (ed.message.kind == .err) t.red else t.aqua;
+        _ = try text.addText(list, v.fonts, foot, x, top, color, msg, @max(most - x, 0));
+    }
+}
+
+pub const PromptGeometry = struct {
+    box: Rect,
+    title_top: f32,
+    first: f32,
+    button_h: f32,
+    pad: f32,
+
+    pub fn button(g: PromptGeometry, i: usize) Rect {
+        return .{ .x = g.box.x + g.pad, .y = g.first + @as(f32, @floatFromInt(i)) * g.button_h, .w = g.box.w - 2 * g.pad, .h = g.button_h };
+    }
+};
+
+/// The reference's `#dialog`: `min(94%, 555px)` wide, 14% from the top, centred, 6 px padding;
+/// a line of text (`p`, 1em margin) and buttons padded `.48em .9em`.
+pub fn promptGeometry(v: *const View) PromptGeometry {
+    const m = &v.m;
+    const w = @min(0.94 * m.width, 555);
+    const em = m.small;
+    const pad: f32 = 6;
+    const text_h = 1.3 * em;
+    const button_h = 2 * 0.48 * em + text_h;
+    const h = 2 * pad + (em + text_h + em) + 3 * button_h;
+    const box: Rect = .{ .x = @round((m.width - w) / 2), .y = @round(0.14 * m.height), .w = w, .h = h };
+    return .{ .box = box, .title_top = box.y + pad + em, .first = box.y + pad + 2 * em + text_h, .button_h = button_h, .pad = pad };
+}
+
+fn paintPrompt(v: *View, list: *draw.List, name: []const u8, choice: Choice) !void {
+    const m = &v.m;
+    const t = v.theme;
+    const g = v.promptGeometry();
+    const style: text.Style = .{ .size = m.small };
+    const em = m.small;
+    try list.element(@backingInt(Key.shade));
+    try list.box(.{ .x = 0, .y = 0, .w = m.width, .h = m.height }, .{ .fill = Color.black.withAlpha(shade_alpha) }, null);
+    try list.element(@backingInt(Key.prompt));
+    try list.box(g.box, .{
+        .radius = 9,
+        .exponent = draw.circle_exponent,
+        .fill = t.side,
+        .border = .{ .width = 1, .color = t.dialogBorder() },
+    }, .{ .dy = 8, .blur = 24, .color = Color.black.withAlpha(shade_alpha) });
+    var buf: [300]u8 = undefined;
+    const title = std.fmt.bufPrint(&buf, "Save changes to {s}?", .{name}) catch "Save changes?";
+    _ = try text.addText(list, v.fonts, style, g.box.x + g.pad + em, g.title_top, t.muted, title, g.box.w - 2 * (g.pad + em));
+    const labels = [_][]const u8{ "Save", "Discard", "Cancel" };
+    const hints = [_][]const u8{ "s", "d", "c  Esc" };
+    const hint_style: text.Style = .{ .size = 0.93 * em };
+    for (labels, hints, 0..) |label, hint, i| {
+        const r = g.button(i);
+        const selected = @backingInt(choice) == i;
+        if (selected) try list.box(r, .{ .radius = 4, .exponent = draw.circle_exponent, .fill = t.sel }, null);
+        const top = v.centredTop(face_regular, em, r.y, r.h);
+        _ = try text.addText(list, v.fonts, style, r.x + 0.9 * em, top, if (selected) t.accent else t.text, label, null);
+        const hw = text.measure(v.fonts, hint_style, hint);
+        _ = try text.render.addMeasured(list, v.fonts, hint_style, r.right() - 0.9 * em - hw, v.centredTop(face_regular, 0.93 * em, r.y, r.h), t.muted, hint, hw, null);
+    }
+}
+
+/// The most line layouts kept (see `paint`).
+const max_cached = 4096;
+
+/// The reference's `#0005`: black at 0x55 of 0xff.
+const shade_alpha: f32 = 85.0 / 255.0;
+
+fn digitCount(n: usize) usize {
+    var d: usize = 1;
+    var x = n;
+    while (x >= 10) : (x /= 10) d += 1;
+    return d;
+}
+
+// ── Tests ──
+
+const test_fonts = @import("../test_fonts.zig");
+
+/// `s` `n` times (Zig 0.17 has no `**` on arrays).
+fn repeat(comptime s: []const u8, comptime n: usize) *const [s.len * n]u8 {
+    comptime {
+        var out: [s.len * n]u8 = undefined;
+        for (0..n) |i| @memcpy(out[i * s.len ..][0..s.len], s);
+        const final = out;
+        return &final;
+    }
+}
+
+const Fixture = struct {
+    fonts: text.Fonts,
+    doc: Document,
+    ed: Editor,
+    view: View,
+
+    fn init(f: *Fixture, bytes: []const u8, w: f32, h: f32) !void {
+        const gpa = std.testing.allocator;
+        f.fonts = test_fonts.fonts();
+        f.doc = try .init(gpa, bytes);
+        f.ed = .init(gpa, &f.doc);
+        f.view = .init(gpa, &f.fonts, "JetBrains Mono");
+        f.view.resize(&f.doc, w, h);
+    }
+
+    fn deinit(f: *Fixture) void {
+        f.view.deinit();
+        f.ed.deinit();
+        f.doc.deinit();
+    }
+
+    fn scene(f: *const Fixture) Scene {
+        return .{ .doc = &f.doc, .ed = &f.ed, .name = "binsar.md", .label = "journal/binsar.md" };
+    }
+};
+
+test "a click on the second row of a wrapped line lands in that row, by the drawn layout" {
+    var f: Fixture = undefined;
+    try f.init(comptime "short\n" ++ repeat("word ", 60) ++ "\nend", 728, 500);
+    defer f.deinit();
+    const l = f.view.lineLayout(&f.doc, 1);
+    try std.testing.expect(l.rows.items.len >= 2);
+    const second = l.rowBytes(l.rows.items[1]);
+    const line_top = f.view.m.editorTop() + f.view.top_y + f.view.m.line_h;
+    // The middle of the row's third cluster.
+    const stops = l.stops.items;
+    const s = stops[l.rows.items[1].first + 2];
+    const x = f.view.gutter.width + s.x - l.rowX(l.rows.items[1]) + s.w * 0.4;
+    const at = f.view.hit(&f.doc, x, line_top + f.view.m.line_h * 1.5);
+    try std.testing.expectEqual(f.doc.lineRange(1).start + second[0] + 2, at);
+    // Past the end of the first row: its last cluster, not the next row's first.
+    const end = f.view.hit(&f.doc, f.view.m.width - 2, line_top + 2);
+    try std.testing.expect(end < f.doc.lineRange(1).start + second[0]);
+    // Below everything: the last line.
+    try std.testing.expectEqual(f.doc.len(), f.view.hit(&f.doc, 9999, 9999));
+}
+
+test "scrolling lays out nothing twice, keeps the anchor in range, and doesn't pass the end" {
+    var f: Fixture = undefined;
+    try f.init(comptime repeat("line\n", 300), 920, 724);
+    defer f.deinit();
+    f.view.scrollBy(&f.doc, 1000);
+    try std.testing.expect(f.view.top_line > 0);
+    try std.testing.expect(f.view.top_y <= 0);
+    const before = f.view.laid_out;
+    f.view.scrollBy(&f.doc, -1000);
+    f.view.scrollBy(&f.doc, 1000);
+    try std.testing.expectEqual(before, f.view.laid_out);
+    // Far past the end: the last line's bottom plus the padding sits at the editor's bottom.
+    f.view.scrollBy(&f.doc, 1e7);
+    const last = f.doc.lineCount() - 1;
+    var y = f.view.top_y;
+    var line = f.view.top_line;
+    while (line < last) : (line += 1) y += f.view.m.line_h;
+    try std.testing.expectApproxEqAbs(f.view.m.editorHeight() - f.view.m.pad_bottom, y + f.view.m.line_h, 0.01);
+    // And back past the start: line 0 at its padding.
+    f.view.scrollBy(&f.doc, -1e7);
+    try std.testing.expectEqual(@as(usize, 0), f.view.top_line);
+    try std.testing.expectEqual(f.view.m.pad_top, f.view.top_y);
+}
+
+test "a short document doesn't scroll" {
+    var f: Fixture = undefined;
+    try f.init("one\ntwo\n", 920, 724);
+    defer f.deinit();
+    f.view.scrollBy(&f.doc, 50);
+    try std.testing.expectEqual(@as(usize, 0), f.view.top_line);
+    try std.testing.expectEqual(f.view.m.pad_top, f.view.top_y);
+}
+
+test "reveal brings a cursor below the screen up to the bottom row, and one above to the top" {
+    var f: Fixture = undefined;
+    try f.init(comptime repeat("line\n", 300), 920, 724);
+    defer f.deinit();
+    const far = f.doc.lineRange(100).start;
+    f.view.reveal(&f.doc, far);
+    // Line 100's bottom is at the editor's bottom.
+    var y = f.view.top_y;
+    var line = f.view.top_line;
+    while (line < 100) : (line += 1) y += f.view.m.line_h;
+    try std.testing.expectApproxEqAbs(f.view.m.editorHeight(), y + f.view.m.line_h, 0.01);
+    f.view.reveal(&f.doc, f.doc.lineRange(50).start);
+    try std.testing.expectEqual(@as(usize, 50), f.view.top_line);
+    try std.testing.expectEqual(@as(f32, 0), f.view.top_y);
+    // Already shown: nothing moves.
+    f.view.reveal(&f.doc, f.doc.lineRange(55).start);
+    try std.testing.expectEqual(@as(usize, 50), f.view.top_line);
+}
+
+test "an edit lays out only the line it changed; the lines after it keep their layouts" {
+    var f: Fixture = undefined;
+    try f.init("a\nb\nc\nd\n", 920, 724);
+    defer f.deinit();
+    var list: draw.List = .init(std.testing.allocator);
+    defer list.deinit();
+    try f.view.paint(&list, f.scene());
+    const before = f.view.laid_out;
+    try f.doc.replace(.{ .start = 2, .end = 2 }, "x");
+    f.view.sync(&f.doc);
+    try f.view.paint(&list, f.scene());
+    try std.testing.expectEqual(before + 1, f.view.laid_out);
+    // An inserted line: the core counts it and the line it split as changed; "c" and "d" keep
+    // their layouts under their new numbers.
+    try f.doc.replace(.{ .start = 0, .end = 0 }, "new\n");
+    f.view.sync(&f.doc);
+    try f.view.paint(&list, f.scene());
+    try std.testing.expectEqual(before + 3, f.view.laid_out);
+}
+
+test "a cursor move redraws only the rows it left and entered and the status bar's position" {
+    var f: Fixture = undefined;
+    try f.init("one\ntwo\nthree\nfour\nfive\n", 920, 724);
+    defer f.deinit();
+    const gpa = std.testing.allocator;
+    var list: draw.List = .init(gpa);
+    defer list.deinit();
+    var damage: draw.Damage = .init(gpa);
+    defer damage.deinit();
+    const scale: draw.Scale = .whole(1);
+    try f.view.paint(&list, f.scene());
+    _ = try damage.compute(&list, scale, 920, 724);
+    // Nothing changed: nothing to redraw.
+    try f.view.paint(&list, f.scene());
+    try std.testing.expect((try damage.compute(&list, scale, 920, 724)).isEmpty());
+    // Down one line.
+    _ = try f.ed.input(.{ .text = "j" });
+    try f.view.paint(&list, f.scene());
+    const region = try damage.compute(&list, scale, 920, 724);
+    const b = region.bounds();
+    const row_top: i32 = @intFromFloat(@floor(f.view.m.editorTop() + f.view.top_y));
+    const lh = f.view.m.line_h;
+    // The two rows, and the footer: nothing from rows three to five. The tracker pads each
+    // element's bounds by a few pixels for antialiasing and ink.
+    const slack = 4;
+    for (region.items()) |r| {
+        const in_rows = r.y0 >= row_top - slack and r.y1 <= row_top + @as(i32, @intFromFloat(@ceil(2 * lh))) + slack;
+        const in_footer = r.y0 >= @as(i32, @intFromFloat(@floor(f.view.m.footerTop())));
+        if (!(in_rows or in_footer)) std.debug.print("damaged {any}, rows from {d}\n", .{ r, row_top });
+        try std.testing.expect(in_rows or in_footer);
+    }
+    try std.testing.expect(b.y1 > @as(i32, @intFromFloat(f.view.m.footerTop())));
+}

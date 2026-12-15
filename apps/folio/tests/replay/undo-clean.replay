@@ -1,0 +1,28 @@
+# Undo back to the saved text is clean again; one Insert session is one undo step.
+start "draft\n"
+input <End> a "!!" <BS> "?" <Esc>
+expect text "draft!?\n"
+expect dirty true
+input u
+expect text "draft\n"
+expect dirty false
+expect pos 1:5
+input u
+expect message info
+expect message-text "Already at oldest change"
+input <C-r>
+expect text "draft!?\n"
+input <C-r>
+expect message-text "Already at newest change"
+input :w<Enter>
+expect dirty false
+input u
+expect dirty true
+input <C-r>
+expect dirty false
+# A new edit after undo drops the redo, and never looks clean by accident.
+input u <Home> x
+expect text "raft\n"
+expect dirty true
+input <C-r>
+expect text "raft\n"

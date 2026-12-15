@@ -1,0 +1,28 @@
+# The : line: editing it, leaving it, and Vim's errors.
+start "a\n"
+input :wx <BS> <Enter>
+expect saves 1
+expect mode normal
+input :q <BS> <BS>
+expect mode normal
+input :q <Esc>
+expect mode normal
+expect quit false
+input :frob<Enter>
+expect message-text "E492: Not an editor command: frob"
+input ":q now" <Enter>
+expect message-text "E488: Trailing characters: now"
+expect quit false
+input ":w other.md" <Enter>
+expect message err
+expect saves 1
+input "::  write  " <Enter>
+expect saves 2
+input :<Enter>
+expect message none
+expect saves 2
+input ":é" <BS> <BS>
+expect mode normal
+input :wq!<Enter>
+expect saves 3
+expect quit true

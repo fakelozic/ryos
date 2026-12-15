@@ -16,16 +16,19 @@ Work in progress. See [PLAN.md](PLAN.md) and [docs/DE_CONTRACTS.md](docs/DE_CONT
 
 ## Apps
 
-Three apps for the desktop, each its own Zig package on [zui](https://github.com/fakelozic/zui)
-(pinned to `037b6e0`), built and tested apart from the shell: in the app's folder,
-`zig build -Doptimize=ReleaseSafe` and `zig build test`. They use the desktop's fonts (KDE's
-choice, else fontconfig's defaults) and draw their own window corners, without a title bar.
+Four apps for the desktop, each its own Zig package on [zui](https://github.com/fakelozic/zui)
+(each pins a zui commit in its `build.zig.zon`), built and tested apart from the shell: in the
+app's folder, `zig build -Doptimize=ReleaseSafe` and `zig build test`. They draw their own window
+corners, all the same shape, without a title bar.
 
 - [`apps/buzz`](apps/buzz): files.
 - [`apps/glance`](apps/glance): pictures ([README](apps/glance/README.md)).
 - [`apps/tally`](apps/tally): a calculator.
+- [`apps/folio`](apps/folio): a Vim-key editor for Markdown and plain-text notes, in progress
+  ([plan](apps/folio/PLAN.md)). It opens the file it's given: `folio FILE`.
 
-Each has a `.desktop` file and icons in `packaging/`.
+buzz, glance and tally use the desktop's fonts (KDE's choice, else fontconfig's defaults), and
+each has a `.desktop` file and icons in `packaging/`.
 
 Fonts: Inter (SIL OFL 1.1) and JetBrains Mono Nerd Font (SIL OFL 1.1), licences in `assets/`.
 Code: GPL-3.0, see [LICENSE](LICENSE).
