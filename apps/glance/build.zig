@@ -1,5 +1,6 @@
 //! `zig build -Doptimize=safe` builds glance into zig-out/bin, `zig build test` runs every unit
-//! test. Links glibc, for loading the picture libraries when they are needed and libxkbcommon at start.
+//! test, `zig build shots -- DIR` draws the floating window's corners into DIR. Links glibc, for
+//! loading the picture libraries when they are needed and libxkbcommon at start.
 
 const std = @import("std");
 
@@ -19,6 +20,18 @@ pub fn build(b: *std.Build) void {
     const exe = b.addExecutable(.{ .name = "glance", .root_module = module });
     exe.pie = true;
     b.installArtifact(exe);
+
+    // `zig build shots -- DIR`: the floating window's corners, drawn without a screen.
+    const shots_module = b.createModule(.{
+        .root_source_file = b.path("src/shots.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    shots_module.addImport("zui", b.dependency("zui", .{ .target = target, .optimize = optimize }).module("zui"));
+    const run_shots = b.addRunArtifact(b.addExecutable(.{ .name = "shots", .root_module = shots_module }));
+    run_shots.addPassthruArgs();
+    b.step("shots", "Draw the floating window's corners into a folder of PNGs").dependOn(&run_shots.step);
 
     const filters = b.option([]const []const u8, "test-filter", "Run only the tests whose names contain this") orelse &.{};
     const tests = b.addTest(.{ .root_module = module, .filters = filters });

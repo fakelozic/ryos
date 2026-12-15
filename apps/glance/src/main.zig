@@ -80,7 +80,10 @@ pub const App = struct {
     base_is: enum { stale, rough, sharp } = .stale,
     old: []u32 = &.{},
     fade: Anim = .at(1),
-    opaque_sent: bool = false,
+    /// Whether the picture was last drawn over the whole window, opaque (`drawBase`), and what
+    /// the opaque region was last sent for.
+    solid: bool = false,
+    opaque_shown: chrome.Shown = .{},
 
     // What lies over it.
     caption: Anim = .at(0),
@@ -493,8 +496,10 @@ pub const App = struct {
         try app.cursor(at);
         if (app.window.states.fullscreen and app.pointer != null and at < app.pointer_rests) loop.wakeAt(app.pointer_rests);
 
-        // The corners come or go: everything again, cut to the new shape.
+        // The corners come or go: everything again, cut to the new shape. The opaque region
+        // follows the size, the states and the scale too.
         if (try chrome.blur(&app.window, &app.blurred)) app.window.surface.damageAll();
+        try chrome.markOpaque(&app.window, &app.opaque_shown, app.solid);
         const s = &app.window.surface;
         if (app.zoom.moving(at)) app.base_is = .stale;
         if (app.zoom.moving(at) or app.fade.moving(at)) s.damageAll();
@@ -571,13 +576,10 @@ pub const App = struct {
             app.base_is = .sharp;
             app.drawTrouble();
         }
-        // Nothing behind a window that can't be seen through needs drawing or blurring.
-        const solid = (covered or full) and !app.fade.moving(at);
-        if (solid != app.opaque_sent) {
-            app.opaque_sent = solid;
-            const size = app.window.size();
-            try app.window.surface.setOpaqueRegion(if (solid) &.{.{ 0, 0, @intCast(size[0]), @intCast(size[1]) }} else null);
-        }
+        // Nothing behind a window that can't be seen through needs drawing or blurring: all of
+        // it, but for the corners cut while it floats (`chrome.markOpaque`).
+        app.solid = (covered or full) and !app.fade.moving(at);
+        try chrome.markOpaque(&app.window, &app.opaque_shown, app.solid);
     }
 
     fn drawTrouble(app: *App) void {
@@ -638,29 +640,96 @@ pub const App = struct {
     fn drawCaption(app: *App, canvas: *draw.Canvas, at: u64) void {
         const k = app.caption.value(at);
         if (k <= 0.004 or app.files.paths.items.len == 0) return;
-        const w: f32 = @floatFromInt(app.window.size()[0]);
-        const h: f32 = @floatFromInt(app.window.size()[1]);
+        const size = app.window.size();
         var buf: [96]u8 = undefined;
-        const data = app.captionData(&buf);
-        const data_w = text.measure(app.fonts, data_style, data);
-        const gap: f32 = if (data.len > 0) 12 else 0;
-        const room = @min(w - 20, 480) - 22 - gap - data_w;
-        const name_w = if (room < 40) 0 else @min(text.measure(app.fonts, name_style, app.name()), room);
-        const r: draw.Rect = .{ .x = 10, .y = h - 10 - caption_h, .w = @ceil(22 + name_w + (if (name_w > 0) gap else 0) + data_w), .h = caption_h };
-        // Tight curves, and one corner cut straight.
-        var points: [64][2]f32 = undefined;
-        const n = plate(&points, r.w, r.h, 7, 8);
-        if (app.scale.px(r.w) < 508) {
-            canvas.path(r, .{ r.w, r.h }, points[0..n], &.{@intCast(n)}, ink.withAlpha(0.74 * k));
-        } else canvas.box(r, .{ .radius = 7, .fill = ink.withAlpha(0.74 * k) });
-        var x = r.x + 11;
-        if (name_w > 0) {
-            _ = app.renderer.drawText(canvas, name_style, x, r.y + 6, paper.withAlpha(k), app.name(), name_w + 0.5);
-            x += name_w + gap;
-        }
-        _ = app.renderer.drawText(canvas, data_style, x, r.y + 7, paper.withAlpha(0.6 * k), data, null);
+        captionPlate(canvas, app.renderer, app.fonts, .{ @floatFromInt(size[0]), @floatFromInt(size[1]) }, app.name(), app.captionData(&buf), k);
     }
 };
+
+/// How far the caption sits from the window's left and bottom edges, in logical px.
+pub const caption_inset = 10;
+/// The radius of the caption's corners: the box's, at zui's G2 exponent; the path (`plate`)
+/// rounds its three corners 1.35 times as wide, at exponent 2.9.
+pub const caption_radius = 7;
+
+/// Where the caption's plate goes in a window `size` (logical px), `width` wide.
+pub fn captionRect(size: [2]f32, width: f32) draw.Rect {
+    return .{ .x = caption_inset, .y = size[1] - caption_inset - App.caption_h, .w = width, .h = App.caption_h };
+}
+
+/// The room between a floating window's edge and its caption, round the caption's bottom-left
+/// corner, in device pixels: along the two sides, the least anywhere round the corner (each
+/// point's nearest distance to the window's edge, `chrome.clearance`), and at 45°.
+pub const CaptionGap = struct { side_x: f64, side_y: f64, least: f64, diagonal: f64 };
+
+/// `CaptionGap` in a window of logical `size` at `scale`, for the plate drawn as a path (`path`:
+/// its points placed as `Canvas.path` places them, not snapped) or as a box (snapped, as
+/// `Canvas.box` snaps it).
+pub fn captionGap(size: [2]u32, scale: draw.Scale, path: bool) CaptionGap {
+    const window = chrome.shapeAt(size, scale);
+    const left: f64 = window.cx - window.hw;
+    const bottom: f64 = window.cy + window.hh;
+    const r = captionRect(.{ @floatFromInt(size[0]), @floatFromInt(size[1]) }, 200);
+    const s = scale.factor();
+    var least = std.math.inf(f64);
+    var inner: draw.canvas.Shape = undefined;
+    if (path) {
+        // `Canvas.path`'s mapping (zui `canvas.mapping`), for a view the plate's own size.
+        const sx = r.w * s / r.w;
+        const sy = r.h * s / r.h;
+        const ox = r.x * s;
+        const oy = r.y * s;
+        var points: [64][2]f32 = undefined;
+        const n = plate(&points, r.w, r.h, caption_radius, 8);
+        // Straight between its points: inside the window, which is convex, a straight line is
+        // nearest the edge at one of its ends.
+        for (points[0..n]) |p| least = @min(least, chrome.clearance(window, ox + p[0] * sx - left, bottom - (oy + p[1] * sy)));
+        // Its round corners' points lie on this curve; the one at 45° is one of them.
+        inner = .{ .cx = ox + r.w * sx / 2, .cy = oy + r.h * sy / 2, .hw = r.w * sx / 2, .hh = r.h * sy / 2, .r = caption_radius * 1.35 * s, .e = 2.9 };
+    } else {
+        inner = .init(r.snap(scale), scale.px(caption_radius), draw.g2_exponent);
+        // The curve, closely sampled; past it the sides run straight, nearest the window's edge
+        // at the curve's ends (as above).
+        const steps = 720;
+        const ir: f64 = inner.r;
+        const ie: f64 = inner.e;
+        const su: f64 = (inner.cx - inner.hw) - left;
+        const sv: f64 = bottom - (inner.cy + inner.hh);
+        for (0..steps + 1) |i| {
+            const t = std.math.pi / 2.0 * @as(f64, @floatFromInt(i)) / steps;
+            const u = su + ir - ir * std.math.pow(f64, @max(@cos(t), 0), 2 / ie);
+            const v = sv + ir - ir * std.math.pow(f64, @max(@sin(t), 0), 2 / ie);
+            least = @min(least, chrome.clearance(window, u, v));
+        }
+    }
+    const b = chrome.band(window, inner, .bottom_left);
+    return .{ .side_x = b.side_x, .side_y = b.side_y, .least = least, .diagonal = b.diagonal };
+}
+
+/// The caption: the picture's `name` and `data` on a dark plate at the bottom left of a window
+/// `size` (logical px), `k` of the way in.
+pub fn captionPlate(canvas: *draw.Canvas, renderer: *text.Renderer, fonts: *const text.Fonts, size: [2]f32, name: []const u8, data: []const u8, k: f32) void {
+    const w = size[0];
+    const data_w = text.measure(fonts, App.data_style, data);
+    const gap: f32 = if (data.len > 0) 12 else 0;
+    const room = @min(w - 20, 480) - 22 - gap - data_w;
+    const name_w = if (room < 40) 0 else @min(text.measure(fonts, App.name_style, name), room);
+    const r = captionRect(size, @ceil(22 + name_w + (if (name_w > 0) gap else 0) + data_w));
+    // Tight curves, and one corner cut straight.
+    var points: [64][2]f32 = undefined;
+    const n = plate(&points, r.w, r.h, caption_radius, 8);
+    // The canvas's scale, the one this frame is drawn at: `App.scale` is only taken when the
+    // buffer's size changes, so it lags a new scale that keeps the buffer the same size.
+    if (canvas.scale.px(r.w) < 508) {
+        canvas.path(r, .{ r.w, r.h }, points[0..n], &.{@intCast(n)}, ink.withAlpha(0.74 * k));
+    } else canvas.box(r, .{ .radius = caption_radius, .fill = ink.withAlpha(0.74 * k) });
+    var x = r.x + 11;
+    if (name_w > 0) {
+        _ = renderer.drawText(canvas, App.name_style, x, r.y + 6, paper.withAlpha(k), name, name_w + 0.5);
+        x += name_w + gap;
+    }
+    _ = renderer.drawText(canvas, App.data_style, x, r.y + 7, paper.withAlpha(0.6 * k), data, null);
+}
 
 /// Which way key `e` zooms, if it is a zoom key: the keypad's + and -, and the keys that type + and
 /// - in the person's layout (a German or Spanish + key, the Swedish + key where US has -). `=`
@@ -696,7 +765,7 @@ const kp_add: input.Keysym = 0xffab;
 const kp_subtract: input.Keysym = 0xffad;
 
 /// A rectangle with three round corners and the top right one cut straight.
-fn plate(out: *[64][2]f32, w: f32, h: f32, radius: f32, cut: f32) usize {
+pub fn plate(out: *[64][2]f32, w: f32, h: f32, radius: f32, cut: f32) usize {
     const steps = 12;
     out[0] = .{ w - cut, 0 };
     out[1] = .{ w, cut };

@@ -3,6 +3,9 @@
 //! scene sets the app up, does what it does, and stops at an instant. The tests play them all
 //! with every frame checked against a whole redraw; `zig build shots -- DIR` writes each last
 //! frame as DIR/NAME.png, corners cut as on the desktop, to look at without opening a window.
+//! `zig build shots -- --corners DIR` writes a few of them at 1×, 1.25× and 2× as
+//! DIR/NAME@S.png, for the window's corners, and prints how near the window's edge the drawing
+//! comes at each corner (`cornerRoom`).
 
 const std = @import("std");
 const zui = @import("zui");
@@ -376,7 +379,8 @@ pub fn main(init: std.process.Init) !void {
         }
         return;
     }
-    const dir = if (args.len > 1) args[1] else "tally-shots";
+    const corners_only = args.len > 1 and std.mem.eql(u8, args[1], "--corners");
+    const dir = if (corners_only) (if (args.len > 2) args[2] else "tally-corners") else if (args.len > 1) args[1] else "tally-shots";
     try std.Io.Dir.cwd().createDirPath(io, dir);
     // The pictures take the desktop's fonts, as the window does (Dot's digits in its monospace
     // font); the tests take zui's Inter.
@@ -384,6 +388,7 @@ pub fn main(init: std.process.Init) !void {
     fonts_mod.desktop(&fonts, .of(init.minimal.environ)) catch {
         fonts = fonts_mod.forTests();
     };
+    if (corners_only) return corners(gpa, io, dir, &fonts);
     for (scenes) |scene| {
         var h: Harness = undefined;
         var app: screen.App = undefined;
@@ -400,6 +405,145 @@ pub fn main(init: std.process.Init) !void {
         const path = try std.fmt.bufPrint(&name, "{s}/{s}.png", .{ dir, scene.name });
         try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = png });
     }
+}
+
+/// `--corners DIR`: a few scenes as the window floats, at 1×, 1.25× and 2×, written as
+/// DIR/NAME@S.png with the corners cut (clear outside them), to look at the corners; and how near
+/// the window's edge what is drawn comes at each corner (`cornerRoom`).
+fn corners(gpa: std.mem.Allocator, io: std.Io, dir: []const u8, fonts: *const zui.text.Fonts) !void {
+    const names = [_][]const u8{ "dot-light", "quiet-dark", "science-dot-light" };
+    const scales = [_]struct { scale: zui.draw.Scale, name: []const u8 }{
+        .{ .scale = .one, .name = "1x" },
+        .{ .scale = .{ .per120 = 150 }, .name = "1.25x" },
+        .{ .scale = .whole(2), .name = "2x" },
+    };
+    std.debug.print("window corner: radius {d}, exponent {d:.4}\n", .{ chrome.radius, chrome.exponent });
+    for (scenes) |base| for (names) |want| {
+        if (!std.mem.eql(u8, base.name, want)) continue;
+        for (scales) |sc| {
+            var scene = base;
+            scene.scale = sc.scale;
+            var h: Harness = undefined;
+            var app: screen.App = undefined;
+            try play(gpa, scene, &h, fonts, &app);
+            defer h.deinit();
+            defer app.deinit();
+            // Measured before the corners are cut: the cut would count as drawn.
+            const room = cornerRoom(h.pixels, h.width, h.height, chrome.shapeAt(h.size, sc.scale));
+            chrome.cutCorners(h.pixels, h.width, h.height, sc.scale, h.size, &.{zui.draw.DeviceRect.whole(h.width, h.height)});
+            const png = try h.png(gpa);
+            defer gpa.free(png);
+            var name: [160]u8 = undefined;
+            try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fmt.bufPrint(&name, "{s}/{s}@{s}.png", .{ dir, scene.name, sc.name }), .data = png });
+            for (room.corners, 0..) |c, i| std.debug.print("{s: <18} @{s: <5} {t: <12}: nearest drawn {d:.2} in from the sides, {d:.2} from the edge; least room past the sides' {d:.3} device px\n", .{ scene.name, sc.name, @as(chrome.Corner, @fromBackingInt(@intCast(i))), c.side, c.edge, c.margin });
+        }
+    };
+}
+
+/// What is drawn near one of the window's corners: how far in from the window's straight sides
+/// the nearest of it is, how near the window's rounded edge it comes, and the least room it has
+/// past the room the sides leave it (each drawn pixel's distance to the rounded edge less its
+/// distance to the sides; below 0 where the corner comes nearer to it than the sides do). In
+/// device pixels; infinite when nothing is drawn near.
+pub const Room = struct { side: f64, edge: f64, margin: f64 };
+
+/// `Room` at each corner (`chrome.Corner` order) of an uncut frame, `width` × `height` device
+/// pixels, for a window of device shape `window`. A pixel is drawn when it differs from the
+/// pixels at both of the window's edges level with it, along its row and its column: the
+/// background there, whichever area it lies in (the history column's or the keys'). Each counts
+/// at its centre.
+pub fn cornerRoom(pixels: []const u32, width: usize, height: usize, window: zui.draw.canvas.Shape) struct { corners: [4]Room } {
+    var out: [4]Room = undefined;
+    const R: f64 = window.r;
+    // Only within 4.5 R of a corner can the curve come nearer to a point than the sides do (it
+    // lies in the R × R square: the point would need hypot(u − R, v − R) < min(u, v)). Past that,
+    // 64 logical px for the report.
+    const look: usize = @intFromFloat(@max(@ceil(4.5 * R) + 2, 64 * R / chrome.radius));
+    for (&out, 0..) |*room, k| {
+        const at: chrome.Corner = @fromBackingInt(@intCast(k));
+        const left = at == .top_left or at == .bottom_left;
+        const top = at == .top_left or at == .top_right;
+        const edge_x = if (left) 0 else width - 1;
+        const edge_y = if (top) 0 else height - 1;
+        room.* = .{ .side = std.math.inf(f64), .edge = std.math.inf(f64), .margin = std.math.inf(f64) };
+        for (0..@min(look, height / 2)) |j| for (0..@min(look, width / 2)) |i| {
+            const x = if (left) i else width - 1 - i;
+            const y = if (top) j else height - 1 - j;
+            const p = pixels[y * width + x];
+            if (!drawn(p, pixels[y * width + edge_x]) or !drawn(p, pixels[edge_y * width + x])) continue;
+            const px = @as(f64, @floatFromInt(x)) + 0.5;
+            const py = @as(f64, @floatFromInt(y)) + 0.5;
+            const u = if (left) px - (window.cx - window.hw) else (window.cx + window.hw) - px;
+            const v = if (top) py - (window.cy - window.hh) else (window.cy + window.hh) - py;
+            const side = @min(u, v);
+            room.side = @min(room.side, side);
+            if (std.math.hypot(@max(u - R, 0), @max(v - R, 0)) >= side) {
+                room.edge = @min(room.edge, side);
+                continue;
+            }
+            const edge = chrome.clearance(window, u, v);
+            room.edge = @min(room.edge, edge);
+            room.margin = @min(room.margin, edge - side);
+        };
+    }
+    return .{ .corners = out };
+}
+
+/// Whether `p` is drawn over `back`: a channel more than 8 levels (3 %) off.
+fn drawn(p: u32, back: u32) bool {
+    var sh: u5 = 0;
+    while (true) : (sh += 8) {
+        const a: i32 = @intCast(p >> sh & 0xff);
+        const b: i32 = @intCast(back >> sh & 0xff);
+        if (@abs(a - b) > 8) return true;
+        if (sh == 24) return false;
+    }
+}
+
+fn hoverDeg(p: *Play) !void {
+    const f = p.geo().foot;
+    p.h.move(f.x + 10, f.y + 8 + 13);
+    try p.frame();
+    try p.settle();
+}
+
+test "the window's corner is the house corner, and comes no nearer to what tally draws than the sides do" {
+    // Folio's corner (see `chrome.radius`).
+    try std.testing.expectEqual(@as(f32, 10), chrome.radius);
+    try std.testing.expectApproxEqAbs(std.math.pow(f32, 2, 1.25), chrome.exponent, 1e-5);
+    // What is drawn nearest each corner: HISTORY at the top left, the last sums at the top right,
+    // the foot (Deg, lit under the pointer) and the oldest sums at the bottom left, the = key at
+    // the bottom right. In Basic and Science, at their sizes, at the least and wide.
+    const fonts = fonts_mod.forTests();
+    const plays = [_]Scene{
+        .{ .name = "basic", .look = .dot, .dark = false },
+        .{ .name = "science", .keys = .science, .look = .dot, .dark = false, .run = hoverDeg },
+        .{ .name = "basic-least", .size = screen.minFor(.basic) },
+        .{ .name = "science-least", .keys = .science, .size = screen.minFor(.science) },
+        .{ .name = "science-at-basic-width", .keys = .science, .size = screen.sizeFor(.basic) },
+        .{ .name = "science-wide", .keys = .science, .size = .{ 1280, 760 } },
+    };
+    // Something is drawn near every corner in some of them, else this would test nothing there
+    // (a wide window's last sums sit low, far from the top right).
+    var seen: [4]bool = @splat(false);
+    for (plays) |base| for ([_]zui.draw.Scale{ .one, .{ .per120 = 150 }, .whole(2) }) |scale| {
+        var scene = base;
+        scene.scale = scale;
+        var h: Harness = undefined;
+        var app: screen.App = undefined;
+        try play(std.testing.allocator, scene, &h, &fonts, &app);
+        defer h.deinit();
+        defer app.deinit();
+        const room = cornerRoom(h.pixels, h.width, h.height, chrome.shapeAt(h.size, scale));
+        for (room.corners, 0..) |c, i| {
+            if (c.side < 64 * scale.factor()) seen[i] = true;
+            // Up to f64 rounding, the curve leaves at least the room the sides do.
+            const ok = c.margin >= -1e-6;
+            if (!ok) std.debug.print("{s} at {d}, {t}: {any}\n", .{ scene.name, scale.factor(), @as(chrome.Corner, @fromBackingInt(@intCast(i))), c });
+            try std.testing.expect(ok);
+        }
+    };
+    try std.testing.expectEqual(@as([4]bool, @splat(true)), seen);
 }
 
 test "every scene draws the same in pieces as whole" {

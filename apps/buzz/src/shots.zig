@@ -1,4 +1,8 @@
 //! Draws the file manager into shots.png, without a screen: `zig build shots`.
+//!
+//! `zig build shots -- --corners DIR FOLDER`: the window as it floats, its corners cut, listing
+//! FOLDER at 1×, 1.25× and 2×, as DIR/NAME@S.png (clear outside the corners): `list` as it opens,
+//! `picked` with four rows picked (the strip along the bottom), `save` as a save dialog (its foot).
 
 const std = @import("std");
 const zui = @import("zui");
@@ -10,6 +14,13 @@ const draw = zui.draw;
 pub fn main(init: std.process.Init) !void {
     const gpa = init.gpa;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
+    if (args.len > 1 and std.mem.eql(u8, args[1], "--corners")) {
+        if (args.len != 4) {
+            std.debug.print("usage: zig build shots -- --corners DIR FOLDER\n", .{});
+            std.process.exit(2);
+        }
+        return corners(gpa, init.io, args[2], args[3]);
+    }
     const path = if (args.len > 1) args[1] else init.environ_map.get("HOME").?;
     const w: usize = 660;
     const h: usize = 420;
@@ -81,4 +92,57 @@ pub fn main(init: std.process.Init) !void {
     const png = try draw.png.encode(gpa, wide, tall, rgba);
     defer gpa.free(png);
     try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = "shots.png", .data = png });
+}
+
+/// `--corners DIR FOLDER`: see the top of the file.
+fn corners(gpa: std.mem.Allocator, io: std.Io, dir: []const u8, folder: []const u8) !void {
+    try std.Io.Dir.cwd().createDirPath(io, dir);
+    const size = [2]u32{ 660, 420 };
+    const scales = [_]struct { scale: draw.Scale, name: []const u8 }{
+        .{ .scale = .one, .name = "1x" },
+        .{ .scale = .{ .per120 = 150 }, .name = "1.25x" },
+        .{ .scale = .whole(2), .name = "2x" },
+    };
+    const names = [_][]const u8{ "list", "picked", "save" };
+    std.debug.print("window corner: radius {d}\n", .{chrome.radius});
+    for (names, 0..) |name, n| for (scales) |sc| {
+        var b: bench.Bench = undefined;
+        // FOLDER itself stands in for home, so the trash looked at is FOLDER/.local/share/Trash,
+        // never the real one.
+        try b.init(gpa, folder, &.{"/usr/share/icons"}, folder);
+        defer b.deinit();
+        b.app.size = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) };
+        b.app.now = 1 << 40;
+        switch (n) {
+            1 => {
+                b.move(200, 100);
+                b.press(0x110, 200, 100);
+                b.app.mods = .{ .shift = true };
+                b.press(0x110, 200, 190);
+                b.app.mods = .{};
+                b.move(330, 200);
+            },
+            2 => {
+                var c: @import("app.zig").Choose = .{ .kind = .save, .accept = "Save", .typing = true, .filters = &.{} };
+                c.name.set(gpa, "notes.txt", 5);
+                b.app.choosing = c;
+                b.app.go(b.app.listing.path, .same);
+            },
+            else => {},
+        }
+        const dev = sc.scale.bufferSize(size[0], size[1]);
+        const w: usize = dev[0];
+        const h: usize = dev[1];
+        const px = try gpa.alloc(u32, w * h);
+        defer gpa.free(px);
+        var canvas: draw.Canvas = .init(px, w, h, .argb8888, sc.scale);
+        b.app.paint(&canvas, b.app.now + 1000 * std.time.ns_per_ms);
+        chrome.cutCorners(px, w, h, sc.scale, size, &.{draw.DeviceRect.whole(w, h)});
+        const rgba = try draw.golden.toRgba(gpa, &canvas);
+        defer gpa.free(rgba);
+        const png = try draw.png.encode(gpa, @intCast(w), @intCast(h), rgba);
+        defer gpa.free(png);
+        var buf: [256]u8 = undefined;
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fmt.bufPrint(&buf, "{s}/{s}@{s}.png", .{ dir, name, sc.name }), .data = png });
+    };
 }
