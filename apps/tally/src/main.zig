@@ -129,9 +129,7 @@ const Main = struct {
             } else if (held) {
                 return;
             } else if (k.isKey(.c) or k.isKey(.x)) {
-                var buf: [engine.max_text]u8 = undefined;
-                const s = app.copyText(&buf) orelse return;
-                m.clip.copy(.{ null, null, s }, m.seat.lastSerial()) catch {};
+                if (m.copy()) m.ui.refresh();
                 return;
             } else if (k.isKey(.v)) {
                 m.stopPaste();
@@ -182,6 +180,16 @@ const Main = struct {
             },
         }
         m.ui.refresh();
+    }
+
+    /// Puts the number on screen on the clipboard (Ctrl+C, or a click on the answer). True if
+    /// it went: the view then says "Copied" under the answer.
+    fn copy(m: *Main) bool {
+        var buf: [engine.max_text]u8 = undefined;
+        const s = m.app.copyText(&buf) orelse return false;
+        m.clip.copy(.{ null, null, s }, m.seat.lastSerial()) catch return false;
+        m.app.copied = true;
+        return true;
     }
 
     /// One step bigger (1), smaller (-1), or back to 1 (0).
@@ -307,7 +315,10 @@ const Main = struct {
                 return err;
             };
             m.window.surface.damageRegion(&out.damage);
-            if (!m.ui.needs) break;
+            // A click on the answer: copied now, and built again to say so in this frame.
+            const copied = m.app.copy_asked and m.copy();
+            m.app.copy_asked = false;
+            if (!m.ui.needs and !copied) break;
         }
     }
 };

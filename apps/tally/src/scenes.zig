@@ -80,6 +80,9 @@ pub const scenes = [_]Scene{
     .{ .name = "card-scale2", .look = .dot, .scale = .{ .per120 = 240 }, .run = openCard },
     .{ .name = "undo-scale2", .scale = .{ .per120 = 240 }, .run = clearDone },
     .{ .name = "science-hover-foot-scale2", .keys = .science, .dark = false, .scale = .{ .per120 = 240 }, .run = hoverClear },
+    .{ .name = "quiet-copy-hint", .run = hoverAnswer },
+    .{ .name = "dot-copied", .look = .dot, .run = copiedAnswer },
+    .{ .name = "quiet-copied-light", .dark = false, .run = copiedAnswer },
 };
 
 /// One scene being played.
@@ -161,6 +164,45 @@ pub const Play = struct {
 };
 
 fn idle(_: *Play) !void {}
+
+/// AC, then 7 × 8 typed and worked out, settled: the answer 56 on show.
+fn answered(p: *Play) !void {
+    try p.key(0);
+    try p.type_("7*8=");
+    try p.settle();
+}
+
+/// The middle of the answer.
+fn answerMid(p: *Play) [2]f32 {
+    const r = p.app.answer_rect.?;
+    return .{ r.x + r.w / 2, r.y + r.h / 2 };
+}
+
+/// The pointer on the answer: "Click to copy" under it.
+fn hoverAnswer(p: *Play) !void {
+    try answered(p);
+    const at = answerMid(p);
+    p.h.move(at[0], at[1]);
+    try p.frame();
+    try p.settle();
+}
+
+/// What the window does when the view asks for a copy (`Main.copy`): the clipboard takes it.
+fn windowCopies(p: *Play) !void {
+    if (!p.app.copy_asked) return;
+    p.app.copy_asked = false;
+    p.app.copied = true;
+    try p.frame();
+}
+
+/// A click on the answer, 300 ms on: "Copied" under it.
+fn copiedAnswer(p: *Play) !void {
+    try hoverAnswer(p);
+    const at = answerMid(p);
+    try p.tap(at[0], at[1]);
+    try windowCopies(p);
+    try p.wait(300);
+}
 
 const k7 = 4;
 const k_eq = 19;
@@ -722,6 +764,88 @@ test "pasted numbers in the e form go in whole, and a copied answer pastes back 
         try p.type_(again[0 .. copied.len + 1]);
         try std.testing.expectEqual(want, app.saved.calc.value().?);
     }
+}
+
+test "a click on the answer copies it: the line under says how, then Copied, then goes" {
+    const fonts = fonts_mod.forTests();
+    var h: Harness = undefined;
+    var app: screen.App = undefined;
+    try play(std.testing.allocator, .{ .name = "t" }, &h, &fonts, &app);
+    defer h.deinit();
+    defer app.deinit();
+    var p: Play = .{ .h = &h, .app = &app, .env = .{}, .size = screen.sizeFor(.basic) };
+    // While the sum is typed there is no answer to click: the line under it is its preview.
+    try p.key(0);
+    try p.type_("7*8");
+    try std.testing.expect(app.answer_rect == null);
+    try std.testing.expectEqual(screen.Note.none, app.note);
+    try answered(&p);
+    const rect = app.answer_rect.?;
+    try std.testing.expectEqual(screen.Note.none, app.note);
+    // The pointer on it: how to copy it, and the answer stays where it was.
+    const at = answerMid(&p);
+    h.move(at[0], at[1]);
+    try p.frame();
+    try std.testing.expectEqual(screen.Note.hint, app.note);
+    try std.testing.expectEqual(rect, app.answer_rect.?);
+    // A click asks the window for a copy: the number on screen, nothing pressed, no move.
+    const before = app.hist.items().len;
+    try p.tap(at[0], at[1]);
+    try std.testing.expect(app.copy_asked);
+    try std.testing.expect(!app.move_asked);
+    try std.testing.expectEqual(before, app.hist.items().len);
+    var cb: [engine.max_text]u8 = undefined;
+    try std.testing.expectEqualStrings("56", app.copyText(&cb).?);
+    try windowCopies(&p);
+    try std.testing.expectEqual(screen.Note.copied, app.note);
+    try std.testing.expectEqual(rect, app.answer_rect.?);
+    // It stays 1.5 s, fades, and the hint comes back while the pointer is still there.
+    try p.wait(1400);
+    try std.testing.expectEqual(screen.Note.copied, app.note);
+    try p.wait(400);
+    try std.testing.expectEqual(screen.Note.hint, app.note);
+    // Off the answer: nothing.
+    h.move(at[0], rect.y - 40);
+    try p.frame();
+    try std.testing.expectEqual(screen.Note.none, app.note);
+}
+
+test "a press off the answer's own letters copies nothing; Copied goes with its answer" {
+    const fonts = fonts_mod.forTests();
+    var h: Harness = undefined;
+    var app: screen.App = undefined;
+    try play(std.testing.allocator, .{ .name = "t" }, &h, &fonts, &app);
+    defer h.deinit();
+    defer app.deinit();
+    var p: Play = .{ .h = &h, .app = &app, .env = .{}, .size = screen.sizeFor(.basic) };
+    try answered(&p);
+    const r = app.answer_rect.?;
+    const disp = p.geo().disp;
+    // "56" is short and at the right: the display's left part of its line is empty.
+    try std.testing.expect(r.x > disp.x + 100);
+    // On its line well left of it, and under it on the empty line.
+    try p.tap(disp.x + 40, r.y + r.h / 2);
+    try p.tap(r.x + r.w / 2, r.bottom() + 8);
+    try std.testing.expect(!app.copy_asked);
+    // Copied (Ctrl+C), then a key: the answer goes, and so does "Copied", even after = again.
+    app.copied = true;
+    try p.frame();
+    try std.testing.expectEqual(screen.Note.copied, app.note);
+    try p.type_("1");
+    try std.testing.expectEqual(screen.Note.none, app.note);
+    try std.testing.expect(app.copied_at == null);
+    // (Looked at 100 ms on: "Copied" would still be up then; after `settle` it would be gone.)
+    try p.type_("=");
+    try p.wait(100);
+    try std.testing.expectEqual(screen.Note.none, app.note);
+    // Ctrl+C while a sum is typed: its preview stays, and = later says nothing about it.
+    try p.type_("2+2");
+    app.copied = true;
+    try p.frame();
+    try std.testing.expectEqual(screen.Note.none, app.note);
+    try p.type_("=");
+    try p.wait(100);
+    try std.testing.expectEqual(screen.Note.none, app.note);
 }
 
 test "the wheel stops at the ends without asking for a frame" {

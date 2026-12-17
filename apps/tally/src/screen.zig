@@ -15,6 +15,10 @@
 //!
 //! The keyboard types too (`queue`): digits, + − * / ^ % ! ( ) . , = Enter ⌫ Esc Delete, and the
 //! functions by name (sin, cos, tan, ln, log, sqrt, pi, e, mod, exp).
+//!
+//! A click on the answer copies it, as Ctrl+C does. The line under the answer, empty after =,
+//! says "Click to copy" while the pointer is on it and "Copied" for a moment after: as a copy
+//! button's tooltip does on the web (GitHub's "Copy" then "Copied!"), in Tally's own quiet line.
 
 const std = @import("std");
 const zui = @import("zui");
@@ -323,6 +327,18 @@ pub const App = struct {
     move_asked: bool = false,
     /// Escape on an empty sum: the window should close.
     close_asked: bool = false,
+    /// A click on the answer: the window should put it on the clipboard (`copyText`), then set
+    /// `copied`.
+    copy_asked: bool = false,
+    /// The clipboard took the number just now: "Copied" goes up under the answer.
+    copied: bool = false,
+    /// When "Copied" went up, while it stays.
+    copied_at: ?u64 = null,
+    copied_t: Tween = .init(0, 220, ease_out),
+    /// Where the answer was drawn, while there is one (for tests).
+    answer_rect: ?Rect = null,
+    /// What the line under the answer said in the last frame (for tests).
+    note: Note = .none,
     /// Where the undo's button was drawn, while it is offered (for tests).
     undo_btn: ?Rect = null,
     /// Where the mode switch was drawn: its track, then Basic's and Science's places (for tests).
@@ -1159,6 +1175,25 @@ fn previewText(calc: *const engine.Calc, buf: *[engine.max_signed + 2]u8) []cons
 
 // ── display ─────────────────────────────────────────────────────────────────────────────────
 
+/// What the line under the answer says: nothing, how to copy it (the pointer is on it), or that
+/// it was copied.
+pub const Note = enum {
+    none,
+    hint,
+    copied,
+
+    pub fn text(n: Note) []const u8 {
+        return switch (n) {
+            .none => "",
+            .hint => "Click to copy",
+            .copied => "Copied",
+        };
+    }
+};
+
+/// How long "Copied" stays before it fades.
+const copied_ms = 1500;
+
 /// The big number: the sum being typed, then the answer after =.
 const big_sum = 40;
 const big_answer = 46;
@@ -1209,6 +1244,21 @@ fn display(ui: *Ui, app: *App, g: Geo, pal: *const theme.Palette, avoid: Rect) v
     const right = g.disp.right();
     const res_bottom = g.disp.bottom();
     const expr_bottom = res_bottom - res_line;
+
+    // The answer, after =: a click copies it. With the pointer on it, the empty line under it
+    // says so, then "Copied" once the clipboard has it.
+    var on_answer = false;
+    app.answer_rect = null;
+    if (answer) {
+        const w = text.measure(ui.fonts, style(face, expr_size), expr_words);
+        const r: Rect = .{ .x = right - w, .y = expr_bottom - expr_line, .w = w, .h = expr_line };
+        const h = ui.handle("answer", r);
+        if (clicked(ui, h, r)) app.copy_asked = true;
+        on_answer = h.hovered;
+        app.answer_rect = r;
+    }
+    const copied_a = copiedNow(ui, app, answer);
+    app.note = if (!answer) .none else if (app.copied_at != null or copied_a > 0) .copied else if (on_answer) .hint else .none;
     const rows_area: Rect = .{ .x = g.disp.x, .y = g.disp.y, .w = g.disp.w, .h = @max(expr_bottom - expr_line - g.disp.y, 0) };
 
     // The = move.
@@ -1251,6 +1301,38 @@ fn display(ui: *Ui, app: *App, g: Geo, pal: *const theme.Palette, avoid: Rect) v
     }
     element(ui, "res");
     rightLine(ui, style(face, res_size), res, right, res_bottom, res_line, if (calc.failed != null) pal.err else pal.muted);
+    if (app.note != .none) {
+        // In the answer's line under it, which is empty after =: the answer doesn't move.
+        element(ui, "note");
+        const words_ = app.note.text();
+        const a: f32 = if (app.note == .copied) copied_a else 1;
+        rightLine(ui, style(face, fitSize(ui, face, words_, res_size, 13, room)), words_, right, res_bottom, res_line, faded(pal.muted, a));
+    }
+}
+
+/// How much "Copied" shows (0 to 1), after the window copied the answer (`copied`). It goes
+/// when the answer does.
+fn copiedNow(ui: *Ui, app: *App, answer: bool) f32 {
+    const now = ui.time();
+    if (app.copied) {
+        app.copied = false;
+        if (answer) {
+            app.copied_at = now;
+            app.copied_t.setAt(1, now, ui.motion, 0);
+        }
+    }
+    if (!answer) {
+        app.copied_at = null;
+        app.copied_t.jump(0);
+        return 0;
+    }
+    if (app.copied_at) |at| {
+        if (now >= at + ms(copied_ms)) {
+            app.copied_at = null;
+            app.copied_t.setAt(0, at + ms(copied_ms), ui.motion, 0);
+        } else ui.request(.{ .at = at + ms(copied_ms) });
+    }
+    return app.copied_t.get(ui);
 }
 
 /// The last sums over the sum being typed, newest lowest, each "sum  answer"; a click puts its
