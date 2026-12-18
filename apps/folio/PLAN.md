@@ -11,7 +11,7 @@ Open a directory, pick a file, type, find a passage anywhere in the directory an
 | Reference | Use |
 | --- | --- |
 | [write.html](design/write.html) | **Approved.** Source of truth for visuals, shortcuts, sample notes, theme values, file-specific fonts and interactions. |
-| [prototype.html](design/prototype.html) | Original experiment, kept for comparison. It gives context for rich text. Its page design is retired. |
+| `prototype.html` (local only, not in git) | Original experiment, kept for comparison. It gives context for rich text. Its page design is retired. |
 
 Approved file SHA-256 `80dea7b6a5b842c427824c81ac84e056340e15b65c84e462608183887f70acd2`. Keep this reference intact. Use a fresh browser profile to see the initial state without saved prototype notes. Browser storage and download behavior were for the demo. Native Folio opens and saves actual files.
 
