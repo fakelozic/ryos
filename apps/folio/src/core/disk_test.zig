@@ -1,5 +1,5 @@
-//! Tests for disk.zig: loading, the safe save, links, every injected failure, and a torture
-//! run of random failures and crashes. All of it in `std.testing.tmpDir` folders.
+//! Tests for disk.zig: loading, the safe save, links, every injected failure, the order of a
+//! save's calls, and a torture run that fails or crashes each call of each kind of save. All of it in `std.testing.tmpDir` folders.
 
 const std = @import("std");
 const disk = @import("disk.zig");
@@ -394,17 +394,51 @@ test "save: a change between the check and the rename is caught" {
     try testing.expectEqual(@as(usize, 0), try leftovers(tmp.dir));
 }
 
-test "save: the folder sync after the rename" {
+test "save: the folder sync after the rename: EIO is a warning, the save stands (review C11)" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
-    // EINVAL: this folder can't be synced. Not a failure.
+    // EINVAL: this folder can't be synced. Not even a warning.
     var f: disk.Faults = .{ .dir_fsync = .INVAL };
-    try testing.expectEqual(@as(?disk.SaveError, null), try saveWith(tmp.dir, &f, false));
-    // EIO: reported, though the new bytes are already in place.
+    try write(tmp.dir, "f.md", "original\n");
+    var l: Loaded = try .init(tmp.dir, "f.md", "new and longer text\n");
+    defer l.deinit();
+    var report: disk.Report = .{};
+    _ = try disk.save(io, gpa, tmp.dir, "f.md", &l.doc, l.opened.identity, .{ .faults = &f, .report = &report });
+    try testing.expect(!report.unsynced);
+    // EIO: the new bytes are in place and the identity is theirs, so the next save works.
+    try write(tmp.dir, "f.md", "original\n");
+    var l2: Loaded = try .init(tmp.dir, "f.md", "new and longer text\n");
+    defer l2.deinit();
     var g: disk.Faults = .{ .dir_fsync = .IO };
-    try testing.expectEqual(@as(?disk.SaveError, error.InputOutput), try saveWith(tmp.dir, &g, false));
+    const id = try disk.save(io, gpa, tmp.dir, "f.md", &l2.doc, l2.opened.identity, .{ .faults = &g, .report = &report });
+    try testing.expect(report.unsynced);
     try expectFile(tmp.dir, "f.md", "new and longer text\n");
+    try testing.expectEqual(try disk.identify(io, gpa, tmp.dir, "f.md"), id);
+    try l2.doc.replace(.{ .start = 0, .end = 0 }, "+");
+    _ = try disk.save(io, gpa, tmp.dir, "f.md", &l2.doc, id, .{ .report = &report });
+    try testing.expect(!report.unsynced); // each save starts a fresh report
     try testing.expectEqual(@as(usize, 0), try leftovers(tmp.dir));
+}
+
+test "save: the identity is the file written, even if it is gone by name right after (review C9)" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const Remove = struct {
+        dir: std.Io.Dir,
+        fn run(ctx: *anyopaque) void {
+            const r: *@This() = @ptrCast(@alignCast(ctx));
+            r.dir.deleteFile(io, "f.md") catch unreachable;
+        }
+    };
+    var remove: Remove = .{ .dir = tmp.dir };
+    try write(tmp.dir, "f.md", "original\n");
+    var l: Loaded = try .init(tmp.dir, "f.md", "new\n");
+    defer l.deinit();
+    var f: disk.Faults = .{ .after_rename = .{ .ctx = &remove, .run = Remove.run } };
+    const id = try disk.save(io, gpa, tmp.dir, "f.md", &l.doc, l.opened.identity, .{ .faults = &f });
+    try testing.expectEqual(@as(u64, 4), id.size);
+    try testing.expectEqual(disk.hash(&.{"new\n"}), id.hash);
+    try testing.expect(id.inode != l.opened.identity.inode);
 }
 
 test "save: in place, a failed write puts the original back and removes the backup" {
@@ -429,6 +463,157 @@ test "save: in place, a failed write puts the original back and removes the back
     }
 }
 
+test "save: a read-only file is refused unless forced, which keeps it read-only (review C3)" {
+    if (linux.geteuid() == 0) return error.SkipZigTest; // root may write anything
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try write(tmp.dir, "ro.md", "protected\n");
+    _ = linux.fchmodat(tmp.dir.handle, "ro.md", 0o444);
+    var l: Loaded = try .init(tmp.dir, "ro.md", "overwritten\n");
+    defer l.deinit();
+    try testing.expectError(error.ReadOnlyFile, disk.save(io, gpa, tmp.dir, "ro.md", &l.doc, l.opened.identity, .{}));
+    try expectFile(tmp.dir, "ro.md", "protected\n");
+    // Vim's :w! writes it and leaves its permissions as they were.
+    _ = try disk.save(io, gpa, tmp.dir, "ro.md", &l.doc, l.opened.identity, .{ .force = true });
+    try expectFile(tmp.dir, "ro.md", "overwritten\n");
+    try testing.expectEqual(@as(u16, 0o444), (try statOf(tmp.dir, "ro.md")).mode & 0o7777);
+    try testing.expectEqual(@as(usize, 0), try leftovers(tmp.dir));
+}
+
+test "save: a writable file in a read-only folder: its own error; forced, written in place (review C4)" {
+    if (linux.geteuid() == 0) return error.SkipZigTest;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "ro", .default_dir);
+    try write(tmp.dir, "ro/f.md", "old\n");
+    var l: Loaded = try .init(tmp.dir, "ro/f.md", "new and longer\n");
+    defer l.deinit();
+    _ = linux.fchmodat(tmp.dir.handle, "ro", 0o555);
+    defer _ = linux.fchmodat(tmp.dir.handle, "ro", 0o755);
+    try testing.expectError(error.FolderNotWritable, disk.save(io, gpa, tmp.dir, "ro/f.md", &l.doc, l.opened.identity, .{}));
+    try expectFile(tmp.dir, "ro/f.md", "old\n");
+    const id = try disk.save(io, gpa, tmp.dir, "ro/f.md", &l.doc, l.opened.identity, .{ .force = true });
+    try expectFile(tmp.dir, "ro/f.md", "new and longer\n");
+    try testing.expectEqual(l.opened.identity.inode, id.inode);
+    try testing.expectEqual(try disk.identify(io, gpa, tmp.dir, "ro/f.md"), id);
+    var sub = try tmp.dir.openDir(io, "ro", .{});
+    defer sub.close(io);
+    try testing.expectEqual(@as(usize, 0), try leftovers(sub));
+    // A new file there still can't be made: plain "permission denied".
+    var d = try newDoc("x\n");
+    defer d.deinit();
+    try testing.expectError(error.AccessDenied, disk.save(io, gpa, tmp.dir, "ro/new.md", &d, null, .{ .force = true }));
+}
+
+test "save: when the owner can't be kept, the file is written in place and stays theirs (review C2)" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    // EPERM from fchown is what anyone but the owner and root gets (probed for real in
+    // zui-stress/folio-f1-fix with a user namespace); here it is injected.
+    var f: disk.Faults = .{ .chown = .PERM };
+    try write(tmp.dir, "f.md", "theirs\n");
+    _ = linux.fchmodat(tmp.dir.handle, "f.md", 0o664);
+    var l: Loaded = try .init(tmp.dir, "f.md", "edited, and longer\n");
+    defer l.deinit();
+    const id = try disk.save(io, gpa, tmp.dir, "f.md", &l.doc, l.opened.identity, .{ .faults = &f });
+    try expectFile(tmp.dir, "f.md", "edited, and longer\n");
+    try testing.expectEqual(l.opened.identity.inode, id.inode); // the same file: owner, group, label kept
+    try testing.expectEqual(@as(u16, 0o664), (try statOf(tmp.dir, "f.md")).mode & 0o7777);
+    try testing.expectEqual(try disk.identify(io, gpa, tmp.dir, "f.md"), id);
+    try testing.expectEqual(@as(usize, 0), try leftovers(tmp.dir));
+
+    // Changed by someone else just before the write in place: refused, and nothing written.
+    const Change = struct {
+        dir: std.Io.Dir,
+        fn run(ctx: *anyopaque) void {
+            const c: *@This() = @ptrCast(@alignCast(ctx));
+            write(c.dir, "f.md", "their edit\n") catch unreachable;
+        }
+    };
+    var change: Change = .{ .dir = tmp.dir };
+    var l2: Loaded = try .init(tmp.dir, "f.md", "mine\n");
+    defer l2.deinit();
+    var g: disk.Faults = .{ .chown = .PERM, .before_rename = .{ .ctx = &change, .run = Change.run } };
+    try testing.expectError(error.ChangedOnDisk, disk.save(io, gpa, tmp.dir, "f.md", &l2.doc, l2.opened.identity, .{ .faults = &g }));
+    try expectFile(tmp.dir, "f.md", "their edit\n");
+    try testing.expectEqual(@as(usize, 0), try leftovers(tmp.dir));
+}
+
+test "save: the SELinux label is kept (review C5)" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try write(tmp.dir, "a.md", "old\n");
+    const z = try tmp.dir.realPathFileAlloc(io, "a.md", gpa);
+    defer gpa.free(z);
+    // Relabel the file to another type we may set (as `chcon -t user_tmp_t` does). Without
+    // SELinux, or where that isn't allowed, there is nothing to test.
+    var label: [256]u8 = undefined;
+    const n = linux.getxattr(z, "security.selinux", &label, label.len);
+    if (linux.errno(n) != .SUCCESS) return error.SkipZigTest;
+    const old = std.mem.trimEnd(u8, label[0..n], "\x00");
+    var fields = std.mem.splitScalar(u8, old, ':');
+    const user = fields.next() orelse return error.SkipZigTest;
+    const role = fields.next() orelse return error.SkipZigTest;
+    const kind = fields.next() orelse return error.SkipZigTest;
+    const other = if (std.mem.eql(u8, kind, "user_tmp_t")) "user_home_t" else "user_tmp_t";
+    var want_buf: [256]u8 = undefined;
+    const want = try std.fmt.bufPrint(&want_buf, "{s}:{s}:{s}:{s}", .{ user, role, other, fields.rest() });
+    if (linux.errno(linux.setxattr(z, "security.selinux", want.ptr, want.len, 0)) != .SUCCESS) return error.SkipZigTest;
+    var l: Loaded = try .init(tmp.dir, "a.md", "new\n");
+    defer l.deinit();
+    const id = try disk.save(io, gpa, tmp.dir, "a.md", &l.doc, l.opened.identity, .{});
+    try testing.expect(id.inode != l.opened.identity.inode); // a rename, not a write in place
+    const m = linux.getxattr(z, "security.selinux", &label, label.len);
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(m));
+    try testing.expectEqualStrings(want, std.mem.trimEnd(u8, label[0..m], "\x00"));
+}
+
+test "save: in place, when putting the original back fails too, the backup is kept and named (review C8)" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try write(tmp.dir, "a.md", "original\n");
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.linkat(tmp.dir.handle, "a.md", tmp.dir.handle, "b.md", 0)));
+    var l: Loaded = try .init(tmp.dir, "a.md", "new\n");
+    defer l.deinit();
+    var f: disk.Faults = .{ .full_write = 1, .restore_fails = true };
+    var report: disk.Report = .{};
+    try testing.expectError(error.NoSpaceLeft, disk.save(io, gpa, tmp.dir, "a.md", &l.doc, l.opened.identity, .{ .force = true, .faults = &f, .report = &report }));
+    const name = report.backup() orelse return error.TestExpectedBackup;
+    try testing.expect(std.mem.startsWith(u8, name, ".folio-") and std.mem.endsWith(u8, name, ".bak"));
+    try expectFile(tmp.dir, name, "original\n");
+    try testing.expectEqual(@as(usize, 1), try leftovers(tmp.dir));
+    // Whatever went well, a new save says nothing of an old backup.
+    try tmp.dir.deleteFile(io, name);
+    try write(tmp.dir, "c.md", "c\n");
+    var l2: Loaded = try .init(tmp.dir, "c.md", "c2\n");
+    defer l2.deinit();
+    _ = try disk.save(io, gpa, tmp.dir, "c.md", &l2.doc, l2.opened.identity, .{ .report = &report });
+    try testing.expectEqual(@as(?[]const u8, null), report.backup());
+}
+
+test "save: 40 symlinks in a row are followed, 41 are a loop, as when the kernel opens it (review C10)" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try write(tmp.dir, "end.md", "x\n");
+    var name_buf: [16]u8 = undefined;
+    var to_buf: [16]u8 = undefined;
+    // l1 -> end.md, l2 -> l1, ... l41 -> l40.
+    for (1..42) |i| {
+        const name = try std.fmt.bufPrint(&name_buf, "l{d}", .{i});
+        const to = if (i == 1) "end.md" else try std.fmt.bufPrint(&to_buf, "l{d}", .{i - 1});
+        try tmp.dir.symLink(io, to, name, .{});
+    }
+    var d = try newDoc("y\n");
+    defer d.deinit();
+    // The kernel opens through 40 and not 41: load agrees, and so must save.
+    const ok = try disk.load(io, gpa, tmp.dir, "l40");
+    gpa.free(ok.bytes);
+    try testing.expectError(error.SymLinkLoop, disk.load(io, gpa, tmp.dir, "l41"));
+    _ = try disk.save(io, gpa, tmp.dir, "l40", &d, null, .{ .force = true });
+    try expectFile(tmp.dir, "end.md", "y\n");
+    try testing.expectError(error.SymLinkLoop, disk.save(io, gpa, tmp.dir, "l41", &d, null, .{ .force = true }));
+}
+
 test "describe: a sentence for every save and load error" {
     inline for (comptime @typeInfo(disk.SaveError).error_set.error_names.?) |name| {
         const err = @field(anyerror, name);
@@ -440,10 +625,128 @@ test "describe: a sentence for every save and load error" {
     }
 }
 
-/// One torture round: a file (plain, hard-linked or behind a symlink, or none yet), a random
-/// failure or crash, then the target must hold the old bytes or the new ones, never a mix.
-fn tortureRound(dir: std.Io.Dir, r: std.Random, old: []const u8, new: []const u8) !void {
-    const shape = r.uintLessThan(u8, 4); // 0 plain, 1 hard link, 2 symlink, 3 new file
+/// A document holding `text` with its gap in the middle, so a save writes it in two pieces.
+fn splitDoc(text: []const u8) !Document {
+    const h = text.len / 2;
+    var d: Document = try .init(gpa, "");
+    errdefer d.deinit();
+    try d.replace(.{ .start = 0, .end = 0 }, text[h..]);
+    try d.replace(.{ .start = 0, .end = 0 }, text[0..h]);
+    return d;
+}
+
+/// `fd` was synced after its last change (write, chown or truncate) in `t`: a sync of `fd`
+/// comes after them all.
+fn syncedIn(t: []const disk.Faults.Call, fd: linux.fd_t) bool {
+    var changed: ?usize = null;
+    var synced: ?usize = null;
+    for (t, 0..) |c, i| if (c.fd == fd) switch (c.step) {
+        .write, .chown, .truncate => changed = i,
+        .sync => synced = i,
+        else => {},
+    };
+    const s = synced orelse return false;
+    return if (changed) |w| s > w else true;
+}
+
+/// What a power cut may leave, judged from the calls a save made: a file is synced before it
+/// is renamed into place; the backup is written and synced before the file is truncated; a
+/// save that succeeds made exactly one of those two steps, synced what it wrote, and (unless it
+/// reported otherwise) synced the folder after a rename.
+fn expectPowerCutSafe(f: *const disk.Faults, ok: bool, report: *const disk.Report) !void {
+    try testing.expect(f.logged <= f.log.len);
+    const t = f.trace();
+    var replaced: ?usize = null;
+    for (t, 0..) |c, i| switch (c.step) {
+        .rename => {
+            try testing.expect(syncedIn(t[0..i], c.fd));
+            replaced = i;
+        },
+        .truncate => {
+            // The backup is the file written first after the last create.
+            const k = std.mem.lastIndexOfScalar(disk.Faults.Step, steps(t[0..i]).slice(), .create) orelse
+                return error.TestUnexpectedResult;
+            // An empty original makes an empty backup: nothing written, nothing to sync.
+            const w = for (t[k..i]) |o| {
+                if (o.step == .write) break o.fd;
+            } else null;
+            if (w) |fd| try testing.expect(fd != c.fd and syncedIn(t[0..i], fd));
+            replaced = i;
+        },
+        else => {},
+    };
+    if (!ok) return;
+    var n: usize = 0;
+    for (t) |c| n += @intFromBool(c.step == .rename or c.step == .truncate);
+    try testing.expectEqual(@as(usize, 1), n);
+    const at = replaced.?;
+    try testing.expect(syncedIn(t, t[at].fd));
+    if (t[at].step == .rename and !report.unsynced) {
+        for (t[at..]) |c| {
+            if (c.step == .sync_folder) break;
+        } else return error.TestUnexpectedResult;
+    }
+}
+
+const Steps = struct {
+    buf: [64]disk.Faults.Step = undefined,
+    len: usize = 0,
+    fn slice(s: *const Steps) []const disk.Faults.Step {
+        return s.buf[0..s.len];
+    }
+};
+
+fn steps(t: []const disk.Faults.Call) Steps {
+    var s: Steps = .{};
+    for (t) |c| {
+        s.buf[s.len] = c.step;
+        s.len += 1;
+    }
+    return s;
+}
+
+test "save: the calls in order: written, synced, renamed, folder synced; in place the backup first (review C6)" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var d = try splitDoc("new text, written in two pieces\n");
+    defer d.deinit();
+    var report: disk.Report = .{};
+
+    // Over a file: its owner kept, then synced, then renamed.
+    try write(tmp.dir, "a.md", "old\n");
+    var f: disk.Faults = .{};
+    _ = try disk.save(io, gpa, tmp.dir, "a.md", &d, try disk.identify(io, gpa, tmp.dir, "a.md"), .{ .faults = &f, .report = &report });
+    try testing.expectEqualSlices(disk.Faults.Step, &.{ .create, .write, .write, .chown, .sync, .rename, .sync_folder }, steps(f.trace()).slice());
+    for (f.trace()[1..6]) |c| try testing.expectEqual(f.trace()[1].fd, c.fd);
+    try testing.expect(f.trace()[6].fd != f.trace()[1].fd);
+    try expectPowerCutSafe(&f, true, &report);
+
+    // A new file: nothing to take the owner from.
+    f = .{};
+    _ = try disk.save(io, gpa, tmp.dir, "b.md", &d, null, .{ .faults = &f, .report = &report });
+    try testing.expectEqualSlices(disk.Faults.Step, &.{ .create, .write, .write, .sync, .rename, .sync_folder }, steps(f.trace()).slice());
+    try expectPowerCutSafe(&f, true, &report);
+
+    // In place (a hard link): the backup written and synced, then the file truncated, written, synced.
+    try write(tmp.dir, "c.md", "old\n");
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.linkat(tmp.dir.handle, "c.md", tmp.dir.handle, "c2.md", 0)));
+    f = .{};
+    _ = try disk.save(io, gpa, tmp.dir, "c.md", &d, null, .{ .faults = &f, .report = &report, .force = true });
+    try testing.expectEqualSlices(disk.Faults.Step, &.{ .create, .write, .sync, .truncate, .write, .write, .sync }, steps(f.trace()).slice());
+    const t = f.trace();
+    try testing.expect(t[1].fd == t[2].fd and t[3].fd == t[4].fd and t[4].fd == t[5].fd and t[5].fd == t[6].fd);
+    try testing.expect(t[1].fd != t[3].fd);
+    try expectPowerCutSafe(&f, true, &report);
+    try expectFile(tmp.dir, "c2.md", "new text, written in two pieces\n");
+    try testing.expectEqual(@as(usize, 0), try leftovers(tmp.dir));
+}
+
+const Fault = union(enum) { fail: u32, crash: u32, short: u32, full: u32 };
+
+/// One torture round: a file (plain, hard-linked or behind a symlink, or none yet) and one
+/// fault. The target must then hold the old bytes or the new ones, never a mix; the calls made
+/// must be safe against a power cut; and a fault that fired is never quietly ignored.
+fn tortureRound(dir: std.Io.Dir, shape: u8, old: []const u8, new: []const u8, fault: ?Fault) !disk.Faults {
     _ = linux.unlinkat(dir.handle, "t.md", 0);
     _ = linux.unlinkat(dir.handle, "other", 0);
     _ = linux.unlinkat(dir.handle, "link", 0);
@@ -458,37 +761,58 @@ fn tortureRound(dir: std.Io.Dir, r: std.Random, old: []const u8, new: []const u8
         gpa.free(o.bytes);
         expected = o.identity;
     }
-    var d: Document = try .init(gpa, "");
+    var d = try splitDoc(new);
     defer d.deinit();
-    try d.replace(.{ .start = 0, .end = 0 }, new);
 
     var f: disk.Faults = .{};
-    switch (r.uintLessThan(u8, 4)) {
-        0 => f.fail_call = r.uintLessThan(u32, 12),
-        1 => f.crash_call = r.uintLessThan(u32, 12),
-        2 => f.short_write = r.uintLessThan(u32, 6),
-        else => f.full_write = r.uintLessThan(u32, 6),
-    }
-    f.errno = ([_]linux.E{ .IO, .NOSPC, .DQUOT, .ACCES, .FBIG })[r.uintLessThan(usize, 5)];
+    if (fault) |which| switch (which) {
+        .fail => |n| {
+            f.fail_call = n;
+            f.errno = ([_]linux.E{ .IO, .NOSPC, .DQUOT, .ACCES, .FBIG })[n % 5];
+        },
+        .crash => |n| f.crash_call = n,
+        .short => |k| f.short_write = k,
+        .full => |k| f.full_write = k,
+    };
+    var report: disk.Report = .{};
     const force = shape == 1;
-    const result = disk.save(io, gpa, dir, path, &d, expected, .{ .faults = &f, .force = force });
+    const result = disk.save(io, gpa, dir, path, &d, expected, .{ .faults = &f, .force = force, .report = &report });
+
+    // The fault fired, and an error came of it, but for a short write (finished) and the
+    // folder sync (a warning).
+    if (fault) |which| switch (which) {
+        .fail => |n| {
+            try testing.expect(f.calls > n);
+            if (!std.meta.isError(result)) try testing.expect(report.unsynced);
+        },
+        // What a dead program returns doesn't matter; what it left on disk does.
+        .crash => try testing.expect(f.crashed),
+        .short => |k| {
+            try testing.expect(f.writes > k);
+            _ = try result;
+        },
+        .full => |k| {
+            try testing.expect(f.writes > k);
+            try testing.expect(std.meta.isError(result));
+        },
+    };
+    try expectPowerCutSafe(&f, !std.meta.isError(result) and !f.crashed, &report);
 
     const got = read(dir, "t.md") catch |err| switch (err) {
         error.FileNotFound => {
             // Only a new file may still be missing, and only after a failure.
             try testing.expect(shape == 3 and std.meta.isError(result));
             try cleanTemps(dir, f.crashed);
-            return;
+            return f;
         },
         else => return err,
     };
     defer gpa.free(got);
-    if (result) |_| {
+    if (!std.meta.isError(result) and !f.crashed) {
         try testing.expectEqualSlices(u8, new, got);
-    } else |_| {
+    } else {
         const is_old = shape != 3 and std.mem.eql(u8, got, old);
         const is_new = std.mem.eql(u8, got, new);
-        // A failure after the rename (the folder sync) leaves the new bytes.
         try testing.expect(is_old or is_new or (shape == 1 and f.crashed and try backupHolds(dir, old)));
     }
     if (shape == 2) try testing.expectEqual(linux.S.IFLNK, (try statOf(dir, "link")).mode & linux.S.IFMT);
@@ -499,6 +823,7 @@ fn tortureRound(dir: std.Io.Dir, r: std.Random, old: []const u8, new: []const u8
         try testing.expectEqualSlices(u8, got, other);
     }
     try cleanTemps(dir, f.crashed);
+    return f;
 }
 
 fn backupHolds(dir: std.Io.Dir, want: []const u8) !bool {
@@ -531,20 +856,41 @@ fn cleanTemps(dir: std.Io.Dir, crashed: bool) !void {
     for (names.items) |n| try dir.deleteFile(io, n);
 }
 
-test "torture: 400 rounds of random failures and crashes, never a mix" {
+test "torture: every call of every kind of save fails, crashes, or writes short (review C6)" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var prng: std.Random.DefaultPrng = .init(0x70a7);
     const r = prng.random();
     var old_buf: [3000]u8 = undefined;
     var new_buf: [3000]u8 = undefined;
-    for (0..400) |_| {
-        const old = old_buf[0..r.uintLessThan(usize, old_buf.len)];
-        const new = new_buf[0..r.uintLessThan(usize, new_buf.len)];
-        r.bytes(old);
-        r.bytes(new);
-        // Never the same, so "old or new" means something.
-        if (std.mem.eql(u8, old, new)) continue;
-        try tortureRound(tmp.dir, r, old, new);
-    }
+    r.bytes(&old_buf);
+    r.bytes(&new_buf);
+    const pairs = [_][2][]const u8{
+        .{ old_buf[0..2999], new_buf[0..1234] },
+        .{ old_buf[0..10], new_buf[0..3000] },
+        .{ "", new_buf[0..500] },
+        .{ old_buf[0..700], "" },
+    };
+    var rounds: usize = 0;
+    var faulted: usize = 0;
+    for (0..4) |s| for (pairs) |p| {
+        const shape: u8 = @intCast(s);
+        // A clean save first: how many calls and writes this kind of save makes.
+        const clean = try tortureRound(tmp.dir, shape, p[0], p[1], null);
+        try testing.expect(clean.calls >= 3);
+        for (0..clean.calls) |n| {
+            _ = try tortureRound(tmp.dir, shape, p[0], p[1], .{ .fail = @intCast(n) });
+            _ = try tortureRound(tmp.dir, shape, p[0], p[1], .{ .crash = @intCast(n) });
+            faulted += 2;
+        }
+        for (0..clean.writes) |k| {
+            _ = try tortureRound(tmp.dir, shape, p[0], p[1], .{ .short = @intCast(k) });
+            _ = try tortureRound(tmp.dir, shape, p[0], p[1], .{ .full = @intCast(k) });
+            faulted += 2;
+        }
+        rounds += 1;
+    };
+    try testing.expectEqual(@as(usize, 16), rounds);
+    // Each of these rounds checked that its fault fired.
+    try testing.expectEqual(@as(usize, 252), faulted);
 }

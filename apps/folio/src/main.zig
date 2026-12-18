@@ -5,6 +5,12 @@
 //! (`platform/Window.zig`) until it closes. Problems found before the window opens go to stderr:
 //! exit 1, or 2 for a folder (folders come later).
 //!
+//! **Stopping with unsaved changes.** When the window fails for good (the compositor is gone)
+//! or a stop signal comes (SIGTERM, SIGHUP, SIGINT: a session ending, a kill, Ctrl+C in the
+//! terminal), unsaved changes are written to a rescue copy first (`rescue.zig`), and stderr
+//! says where. Exit status 1 for a failed window, 128 + the signal for a signal. On the next
+//! open, the status bar says when a rescue copy newer than the file is there.
+//!
 //! `FOLIO_TRACE=1` prints, on stderr, when the first frame went out and, at the end, how many
 //! frames were drawn and how often the loop slept: for measuring on a real compositor.
 
@@ -16,6 +22,7 @@ const build_options = @import("build_options");
 const App = @import("App.zig");
 const Window = @import("platform/Window.zig");
 const fonts_mod = @import("platform/fonts.zig");
+const rescue = @import("rescue.zig");
 
 const Io = std.Io;
 const surface = zui.surface;
@@ -120,15 +127,25 @@ pub fn main(init: std.process.Init) !void {
     }
 }
 
-/// Writes `line` to `file`, or nothing if it can't.
+/// Writes `line` to `file`, or nothing if it can't. At the file's own offset: a positional
+/// writer (`Writer.init`) would start at 0 and, with `2> log`, write over the trace lines before.
 fn say(io: Io, file: Io.File, line: []const u8) void {
     var buf: [256]u8 = undefined;
-    var w: Io.File.Writer = .init(file, io, &buf);
+    var w: Io.File.Writer = .initStreaming(file, io, &buf);
     w.interface.writeAll(line) catch {};
     w.interface.flush() catch {};
 }
 
 var debug_allocator: std.heap.DebugAllocator(.{}) = .init;
+
+/// Opens the window's document from the file's bytes (`held`; null for a new file), then lets
+/// them go: the document has its own copy, and keeping both held a file twice for the whole
+/// session (review A8). On an error `held` is left to the caller.
+fn openDocument(app: *App, gpa: std.mem.Allocator, io: Io, dir: Io.Dir, path: []const u8, held: *?[]const u8, identity: ?disk.Identity, fonts: *const zui.text.Fonts, font_name: []const u8) !void {
+    try app.init(gpa, io, dir, path, held.* orelse "", identity, fonts, font_name);
+    if (held.*) |b| gpa.free(b);
+    held.* = null;
+}
 
 /// Opens `path` and runs the window until it closes; the exit status.
 fn run(io: Io, environ: std.process.Environ, path: []const u8, started: u64) u8 {
@@ -145,24 +162,36 @@ fn run(io: Io, environ: std.process.Environ, path: []const u8, started: u64) u8 
         say(io, .stderr(), r[0]);
         return r[1];
     }
-    const bytes: []const u8, const identity: ?disk.Identity = switch (found) {
-        .file => |f| .{ f.bytes, f.identity },
-        else => .{ "", null },
-    };
-    defer if (found == .file) gpa.free(found.file.bytes);
+    // The file's bytes, until the document has its own copy (`openDocument`).
+    var held: ?[]const u8 = if (found == .file) found.file.bytes else null;
+    defer if (held) |b| gpa.free(b);
+    const identity: ?disk.Identity = if (found == .file) found.file.identity else null;
 
     var fonts: zui.text.Fonts = .{};
-    const font = fonts_mod.load(&fonts, env) catch {
-        say(io, .stderr(), "folio: no monospace font found (fontconfig's fc-match found none)\n");
+    var left: fonts_mod.Left = .{};
+    const font = fonts_mod.load(&fonts, env, fonts_mod.limit_ns, &left) catch |err| {
+        say(io, .stderr(), switch (err) {
+            error.Late => "folio: no monospace font found (fontconfig's fc-match didn't answer within a second, and no common font file is there)\n",
+            else => "folio: no monospace font found (fontconfig's fc-match found none)\n",
+        });
         return 1;
     };
-    if (trace) std.debug.print("folio: font {s}\n", .{font.name()});
+    if (trace) std.debug.print("folio: font {s}{s}\n", .{ font.name(), if (font.unsure) " (unsure: fc-match was late)" else "" });
     var cache: zui.text.GlyphCache = zui.text.GlyphCache.init(gpa, .{}) catch return oom(io);
     defer cache.deinit();
 
     var app: App = undefined;
-    app.init(gpa, io, dir, path, bytes, identity, &fonts, font.name()) catch return oom(io);
+    openDocument(&app, gpa, io, dir, path, &held, identity, &fonts, font.name()) catch return oom(io);
     defer app.deinit();
+    // Before the rescue note, which matters more and so is the one left showing.
+    if (font.unsure) app.ed.say(.info, "fontconfig's fc-match didn't answer within a second, so the font is {s} for now", .{font.name()});
+    var found_copy: rescue.Copy = .{};
+    if (rescue.find(io, path, env, &found_copy)) app.ed.say(.err, "{s} holds text folio rescued when it last had to stop. Compare it with this file, then delete it", .{found_copy.path()});
+
+    // From here a stop signal waits for the loop, which rescues unsaved changes first. (After
+    // the font lookup: a child started with these blocked would keep them blocked.)
+    const stops: ?sys.fd_t = zui.os.signals.block() catch null;
+    defer if (stops) |fd| sys.close(fd);
 
     var display: surface.Display = undefined;
     display.init(env) catch |err| {
@@ -177,10 +206,56 @@ fn run(io: Io, environ: std.process.Environ, path: []const u8, started: u64) u8 
     window.init(gpa, &display, &seat, &app, &cache, .{}) catch |err| return failed(io, "the window", err);
     defer window.deinit();
     var loop: surface.Loop = .init(&display.conn);
+    if (stops) |fd| window.watchStops(&loop, fd) catch {};
     window.trace = if (trace) started else null;
-    loop.run(&window) catch |err| return failed(io, "the window", err);
-    if (trace) std.debug.print("folio: {d} frames, {d} sleeps ({d} without a deadline), {d} keys, {d} commits, focused {}, keyboard {s}\n", .{ window.frames, loop.sleeps, loop.endless_sleeps, window.keys_seen, window.commits_seen, window.focused, @tagName(seat.keyMode()) });
+    const ran = loop.run(&window);
+    if (window.stopped_by) |sig| {
+        var why_buf: [40]u8 = undefined;
+        const why = std.fmt.bufPrint(&why_buf, "stopped by signal {d}", .{sig}) catch "stopped by a signal";
+        return stopNow(io, env, &app, why, @intCast(128 + @as(u32, @min(sig, 127))));
+    }
+    ran catch |err| {
+        var why_buf: [100]u8 = undefined;
+        const why = std.fmt.bufPrint(&why_buf, "the window failed: {s}", .{@errorName(err)}) catch "the window failed";
+        return stopNow(io, env, &app, why, 1);
+    };
+    if (trace) std.debug.print("folio: {d} frames, {d} builds, {d} sleeps ({d} without a deadline), {d} keys, {d} commits, focused {}, keyboard {s}\n", .{ window.frames, window.builds, loop.sleeps, loop.endless_sleeps, window.keys_seen, window.commits_seen, window.focused, @tagName(seat.keyMode()) });
     return 0;
+}
+
+/// folio must stop now, saying `why` on stderr: unsaved changes go to a rescue copy first.
+/// Returns `status`.
+fn stopNow(io: Io, env: sys.Environ, app: *const App, why: []const u8, status: u8) u8 {
+    say(io, .stderr(), rescueLine(io, env, app.path, &app.doc, why).slice());
+    return status;
+}
+
+/// What stderr gets when folio must stop: `why`, then where unsaved changes went, if any.
+const Line = struct {
+    buf: [4400]u8 = undefined,
+    len: usize = 0,
+    fn slice(l: *const Line) []const u8 {
+        return l.buf[0..l.len];
+    }
+};
+
+fn rescueLine(io: Io, env: sys.Environ, path: []const u8, doc: *const core.Document, why: []const u8) Line {
+    var line: Line = .{};
+    var copy: rescue.Copy = .{};
+    const text = if (!doc.dirty())
+        std.fmt.bufPrint(&line.buf, "folio: {s}\n", .{why})
+    else switch (rescue.save(io, path, doc, env, &copy)) {
+        .written => std.fmt.bufPrint(&line.buf, "folio: {s}. Unsaved changes are in {s}\n", .{ why, copy.path() }),
+        .lost => |l| std.fmt.bufPrint(&line.buf, "folio: {s}. Unsaved changes could not be written anywhere ({s} beside the file, {s} in folio's folder): they are lost\n", .{ why, @errorName(l.beside), @errorName(l.state) }),
+    };
+    if (text) |t| {
+        line.len = t.len;
+    } else |_| {
+        // Too long for the buffer (a very long path): at least the reason.
+        const short = std.fmt.bufPrint(&line.buf, "folio: {s}\n", .{why}) catch "";
+        line.len = short.len;
+    }
+    return line;
 }
 
 fn oom(io: Io) u8 {
@@ -230,6 +305,89 @@ test "opening: a missing file is new, a folder is refused with 2, a binary file 
     try std.testing.expect(refusal(ok, "ok.md", &buf) == null);
 }
 
+test "a line said goes after what the file already holds, as with 2> log (review A6)" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const file = try tmp.dir.createFile(io, "log", .{ .read = true });
+    defer file.close(io);
+    _ = try sys.write(file.handle, "folio: first frame\n");
+    say(io, file, "folio: stopped\n");
+    var buf: [100]u8 = undefined;
+    const got = try tmp.dir.readFile(io, "log", &buf);
+    try std.testing.expectEqualStrings("folio: first frame\nfolio: stopped\n", got);
+}
+
+test "stopping: a clean file says why; unsaved changes go to a rescue copy, named on stderr (review A1)" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [4096]u8 = undefined;
+    const n = try tmp.dir.realPath(io, &dir_buf);
+    var path_buf: [4200]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "{s}/note.md", .{dir_buf[0..n]});
+    var doc: core.Document = try .init(gpa, "saved\n");
+    defer doc.deinit();
+    const clean = rescueLine(io, .empty, path, &doc, "the window failed: ConnectionResetByPeer");
+    try std.testing.expectEqualStrings("folio: the window failed: ConnectionResetByPeer\n", clean.slice());
+    try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "#note.md#", .{}));
+
+    try doc.replace(.{ .start = 0, .end = 0 }, "not ");
+    const dirty = rescueLine(io, .empty, path, &doc, "stopped by signal 15");
+    var want_buf: [4400]u8 = undefined;
+    const want = try std.fmt.bufPrint(&want_buf, "folio: stopped by signal 15. Unsaved changes are in {s}/#note.md#\n", .{dir_buf[0..n]});
+    try std.testing.expectEqualStrings(want, dirty.slice());
+    const back = try tmp.dir.readFileAlloc(io, "#note.md#", gpa, .limited(100));
+    defer gpa.free(back);
+    try std.testing.expectEqualStrings("not saved\n", back);
+}
+
+test "an opened file is held once, by its document, not twice for the session (review A8)" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    // 1 MiB in 16384 lines.
+    const size = 1 << 20;
+    const text = try std.testing.allocator.alloc(u8, size);
+    defer std.testing.allocator.free(text);
+    for (text, 0..) |*c, i| c.* = if (i % 64 == 63) '\n' else 'a' + @as(u8, @intCast(i % 26));
+    try tmp.dir.writeFile(io, .{ .sub_path = "big.md", .data = text });
+    const fonts = @import("test_fonts.zig").fonts();
+
+    var counted: std.heap.DebugAllocator(.{ .enable_memory_limit = true }) = .init;
+    const gpa = counted.allocator();
+    {
+        const found = find(io, gpa, tmp.dir, "big.md");
+        try std.testing.expect(found == .file);
+        var held: ?[]const u8 = found.file.bytes;
+        defer if (held) |b| gpa.free(b);
+        var app: App = undefined;
+        try openDocument(&app, gpa, io, tmp.dir, "big.md", &held, found.file.identity, &fonts, "JetBrains Mono");
+        defer app.deinit();
+        try std.testing.expect(held == null);
+        const whole = try app.doc.copy(std.testing.allocator, .{ .start = 0, .end = app.doc.len() });
+        defer std.testing.allocator.free(whole);
+        try std.testing.expectEqualSlices(u8, text, whole);
+        // The document: the text with its gap (1/16 more) and the line starts (1/8 more here).
+        // With the file's bytes kept too it was over twice the file.
+        try std.testing.expect(counted.total_requested_bytes < size * 3 / 2);
+    }
+    // Out of memory while the document is made: nothing opened, and the bytes are still the
+    // caller's to free (no leak, no double free).
+    {
+        const found = find(io, gpa, tmp.dir, "big.md");
+        var held: ?[]const u8 = found.file.bytes;
+        defer if (held) |b| gpa.free(b);
+        counted.requested_memory_limit = counted.total_requested_bytes + size / 2;
+        defer counted.requested_memory_limit = std.math.maxInt(usize);
+        var app: App = undefined;
+        try std.testing.expectError(error.OutOfMemory, openDocument(&app, gpa, io, tmp.dir, "big.md", &held, found.file.identity, &fonts, "JetBrains Mono"));
+        try std.testing.expect(held != null);
+    }
+    try std.testing.expectEqual(.ok, counted.deinit());
+}
+
 test {
     _ = core;
     _ = zui;
@@ -241,6 +399,8 @@ test {
     _ = @import("platform/keys.zig");
     _ = @import("platform/chrome.zig");
     _ = @import("platform/fonts.zig");
+    _ = @import("platform/font_name.zig");
     _ = @import("platform/Window.zig");
     _ = @import("App.zig");
+    _ = @import("rescue.zig");
 }

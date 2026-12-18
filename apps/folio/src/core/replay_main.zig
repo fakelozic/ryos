@@ -12,7 +12,7 @@ pub fn main(init: std.process.Init) !u8 {
     const gpa = init.gpa;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     var buf: [4096]u8 = undefined;
-    var fw: std.Io.File.Writer = .init(.stdout(), io, &buf);
+    var fw: std.Io.File.Writer = .initStreaming(.stdout(), io, &buf);
     const out = &fw.interface;
     var paths: std.ArrayList([]const u8) = .empty;
     for (args[1..]) |arg| {

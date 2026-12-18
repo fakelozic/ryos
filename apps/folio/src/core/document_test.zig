@@ -194,6 +194,27 @@ test "typing, backspace and delete inside a group join into one edit" {
     try expectText(&d, "a-cd");
 }
 
+test "Backspace past where typing began, with the gap moved inside by drawing (review C6)" {
+    var d: Document = try .init(gpa, "abcdefgh");
+    defer d.deinit();
+    d.begin(6);
+    try d.replace(.{ .start = 6, .end = 6 }, "X");
+    try d.replace(.{ .start = 7, .end = 7 }, "Y");
+    // Drawing a line moves the gap: here into "bcdef", which the Backspace below removes.
+    _ = d.slice(.{ .start = 7, .end = 10 });
+    _ = d.slice(.{ .start = 5, .end = 10 });
+    const parts = d.bytes(.{ .start = 1, .end = 6 });
+    try testing.expect(parts[0].len > 0 and parts[1].len > 0);
+    try d.replace(.{ .start = 1, .end = 8 }, "");
+    try d.commit();
+    try expectText(&d, "agh");
+    try testing.expectEqualStrings("bcdef", d.undo_stack.items[0].edits.items[0].removed.items);
+    _ = try d.undo();
+    try expectText(&d, "abcdefgh");
+    _ = try d.redo();
+    try expectText(&d, "agh");
+}
+
 test "lines follow edits that add and remove line endings, CRLF included" {
     var d: Document = try .init(gpa, "a\r\nb\r\nc");
     defer d.deinit();

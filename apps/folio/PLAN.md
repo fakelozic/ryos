@@ -168,7 +168,7 @@ For each run log hardware, kernel, compositor, display refresh, scale, build mod
 
 ### Repeatable checks to create in F1
 
-- Proposed build steps are `zig build`, `zig build test`, `zig build test-window`, `zig build replay` and `zig build bench`. Provide a short `scripts/check.sh` for formatting, Debug and ReleaseSafe tests, deterministic replays and goldens. Run thread checks once workers exist. These commands do not exist in Folio yet.
+- Proposed build steps are `zig build`, `zig build test`, `zig build test-window`, `zig build replay` and `zig build bench`. Provide a short `scripts/check.sh` for formatting, Debug and ReleaseSafe tests, deterministic replays and goldens. Run thread checks once workers exist. All five steps and `scripts/check.sh` exist since F1's review round (2026-12-18); goldens and thread checks don't yet.
 - Replay scripts contain starting file bytes, ordered actions and expected document bytes, dirty revision, cursor, mode, selection, focused file and scroll anchor. Run at different frame cadences and with skipped frames. Verify identical outcomes.
 - Run all destructive and conflict tests against generated fixtures and isolated XDG directories. Use private compositor sessions for automation. No personal documents, clipboard contents, live settings or online media in fixtures.
 - Every change reports the exact command run, the failure it catches, remaining gaps and any new zui dependency. A failing case becomes a permanent regression test. Keep approvals for intentional golden changes separate from routine test runs.

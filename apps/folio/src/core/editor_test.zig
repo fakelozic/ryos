@@ -205,6 +205,58 @@ test "a burst over 4 KiB arrives exactly once, whether in one piece or key by ke
     }
 }
 
+/// Bytes handed to zui's cluster rules while `keys` run on a document of two copies of a line
+/// of about `size` bytes made of `unit`, the cursor at the first line's end.
+fn scannedFor(unit: []const u8, size: usize, keys: []const u8) !usize {
+    const grapheme = @import("grapheme.zig");
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(gpa);
+    for (0..2) |_| {
+        for (0..size / unit.len) |_| try text.appendSlice(gpa, unit);
+        try text.append(gpa, '\n');
+    }
+    var f: Fixture = try .init(text.items);
+    defer f.deinit();
+    _ = try f.ed.input(.named(.end));
+    f.ed.want_col = null;
+    grapheme.scanned = 0;
+    for (keys) |k| _ = try f.ed.input(.{ .text = &.{k} });
+    return grapheme.scanned;
+}
+
+test "long lines: j and k read a line a few times, h and x a few clusters (review C1)" {
+    // A line four times as long may cost four times as much, not sixteen. Before the fix one j
+    // read the line once per cluster before the cursor: 4.2 s for 16 KB of Hebrew (ReleaseSafe).
+    const units = [_][]const u8{
+        "abcdefgh ",
+        "\u{5E9}\u{5DC}\u{5D5}\u{5DD} ", // Hebrew
+        "\u{3AC}\u{3AD}\u{3AF} ", // Greek with tonos
+        "\u{1F600}", // emoji
+        "\u{915}\u{94D}\u{937}\u{947}\u{924}\u{94D}\u{930}", // Devanagari, no spaces
+        "e\u{301}", // combining marks
+        "\u{1F1EE}\u{1F1F3}", // flags
+        "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", // a family: one cluster of five
+    };
+    for (units) |unit| {
+        const small = try scannedFor(unit, 2 << 10, "jk");
+        const big = try scannedFor(unit, 8 << 10, "jk");
+        try testing.expect(big <= 5 * @max(small, 1));
+        try testing.expect(big <= 100 * (8 << 10));
+        // h and x: the clusters near the cursor, whatever the line's length. Only flags depend
+        // on every flag before them (pairs are counted from the line's start), so they read the
+        // line back to its start, once per key.
+        const keys = "hhhhhhhhhhxxxxxxxxxx";
+        const near_small = try scannedFor(unit, 2 << 10, keys);
+        const near_big = try scannedFor(unit, 8 << 10, keys);
+        if (std.mem.startsWith(u8, unit, "\u{1F1EE}")) {
+            try testing.expect(near_big <= 5 * near_small);
+        } else {
+            try testing.expectEqual(near_small, near_big);
+            try testing.expect(near_big <= 20_000);
+        }
+    }
+}
+
 test "out of memory while typing leaves a consistent editor" {
     try testing.checkAllAllocationFailures(gpa, typingUnderPressure, .{});
 }

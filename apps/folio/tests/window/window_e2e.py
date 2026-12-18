@@ -1,0 +1,229 @@
+"""Folio's window checks on a real compositor, as a person would use it: keys and the pointer
+through the compositor, pictures of the screen, the file on disk. Run by scripts/window-e2e.sh,
+inside scripts/window-sandbox.sh only (desk.py refuses elsewhere). The binary is /out/folio.
+
+  typing   type a paragraph, :w, :q: the file has exactly the new bytes, Folio exits by itself,
+           and every build of the view became a frame (review A9)
+  click    scroll with the wheel, click a row, type: the text lands on the row clicked and is
+           saved on the line that row showed (review A10)
+  wheel    the wheel over the top bar or the status bar moves nothing; over the text it scrolls
+           (review A12)
+  title    the title the desktop shows says "*" while unsaved (review A13; KWin only: the private
+           Mutter has no way to read it)
+
+Prints PASS or FAIL per check and exits 1 if any failed. Pictures and logs go to /out."""
+import os
+import re
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, "/folio/tests/window")
+import numpy as np  # noqa: E402
+from desk import Desk, save_png  # noqa: E402
+
+which = os.environ.get("FOLIO_COMPOSITOR", "mutter")
+work = "/sandbox/work"
+os.makedirs(work, exist_ok=True)
+log = open(f"/out/report-{which}.txt", "w")
+failed = []
+
+# Linux key codes, US layout.
+CODES = {c: n for c, n in zip("qwertyuiop", range(16, 26))}
+CODES.update({c: n for c, n in zip("asdfghjkl", range(30, 39))})
+CODES.update({c: n for c, n in zip("zxcvbnm", range(44, 51))})
+CODES[" "] = 57
+ESC, ENTER, SHIFT, SEMICOLON = 1, 28, 42, 39
+
+
+def say(line):
+    print(line, flush=True)
+    print(line, file=log, flush=True)
+
+
+def check(name, ok, detail):
+    say(f"{'PASS' if ok else 'FAIL'}  {which} {name}: {detail}")
+    if not ok:
+        failed.append(name)
+
+
+desk = Desk()
+kwin = None
+if which == "kwin":
+    from kwin_desk import Kwin
+    kwin = Kwin("folio")
+
+
+def write_lines(path, n):
+    with open(path, "w") as f:
+        for i in range(n):
+            f.write(f"L{i:03d}\n")
+
+
+def start(path, name):
+    """Opens `path` in Folio; gives the process and the window's box."""
+    app = subprocess.Popen(["/out/folio", path], stderr=open(f"/out/{name}-{which}.err", "w"),
+                           env=dict(os.environ, FOLIO_TRACE="1"))
+    time.sleep(2)
+    if kwin:
+        g = kwin.window()
+        box = g["x"], g["y"], g["w"], g["h"]
+    else:
+        # Mutter's desktop is a blue gradient; Folio's window is the grey pixels.
+        s = desk.shot().astype(int)
+        grey = (np.abs(s[:, :, 0] - s[:, :, 2]) < 10) & (s.max(axis=2) < 90)
+        ys, xs = np.nonzero(grey)
+        box = int(xs.min()), int(ys.min()), int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1)
+    # Keyboard focus, by a click on the status bar (it does nothing there).
+    x0, y0, w, h = box
+    desk.click(x0 + w // 2, y0 + h - 10)
+    return app, box
+
+
+def type_text(text):
+    for c in text:
+        desk.key(CODES[c])
+
+
+def command(text):
+    """`:` then `text` then Enter."""
+    desk.key(SHIFT, True)
+    desk.key(SEMICOLON)
+    desk.key(SHIFT, False)
+    type_text(text)
+    desk.key(ENTER)
+
+
+def finish(app):
+    """Waits up to 4 s for Folio to exit; ends it if it hasn't. Gives its exit status."""
+    for _ in range(20):
+        if app.poll() is not None:
+            return app.returncode
+        time.sleep(0.2)
+    app.terminate()
+    app.wait()
+    return None
+
+
+def typing():
+    path = f"{work}/note.md"
+    with open(path, "w") as f:
+        f.write("note\n")
+    app, _ = start(path, "typing")
+    words = "the quick brown fox " * 5
+    desk.key(CODES["i"])
+    type_text(words)
+    desk.key(ESC)
+    command("w")
+    time.sleep(0.3)
+    command("q")
+    status = finish(app)
+    got = open(path).read()
+    right = got == words + "note\n"
+    check("typing", right and status == 0, f"exit {status}, file {'has exactly the new bytes' if right else repr(got[:60])}")
+    trace = open(f"/out/typing-{which}.err").read()
+    m = re.search(r"(\d+) frames, (\d+) builds", trace)
+    if m:
+        frames, builds = int(m.group(1)), int(m.group(2))
+        check("typing-builds", frames > 0 and builds <= frames + 2, f"{frames} frames, {builds} builds")
+    else:
+        check("typing-builds", False, "no trace line")
+
+
+def click():
+    path = f"{work}/click.md"
+    write_lines(path, 300)
+    app, (x0, y0, w, h) = start(path, "click")
+    desk.move(x0 + w // 3, y0 + h // 2)
+    time.sleep(0.2)
+    for _ in range(5):
+        desk.wheel(1)
+        time.sleep(0.05)
+    time.sleep(0.8)
+    before = desk.shot()
+    cy = y0 + h // 5
+    desk.click(x0 + int(0.12 * w), cy)
+    desk.key(CODES["i"])
+    desk.key(SHIFT, True)
+    for _ in range(8):
+        desk.key(CODES["z"])
+    desk.key(SHIFT, False)
+    desk.key(ESC)
+    time.sleep(0.8)
+    after = desk.shot()
+    save_png(after, f"/out/click-{which}.png")
+    # Rows that changed in the editor (not the bottom 60 px: the status bar).
+    diff = np.any(np.abs(after[y0:y0 + h - 60, x0:x0 + w].astype(int) - before[y0:y0 + h - 60, x0:x0 + w].astype(int)) > 30, axis=2)
+    rows = np.nonzero(diff.any(axis=1))[0]
+    on_row = len(rows) > 0 and rows.min() <= cy - y0 <= rows.max() and rows.max() - rows.min() < 60
+    command("wq")
+    finish(app)
+    lines = open(path).read().split("\n")
+    hit = [i for i, line in enumerate(lines) if "ZZZZZZZZ" in line]
+    check("click", on_row and len(hit) == 1 and 10 <= hit[0] <= 40,
+          f"changed rows {rows.min() if len(rows) else None}..{rows.max() if len(rows) else None} around y {cy - y0}; "
+          f"Z on line {hit}")
+
+
+def wheel():
+    path = f"{work}/wheel.md"
+    write_lines(path, 300)
+    app, (x0, y0, w, h) = start(path, "wheel")
+
+    def text(img):
+        return img[y0 + 60:y0 + h - 80, x0 + 10:x0 + w - 10].astype(int)
+
+    def turn(y):
+        desk.move(x0 + w // 2, y)
+        time.sleep(0.2)
+        for _ in range(3):
+            desk.wheel(1)
+            time.sleep(0.05)
+        time.sleep(0.6)
+        return desk.shot()
+
+    base = desk.shot()
+    over_bars = [not np.any(np.abs(text(turn(y)) - text(base)) > 30) for y in (y0 + 14, y0 + h - 10)]
+    over_text = bool(np.any(np.abs(text(turn(y0 + h // 2)) - text(base)) > 30))
+    check("wheel", all(over_bars) and over_text,
+          f"top bar {'still' if over_bars[0] else 'MOVED'}, status bar {'still' if over_bars[1] else 'MOVED'}, "
+          f"text {'scrolled' if over_text else 'DID NOT SCROLL'}")
+    app.terminate()
+    app.wait()
+
+
+def title():
+    if not kwin:
+        say(f"SKIP  {which} title: only KWin lets a test read a window's title")
+        return
+    path = f"{work}/binsar.md"
+    with open(path, "w") as f:
+        f.write("abc\n")
+    app, _ = start(path, "title")
+    seen = []
+
+    def caption():
+        time.sleep(0.6)
+        seen.append(kwin.ask("out = w.caption;"))
+
+    caption()
+    desk.key(CODES["i"])
+    desk.key(CODES["x"])
+    caption()
+    desk.key(ESC)
+    command("w")
+    caption()
+    desk.key(CODES["u"])
+    caption()
+    want = ["binsar.md \u2014 folio", "binsar.md * \u2014 folio", "binsar.md \u2014 folio", "binsar.md * \u2014 folio"]
+    check("title", seen == want, f"opened, typed, saved, undone: {seen}")
+    app.terminate()
+    app.wait()
+
+
+for test in (typing, click, wheel, title):
+    try:
+        test()
+    except Exception as e:  # one broken check mustn't hide the others
+        check(test.__name__, False, f"{type(e).__name__}: {e}")
+sys.exit(1 if failed else 0)

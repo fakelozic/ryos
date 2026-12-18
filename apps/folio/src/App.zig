@@ -54,8 +54,10 @@ prompt: ?View.Choice = null,
 quit: bool = false,
 /// Set when the view must be drawn again; the window clears it.
 changed: bool = true,
-/// A key the prompt used: the text it typed (a commit with the same serial) is dropped.
-swallow: ?u32 = null,
+/// The serial of the last key the prompt took. What that press types never reaches the editor,
+/// nor, once the prompt has gone, its repeats: holding Enter on Cancel must not type newlines
+/// afterwards. A repeat and its text carry the press's serial; the next press has its own.
+taken: ?u32 = null,
 
 /// Opens a document holding `bytes` (a whole file, copied) in place. `identity` is null for a
 /// file that doesn't exist yet. `fonts` hold the regular and the bold face.
@@ -85,9 +87,12 @@ pub fn deinit(a: *App) void {
     a.* = undefined;
 }
 
-/// The window's title: "binsar.md — folio".
+/// The window's title: "binsar.md — folio", and "binsar.md * — folio" while there are unsaved
+/// changes, as KDE's apps show it (KXmlGui's caption ends in "[*]", which Qt turns into "*" for
+/// a modified window: "notes.txt * — KWrite"). Review A13.
 pub fn title(a: *const App, buf: []u8) []const u8 {
-    return std.fmt.bufPrint(buf, "{s} \u{2014} folio", .{a.name}) catch "folio";
+    const mark = if (a.doc.dirty()) " *" else "";
+    return std.fmt.bufPrint(buf, "{s}{s} \u{2014} folio", .{ a.name, mark }) catch "folio";
 }
 
 /// The window's logical size changed.
@@ -101,15 +106,17 @@ pub fn paint(a: *App, list: *draw.List) !void {
     try a.view.paint(list, .{ .doc = &a.doc, .ed = &a.ed, .name = a.name, .label = a.label, .prompt = a.prompt });
 }
 
+/// The last list painted is on screen now: clicks and the pointer go by it (`View.presented`).
+pub fn presented(a: *App) void {
+    a.view.presented();
+}
+
 // ── Keyboard ──
 
 /// Text the seat committed (typed, composed or repeated), with the serial of the key that typed
 /// it.
 pub fn typed(a: *App, words: []const u8, serial: u32) void {
-    if (a.swallow) |s| if (s == serial) {
-        a.swallow = null;
-        return;
-    };
+    if (a.taken == serial) return;
     // The prompt takes keys, not text.
     if (a.prompt != null) return;
     a.run(.{ .text = words });
@@ -118,6 +125,9 @@ pub fn typed(a: *App, words: []const u8, serial: u32) void {
 /// A key pressed, repeated or released.
 pub fn key(a: *App, k: *const input.KeyEvent) void {
     if (!k.down()) return;
+    // The prompt's key repeats: for the prompt while it is up (holding Tab moves on), for nobody
+    // once it has gone.
+    if (k.state == .repeated and a.taken == k.serial and a.prompt == null) return;
     if (a.prompt) |choice| return a.promptKey(k, choice);
     const in = keys.translate(k) orelse return;
     a.run(in);
@@ -154,36 +164,82 @@ pub const Press = enum { none, move };
 
 /// The left button went down at window point (`x`, `y`).
 pub fn press(a: *App, x: f32, y: f32) Press {
-    if (a.prompt != null) {
-        if (a.view.promptAt(x, y)) |choice| a.answer(choice);
-        return .none;
-    }
-    if (a.view.onTabClose(a.name, x, y)) {
-        a.closeAsked();
-        return .none;
-    }
-    if (a.view.onBar(a.name, x, y)) return .move;
-    if (a.view.editorRect().contains(x, y)) {
-        a.ed.place(a.view.hit(&a.doc, x, y));
-        a.after(true);
+    switch (a.target(x, y)) {
+        .none => {},
+        .choice => |c| a.answer(c),
+        .close => a.closeAsked(),
+        .bar => return .move,
+        .text => |at| {
+            a.ed.place(at);
+            a.after(true);
+        },
     }
     return .none;
+}
+
+/// What a press lands on.
+const Target = union(enum) { none, choice: View.Choice, close, bar, text: usize };
+
+/// What is at window point (`x`, `y`) in the frame on screen (`View.onScreen`): what the person
+/// saw when they clicked, even if a key has scrolled the view since (review A10).
+fn target(a: *App, x: f32, y: f32) Target {
+    const live = a.view.onScreen();
+    defer a.view.back(live);
+    // A close prompt not drawn yet can't be what the click was for (its Discard, unseen), and
+    // one still on screen covers the text even once it is answered.
+    if (a.prompt != null or a.view.promptOnScreen()) {
+        if (a.prompt == null or !a.view.promptShown()) return .none;
+        return if (a.view.promptAt(x, y)) |c| .{ .choice = c } else .none;
+    }
+    if (a.view.onTabClose(a.name, x, y)) return .close;
+    if (a.view.onBar(a.name, x, y)) return .bar;
+    if (a.placesCursorNow(x, y)) return .{ .text = a.view.hit(&a.doc, x, y) };
+    return .none;
+}
+
+/// Whether a click at window point (`x`, `y`) places the cursor, in the frame on screen: on the
+/// editor, with no prompt up and no `:` command being typed. Neovim ignores clicks while a
+/// command is typed, on the text and on the command line alike (headless Neovim 0.13,
+/// 2026-12-17).
+pub fn placesCursor(a: *App, x: f32, y: f32) bool {
+    const live = a.view.onScreen();
+    defer a.view.back(live);
+    return a.placesCursorNow(x, y);
+}
+
+/// Whether window point (`x`, `y`) is on the editor in the frame on screen.
+fn overEditor(a: *App, x: f32, y: f32) bool {
+    const live = a.view.onScreen();
+    defer a.view.back(live);
+    return a.view.editorRect().contains(x, y);
+}
+
+/// `placesCursor` in the layout in place.
+fn placesCursorNow(a: *const App, x: f32, y: f32) bool {
+    return a.prompt == null and a.ed.mode != .command and a.view.editorRect().contains(x, y);
 }
 
 /// The pointer moved to window point (`x`, `y`): the prompt's buttons follow it, as the
 /// reference's do on hover.
 pub fn hover(a: *App, x: f32, y: f32) void {
-    if (a.prompt == null) return;
-    const choice = a.view.promptAt(x, y) orelse return;
+    if (a.prompt == null or !a.view.promptShown()) return;
+    const choice = c: {
+        const live = a.view.onScreen();
+        defer a.view.back(live);
+        break :c a.view.promptAt(x, y) orelse return;
+    };
     if (a.prompt.? == choice) return;
     a.prompt = choice;
     a.changed = true;
 }
 
-/// A wheel or a touchpad scrolled over the editor: `steps120` from a wheel (120 a notch), else
-/// `dy` in logical pixels. Scrolling never moves the cursor.
-pub fn wheel(a: *App, steps120: i32, dy: f32) void {
+/// A wheel or a touchpad scrolled with the pointer at window point (`x`, `y`): `steps120` from a
+/// wheel (120 a notch), else `dy` in logical pixels. Only over the editor, in the frame on
+/// screen: the reference's scroller is the editor alone, not the bars (review A12). Scrolling
+/// never moves the cursor.
+pub fn wheel(a: *App, x: f32, y: f32, steps120: i32, dy: f32) void {
     if (a.prompt != null) return;
+    if (!a.overEditor(x, y)) return;
     const px = if (steps120 != 0)
         @as(f32, @floatFromInt(steps120)) / 120 * rows_per_notch * a.view.m.line_h
     else
@@ -209,8 +265,8 @@ pub fn closeAsked(a: *App) void {
 }
 
 fn promptKey(a: *App, k: *const input.KeyEvent, choice: View.Choice) void {
-    // Whatever the key typed belongs to the prompt.
-    a.swallow = k.serial;
+    // Whatever the key types, and its repeats, belong to the prompt.
+    a.taken = k.serial;
     if (k.mods.ctrl or k.mods.alt or k.mods.super) return;
     const sym = k.sym;
     const ks = input.keys.keysym;
@@ -248,13 +304,17 @@ pub fn answer(a: *App, choice: View.Choice) void {
 pub fn save(a: *App, force: bool) bool {
     const state = a.doc.state;
     const new = a.identity == null;
-    const id = a.save_fn(a.io, a.gpa, a.dir, a.path, &a.doc, a.identity, .{ .force = force }) catch |err| {
+    var report: disk.Report = .{};
+    const id = a.save_fn(a.io, a.gpa, a.dir, a.path, &a.doc, a.identity, .{ .force = force, .report = &report }) catch |err| {
         a.sayError(err);
+        // A write in place that failed and couldn't put the old text back: say where it is.
+        if (report.backup()) |b| a.ed.say(.err, "\"{s}\" E667: Write failed, and the old text couldn't be put back. It is in {s}, beside the file", .{ a.name, b });
         return false;
     };
     a.identity = id;
     a.doc.markSaved(state);
     a.ed.wrote(a.name, new, id.size);
+    if (report.unsynced) a.ed.say(.err, "\"{s}\" written, but the disk didn't confirm it: it may not survive a power cut", .{a.name});
     a.changed = true;
     return true;
 }
@@ -264,6 +324,8 @@ fn sayError(a: *App, err: anyerror) void {
     switch (err) {
         error.ChangedOnDisk => a.ed.say(.err, "WARNING: The file has been changed since reading it!!! Use :w! to write anyway", .{}),
         error.HardLinked => a.ed.say(.err, "\"{s}\" has other hard links: a safe save would split them. Use :w! to write in place", .{n}),
+        error.ReadOnlyFile => a.ed.say(.err, "\"{s}\" E505: is read-only (add ! to override)", .{n}),
+        error.FolderNotWritable => a.ed.say(.err, "\"{s}\": its folder is read-only, so it can't be replaced safely. Use :w! to write in place", .{n}),
         error.AccessDenied, error.PermissionDenied, error.ReadOnlyFileSystem => a.ed.say(.err, "\"{s}\" E212: Can't open file for writing", .{n}),
         error.NoSpaceLeft, error.DiskQuota => a.ed.say(.err, "\"{s}\" E514: Write error (file system full?)", .{n}),
         error.IsDir => a.ed.say(.err, "\"{s}\" E502: is a directory", .{n}),
@@ -337,6 +399,12 @@ const Fixture = struct {
     fn typeText(f: *Fixture, words: []const u8) void {
         f.app.typed(words, 0);
     }
+
+    /// The wheel (or a touchpad) with the pointer in the middle of the editor.
+    fn wheel(f: *Fixture, steps120: i32, dy: f32) void {
+        const r = f.app.view.editorRect();
+        f.app.wheel(r.x + r.w / 2, r.y + r.h / 2, steps120, dy);
+    }
 };
 
 test "names: the tab shows the file, the status bar its folder too" {
@@ -409,6 +477,77 @@ test "close guard: Cancel keeps the window and the changes" {
     try testing.expect(!f.app.quit and f.app.prompt == null);
 }
 
+test "close guard: a key held on the prompt types nothing after it closes (review A4)" {
+    var f: Fixture = undefined;
+    try f.init("abc\n");
+    defer f.deinit();
+    f.typeText("i");
+    f.typeText("x");
+    f.app.closeAsked();
+    const ks = input.keys.keysym;
+    // Up to Cancel, then Enter held: the press answers, its repeats and their text must go nowhere.
+    f.keyDown(ks.up, .up, .{}, 20);
+    try testing.expectEqual(View.Choice.cancel, f.app.prompt.?);
+    f.keyDown(ks.enter, .enter, .{}, 21);
+    try testing.expect(f.app.prompt == null and !f.app.quit);
+    for (0..5) |_| {
+        const r: input.KeyEvent = .{ .key = .enter, .state = .repeated, .sym = ks.enter, .serial = 21 };
+        f.app.key(&r);
+        f.app.typed("\n", 21);
+    }
+    // The Up key coming up doesn't end what Enter holds.
+    const up_off: input.KeyEvent = .{ .key = .up, .state = .released, .sym = ks.up, .serial = 22 };
+    f.app.key(&up_off);
+    const more: input.KeyEvent = .{ .key = .enter, .state = .repeated, .sym = ks.enter, .serial = 21 };
+    f.app.key(&more);
+    var t = try f.text();
+    try testing.expectEqualStrings("xabc\n", t);
+    testing.allocator.free(t);
+    // Enter comes up; the next Enter is an Enter again.
+    const off: input.KeyEvent = .{ .key = .enter, .state = .released, .sym = ks.enter, .serial = 23 };
+    f.app.key(&off);
+    f.keyDown(ks.enter, .enter, .{}, 24);
+    t = try f.text();
+    try testing.expectEqualStrings("x\nabc\n", t);
+    testing.allocator.free(t);
+
+    // Escape held on the prompt: still in Insert mode afterwards.
+    f.app.closeAsked();
+    f.keyDown(ks.escape, .escape, .{}, 30);
+    try testing.expect(f.app.prompt == null);
+    const esc: input.KeyEvent = .{ .key = .escape, .state = .repeated, .sym = ks.escape, .serial = 30 };
+    f.app.key(&esc);
+    try testing.expectEqual(Editor.Mode.insert, f.app.ed.mode);
+    // A new press of it is an Escape again.
+    f.keyDown(ks.escape, .escape, .{}, 31);
+    try testing.expectEqual(Editor.Mode.normal, f.app.ed.mode);
+    // Other keys held later repeat as ever: Enter in Insert mode, pressed once, repeated twice.
+    f.typeText("i");
+    f.keyDown(ks.enter, .enter, .{}, 50);
+    for (0..2) |_| {
+        const rep: input.KeyEvent = .{ .key = .enter, .state = .repeated, .sym = ks.enter, .serial = 50 };
+        f.app.key(&rep);
+    }
+    t = try f.text();
+    try testing.expectEqualStrings("x\n\n\n\nabc\n", t);
+    testing.allocator.free(t);
+}
+
+test "close guard: holding Down on the prompt moves through the choices (review A4)" {
+    var f: Fixture = undefined;
+    try f.init("abc\n");
+    defer f.deinit();
+    f.typeText("i");
+    f.typeText("x");
+    f.app.closeAsked();
+    const ks = input.keys.keysym;
+    f.keyDown(ks.down, .down, .{}, 40);
+    try testing.expectEqual(View.Choice.discard, f.app.prompt.?);
+    const r: input.KeyEvent = .{ .key = .down, .state = .repeated, .sym = ks.down, .serial = 40 };
+    f.app.key(&r);
+    try testing.expectEqual(View.Choice.cancel, f.app.prompt.?);
+}
+
 test "close guard: Discard closes without writing" {
     var f: Fixture = undefined;
     try f.init("abc\n");
@@ -463,10 +602,57 @@ fn Failing(comptime e: disk.SaveError) type {
     };
 }
 
+/// A save that writes nothing and reports what `report` holds, with `result`.
+fn Reporting(comptime report: disk.Report, comptime result: disk.SaveError!void) type {
+    return struct {
+        fn save(io: Io, gpa: std.mem.Allocator, dir: Io.Dir, sub_path: []const u8, doc: *const Document, expected: ?disk.Identity, options: disk.SaveOptions) disk.SaveError!disk.Identity {
+            _ = .{ io, gpa, dir, sub_path, expected };
+            if (options.report) |r| r.* = report;
+            try result;
+            return .{ .inode = 1, .size = doc.len(), .mtime_ns = 0, .hash = 0 };
+        }
+    };
+}
+
+test "a save the disk didn't confirm is clean, and says so; a kept backup is named (review C8, C11)" {
+    {
+        var f: Fixture = undefined;
+        try f.init("abc\n");
+        defer f.deinit();
+        f.app.save_fn = Reporting(.{ .unsynced = true }, {}).save;
+        f.typeText("x");
+        f.typeText(":");
+        f.typeText("w");
+        f.keyDown(input.keys.keysym.enter, .enter, .{}, 2);
+        try testing.expect(!f.app.doc.dirty());
+        try testing.expectEqualStrings("\"binsar.md\" written, but the disk didn't confirm it: it may not survive a power cut", f.app.ed.message.text());
+    }
+    {
+        comptime var kept: disk.Report = .{};
+        const name = ".folio-0123456789abcdef.bak";
+        comptime {
+            @memcpy(kept.backup_buf[0..name.len], name);
+            kept.backup_len = name.len;
+        }
+        var f: Fixture = undefined;
+        try f.init("abc\n");
+        defer f.deinit();
+        f.app.save_fn = Reporting(kept, error.NoSpaceLeft).save;
+        f.typeText("x");
+        f.typeText(":");
+        f.typeText("w!");
+        f.keyDown(input.keys.keysym.enter, .enter, .{}, 2);
+        try testing.expect(f.app.doc.dirty());
+        try testing.expectEqualStrings("\"binsar.md\" E667: Write failed, and the old text couldn't be put back. It is in .folio-0123456789abcdef.bak, beside the file", f.app.ed.message.text());
+    }
+}
+
 test "each save error shows its message, keeps the buffer, and :wq doesn't quit" {
     const cases = .{
         .{ error.ChangedOnDisk, "WARNING: The file has been changed since reading it!!! Use :w! to write anyway" },
         .{ error.HardLinked, "\"binsar.md\" has other hard links: a safe save would split them. Use :w! to write in place" },
+        .{ error.ReadOnlyFile, "\"binsar.md\" E505: is read-only (add ! to override)" },
+        .{ error.FolderNotWritable, "\"binsar.md\": its folder is read-only, so it can't be replaced safely. Use :w! to write in place" },
         .{ error.AccessDenied, "\"binsar.md\" E212: Can't open file for writing" },
         .{ error.NoSpaceLeft, "\"binsar.md\" E514: Write error (file system full?)" },
         .{ error.IsDir, "\"binsar.md\" E502: is a directory" },
@@ -546,12 +732,12 @@ test "the wheel scrolls by rows, a touchpad by pixels, and neither moves the cur
     try f.init(&big);
     defer f.deinit();
     const cursor = f.app.ed.cursor;
-    f.app.wheel(120, 0);
+    f.wheel(120, 0);
     const lh = f.app.view.m.line_h;
     // Three rows down from the top's padding.
     try testing.expectEqual(@as(usize, 2), f.app.view.top_line);
     try testing.expectApproxEqAbs(f.app.view.m.pad_top - 3 * lh + 2 * lh, f.app.view.top_y, 0.01);
-    f.app.wheel(0, lh / 2);
+    f.wheel(0, lh / 2);
     try testing.expectApproxEqAbs(f.app.view.m.pad_top - 3.5 * lh + 2 * lh, f.app.view.top_y, 0.01);
     try testing.expectEqual(cursor, f.app.ed.cursor);
     // A key move brings the cursor's row back into view.
@@ -571,4 +757,250 @@ test "a click places the cursor where the view drew that character" {
     try testing.expectEqual(f.app.doc.lineRange(1).start + 3, f.app.ed.cursor);
     // The top bar's empty part drags the window.
     try testing.expectEqual(Press.move, f.app.press(v.m.width / 2, v.m.bar_h / 2));
+}
+
+test "while a : command is typed, a click on it or on the text changes nothing, as in Neovim (review A5)" {
+    var f: Fixture = undefined;
+    try f.init("first line\nsecond line\n");
+    defer f.deinit();
+    const v = &f.app.view;
+    f.typeText(":");
+    f.typeText("w");
+    try testing.expectEqual(Editor.Mode.command, f.app.ed.mode);
+    // On the command line, drawn over the bottom of the editor.
+    const cmd_y = v.m.footerTop() - v.m.cmdHeight() / 2;
+    try testing.expect(v.editorRect().contains(v.m.width / 2, cmd_y));
+    try testing.expect(!f.app.placesCursor(v.m.width / 2, cmd_y));
+    try testing.expectEqual(Press.none, f.app.press(v.m.width / 2, cmd_y));
+    // On the second line's text.
+    const text_y = v.m.editorTop() + v.top_y + v.m.line_h * 1.5;
+    try testing.expectEqual(Press.none, f.app.press(v.gutter.width + 20, text_y));
+    try testing.expectEqual(@as(usize, 0), f.app.ed.cursor);
+    try testing.expectEqual(Editor.Mode.command, f.app.ed.mode);
+    try testing.expectEqualStrings("w", f.app.ed.command.items);
+    // Escape, and the same click places the cursor again.
+    f.keyDown(input.keys.keysym.escape, .escape, .{}, 1);
+    try testing.expect(f.app.placesCursor(v.gutter.width + 20, text_y));
+    _ = f.app.press(v.gutter.width + 20, text_y);
+    try testing.expectEqual(@as(usize, 1), f.app.doc.lineOf(f.app.ed.cursor));
+}
+
+/// 300 numbered lines, "L000\n" to "L299\n".
+fn numbered() [300 * 5]u8 {
+    var b: [300 * 5]u8 = undefined;
+    for (0..300) |i| _ = std.fmt.bufPrint(b[i * 5 ..][0..5], "L{d:0>3}\n", .{i}) catch unreachable;
+    return b;
+}
+
+/// The line the cursor is on, as text without its newline (the caller frees it).
+fn cursorLine(f: *Fixture) ![]u8 {
+    return f.app.doc.copy(testing.allocator, f.app.doc.lineRange(f.app.doc.lineOf(f.app.ed.cursor)));
+}
+
+test "a click goes by the frame on screen, not by a scroll no frame has shown yet (review A10)" {
+    var f: Fixture = undefined;
+    const bytes = numbered();
+    try f.init(&bytes);
+    defer f.deinit();
+    var list: draw.List = .init(testing.allocator);
+    defer list.deinit();
+    const v = &f.app.view;
+    try f.app.paint(&list);
+    f.app.presented();
+    // The third line on screen, where L002 is drawn.
+    const x = v.gutter.width + 1;
+    const y = v.m.editorTop() + v.top_y + v.m.line_h * 2.5;
+
+    // The wheel scrolls 30 rows; the frame showing that is painted but never goes up (a
+    // failed or skipped frame): the click still means L002.
+    f.wheel(120 * 10, 0);
+    try testing.expect(v.top_line > 20);
+    try f.app.paint(&list);
+    try testing.expectEqual(Press.none, f.app.press(x, y));
+    const t = try cursorLine(&f);
+    defer testing.allocator.free(t);
+    try testing.expectEqualStrings("L002", t);
+
+    // Scrolled again, and this time the frame goes up: the same click means what it shows now.
+    f.wheel(120 * 10, 0);
+    try f.app.paint(&list);
+    f.app.presented();
+    const want = f.app.doc.lineOf(v.hit(&f.app.doc, x, y));
+    try testing.expect(want > 20);
+    _ = f.app.press(x, y);
+    try testing.expectEqual(want, f.app.doc.lineOf(f.app.ed.cursor));
+
+    // The pointer's I-beam goes by the frame on screen too: a shrink not shown yet leaves the
+    // old editor's bottom where it was.
+    const low = v.m.footerTop() - 1;
+    f.app.resize(920, 400);
+    try testing.expect(!v.editorRect().contains(x, low));
+    try testing.expect(f.app.placesCursor(x, low));
+    try f.app.paint(&list);
+    f.app.presented();
+    try testing.expect(!f.app.placesCursor(x, low));
+}
+
+test "a click lands on the text that was drawn there, after lines came in above it (review A10)" {
+    var f: Fixture = undefined;
+    const bytes = numbered();
+    try f.init(&bytes);
+    defer f.deinit();
+    var list: draw.List = .init(testing.allocator);
+    defer list.deinit();
+    const v = &f.app.view;
+    f.wheel(120 * 10, 0);
+    try f.app.paint(&list);
+    f.app.presented();
+    const x = v.gutter.width + 1;
+    const y = v.m.editorTop() + v.top_y + v.m.line_h * 4.5;
+    const drawn = f.app.doc.lineOf(v.hit(&f.app.doc, x, y));
+    var buf: [4]u8 = undefined;
+    const label = try std.fmt.bufPrint(&buf, "L{d:0>3}", .{drawn});
+    // Five new lines at the top (Folio has no `dd`), one Enter at a time, no frame since.
+    f.typeText("i");
+    for (0..5) |i| f.keyDown(input.keys.keysym.enter, .enter, .{}, @intCast(60 + i));
+    try testing.expectEqual(@as(usize, 306), f.app.doc.lineCount());
+    _ = f.app.press(x, y);
+    const t = try cursorLine(&f);
+    defer testing.allocator.free(t);
+    try testing.expectEqualStrings(label, t);
+}
+
+test "a click after more changes than the view can follow, with the frame's lines gone, is safe (review A10)" {
+    var f: Fixture = undefined;
+    const bytes = numbered();
+    try f.init(&bytes);
+    defer f.deinit();
+    var list: draw.List = .init(testing.allocator);
+    defer list.deinit();
+    const v = &f.app.view;
+    f.wheel(120 * 90, 0);
+    try f.app.paint(&list);
+    f.app.presented();
+    try testing.expect(v.shown.?.top_line > 200);
+    const x = v.gutter.width + 1;
+    const y = v.m.editorTop() + v.top_y + v.m.line_h * 2.5;
+    // All but the first ten lines go, then more small changes than the document keeps track
+    // of, all before the view looks: it can't tell which lines moved where.
+    const doc = &f.app.doc;
+    try doc.replace(.{ .start = 50, .end = doc.len() }, "");
+    for (0..70) |_| {
+        try doc.replace(.{ .start = 0, .end = 0 }, "a");
+        try doc.replace(.{ .start = 0, .end = 1 }, "");
+    }
+    try testing.expect(doc.changedSince(v.version) == null);
+    f.app.after(false);
+    try testing.expect(v.shown.?.top_line <= 10);
+    _ = f.app.press(x, y);
+    try testing.expect(doc.lineOf(f.app.ed.cursor) <= 10);
+}
+
+test "a close prompt no frame has shown takes no click; one still shown covers the text (review A10)" {
+    var f: Fixture = undefined;
+    try f.init("abc\ndef\n");
+    defer f.deinit();
+    var list: draw.List = .init(testing.allocator);
+    defer list.deinit();
+    const v = &f.app.view;
+    f.typeText("i");
+    f.typeText("x");
+    try f.app.paint(&list);
+    f.app.presented();
+    f.app.closeAsked();
+    const first = f.app.prompt.?;
+    const r = v.promptGeometry().button(@backingInt(View.Choice.discard));
+    const cx = r.x + r.w / 2;
+    const cy = r.y + r.h / 2;
+    // Unseen Discard: hovering and clicking where it will be do nothing.
+    f.app.hover(cx, cy);
+    try testing.expectEqual(first, f.app.prompt.?);
+    try testing.expectEqual(Press.none, f.app.press(cx, cy));
+    try testing.expect(!f.app.quit and f.app.prompt != null and f.app.doc.dirty());
+
+    // Shown: the same click discards.
+    try f.app.paint(&list);
+    f.app.presented();
+    f.app.hover(cx, cy);
+    try testing.expectEqual(View.Choice.discard, f.app.prompt.?);
+
+    // Cancelled by key, but still on screen: a click on the second line hits the prompt's
+    // shade, not the text.
+    f.keyDown(input.keys.keysym.escape, .escape, .{}, 9);
+    try testing.expect(f.app.prompt == null);
+    const line2 = v.m.editorTop() + v.top_y + v.m.line_h * 1.5;
+    _ = f.app.press(v.gutter.width + 1, line2);
+    try testing.expectEqual(@as(usize, 0), f.app.doc.lineOf(f.app.ed.cursor));
+    // Once the frame without it is up, the click places the cursor.
+    try f.app.paint(&list);
+    f.app.presented();
+    _ = f.app.press(v.gutter.width + 1, line2);
+    try testing.expectEqual(@as(usize, 1), f.app.doc.lineOf(f.app.ed.cursor));
+
+    // Asked again and shown: a click on Discard closes.
+    f.app.closeAsked();
+    try f.app.paint(&list);
+    f.app.presented();
+    _ = f.app.press(cx, cy);
+    try testing.expect(f.app.quit);
+}
+
+test "the wheel scrolls the editor only with the pointer over it, as on screen (review A12)" {
+    var f: Fixture = undefined;
+    const bytes = numbered();
+    try f.init(&bytes);
+    defer f.deinit();
+    var list: draw.List = .init(testing.allocator);
+    defer list.deinit();
+    const v = &f.app.view;
+    try f.app.paint(&list);
+    f.app.presented();
+    const x = v.m.width / 2;
+    const top = .{ v.top_line, v.top_y };
+    // Over the top bar, and over the status bar: nothing moves.
+    f.app.changed = false;
+    f.app.wheel(x, v.m.bar_h / 2, 120 * 3, 0);
+    f.app.wheel(x, (v.m.footerTop() + v.m.height) / 2, 120 * 3, 0);
+    f.app.wheel(x, v.m.bar_h / 2, 0, 40);
+    try testing.expectEqual(top, .{ v.top_line, v.top_y });
+    try testing.expect(!f.app.changed);
+    // Over the editor's last pixel row: it scrolls.
+    f.app.wheel(x, v.m.footerTop() - 0.5, 120, 0);
+    try testing.expect(v.top_line > top[0]);
+    try testing.expect(f.app.changed);
+
+    // Shrunk, no frame since: the bottom of the old editor still scrolls; once the frame is up,
+    // that is the status bar and it doesn't.
+    const low = v.m.footerTop() - 2;
+    f.app.resize(920, 400);
+    const before = v.top_line;
+    f.app.wheel(x, low, 120 * 3, 0);
+    try testing.expect(v.top_line > before);
+    try f.app.paint(&list);
+    f.app.presented();
+    const shown = .{ v.top_line, v.top_y };
+    f.app.wheel(x, low, 120 * 3, 0);
+    try testing.expectEqual(shown, .{ v.top_line, v.top_y });
+}
+
+test "the title shows unsaved changes as KDE's apps do, and not once saved (review A13)" {
+    var f: Fixture = undefined;
+    try f.init("abc\n");
+    defer f.deinit();
+    var buf: [300]u8 = undefined;
+    try testing.expectEqualStrings("binsar.md \u{2014} folio", f.app.title(&buf));
+    f.typeText("i");
+    f.typeText("x");
+    try testing.expectEqualStrings("binsar.md * \u{2014} folio", f.app.title(&buf));
+    f.keyDown(input.keys.keysym.escape, .escape, .{}, 1);
+    f.typeText(":");
+    f.typeText("w");
+    f.keyDown(input.keys.keysym.enter, .enter, .{}, 2);
+    try testing.expectEqualStrings("binsar.md \u{2014} folio", f.app.title(&buf));
+    // Undone past the save: unsaved again.
+    f.typeText("u");
+    try testing.expectEqualStrings("binsar.md * \u{2014} folio", f.app.title(&buf));
+    // No room: just the app's name.
+    var small: [8]u8 = undefined;
+    try testing.expectEqualStrings("folio", f.app.title(&small));
 }

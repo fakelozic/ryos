@@ -325,6 +325,13 @@ pub fn nextBoundary(d: *const Document, offset: usize) usize {
     return grapheme.next(d, offset);
 }
 
+/// The end of the grapheme cluster that starts at `offset`, which must be a boundary (the
+/// cursor, a line's start, the end of the cluster before): `nextBoundary` without looking back,
+/// so walking a line cluster by cluster is one pass over it.
+pub fn clusterEnd(d: *const Document, offset: usize) usize {
+    return grapheme.after(d, offset);
+}
+
 /// The grapheme boundary before `offset` (or 0).
 pub fn prevBoundary(d: *const Document, offset: usize) usize {
     return grapheme.prev(d, offset);
@@ -359,7 +366,7 @@ pub const Clusters = struct {
     pub fn next(it: *Clusters) ?Range {
         if (it.at >= it.end) return null;
         const start = it.at;
-        it.at = @min(it.doc.nextBoundary(start), it.end);
+        it.at = @min(it.doc.clusterEnd(start), it.end);
         return .{ .start = start, .end = it.at };
     }
 };

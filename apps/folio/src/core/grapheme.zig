@@ -4,16 +4,20 @@
 //! tables. This file only picks where to start asking, so each question reads a few bytes:
 //!
 //!   - Some places are boundaries whatever comes before them: the start and end of the text,
-//!     after a control character (but not between CR and LF), before one, and between two
-//!     "plain" characters (`plain`). Call them safe. The cluster rules start fresh there.
+//!     after a control character (but not between CR and LF), before one, between two
+//!     "plain" characters (`plain`), and between any two characters whose break no earlier
+//!     text can change (`decided`). Call them safe. The cluster rules start fresh there.
 //!   - From a safe place, `graphemePrefix` gives the last boundary at or before a point.
 //!   - The next boundary after a point is the smallest growing prefix that has one past it.
+//!   - Any boundary is a safe start for what comes after it (`after`), so walking a line
+//!     cluster by cluster is one pass.
 //!
 //! Every function takes the text as `src`, anything with `len() usize`, `byteAt(usize) u8`,
 //! `bytes(Range) [2][]const u8` and a `gpa` field (`Document`, or `Flat` in tests). Offsets
 //! in a run of invalid UTF-8 count each bad byte as one character, as `zui.text.layout.Chars` does.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const zui = @import("zui");
 
 /// Bytes `start` to `end` of a text.
@@ -46,7 +50,29 @@ pub fn next(src: anytype, p: usize) usize {
     const n = src.len();
     if (p + 1 >= n) return n;
     if (known(src, p + 1) == true) return p + 1;
-    const s = floor(src, p);
+    return nextFrom(src, p, floor(src, p));
+}
+
+/// The end of the cluster that starts at `p`: `next`, for a `p` that is a boundary (a cursor,
+/// a line's start, the end of the cluster before). It asks from `p` itself, never from further
+/// back, so walking a line cluster by cluster reads each byte a few times, not once per cluster
+/// before it.
+///
+/// A boundary is as good a start as the text's: what UAX #29 carries from one character to the
+/// next (zui's `Breaker`: after a conjunct linker, an emoji and its joiner, half a flag) is set
+/// afresh by the first character after a boundary. It keeps the old value only for characters
+/// that never start a cluster (extend, joiner), and the second half of a flag never starts one.
+/// The test "boundaries match zui's" checks it.
+pub fn after(src: anytype, p: usize) usize {
+    const n = src.len();
+    if (p + 1 >= n) return n;
+    if (known(src, p + 1) == true) return p + 1;
+    return nextFrom(src, p, p);
+}
+
+/// The first boundary after `p`, asking from the boundary `s` (at or before `p`).
+fn nextFrom(src: anytype, p: usize, s: usize) usize {
+    const n = src.len();
     var scratch: Scratch = .{ .gpa = src.gpa };
     defer scratch.deinit();
     // f(m) = the last boundary at or before s + m. Find the smallest m with f(m) > p: then
@@ -99,7 +125,39 @@ pub fn known(src: anytype, p: usize) ?bool {
     const before = charBefore(src, p) orelse return null;
     const at = charAt(src, p) orelse return null;
     if (plain(before) and plain(at)) return true;
-    return null;
+    return decided(before, at);
+}
+
+/// Whether a cluster ends between the characters `a` and `b` whatever comes before `a`, or
+/// null when that depends on it. The rules (zui's `Breaker`) carry three things past a character:
+/// after a conjunct linker (GB9c), after an emoji and its joiner (GB11), after half a flag (GB12,
+/// GB13). Only `b`'s kind decides which of them counts, and each context below sets one of them
+/// (or none) before `a`. (An emoji and its joiner matter only to the character just after the
+/// joiner, so for a joiner `a` the context is the emoji alone.) If every context gives the same
+/// answer, no text before `a` can change it. So a space, a Hebrew or accented Greek letter, or an emoji followed by another is decided;
+/// a vowel sign followed by a consonant may join (GB9c), and isn't.
+fn decided(a: u21, b: u21) ?bool {
+    const contexts = [_][]const u8{
+        "", // nothing carried, as after a control character
+        "\u{915}\u{94D}", // a consonant and a conjunct linker (virama)
+        "\u{1F600}", // an emoji (with `a` a joiner, the emoji sequence GB11 continues)
+        "\u{1F1E6}", // half a flag
+    };
+    var answer: ?bool = null;
+    for (contexts) |ctx| {
+        var buf: [16]u8 = undefined;
+        @memcpy(buf[0..ctx.len], ctx);
+        var n = ctx.len;
+        n += std.unicode.utf8Encode(a, buf[n..]) catch return null;
+        const cut = n;
+        n += std.unicode.utf8Encode(b, buf[n..]) catch return null;
+        if (builtin.is_test) scanned += n;
+        const ends = zui.text.graphemePrefix(buf[0..n], cut).len == cut;
+        if (answer) |first| {
+            if (first != ends) return null;
+        } else answer = ends;
+    }
+    return answer;
 }
 
 /// Characters after which, and before which, a cluster always ends when the other side is
@@ -155,11 +213,16 @@ fn decode(src: anytype, at: usize, len: usize) ?u21 {
     return std.unicode.utf8Decode(buf[0..len]) catch null;
 }
 
+/// In tests, the bytes handed to `graphemePrefix` so far: a cursor walk that reads a line
+/// once per cluster shows up here as work that grows with the square of the line.
+pub var scanned: usize = 0;
+
 /// The last boundary at or before `p`, asking from the boundary `s`; null without memory.
 fn lastWithin(src: anytype, s: usize, p: usize, scratch: *Scratch) ?usize {
     // The character at `p` decides the break before it, so it must be whole in the window.
     const end = @min(src.len(), p + 4);
     const w = scratch.window(src, s, end) orelse return null;
+    if (builtin.is_test) scanned += w.len;
     return s + zui.text.graphemePrefix(w, p - s).len;
 }
 
@@ -241,7 +304,10 @@ fn expectAgrees(text: []const u8) !void {
             try testing.expectEqual(truth[p], isBoundary(src, p));
             var want_next = @min(p + 1, text.len);
             while (want_next < text.len and !truth[want_next]) want_next += 1;
-            if (truth[p]) try testing.expectEqual(want_next, next(src, p));
+            if (truth[p]) {
+                try testing.expectEqual(want_next, next(src, p));
+                try testing.expectEqual(want_next, after(src, p));
+            }
             var want_floor = @min(p, text.len);
             while (!truth[want_floor]) want_floor -= 1;
             try testing.expectEqual(want_floor, floor(src, p));
@@ -307,6 +373,47 @@ test "plain characters: a boundary between any two, whatever came before" {
             }
         };
     }
+}
+
+test "a decided break is the same after any text" {
+    // Characters of every kind UAX #29 has, and contexts of up to two of them before the pair.
+    const chars = [_]u21{
+        'a',    ' ',    '\t',   '\r',    '\n',    0xe9,    0x301,   0x5e9,  0x5b8,  0x3ac,
+        0x1f00, 0x410,  0x915,  0x94d,   0x93f,   0x93e,   0x947,   0x93c,  0x9cd,  0xd4d,
+        0x200d, 0x200c, 0xfe0f, 0x1f600, 0x1f3fd, 0x1f1e6, 0x1f1e7, 0x600,  0x1100, 0x1161,
+        0x11a8, 0xac00, 0xac01, 0x4e00,  0xe33,   0xe01,   0x1f468, 0x2764, 0xa9,   0x0d4e,
+        0x1b44, 0x1039, 0x17d2, 0xa953,  0x11f42, 0xe0061, 0x3099,  0x20e3, 0x23,   0x0f0b,
+    };
+    var buf: [32]u8 = undefined;
+    for (chars) |a| for (chars) |b| {
+        const d = decided(a, b) orelse continue;
+        // Every context of zero, one or two characters from the list.
+        var i: usize = 0;
+        while (i <= chars.len * chars.len + chars.len) : (i += 1) {
+            var n: usize = 0;
+            if (i > 0 and i <= chars.len) {
+                n += try std.unicode.utf8Encode(chars[i - 1], buf[n..]);
+            } else if (i > chars.len) {
+                const k = i - chars.len - 1;
+                n += try std.unicode.utf8Encode(chars[k / chars.len], buf[n..]);
+                n += try std.unicode.utf8Encode(chars[k % chars.len], buf[n..]);
+            }
+            n += try std.unicode.utf8Encode(a, buf[n..]);
+            const cut = n;
+            n += try std.unicode.utf8Encode(b, buf[n..]);
+            try testing.expectEqual(d, zui.text.graphemePrefix(buf[0..n], cut).len == cut);
+        }
+    };
+    // The scripts the review found slow are decided, so the cursor never walks far for them.
+    try testing.expectEqual(@as(?bool, true), decided(0x5e9, ' ')); // Hebrew
+    try testing.expectEqual(@as(?bool, true), decided(' ', 0x5e9));
+    try testing.expectEqual(@as(?bool, true), decided(0x5e9, 0x5dc));
+    try testing.expectEqual(@as(?bool, true), decided(0x3ac, 0x3ad)); // Greek with tonos
+    try testing.expectEqual(@as(?bool, true), decided(0x1f600, 0x1f600)); // two emoji
+    try testing.expectEqual(@as(?bool, false), decided(0xe9, 0x301)); // a mark joins
+    // And those that depend on what came before aren't.
+    try testing.expectEqual(@as(?bool, null), decided(0x1f1e6, 0x1f1e7)); // half a flag, or a whole one
+    try testing.expectEqual(@as(?bool, null), decided(0x200d, 0x1f600)); // a joiner after an emoji, or not
 }
 
 test "a window across the gap longer than the stack copy" {

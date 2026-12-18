@@ -5,6 +5,10 @@
 //!   zig build test-core           src/core only: documents, editing, the disk (no window)
 //!   zig build test-app            the window, input routing and drawing (headless)
 //!   zig build run -- FILE         build and open FILE (inside a sandbox, see README)
+//!   zig build replay              the replay scripts in tests/replay (also part of test-core)
+//!   zig build test-window         the window on private, invisible Mutter and KWin (tests/window)
+//!   zig build bench -Doptimize=ReleaseSafe   what each input costs while writing (src/bench.zig)
+//!   scripts/check.sh              everything to run before a commit
 //!
 //! Two parts with one owner each while F1 is built (PLAN.md §7):
 //!   core  src/core/**   documents, editor commands, disk. Imports zui for text helpers only.
@@ -107,5 +111,46 @@ pub fn build(b: *std.Build) void {
         b.step("shots", "Draw the view at the reference's sizes: zig build shots -- DIR").dependOn(&run_shots.step);
         // The shots must keep compiling.
         step.dependOn(&shots.step);
+
+        // zig build test-window: the built binary on private compositors (scripts/window-e2e.sh).
+        const window = b.addSystemCommand(&.{ "sh", "scripts/window-e2e.sh" });
+        window.setCwd(b.path("."));
+        window.addArtifactArg(exe);
+        window.has_side_effects = true;
+        b.step("test-window", "Run the window checks on private, invisible Mutter and KWin").dependOn(&window.step);
+
+        // zig build bench: src/bench.zig, told the commit measured (and whether Folio's files
+        // differ from it) by git, only when the bench runs.
+        const bench_mod = b.createModule(.{
+            .root_source_file = b.path("src/bench.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        });
+        bench_mod.addImport("zui", zui);
+        bench_mod.addImport("core", core);
+        bench_mod.addOptions("build_options", version);
+        bench_mod.addAnonymousImport("jetbrains_regular", .{ .root_source_file = b.path("assets/fonts/JetBrainsMono-Regular.ttf") });
+        bench_mod.addAnonymousImport("jetbrains_bold", .{ .root_source_file = b.path("assets/fonts/JetBrainsMono-Bold.ttf") });
+        const bench = b.addExecutable(.{ .name = "folio-bench", .root_module = bench_mod });
+        const commit = b.addSystemCommand(&.{ "sh", "-c", "c=$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown); " ++
+            "[ -z \"$(git status --porcelain -- . 2>/dev/null)\" ] || c=\"$c with changes\"; echo \"$c\"" });
+        commit.setCwd(b.path("."));
+        commit.has_side_effects = true;
+        const run_bench = b.addRunArtifact(bench);
+        run_bench.addFileArg(commit.captureStdOut(.{}));
+        run_bench.has_side_effects = true;
+        b.step("bench", "Measure what each input costs while writing (use -Doptimize=ReleaseSafe)").dependOn(&run_bench.step);
+        step.dependOn(&bench.step);
+    }
+
+    // `-Dcheck-run=<id>`: scripts/check.sh passes a fresh id, so every test run step runs again
+    // and prints its count instead of "cached" (only the run is redone, not the compile). From zui.
+    if (b.option([]const u8, "check-run", "Rerun every test (scripts/check.sh sets a fresh id)")) |id| {
+        for (test_all.dependencies.items) |dep| {
+            for (dep.dependencies.items) |inner| {
+                if (inner.cast(std.Build.Step.Run)) |run_step| run_step.setEnvironmentVariable("FOLIO_CHECK_RUN", id);
+            }
+        }
     }
 }

@@ -57,6 +57,8 @@ pub const Metrics = struct {
     cmd_pad_v: f32,
     cmd_pad_h: f32,
 
+    /// The sizes the reference's boxes stack by (the bar, a line, the editor's top padding) are
+    /// in Blink's layout units, so rows land where Chromium puts them (review A15).
     pub fn forSize(width: f32, height: f32) Metrics {
         const vw = width / 100;
         const doc: f32 = if (width > 960) clamp(15, 1.21 * vw, 18) else if (width > 800) 14 else 13;
@@ -71,11 +73,11 @@ pub const Metrics = struct {
             .height = height,
             .doc = doc,
             .small = small,
-            .bar_h = bar_h,
+            .bar_h = layoutUnit(bar_h),
             .slot = bar_h - 10,
             .footer_h = clamp(30, 2.55 * vw, 36),
-            .line_h = 1.56 * doc,
-            .pad_top = 0.82 * doc,
+            .line_h = lineHeight(doc, 1.56),
+            .pad_top = layoutUnit(0.82 * doc),
             .pad_bottom = 10 * doc,
             .pad_right = (if (width > 960) @as(f32, 1) else 0.7) * doc,
             .num_size = num_size,
@@ -140,9 +142,11 @@ test "sizes match the reference measured at 1280, 920 and 728 wide" {
     // Measured in headless Chromium with a fresh profile (zui-stress/folio-app/ref).
     const wide: Metrics = .forSize(1280, 800);
     try std.testing.expectApproxEqAbs(@as(f32, 15.488), wide.doc, 0.001);
-    try std.testing.expectApproxEqAbs(@as(f32, 42.24), wide.bar_h, 0.01);
+    // 42.23 in the reference: 3.3vw in layout units.
+    try std.testing.expectEqual(@as(f32, 42.234375), wide.bar_h);
     try std.testing.expectApproxEqAbs(@as(f32, 32.64), wide.footer_h, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 24.16), wide.line_h, 0.01);
+    // The reference's line rects: 24.14 tall, stepping by 1545/64 (review A15).
+    try std.testing.expectEqual(@as(f32, 1545.0 / 64.0), wide.line_h);
     try std.testing.expectEqual(@as(f32, 63), wide.gutter(0).width);
 
     const mid: Metrics = .forSize(920, 724);
@@ -151,10 +155,40 @@ test "sizes match the reference measured at 1280, 920 and 728 wide" {
     try std.testing.expectEqual(@as(f32, 30), mid.footer_h);
     try std.testing.expectEqual(@as(f32, 43), mid.gutter(0).width);
     try std.testing.expectApproxEqAbs(@as(f32, 11.28), mid.foot, 0.001);
-    try std.testing.expectApproxEqAbs(@as(f32, 34.04), mid.cmdHeight(), 0.01);
+    // 34.02 in the reference (its line in layout units, review A15).
+    try std.testing.expectApproxEqAbs(@as(f32, 34.02), mid.cmdHeight(), 0.01);
 
     const narrow: Metrics = .forSize(728, 724);
     try std.testing.expectEqual(@as(f32, 13), narrow.doc);
     try std.testing.expectEqual(@as(f32, 37), narrow.gutter(0).width);
-    try std.testing.expectApproxEqAbs(@as(f32, 20.28), narrow.line_h, 0.001);
+    // 20.27 tall in the reference: 1297/64.
+    try std.testing.expectEqual(@as(f32, 1297.0 / 64.0), narrow.line_h);
+}
+
+/// A CSS length as Blink lays it out: in layout units of 1/64 px, cut toward zero
+/// (`LayoutUnit(float)`). The reference's line boxes step by 1397/64 px for 21.84 px, which its
+/// rects show: 47.47, 69.30, 91.13, 112.95.
+pub fn layoutUnit(px: f32) f32 {
+    return @trunc(px * 64) / 64;
+}
+
+/// A unitless CSS `line-height` (`number`) at font size `size`, as Blink resolves it: a
+/// percentage of the font size cut to layout units, the result cut again. The reference steps
+/// its lines by 1545/64 px at 1280 wide (15.488 px text: 15.484 × 1.56 = 24.156), not by 1546/64.
+pub fn lineHeight(size: f32, number: f32) f32 {
+    return layoutUnit(number * layoutUnit(size));
+}
+
+test "lengths in Blink's layout units, as the reference's rects show them (review A15)" {
+    // 21.84 px lines step by 1397/64: 47.47, 69.30, 91.13, 112.95 in the 920 reference.
+    try std.testing.expectEqual(@as(f32, 1397.0 / 64.0), lineHeight(14, 1.56));
+    // A percentage of the font size cut first: 15.488 px text is 15.484 for its line height.
+    try std.testing.expectEqual(@as(f32, 1545.0 / 64.0), lineHeight(15.488, 1.56));
+    // The tab's 12 px name in a button (line-height 1.3): 15.59 tall in the reference.
+    try std.testing.expectEqual(@as(f32, 998.0 / 64.0), lineHeight(12, 1.3));
+    try std.testing.expectEqual(@as(f32, 42.234375), layoutUnit(42.24));
+    try std.testing.expectEqual(@as(f32, 36), layoutUnit(36));
+    // At 920 the editor's text starts at 47.47 (36 + 0.82 em).
+    const mid = Metrics.forSize(920, 724);
+    try std.testing.expectEqual(@as(f32, 3038.0 / 64.0), mid.editorTop() + mid.pad_top);
 }

@@ -13,8 +13,15 @@
 //!
 //! Cursor rules, as Vim has them: the cursor sits on a grapheme boundary, never between CR and
 //! LF. In Normal mode it sits on a character, never past a line's last one (unless the line is
-//! empty). Up and down keep the column they started from (`want_col`). An Insert session (from
-//! `i` or `a` to Escape) is one undo step.
+//! empty). Up and down keep the column they started from (`want_col`); a left or right key that
+//! can't move leaves it alone. An Insert session (from `i` or `a` to Escape) is one undo step.
+//!
+//! Known differences from Vim (checked against Neovim 0.13):
+//!   - The column up and down keep counts characters (grapheme clusters), not screen columns: a
+//!     tab is one, as the font is proportional. On "\tab" over "abcdef", `jlllk` lands on `b`
+//!     where Neovim lands on `a`.
+//!   - After an undo the cursor goes to where the change was, which can be a column further
+//!     right than Vim puts it (`a<Enter>Z<Esc>u`).
 
 const std = @import("std");
 const Document = @import("Document.zig");
@@ -193,12 +200,13 @@ pub fn commandText(e: *const Editor) []const u8 {
     return e.command.items;
 }
 
-/// The column (in graphemes from the line's start) of the cursor.
+/// The column (in graphemes from the line's start) of the cursor. One pass over the line: each
+/// step starts from the boundary the last one found (`Document.clusterEnd`).
 pub fn column(e: *const Editor) usize {
     const r = e.doc.lineRange(e.doc.lineOf(e.cursor));
     var at = r.start;
     var n: usize = 0;
-    while (at < e.cursor) : (n += 1) at = e.doc.nextBoundary(at);
+    while (at < e.cursor) : (n += 1) at = e.doc.clusterEnd(at);
     return n;
 }
 
@@ -280,13 +288,13 @@ fn run(e: *Editor, c: Command) !Effect {
         .insert => e.startInsert(),
         .append => {
             const r = e.line();
-            if (e.cursor < r.end) e.cursor = e.doc.nextBoundary(e.cursor);
+            if (e.cursor < r.end) e.cursor = e.doc.clusterEnd(e.cursor);
             e.startInsert();
         },
         .delete_char => {
             const r = e.line();
             if (e.cursor < r.end) {
-                const to = @min(e.doc.nextBoundary(e.cursor), r.end);
+                const to = @min(e.doc.clusterEnd(e.cursor), r.end);
                 try e.doc.replace(.{ .start = e.cursor, .end = to }, "");
                 e.cursor = e.doc.floorBoundary(e.cursor);
                 e.settle();
@@ -333,7 +341,7 @@ fn insertKey(e: *Editor, k: Key) !Effect {
             e.want_col = null;
         },
         .delete => if (e.cursor < e.doc.len()) {
-            const to = e.doc.nextBoundary(e.cursor);
+            const to = e.doc.clusterEnd(e.cursor);
             try e.doc.replace(.{ .start = e.cursor, .end = to }, "");
             e.cursor = e.doc.floorBoundary(e.cursor);
             e.want_col = null;
@@ -451,19 +459,25 @@ fn line(e: *const Editor) Document.Range {
     return e.doc.lineRange(e.doc.lineOf(e.cursor));
 }
 
+/// Left and right forget the column up and down keep only when they move: an `h` at a line's
+/// start or an `l` at its end does nothing at all (Vim; tests/replay/wantcol-*).
 fn left(e: *Editor) void {
-    if (e.cursor > e.line().start) e.cursor = e.doc.prevBoundary(e.cursor);
-    e.want_col = null;
+    if (e.cursor > e.line().start) {
+        e.cursor = e.doc.prevBoundary(e.cursor);
+        e.want_col = null;
+    }
 }
 
 fn right(e: *Editor) void {
     const r = e.line();
     if (e.cursor < r.end) {
-        const next = e.doc.nextBoundary(e.cursor);
+        const next = e.doc.clusterEnd(e.cursor);
         // In Normal mode not onto the line's end.
-        if (e.mode != .normal or next < r.end) e.cursor = next;
+        if (e.mode != .normal or next < r.end) {
+            e.cursor = next;
+            e.want_col = null;
+        }
     }
-    e.want_col = null;
 }
 
 fn lineStart(e: *Editor) void {
@@ -491,7 +505,7 @@ fn vertical(e: *Editor, by: isize, clamp: bool) void {
     const r = e.doc.lineRange(@intCast(target));
     var at = r.start;
     var n: usize = 0;
-    while (n < col and at < r.end) : (n += 1) at = e.doc.nextBoundary(at);
+    while (n < col and at < r.end) : (n += 1) at = e.doc.clusterEnd(at);
     e.cursor = at;
     e.settle();
     e.want_col = col;

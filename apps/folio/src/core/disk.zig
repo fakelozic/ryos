@@ -6,16 +6,22 @@
 //!   2. Unless forced, it checks the file is still what was read (`expected`): its bytes (size
 //!      and hash) must match. Size first, so a changed size costs no read.
 //!   3. It writes every byte to a hidden temporary file in the same folder, made exclusively,
-//!      gives it the file's permission bits, owner (where allowed) and extended attributes,
-//!      and syncs it.
+//!      gives it the file's owner, group, permission bits and extended attributes (the SELinux
+//!      label too), and syncs it. If the owner can't be kept, it writes in place (below).
 //!   4. It looks at the file once more, renames the temporary file over it, then syncs the
 //!      folder. Any failure before the rename removes the temporary file and leaves the
 //!      original exactly as it was.
 //!
-//! A file with other hard links can't be replaced by a rename: that would split the links.
-//! Saving refuses it (`HardLinked`); a forced save writes in place instead, as Vim does with
-//! backupcopy=auto: it keeps a backup copy beside it first, and puts the original back if the
-//! write fails.
+//! Some files can't be replaced by a rename, and are written in place instead, as Vim does with
+//! backupcopy=auto: a backup copy goes beside the file first, and the original is put back if
+//! the write fails.
+//!   - Other hard links: a rename would split them. Saving refuses (`HardLinked`); `:w!` writes
+//!     in place.
+//!   - Someone else's file (only its owner, or root, can give the new file the old owner and
+//!     group): a rename would hand it to whoever saved it. Saving writes in place, unasked.
+//!   - A folder we can't create files in (`FolderNotWritable`): `:w!` writes in place, with the
+//!     backup only in memory, as none can be made there.
+//! A file we may not write (`0444`, say) is refused (`ReadOnlyFile`, Vim's E505) unless forced.
 //!
 //! The check-to-rename race: between the last look (step 4) and the rename, another program
 //! can still change the file, and its change would be lost. Nothing in Linux renames only if
@@ -58,11 +64,28 @@ pub const Opened = struct {
 };
 
 pub const SaveOptions = struct {
-    /// `:w!`: write even if the disk changed since `expected`, and write a hard-linked file
-    /// in place.
+    /// `:w!`: write even if the disk changed since `expected` or the file is read-only, and
+    /// write in place a hard-linked file or one whose folder is read-only.
     force: bool = false,
     /// Tests only: make system calls fail (see `Faults`).
     faults: ?*Faults = null,
+    /// Where `save` tells what an error or an identity can't: see `Report`.
+    report: ?*Report = null,
+};
+
+/// What a save has to say besides its result.
+pub const Report = struct {
+    /// The save worked, but syncing the folder after the rename failed (EIO): the new bytes
+    /// are in place and read back, yet may not survive a power cut.
+    unsynced: bool = false,
+    /// A write in place failed and putting the old bytes back failed too: they are in this
+    /// file beside it (`.folio-<hex>.bak`), kept for the person to recover.
+    backup_buf: [32]u8 = undefined,
+    backup_len: u8 = 0,
+
+    pub fn backup(r: *const Report) ?[]const u8 {
+        return if (r.backup_len == 0) null else r.backup_buf[0..r.backup_len];
+    }
 };
 
 pub const LoadError = error{
@@ -99,6 +122,12 @@ pub const SaveError = error{
     /// The file has other hard links, so replacing it would split them. Nothing was written.
     /// `force` writes in place.
     HardLinked,
+    /// The file's permissions don't let us write it (Vim's E505). Nothing was written. `force`
+    /// replaces it anyway, keeping its permissions.
+    ReadOnlyFile,
+    /// The file is writable but its folder isn't, so no temporary file can go beside it.
+    /// Nothing was written. `force` writes in place.
+    FolderNotWritable,
     /// No permission to write the file or its folder.
     AccessDenied,
     /// The disk is full.
@@ -120,9 +149,8 @@ pub const SaveError = error{
     ReadOnlyFileSystem,
     /// The file would be bigger than the filesystem allows.
     FileTooBig,
-    /// The disk failed. When the folder sync fails after the rename, the new bytes are in place
-    /// but may not survive a power cut; the next save against the old identity then reports
-    /// `ChangedOnDisk` (`identify` gives the new one).
+    /// The disk failed. (A failed folder sync after the rename isn't this: the save worked, and
+    /// `Report.unsynced` says so.)
     InputOutput,
     /// Too many open files, or the kernel ran out of memory.
     SystemResources,
@@ -150,7 +178,15 @@ pub const Faults = struct {
     rename: ?linux.E = null,
     /// Syncing the folder after the rename fails with this errno.
     dir_fsync: ?linux.E = null,
-    /// Runs once, after the check and before the last look: tests change the file here.
+    /// Giving the temporary file the original's owner and group fails with this errno (as
+    /// EPERM does for anyone but the owner and root).
+    chown: ?linux.E = null,
+    /// After a failed write in place, putting the original back fails too (EIO).
+    restore_fails: bool = false,
+    /// Runs once, just after the rename: tests delete or replace the file here.
+    after_rename: ?Hook = null,
+    /// Runs once, after the check and before the last look (the rename's, or the read of a
+    /// write in place that must still find the expected bytes): tests change the file here.
     before_rename: ?Hook = null,
     /// Call number `n` of any kind (create, write, truncate, chmod, fsync, rename) fails with
     /// `errno`.
@@ -162,11 +198,30 @@ pub const Faults = struct {
     writes: u32 = 0,
     calls: u32 = 0,
     crashed: bool = false,
+    /// The calls that went ahead, in order, as far as there is room: tests check that every
+    /// file is synced before it replaces or overwrites anything.
+    log: [64]Call = undefined,
+    logged: u32 = 0,
 
     pub const Hook = struct { ctx: *anyopaque, run: *const fn (ctx: *anyopaque) void };
 
-    /// The injected outcome of the next call, if any.
-    fn next(f: *Faults, specific: ?linux.E) ?linux.E {
+    pub const Step = enum { create, write, chown, sync, truncate, rename, sync_folder };
+    /// A step on a file (`fd`): the file written, synced, truncated or renamed into place. A
+    /// create has no file yet (-1).
+    pub const Call = struct { step: Step, fd: linux.fd_t };
+
+    pub fn trace(f: *const Faults) []const Call {
+        return f.log[0..@min(f.logged, f.log.len)];
+    }
+
+    fn beforeLastLook(f: *Faults) void {
+        const hook = f.before_rename orelse return;
+        f.before_rename = null;
+        hook.run(hook.ctx);
+    }
+
+    /// The injected outcome of the next call, if any. A call with none is logged.
+    fn next(f: *Faults, step: Step, fd: linux.fd_t, specific: ?linux.E) ?linux.E {
         const n = f.calls;
         f.calls += 1;
         if (f.crash_call == n) {
@@ -174,6 +229,10 @@ pub const Faults = struct {
             return .IO;
         }
         if (f.fail_call == n) return f.errno;
+        if (specific == null) {
+            if (f.logged < f.log.len) f.log[f.logged] = .{ .step = step, .fd = fd };
+            f.logged += 1;
+        }
         return specific;
     }
 };
@@ -233,6 +292,9 @@ pub fn save(io: Io, gpa: std.mem.Allocator, dir: Io.Dir, sub_path: []const u8, d
     _ = io;
     var no_faults: Faults = .{};
     const faults = options.faults orelse &no_faults;
+    var no_report: Report = .{};
+    const report = options.report orelse &no_report;
+    report.* = .{};
     const body = doc.bytes(.{ .start = 0, .end = doc.len() });
     const parts = [3][]const u8{ if (doc.bom) "\xEF\xBB\xBF" else "", body[0], body[1] };
 
@@ -244,12 +306,52 @@ pub fn save(io: Io, gpa: std.mem.Allocator, dir: Io.Dir, sub_path: []const u8, d
         linux.S.IFDIR => return error.IsDir,
         else => return error.NotSupported,
     };
-    if (!options.force) try check(gpa, &target, before, expected);
+    if (!options.force) {
+        if (before != null and !target.writable()) return error.ReadOnlyFile;
+        try check(gpa, &target, before, expected);
+    }
+    // In place, the bytes read there must still be the ones expected (unless forced).
+    const want = if (options.force) null else expected;
     if (before) |st| if (st.nlink > 1) {
         if (!options.force) return error.HardLinked;
-        return inPlace(gpa, &target, &parts, faults);
+        return inPlace(gpa, &target, &parts, faults, report, .{});
     };
-    return replaceFile(&target, before, &parts, faults, !options.force);
+    return replaceFile(&target, before, &parts, faults, report, !options.force) catch |err| switch (err) {
+        error.OwnerNotKept => inPlace(gpa, &target, &parts, faults, report, .{ .expected = want }),
+        error.FolderNotWritable => if (options.force)
+            inPlace(gpa, &target, &parts, faults, report, .{ .backup = false })
+        else
+            error.FolderNotWritable,
+        else => |e| e,
+    };
+}
+
+/// Writes a private copy of `doc` (with its BOM) as `name`, one name in `dir`, for when folio
+/// must stop with unsaved changes. Readable by the owner only (0600), written to a temporary
+/// file, synced, then renamed over whatever has that name (a symlink there is replaced, never
+/// followed); then the folder is synced.
+pub fn writeCopy(dir: Io.Dir, name: []const u8, doc: *const Document) SaveError!void {
+    if (name.len == 0 or std.mem.findScalar(u8, name, '/') != null) return error.BadPathName;
+    var z_buf: [linux.NAME_MAX + 1]u8 = undefined;
+    if (name.len > linux.NAME_MAX) return error.NameTooLong;
+    @memcpy(z_buf[0..name.len], name);
+    z_buf[name.len] = 0;
+    const z: [:0]const u8 = z_buf[0..name.len :0];
+    const body = doc.bytes(.{ .start = 0, .end = doc.len() });
+    const parts = [3][]const u8{ if (doc.bom) "\xEF\xBB\xBF" else "", body[0], body[1] };
+    var none: Faults = .{};
+    var tmp_buf: [32]u8 = undefined;
+    const tmp, const fd = try createTemp(dir.handle, &tmp_buf, 0o600, "tmp", &none);
+    defer close(fd);
+    var renamed = false;
+    errdefer if (!renamed) {
+        _ = linux.unlinkat(dir.handle, tmp, 0);
+    };
+    try writeAll(fd, 0, &parts, &none);
+    try sync(fd, null, &none);
+    _ = try saveOk(linux.renameat(dir.handle, tmp, dir.handle, z));
+    renamed = true;
+    syncDir(dir.handle, &none) catch {};
 }
 
 /// A user-facing sentence for an error from `load` or `save`.
@@ -257,6 +359,8 @@ pub fn describe(err: anyerror) []const u8 {
     return switch (err) {
         error.ChangedOnDisk => "The file changed on disk since it was read (:w! overwrites it)",
         error.HardLinked => "The file has other hard links (:w! writes it in place)",
+        error.ReadOnlyFile => "The file is read-only (:w! overwrites it)",
+        error.FolderNotWritable => "The file's folder is read-only (:w! writes the file in place)",
         error.AccessDenied => "Permission denied",
         error.NoSpaceLeft => "The disk is full",
         error.DiskQuota => "The disk quota is used up",
@@ -400,6 +504,22 @@ const Target = struct {
         gpa.free(t.name);
     }
 
+    /// Whether we may write the file, by its permissions and our effective ids (Vim checks the
+    /// same before a write: E505).
+    fn writable(t: *const Target) bool {
+        return linux.errno(linux.faccessat(t.dir, t.name, w_ok, at_eaccess)) == .SUCCESS;
+    }
+
+    /// Whether we may create files in the folder.
+    fn folderWritable(t: *const Target) bool {
+        return linux.errno(linux.faccessat(t.dir, ".", w_ok | x_ok, at_eaccess)) == .SUCCESS;
+    }
+
+    const w_ok = 2;
+    const x_ok = 1;
+    /// faccessat2: check with the effective ids, as open does.
+    const at_eaccess = 0x200;
+
     /// The file now, or null when there is none.
     fn look(t: *const Target) SaveError!?linux.Statx {
         var st: linux.Statx = undefined;
@@ -412,21 +532,29 @@ const Target = struct {
     }
 };
 
-/// Follows `sub_path` through symlinks (at most 40, as the kernel does) to the file to write.
+/// Follows `sub_path` through symlinks to the file to write: at most 40, as the kernel does, and
+/// as the kernel's protected_symlinks does, not a link someone else left in a shared folder.
 fn resolve(gpa: std.mem.Allocator, dirfd: linux.fd_t, sub_path: []const u8) SaveError!Target {
     var path: [:0]u8 = try pathZ(gpa, sub_path);
     defer gpa.free(path);
     var hops: usize = 0;
     while (true) : (hops += 1) {
-        if (hops > 40) return error.SymLinkLoop;
         var st: linux.Statx = undefined;
-        const rc = linux.statx(dirfd, path, linux.AT.SYMLINK_NOFOLLOW, .{ .TYPE = true }, &st);
+        const rc = linux.statx(dirfd, path, linux.AT.SYMLINK_NOFOLLOW, .{ .TYPE = true, .UID = true }, &st);
         switch (linux.errno(rc)) {
             .SUCCESS => {},
             .NOENT => break,
             else => |e| return saveError(e),
         }
         if (st.mode & linux.S.IFMT != linux.S.IFLNK) break;
+        if (hops == 40) return error.SymLinkLoop;
+        // The folder the link is in: a sticky one anyone may write to (/tmp) lets others plant
+        // links there, so follow only ours or the folder owner's.
+        const parent_of_link = try gpa.dupeSentinel(u8, std.fs.path.dirnamePosix(path) orelse ".", 0);
+        defer gpa.free(parent_of_link);
+        var dst: linux.Statx = undefined;
+        _ = try saveOk(linux.statx(dirfd, parent_of_link, 0, .{ .MODE = true, .UID = true }, &dst));
+        if (!followAllowed(st.uid, dst.mode, dst.uid, linux.geteuid())) return error.AccessDenied;
         var buf: [linux.PATH_MAX]u8 = undefined;
         const n = try saveOk(linux.readlinkat(dirfd, path, &buf, buf.len));
         const link = buf[0..n];
@@ -449,6 +577,25 @@ fn resolve(gpa: std.mem.Allocator, dirfd: linux.fd_t, sub_path: []const u8) Save
     const rc = linux.openat(dirfd, parent_z, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0);
     const fd: linux.fd_t = @intCast(try saveOk(rc));
     return .{ .dir = fd, .name = name };
+}
+
+/// Whether the kernel's protected_symlinks would follow a link owned by `link_uid` in a folder
+/// with `dir_mode` owned by `dir_uid`, for `euid`: anywhere but a sticky, world-writable folder;
+/// there only a link of ours or of the folder's owner.
+fn followAllowed(link_uid: u32, dir_mode: u16, dir_uid: u32, euid: u32) bool {
+    const sticky_and_shared = dir_mode & linux.S.ISVTX != 0 and dir_mode & 0o002 != 0;
+    return !sticky_and_shared or link_uid == euid or link_uid == dir_uid;
+}
+
+test followAllowed {
+    const me = 1000;
+    const other = 1001;
+    try std.testing.expect(followAllowed(other, 0o040755, other, me)); // an ordinary folder
+    try std.testing.expect(followAllowed(other, 0o040777, other, me)); // shared, not sticky
+    try std.testing.expect(followAllowed(other, 0o041755, other, me)); // sticky, not shared
+    try std.testing.expect(followAllowed(me, 0o041777, 0, me)); // /tmp, our link
+    try std.testing.expect(followAllowed(0, 0o041777, 0, me)); // /tmp, the folder owner's link
+    try std.testing.expect(!followAllowed(other, 0o041777, 0, me)); // /tmp, someone else's link
 }
 
 /// The file must still hold the bytes `expected` describes.
@@ -484,10 +631,18 @@ fn check(gpa: std.mem.Allocator, t: *const Target, now: ?linux.Statx, expected: 
     if (data.len != want.size or hash(&.{data}) != want.hash) return error.ChangedOnDisk;
 }
 
+/// What `replaceFile` can return besides a `SaveError`: the file is someone else's, and only
+/// a write in place keeps its owner and group.
+const ReplaceError = SaveError || error{OwnerNotKept};
+
 /// The safe way: a temporary file, synced, renamed over the target, the folder synced.
-fn replaceFile(t: *const Target, before: ?linux.Statx, parts: []const []const u8, faults: *Faults, recheck: bool) SaveError!Identity {
+fn replaceFile(t: *const Target, before: ?linux.Statx, parts: []const []const u8, faults: *Faults, report: *Report, recheck: bool) ReplaceError!Identity {
     var name_buf: [32]u8 = undefined;
-    const tmp, const fd = try createTemp(t.dir, &name_buf, if (before != null) 0o600 else 0o666, faults);
+    const tmp, const fd = createTemp(t.dir, &name_buf, if (before != null) 0o600 else 0o666, "tmp", faults) catch |err| {
+        // A file we may write in a folder we can't create files in.
+        if (err == error.AccessDenied and before != null and t.writable() and !t.folderWritable()) return error.FolderNotWritable;
+        return err;
+    };
     var renamed = false;
     errdefer if (!renamed and !faults.crashed) {
         _ = linux.unlinkat(t.dir, tmp, 0);
@@ -496,14 +651,14 @@ fn replaceFile(t: *const Target, before: ?linux.Statx, parts: []const []const u8
     try writeAll(fd, 0, parts, faults);
     if (before) |st| try copyMeta(fd, &st, t, faults);
     try sync(fd, faults.fsync, faults);
-    if (faults.before_rename) |hook| hook.run(hook.ctx);
+    faults.beforeLastLook();
     // The last look: the window after it is the race the header describes.
     const now = try t.look();
     if (recheck) {
         if ((before == null) != (now == null)) return error.ChangedOnDisk;
         if (before) |*b| if (!sameStat(b, &now.?)) return error.ChangedOnDisk;
     }
-    if (faults.next(faults.rename)) |e| return saveError(e);
+    if (faults.next(.rename, fd, faults.rename)) |e| return saveError(e);
     if (now == null) {
         // A new file: never over one that appeared meanwhile.
         const rc = linux.renameat2(t.dir, tmp, t.dir, t.name, .{ .NOREPLACE = true });
@@ -522,16 +677,33 @@ fn replaceFile(t: *const Target, before: ?linux.Statx, parts: []const []const u8
         _ = try saveOk(linux.renameat(t.dir, tmp, t.dir, t.name));
     }
     renamed = true;
-    try syncDir(t.dir, faults);
+    if (faults.after_rename) |hook| {
+        faults.after_rename = null;
+        hook.run(hook.ctx);
+    }
+    // From the file we wrote, still open: by name it might already be someone else's.
     var st: linux.Statx = undefined;
-    _ = try saveOk(linux.statx(t.dir, t.name, linux.AT.SYMLINK_NOFOLLOW, stat_mask, &st));
+    _ = try saveOk(linux.statx(fd, "", linux.AT.EMPTY_PATH, stat_mask, &st));
+    // The bytes are in place: a folder that won't sync is a warning, not a failed save.
+    syncDir(t.dir, faults) catch {
+        report.unsynced = true;
+    };
     return identityOf(&st, hash(parts));
 }
 
-/// Writes in place, for a file with other hard links: a backup copy first, then truncate,
-/// write and sync. A failure puts the original bytes back from memory; only when that fails
-/// too is the backup left beside the file (`.folio-<hex>.bak`).
-fn inPlace(gpa: std.mem.Allocator, t: *const Target, parts: []const []const u8, faults: *Faults) SaveError!Identity {
+const InPlace = struct {
+    /// The bytes found must be these (their size and hash), or nothing is written.
+    expected: ?Identity = null,
+    /// A backup copy beside the file before it is touched. Without one (a read-only folder)
+    /// the original is kept only in memory, to put back after a failed write.
+    backup: bool = true,
+};
+
+/// Writes in place: a backup copy first, then truncate, write and sync. A failure puts the
+/// original bytes back from memory; only when that fails too is the backup left beside the
+/// file (`.folio-<hex>.bak`).
+fn inPlace(gpa: std.mem.Allocator, t: *const Target, parts: []const []const u8, faults: *Faults, report: *Report, how: InPlace) SaveError!Identity {
+    if (how.expected != null) faults.beforeLastLook();
     const fd: linux.fd_t = while (true) {
         const rc = linux.openat(t.dir, t.name, .{ .ACCMODE = .RDWR, .CLOEXEC = true, .NOFOLLOW = true, .NONBLOCK = true }, 0);
         switch (linux.errno(rc)) {
@@ -551,15 +723,20 @@ fn inPlace(gpa: std.mem.Allocator, t: *const Target, parts: []const []const u8, 
         else => error.Unexpected,
     };
     defer gpa.free(original);
+    if (how.expected) |want| {
+        if (original.len != want.size or hash(&.{original}) != want.hash) return error.ChangedOnDisk;
+    }
 
     // The backup, whole and synced, before the file is touched.
     var name_buf: [32]u8 = undefined;
-    const bak, const bfd = try createTemp(t.dir, &name_buf, 0o600, faults);
+    var bak: ?[:0]const u8 = null;
     var keep_backup = false;
-    defer if (!keep_backup and !faults.crashed) {
-        _ = linux.unlinkat(t.dir, bak, 0);
+    defer if (bak) |b| if (!keep_backup and !faults.crashed) {
+        _ = linux.unlinkat(t.dir, b, 0);
     };
-    {
+    if (how.backup) {
+        const name, const bfd = try createTemp(t.dir, &name_buf, 0o600, "bak", faults);
+        bak = name;
         defer close(bfd);
         try writeAll(bfd, 0, &.{original}, faults);
         try sync(bfd, faults.fsync, faults);
@@ -568,9 +745,13 @@ fn inPlace(gpa: std.mem.Allocator, t: *const Target, parts: []const []const u8, 
     writeOver(fd, parts, faults) catch |err| {
         if (faults.crashed) return err;
         // Put the original back; without faults this time, as the disk had room for it.
-        var none: Faults = .{};
+        var none: Faults = .{ .fail_call = if (faults.restore_fails) 0 else null };
         writeOver(fd, &.{original}, &none) catch {
             keep_backup = true;
+            if (bak) |b| {
+                @memcpy(report.backup_buf[0..b.len], b);
+                report.backup_len = @intCast(b.len);
+            }
         };
         return err;
     };
@@ -579,20 +760,21 @@ fn inPlace(gpa: std.mem.Allocator, t: *const Target, parts: []const []const u8, 
 }
 
 fn writeOver(fd: linux.fd_t, parts: []const []const u8, faults: *Faults) SaveError!void {
-    if (faults.next(null)) |e| return saveError(e);
+    if (faults.next(.truncate, fd, null)) |e| return saveError(e);
     _ = try saveOk(linux.ftruncate(fd, 0));
     try writeAll(fd, 0, parts, faults);
     try sync(fd, faults.fsync, faults);
 }
 
-/// A new hidden file in `dir`, made exclusively: `.folio-<16 hex digits>.tmp`.
-fn createTemp(dir: linux.fd_t, buf: *[32]u8, mode: linux.mode_t, faults: *Faults) SaveError!struct { [:0]const u8, linux.fd_t } {
+/// A new hidden file in `dir`, made exclusively: `.folio-<16 hex digits>.<suffix>`, `tmp` for
+/// what a rename will replace the file with, `bak` for a backup copy.
+fn createTemp(dir: linux.fd_t, buf: *[32]u8, mode: linux.mode_t, comptime suffix: []const u8, faults: *Faults) SaveError!struct { [:0]const u8, linux.fd_t } {
     var tries: usize = 0;
     while (true) : (tries += 1) {
         var r: [8]u8 = undefined;
         _ = linux.getrandom(&r, r.len, 0);
-        const name = std.fmt.bufPrintSentinel(buf, ".folio-{x:0>16}.tmp", .{std.mem.readInt(u64, &r, .little)}, 0) catch unreachable;
-        if (faults.next(faults.create)) |e| return saveError(e);
+        const name = std.fmt.bufPrintSentinel(buf, ".folio-{x:0>16}." ++ suffix, .{std.mem.readInt(u64, &r, .little)}, 0) catch unreachable;
+        if (faults.next(.create, -1, faults.create)) |e| return saveError(e);
         const rc = linux.openat(dir, name, .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .CLOEXEC = true, .NOFOLLOW = true }, mode);
         switch (linux.errno(rc)) {
             .SUCCESS => return .{ name, @intCast(rc) },
@@ -612,7 +794,7 @@ fn writeAll(fd: linux.fd_t, offset: u64, parts: []const []const u8, faults: *Fau
             const n = @min(part.len - done, 1 << 20);
             const k = faults.writes;
             faults.writes += 1;
-            if (faults.next(if (faults.full_write == k) .NOSPC else null)) |e| return saveError(e);
+            if (faults.next(.write, fd, if (faults.full_write == k) .NOSPC else null)) |e| return saveError(e);
             // A short write: the kernel takes less than asked, as it may near a full disk.
             const take = if (faults.short_write == k) @max(1, n / 2) else n;
             const rc = linux.pwrite(fd, part.ptr + done, take, @intCast(at));
@@ -630,30 +812,33 @@ fn writeAll(fd: linux.fd_t, offset: u64, parts: []const []const u8, faults: *Fau
 }
 
 fn sync(fd: linux.fd_t, fault: ?linux.E, faults: *Faults) SaveError!void {
-    if (faults.next(fault)) |e| return saveError(e);
+    if (faults.next(.sync, fd, fault)) |e| return saveError(e);
     _ = try saveOk(linux.fsync(fd));
 }
 
 /// After the rename. EINVAL means the folder can't be synced at all, not that the sync failed.
 fn syncDir(dir: linux.fd_t, faults: *Faults) SaveError!void {
-    const e = faults.next(faults.dir_fsync) orelse linux.errno(linux.fsync(dir));
+    const e = faults.next(.sync_folder, dir, faults.dir_fsync) orelse linux.errno(linux.fsync(dir));
     switch (e) {
         .SUCCESS, .INVAL => {},
         else => return saveError(e),
     }
 }
 
-/// The original's owner (where allowed), permission bits and extended attributes, on `fd`.
-fn copyMeta(fd: linux.fd_t, st: *const linux.Statx, t: *const Target, faults: *Faults) SaveError!void {
-    // Only root may give a file away; a group we belong to works. Failing that the owner is us.
-    _ = linux.fchown(fd, st.uid, st.gid);
-    if (faults.next(null)) |e| return saveError(e);
+/// The original's owner and group, permission bits and extended attributes, on `fd`. Only
+/// root may give a file away, and only to a group we're in: when that fails the new file
+/// would be ours, so `OwnerNotKept` (the caller writes in place instead).
+fn copyMeta(fd: linux.fd_t, st: *const linux.Statx, t: *const Target, faults: *Faults) ReplaceError!void {
+    const rc = linux.fchown(fd, st.uid, st.gid);
+    if (faults.next(.chown, fd, null)) |e| return saveError(e);
+    if (faults.chown != null or linux.errno(rc) != .SUCCESS) return error.OwnerNotKept;
     // After chown, which clears setuid and setgid.
     _ = try saveOk(linux.fchmod(fd, st.mode & 0o7777));
     copyAttributes(t, fd);
 }
 
-/// User attributes and the access ACL, as far as the filesystem keeps them.
+/// User attributes, the access ACL and the SELinux label, as far as the filesystem keeps them
+/// and we may set them (a rename would otherwise give the file its folder's default label).
 fn copyAttributes(t: *const Target, to: linux.fd_t) void {
     const from = openRead(t.dir, t.name, false) catch return;
     defer close(from);
@@ -662,7 +847,8 @@ fn copyAttributes(t: *const Target, to: linux.fd_t) void {
     if (linux.errno(rc) != .SUCCESS) return;
     var names = std.mem.tokenizeScalar(u8, list[0..rc], 0);
     while (names.next()) |name| {
-        if (!std.mem.startsWith(u8, name, "user.") and !std.mem.eql(u8, name, "system.posix_acl_access")) continue;
+        if (!std.mem.startsWith(u8, name, "user.") and !std.mem.eql(u8, name, "system.posix_acl_access") and
+            !std.mem.eql(u8, name, "security.selinux")) continue;
         var value: [4096]u8 = undefined;
         const z: [*:0]const u8 = @ptrCast(name.ptr);
         const n = linux.fgetxattr(from, z, &value, value.len);

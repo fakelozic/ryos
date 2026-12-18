@@ -11,7 +11,10 @@
 //! zui's damage tracker compares each element with the last frame's, so a caret move redraws the
 //! two rows it touched and the status bar's position, and an unchanged frame redraws nothing.
 //!
-//! Clicks use `hit`, which walks the same rows and stops that `paint` draws.
+//! Clicks use `hit`, which walks the same rows and stops that `paint` draws, from the place on
+//! screen: the layout of the last frame presented (`presented`), not one a key has moved since
+//! and no frame has shown yet (PLAN §2 "Native event and render path" 1, review A10). VS Code's
+//! mouse targets come from its last render data the same way.
 
 const std = @import("std");
 const zui = @import("zui");
@@ -62,6 +65,10 @@ gutter: metrics.Gutter = .{ .width = 0, .numbers_right = 0 },
 top_line: usize = 0,
 /// Starts past any padding, so the first `settle` puts line 0 at its padding.
 top_y: f32 = std.math.inf(f32),
+/// Where the view was when `paint` last drew it, and where it was in the last frame presented:
+/// the one clicks use (see the top of the file). Their anchors move with edits as `top_line` does.
+painted: ?Placed = null,
+shown: ?Placed = null,
 /// Laid-out lines by line number, valid for `version` and `wrap_w`.
 cache: std.AutoHashMapUnmanaged(usize, *LineLayout) = .empty,
 /// Layouts no line uses, kept for reuse (they keep their memory).
@@ -76,6 +83,16 @@ scratch: std.ArrayList(u8) = .empty,
 fallback: LineLayout = .{},
 /// Lines laid out since the view was made: tests check that cursor moves and scrolling add none.
 laid_out: u64 = 0,
+
+/// What a click needs of a frame: the scroll anchor, the sizes, and whether the close prompt was
+/// up in it.
+pub const Placed = struct {
+    top_line: usize,
+    top_y: f32,
+    m: metrics.Metrics,
+    gutter: metrics.Gutter,
+    prompt: bool,
+};
 
 pub fn init(gpa: std.mem.Allocator, fonts: *const text.Fonts, font_name: []const u8) View {
     return .{ .gpa = gpa, .fonts = fonts, .font_name = font_name };
@@ -136,6 +153,10 @@ pub fn sync(v: *View, doc: *const Document) void {
         v.top_line = last;
         v.top_y = 0;
     }
+    for ([_]*?Placed{ &v.painted, &v.shown }) |slot| if (slot.*) |*pl| if (pl.top_line > last) {
+        pl.top_line = last;
+        pl.top_y = 0;
+    };
     v.settle(doc);
 }
 
@@ -169,7 +190,58 @@ fn shift(v: *View, c: Document.Changes) void {
     for (moved.items) |e| keep.put(v.gpa, e.line, e.l) catch v.freeLayout(e.l);
     v.cache.deinit(v.gpa);
     v.cache = keep;
-    if (v.top_line >= old_end) v.top_line = @intCast(@as(isize, @intCast(v.top_line)) + c.delta) else if (v.top_line >= c.first) v.top_line = @min(v.top_line, c.end -| 1);
+    v.top_line = anchorAfter(v.top_line, c, old_end);
+    if (v.painted) |*pl| pl.top_line = anchorAfter(pl.top_line, c, old_end);
+    if (v.shown) |*pl| pl.top_line = anchorAfter(pl.top_line, c, old_end);
+}
+
+/// Where anchor line `line` is after change `c`: past it, shifted with the lines; inside it, kept
+/// in what is left.
+fn anchorAfter(line: usize, c: Document.Changes, old_end: usize) usize {
+    if (line >= old_end) return @intCast(@as(isize, @intCast(line)) + c.delta);
+    if (line >= c.first) return @min(line, c.end -| 1);
+    return line;
+}
+
+/// The frame `paint` last drew was presented: clicks go by it from now on.
+pub fn presented(v: *View) void {
+    v.shown = v.painted;
+}
+
+/// Puts the layout on screen in place, for hit tests; `back` puts the live one back. Nothing
+/// that scrolls may run in between. With no frame presented yet, the live one is all there is.
+/// Lines keep their live wrapping: after a resize no frame has shown, wrapped rows follow the
+/// new width (a resize is drawn at once, review A9, so that lasts one frame at most).
+pub fn onScreen(v: *View) Placed {
+    const live = v.place(false);
+    if (v.shown) |pl| v.put(pl);
+    return live;
+}
+
+pub fn back(v: *View, live: Placed) void {
+    v.put(live);
+}
+
+/// Whether the frame on screen shows the close prompt, as far as a prompt that is up goes: with
+/// no frame presented yet, yes.
+pub fn promptShown(v: *const View) bool {
+    return if (v.shown) |pl| pl.prompt else true;
+}
+
+/// Whether the frame on screen shows the close prompt (no frame yet: no).
+pub fn promptOnScreen(v: *const View) bool {
+    return if (v.shown) |pl| pl.prompt else false;
+}
+
+fn place(v: *const View, prompt: bool) Placed {
+    return .{ .top_line = v.top_line, .top_y = v.top_y, .m = v.m, .gutter = v.gutter, .prompt = prompt };
+}
+
+fn put(v: *View, pl: Placed) void {
+    v.top_line = pl.top_line;
+    v.top_y = pl.top_y;
+    v.m = pl.m;
+    v.gutter = pl.gutter;
 }
 
 /// The bytes of line `line`, in one piece.
@@ -354,15 +426,29 @@ fn rowKey(line: usize, row: usize) u64 {
     return (1 << 63) | (@as(u64, line) << 16) | @min(row, 0xffff);
 }
 
-/// Where a line box of face `face` at `size` starts so that it is centred on a box from `y`, `h`
-/// high (CSS centres the line box; the glyphs sit where the font's ascent puts them). The
-/// baseline is put on a whole pixel, as Chromium puts it: the reference's text is never between
-/// two rows.
+/// Where text of face `face` at `size` starts (the top of its ascent) to sit in a CSS line box
+/// `h` high at `y`, placed as Chromium places it (review A15): the font's ascent and descent each
+/// rounded to whole pixels, the half-leading floored to a whole pixel, and the baseline drawn on
+/// the nearest pixel row (Skia snaps text vertically). `h` is in Blink's layout units, as
+/// `metrics.lineHeight` gives it. The reference's rows, measured at 920 px, all agree with this
+/// model, and Folio's were 1 px low (2 px on some lines) with the unrounded metrics.
 fn centredTop(v: *const View, face: text.FaceId, size: f32, y: f32, h: f32) f32 {
     const f = v.fonts.get(face);
     const ascent = f.ascent(size);
-    const baseline = y + (h - f.lineHeight(size)) / 2 + ascent;
-    return @round(baseline) - ascent;
+    const a = @round(ascent);
+    const d = @round(f.lineHeight(size) - ascent);
+    const half = @floor((h - (a + d)) / 2);
+    return @floor(y + half + a + 0.5) - ascent;
+}
+
+/// Where text goes in one of the reference's buttons (`#app button`: inline-flex, its items
+/// centred, `line-height: 1.3`) whose box is `h` high at `y`: the line box, 1.3 of the font size,
+/// is centred in the box, then the text is put in it as `centredTop` puts it (review A15). The
+/// tab's name sat 1 px low when centred on the whole box: at 12 px the line box (15.59) is
+/// shorter than the font (16), so Blink's floored half-leading is -1.
+fn buttonTop(v: *const View, face: text.FaceId, size: f32, y: f32, h: f32) f32 {
+    const line = metrics.lineHeight(size, 1.3);
+    return v.centredTop(face, size, y + metrics.layoutUnit((metrics.layoutUnit(h) - line) / 2), line);
 }
 
 /// Fills `list` with the whole view.
@@ -383,6 +469,7 @@ pub fn paint(v: *View, list: *draw.List, s: Scene) error{OutOfMemory}!void {
     if (s.ed.mode == .command) try v.paintCommand(list, s.ed);
     try v.paintStatus(list, s);
     if (s.prompt) |choice| try v.paintPrompt(list, s.name, choice);
+    v.painted = v.place(s.prompt != null);
 }
 
 const TabGeometry = struct { tab: Rect, icon: Rect, name_x: f32, close: Rect };
@@ -412,7 +499,7 @@ fn paintTab(v: *View, list: *draw.List, name: []const u8) !void {
     try list.box(g.tab, .{ .radius = m.tab_radius, .exponent = curve_exponent, .fill = t.current }, null);
     try icons.add(list, .markdown, g.icon, t.accent);
     const style: text.Style = .{ .size = m.small };
-    _ = try text.addText(list, v.fonts, style, g.name_x, v.centredTop(face_regular, m.small, g.tab.y, g.tab.h), t.text, name, null);
+    _ = try text.addText(list, v.fonts, style, g.name_x, v.buttonTop(face_regular, m.small, g.tab.y, g.tab.h), t.text, name, null);
     try icons.add(list, .close, g.close, t.text);
 }
 
@@ -431,7 +518,7 @@ fn paintRows(v: *View, list: *draw.List, s: Scene) !void {
     const cursor_line = doc.lineOf(s.ed.cursor);
     const doc_style = v.docStyle();
     const num_style: text.Style = .{ .size = m.num_size };
-    const num_h = 1.56 * m.num_size;
+    const num_h = metrics.lineHeight(m.num_size, 1.56);
     var line = v.top_line;
     var y = area.y + v.top_y;
     while (line < doc.lineCount() and y < area.bottom()) : (line += 1) {
@@ -568,7 +655,7 @@ fn paintStatus(v: *View, list: *draw.List, s: Scene) !void {
     try list.element(@backingInt(Key.badge));
     try list.box(badge, .{ .radius = m.badge_radius, .exponent = badge_exponent, .fill = t.badgeFor(ed.mode == .insert) }, null);
     try icons.add(list, .vim, g.icon, t.on);
-    _ = try text.render.addMeasured(list, v.fonts, bold, g.name_x, v.centredTop(face_bold, m.foot, badge.y, badge.h), t.on, g.name, g.name_w, null);
+    _ = try text.render.addMeasured(list, v.fonts, bold, g.name_x, v.buttonTop(face_bold, m.foot, badge.y, badge.h), t.on, g.name, g.name_w, null);
 
     // The position and font on the right, laid out first so the left side can stop short of them.
     const doc = s.doc;
@@ -582,7 +669,7 @@ fn paintStatus(v: *View, list: *draw.List, s: Scene) !void {
     const pos_x = m.width - m.inset - pos_w;
     const font_x = pos_x - m.foot_gap - font_w;
     try list.element(@backingInt(Key.right));
-    _ = try text.render.addMeasured(list, v.fonts, foot, font_x, v.centredTop(face_regular, m.foot, y, m.footer_h), t.muted, v.font_name, font_w, null);
+    _ = try text.render.addMeasured(list, v.fonts, foot, font_x, v.buttonTop(face_regular, m.foot, y, m.footer_h), t.muted, v.font_name, font_w, null);
     _ = try text.render.addMeasured(list, v.fonts, bold, pos_x, v.centredTop(face_bold, m.foot, y, m.footer_h), t.text, pos, pos_w, null);
 
     // The file, whether it changed, and the editor's message.
@@ -635,9 +722,11 @@ fn paintPrompt(v: *View, list: *draw.List, name: []const u8, choice: Choice) !vo
     try list.element(@backingInt(Key.shade));
     try list.box(.{ .x = 0, .y = 0, .w = m.width, .h = m.height }, .{ .fill = Color.black.withAlpha(shade_alpha) }, null);
     try list.element(@backingInt(Key.prompt));
+    // `#dialog` is in the reference's `corner-shape: var(--curve)` list; its buttons aren't (only
+    // `#popup button` is), so they keep round corners. The shadow follows the box's shape.
     try list.box(g.box, .{
         .radius = 9,
-        .exponent = draw.circle_exponent,
+        .exponent = curve_exponent,
         .fill = t.side,
         .border = .{ .width = 1, .color = t.dialogBorder() },
     }, .{ .dy = 8, .blur = 24, .color = Color.black.withAlpha(shade_alpha) });
@@ -651,10 +740,10 @@ fn paintPrompt(v: *View, list: *draw.List, name: []const u8, choice: Choice) !vo
         const r = g.button(i);
         const selected = @backingInt(choice) == i;
         if (selected) try list.box(r, .{ .radius = 4, .exponent = draw.circle_exponent, .fill = t.sel }, null);
-        const top = v.centredTop(face_regular, em, r.y, r.h);
+        const top = v.buttonTop(face_regular, em, r.y, r.h);
         _ = try text.addText(list, v.fonts, style, r.x + 0.9 * em, top, if (selected) t.accent else t.text, label, null);
         const hw = text.measure(v.fonts, hint_style, hint);
-        _ = try text.render.addMeasured(list, v.fonts, hint_style, r.right() - 0.9 * em - hw, v.centredTop(face_regular, 0.93 * em, r.y, r.h), t.muted, hint, hw, null);
+        _ = try text.render.addMeasured(list, v.fonts, hint_style, r.right() - 0.9 * em - hw, v.buttonTop(face_regular, 0.93 * em, r.y, r.h), t.muted, hint, hw, null);
     }
 }
 
@@ -836,4 +925,104 @@ test "a cursor move redraws only the rows it left and entered and the status bar
         try std.testing.expect(in_rows or in_footer);
     }
     try std.testing.expect(b.y1 > @as(i32, @intFromFloat(f.view.m.footerTop())));
+}
+
+test "text sits on the baselines Chromium gives the reference (review A15)" {
+    var fonts = test_fonts.fonts();
+    var v: View = .{ .gpa = std.testing.allocator, .fonts = &fonts, .font_name = "JetBrains Mono" };
+    defer v.deinit();
+    const ascent = fonts.get(face_regular).ascent(14);
+    // 920 wide: line 1's box at 47.47, 21.84 px lines in 1/64 px. The reference's ink puts the
+    // baselines at 62 and, 18 lines down, 455 (Folio had 63 and 457).
+    const lh = metrics.lineHeight(14, 1.56);
+    const top: f32 = 3038.0 / 64.0;
+    try std.testing.expectEqual(@as(f32, 62), v.centredTop(face_regular, 14, top, lh) + ascent);
+    try std.testing.expectEqual(@as(f32, 455), v.centredTop(face_regular, 14, top + 18 * lh, lh) + ascent);
+    // The tab's 12 px name in its 26 px button at 5: baseline 21 (Folio had 22).
+    const a12 = fonts.get(face_regular).ascent(12);
+    try std.testing.expectEqual(@as(f32, 21), v.buttonTop(face_regular, 12, 5, 26) + a12);
+    // 1280 wide: line 5's box at 151.48 (54.92 + 4 lines of 1545/64), 15.488 px text: 168.
+    const a15 = fonts.get(face_regular).ascent(15.488);
+    const lh15 = metrics.lineHeight(15.488, 1.56);
+    const top15 = metrics.layoutUnit(42.24) + metrics.layoutUnit(0.82 * 15.488) + 4 * lh15;
+    try std.testing.expectEqual(@as(f32, 168), v.centredTop(face_regular, 15.488, top15, lh15) + a15);
+}
+
+test "Blink's rule: the descent is rounded before the half-leading is floored (review A15)" {
+    var fonts = test_fonts.fonts();
+    var v: View = .{ .gpa = std.testing.allocator, .fonts = &fonts, .font_name = "JetBrains Mono" };
+    defer v.deinit();
+    // 15 px JetBrains Mono: ascent 15.3 -> 15, descent 4.5 -> 5. In a 23.75 px line the
+    // half-leading is (23.75 - 20) / 2 = 1.875 -> 1, so the baseline is 16; with the descent
+    // left at 4.5 it would be (23.75 - 19.5) / 2 = 2.125 -> 2, and 17.
+    const ascent = fonts.get(face_regular).ascent(15);
+    try std.testing.expectEqual(@as(f32, 16), v.centredTop(face_regular, 15, 0, 23.75) + ascent);
+}
+
+test "the tab's name is drawn on the rows the reference's is: 12 to 20 at 920 wide (review A15)" {
+    var f: Fixture = undefined;
+    try f.init("abc\n", 920, 724);
+    defer f.deinit();
+    const gpa = std.testing.allocator;
+    var list: draw.List = .init(gpa);
+    defer list.deinit();
+    try f.view.paint(&list, f.scene());
+    var cache: text.GlyphCache = try .init(gpa, .{});
+    defer cache.deinit();
+    var renderer: text.Renderer = .{ .fonts = f.view.fonts, .cache = &cache };
+    const w = 920;
+    const h = 724;
+    const pixels = try gpa.alloc(u32, w * h);
+    defer gpa.free(pixels);
+    @memset(pixels, 0);
+    var canvas: draw.Canvas = .init(pixels, w, h, .argb8888, .whole(1));
+    draw.replay(&canvas, &list, &.{draw.DeviceRect.whole(w, h)}, .{ .text = renderer.textRenderer() });
+    // The name's columns; rows with a bright pixel (the text is light on a dark tab).
+    const g = f.view.tabGeometry("binsar.md");
+    const x0: usize = @intFromFloat(@ceil(g.name_x));
+    const x1: usize = x0 + 60;
+    var first: ?usize = null;
+    var last: usize = 0;
+    for (0..40) |y| {
+        for (x0..x1) |x| {
+            const px = pixels[y * w + x];
+            const bright = @max(px >> 16 & 0xff, px >> 8 & 0xff, px & 0xff);
+            if (bright > 150) {
+                if (first == null) first = y;
+                last = y;
+                break;
+            }
+        }
+    }
+    try std.testing.expectEqual(@as(?usize, 12), first);
+    try std.testing.expectEqual(@as(usize, 20), last);
+}
+
+test "the close prompt has the reference's --curve corners; its buttons stay round (review A16)" {
+    var f: Fixture = undefined;
+    try f.init("abc\n", 920, 724);
+    defer f.deinit();
+    var list: draw.List = .init(std.testing.allocator);
+    defer list.deinit();
+    var scene = f.scene();
+    scene.prompt = .discard;
+    try f.view.paint(&list, scene);
+    const g = f.view.promptGeometry();
+    var dialog: ?draw.canvas.BoxStyle = null;
+    var selected: ?draw.canvas.BoxStyle = null;
+    for (list.commands.items) |c| switch (c) {
+        .box => |b| {
+            if (std.meta.eql(b.rect, g.box)) {
+                dialog = b.style;
+                // The shadow is drawn from the same box, so it takes the same corners.
+                try std.testing.expect(b.shadow != null);
+            }
+            if (std.meta.eql(b.rect, g.button(1))) selected = b.style;
+        },
+        else => {},
+    };
+    try std.testing.expectEqual(@as(f32, 9), dialog.?.radius);
+    try std.testing.expectEqual(curve_exponent, dialog.?.exponent);
+    try std.testing.expectEqual(@as(f32, 4), selected.?.radius);
+    try std.testing.expectEqual(draw.circle_exponent, selected.?.exponent);
 }

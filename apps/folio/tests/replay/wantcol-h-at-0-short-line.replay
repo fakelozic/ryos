@@ -1,0 +1,5 @@
+# Review C7 (Neovim 0.13 gives this): a left or right that cannot move keeps the wanted column. nvim keys: lllljhhhj
+start "abcdef\nab\nabcdef\n"
+input l l l l j h h h j
+expect text "abcdef\nab\nabcdef\n"
+expect cursor 10
