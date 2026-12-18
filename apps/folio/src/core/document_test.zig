@@ -385,12 +385,13 @@ fn session(pick: Pick, d: *Document, model: *Model, pieces: []const []const u8) 
 
 /// Random edits, undo and redo on a Document and on the model; after each, the same bytes,
 /// lines, state and boundaries. `pick` decides everything: the fuzzer or a seeded random.
-fn modelRun(pick: Pick, ops: usize, check_every: usize) !void {
+fn modelRun(pick: Pick, ops: usize, check_every: usize, history_limit: usize) !void {
     const pieces = [_][]const u8{ "a", "bc", "\n", "\r\n", "\r", "é", "\u{301}", "\u{1F600}", "\u{200D}", "日本", "line\nline\n", "\t", "  " };
     var model: Model = .{};
     defer model.deinit();
     var d: Document = try .init(gpa, "");
     defer d.deinit();
+    d.history_limit = history_limit;
     var versions: [8]struct { v: u64, t: []u8 } = undefined;
     var nv: usize = 0;
     defer for (versions[0..nv]) |x| gpa.free(x.t);
@@ -425,6 +426,12 @@ fn modelRun(pick: Pick, ops: usize, check_every: usize) !void {
             },
             6, 7 => {
                 const got = try d.undo();
+                if (got == null and model.undo.items.len > 0) {
+                    // The document forgot its oldest steps, over its limit: so does the model.
+                    try testing.expect(history_limit < Document.history_limit_default);
+                    for (model.undo.items) |s| gpa.free(s.text);
+                    model.undo.clearRetainingCapacity();
+                }
                 const had = try model.swap(&model.undo, &model.redo);
                 try testing.expectEqual(had, got != null);
             },
@@ -446,9 +453,19 @@ fn modelRun(pick: Pick, ops: usize, check_every: usize) !void {
         }
         try testing.expectEqual(model.state, d.state);
         try testing.expectEqual(model.text.items.len, d.len());
+        try checkHistory(&d);
         if (i % check_every == 0) try checkAll(&d, model.text.items, versions[0..nv]);
     }
     try checkAll(&d, model.text.items, versions[0..nv]);
+}
+
+/// History counts what its groups hold, and is under the limit unless one step is all of it.
+fn checkHistory(d: *const Document) !void {
+    var sum: usize = 0;
+    for (d.undo_stack.items) |g| sum += g.cost;
+    for (d.redo_stack.items) |g| sum += g.cost;
+    try testing.expectEqual(sum, d.history_bytes);
+    try testing.expect(d.history_bytes <= d.history_limit or d.undo_stack.items.len + d.redo_stack.items.len <= 1);
 }
 
 fn checkAll(d: *const Document, t: []const u8, versions: anytype) !void {
@@ -500,12 +517,48 @@ fn splitLines(t: []const u8) ![][]const u8 {
 
 test "model: 12,000 random edits, undos and redos agree with a flat array" {
     var prng: std.Random.DefaultPrng = .init(0xf0110);
-    try modelRun(.{ .random = prng.random() }, 12_000, 7);
+    try modelRun(.{ .random = prng.random() }, 12_000, 7, Document.history_limit_default);
+}
+
+test "model: over a small history limit, the oldest steps go and the rest still undo right (review F1-final 4)" {
+    var prng: std.Random.DefaultPrng = .init(0x11417);
+    try modelRun(.{ .random = prng.random() }, 6_000, 13, 4096);
+}
+
+test "history over its limit: the oldest steps go in a batch; one step bigger than the limit stays (review F1-final 4)" {
+    var d: Document = try .init(gpa, "");
+    defer d.deinit();
+    d.history_limit = 4096;
+    for (0..200) |i| try d.replace(.{ .start = d.len(), .end = d.len() }, if (i % 2 == 0) "word " else "\n");
+    try checkHistory(&d);
+    const kept = d.undo_stack.items.len;
+    try testing.expect(kept > 1 and kept < 200);
+    // Undo goes back as far as is kept, no further.
+    var undone: usize = 0;
+    while (try d.undo()) |_| undone += 1;
+    try testing.expectEqual(kept, undone);
+    try testing.expect(d.len() > 0);
+    while (try d.redo()) |_| {}
+    try testing.expectEqual(@as(usize, 600), d.len());
+    // A paste bigger than the whole limit: it alone stays, and undoes.
+    const big = try gpa.alloc(u8, 10_000);
+    defer gpa.free(big);
+    @memset(big, 'x');
+    try d.replace(.{ .start = 0, .end = 0 }, big);
+    try checkHistory(&d);
+    try testing.expectEqual(@as(usize, 1), d.undo_stack.items.len);
+    try testing.expect(d.history_bytes > d.history_limit);
+    _ = try d.undo();
+    try testing.expectEqual(@as(usize, 600), d.len());
+    // A new edit drops the redo step's bytes too.
+    try d.replace(.{ .start = 0, .end = 0 }, "a");
+    try checkHistory(&d);
+    try testing.expect(d.history_bytes <= d.history_limit);
 }
 
 test "model: many short runs from different seeds" {
     var prng: std.Random.DefaultPrng = .init(0xd0c);
-    for (0..60) |_| try modelRun(.{ .random = prng.random() }, 150, 1);
+    for (0..60) |_| try modelRun(.{ .random = prng.random() }, 150, 1, Document.history_limit_default);
 }
 
 test "fuzz: the document against the model" {
@@ -513,7 +566,7 @@ test "fuzz: the document against the model" {
 }
 
 fn fuzzDocument(_: void, smith: *testing.Smith) anyerror!void {
-    try modelRun(.{ .smith = smith }, 300, 1);
+    try modelRun(.{ .smith = smith }, 300, 1, if (smith.value(bool)) 1024 else Document.history_limit_default);
 }
 
 test "a big file: typing and far jumps stay fast and right" {

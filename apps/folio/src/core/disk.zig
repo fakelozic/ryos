@@ -21,6 +21,9 @@
 //!     group): a rename would hand it to whoever saved it. Saving writes in place, unasked.
 //!   - A folder we can't create files in (`FolderNotWritable`): `:w!` writes in place, with the
 //!     backup only in memory, as none can be made there.
+//!   - A disk with room for the new text but not for a second copy (`NoSpaceLeft`, `DiskQuota`):
+//!     `:w!` writes in place, the backup only in memory, as Vim's `:w!` does when its backup
+//!     can't be written. A write that runs out of room puts the original back from memory.
 //! A file we may not write (`0444`, say) is refused (`ReadOnlyFile`, Vim's E505) unless forced.
 //!
 //! The check-to-rename race: between the last look (step 4) and the rename, another program
@@ -130,9 +133,9 @@ pub const SaveError = error{
     FolderNotWritable,
     /// No permission to write the file or its folder.
     AccessDenied,
-    /// The disk is full.
+    /// The disk is full. Nothing was written. `force` writes in place, when there is a file.
     NoSpaceLeft,
-    /// The disk quota is used up.
+    /// The disk quota is used up. As `NoSpaceLeft`.
     DiskQuota,
     /// The path is a folder.
     IsDir,
@@ -322,21 +325,27 @@ pub fn save(io: Io, gpa: std.mem.Allocator, dir: Io.Dir, sub_path: []const u8, d
             inPlace(gpa, &target, &parts, faults, report, .{ .backup = false })
         else
             error.FolderNotWritable,
+        // No room for the temporary file: in place needs room only for what the text grew by.
+        error.NoSpaceLeft, error.DiskQuota => |e| if (options.force and before != null)
+            inPlace(gpa, &target, &parts, faults, report, .{ .backup = false })
+        else
+            e,
         else => |e| e,
     };
 }
 
-/// Writes a private copy of `doc` (with its BOM) as `name`, one name in `dir`, for when folio
-/// must stop with unsaved changes. Readable by the owner only (0600), written to a temporary
-/// file, synced, then renamed over whatever has that name (a symlink there is replaced, never
-/// followed); then the folder is synced.
-pub fn writeCopy(dir: Io.Dir, name: []const u8, doc: *const Document) SaveError!void {
-    if (name.len == 0 or std.mem.findScalar(u8, name, '/') != null) return error.BadPathName;
-    var z_buf: [linux.NAME_MAX + 1]u8 = undefined;
-    if (name.len > linux.NAME_MAX) return error.NameTooLong;
-    @memcpy(z_buf[0..name.len], name);
-    z_buf[name.len] = 0;
-    const z: [:0]const u8 = z_buf[0..name.len :0];
+/// What `writeCopy` can return: a save's errors, and every name taken.
+pub const CopyError = SaveError || error{AllNamesTaken};
+
+/// Writes a private copy of `doc` (with its BOM) in `dir`, for when folio must stop with unsaved
+/// changes, under the first free name of `base`, `base.2`, ... `base.<max>`: an earlier copy is
+/// never replaced, as Vim moves on to .swo when a .swp is there. Readable by the owner only
+/// (0600), written to a temporary file and synced once, then renamed to a free name (a name
+/// that appears meanwhile, or a symlink there, is left alone); then the folder is synced.
+/// Returns the name used, in `name_buf`.
+pub fn writeCopy(dir: Io.Dir, base: []const u8, max: u32, doc: *const Document, name_buf: *[linux.NAME_MAX + 1]u8) CopyError![]const u8 {
+    if (base.len == 0 or std.mem.findScalar(u8, base, '/') != null) return error.BadPathName;
+    if (base.len > linux.NAME_MAX) return error.NameTooLong;
     const body = doc.bytes(.{ .start = 0, .end = doc.len() });
     const parts = [3][]const u8{ if (doc.bom) "\xEF\xBB\xBF" else "", body[0], body[1] };
     var none: Faults = .{};
@@ -349,9 +358,35 @@ pub fn writeCopy(dir: Io.Dir, name: []const u8, doc: *const Document) SaveError!
     };
     try writeAll(fd, 0, &parts, &none);
     try sync(fd, null, &none);
-    _ = try saveOk(linux.renameat(dir.handle, tmp, dir.handle, z));
+    var n: u32 = 1;
+    const name: [:0]const u8 = while (n <= max) : (n += 1) {
+        const z = (if (n == 1)
+            std.fmt.bufPrintSentinel(name_buf, "{s}", .{base}, 0)
+        else
+            std.fmt.bufPrintSentinel(name_buf, "{s}.{d}", .{ base, n }, 0)) catch return error.NameTooLong;
+        if (z.len > linux.NAME_MAX) return error.NameTooLong;
+        if (try renameFree(dir.handle, tmp, z)) break z;
+    } else return error.AllNamesTaken;
     renamed = true;
     syncDir(dir.handle, &none) catch {};
+    return name;
+}
+
+/// Renames `from` to `to` in `dir` unless `to` exists (false then).
+fn renameFree(dir: linux.fd_t, from: [:0]const u8, to: [:0]const u8) SaveError!bool {
+    const rc = linux.renameat2(dir, from, dir, to, .{ .NOREPLACE = true });
+    switch (linux.errno(rc)) {
+        .SUCCESS => return true,
+        .EXIST => return false,
+        // Filesystems without renameat2 flags: look first (a name taken in between is replaced).
+        .INVAL, .NOSYS, .OPNOTSUPP => {
+            var st: linux.Statx = undefined;
+            if (linux.errno(linux.statx(dir, to, linux.AT.SYMLINK_NOFOLLOW, .{ .TYPE = true }, &st)) != .NOENT) return false;
+            _ = try saveOk(linux.renameat(dir, from, dir, to));
+            return true;
+        },
+        else => |e| return saveError(e),
+    }
 }
 
 /// A user-facing sentence for an error from `load` or `save`.

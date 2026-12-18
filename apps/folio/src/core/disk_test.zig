@@ -328,6 +328,37 @@ test "save: each injected failure before the rename leaves the original and no t
     }
 }
 
+test "save: a full disk refuses :w; :w! writes in place, or puts the original back (review F1-final 2)" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    // No room for the temporary file: refused, nothing left behind.
+    var f: disk.Faults = .{ .full_write = 0 };
+    try testing.expectEqual(@as(?disk.SaveError, error.NoSpaceLeft), try saveWith(tmp.dir, &f, false));
+    try expectFile(tmp.dir, "f.md", "original\n");
+    try testing.expectEqual(@as(usize, 0), try leftovers(tmp.dir));
+    for ([_]linux.E{ .NOSPC, .DQUOT }) |e| {
+        // Forced: the same file (in place, same inode), with the new text, no backup file.
+        const before = try disk.identify(io, gpa, tmp.dir, "f.md");
+        f = .{ .create = e };
+        try testing.expectEqual(@as(?disk.SaveError, null), try saveWith(tmp.dir, &f, true));
+        try expectFile(tmp.dir, "f.md", "new and longer text\n");
+        try testing.expectEqual(before.inode, (try disk.identify(io, gpa, tmp.dir, "f.md")).inode);
+        try testing.expectEqual(@as(usize, 0), try leftovers(tmp.dir));
+    }
+    // Forced, and the write in place runs out of room too: the original is put back.
+    // Calls: 0 create, 1 the temporary's write (full), 2 truncate, 3 the write in place.
+    f = .{ .full_write = 0, .fail_call = 3, .errno = .NOSPC };
+    try testing.expectEqual(@as(?disk.SaveError, error.NoSpaceLeft), try saveWith(tmp.dir, &f, true));
+    try expectFile(tmp.dir, "f.md", "original\n");
+    try testing.expectEqual(@as(usize, 0), try leftovers(tmp.dir));
+    // A new file has nothing to write in place: refused even when forced.
+    var l: Loaded = try .init(tmp.dir, "f.md", "x\n");
+    defer l.deinit();
+    f = .{ .full_write = 0 };
+    try testing.expectError(error.NoSpaceLeft, disk.save(io, gpa, tmp.dir, "new.md", &l.doc, null, .{ .faults = &f, .force = true }));
+    try testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "new.md", .{}));
+}
+
 test "save: short writes are finished" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();

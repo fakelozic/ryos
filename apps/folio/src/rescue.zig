@@ -8,8 +8,13 @@
 //! Folio does the same, with its own folder in `$XDG_STATE_HOME/folio/rescued` (usually
 //! `~/.local/state/folio/rescued`). The copy is readable by its owner only.
 //!
+//! A rescue copy is never replaced: when `#name#` is there, the next one is `#name#.2`, then
+//! `.3`, up to `max_copies` (Vim moves on from .swp to .swo the same way). Emacs replaces its
+//! `#name#`, which loses the first text when folio stops twice before it is looked at.
+//!
 //! When the file is opened again and a rescue copy newer than the file is found, the status bar
-//! says so. Folio never deletes a rescue copy: the user compares it with the file, then deletes it.
+//! names the newest and says how many there are. Folio never deletes a rescue copy: the user
+//! compares it with the file, then deletes it.
 
 const std = @import("std");
 const zui = @import("zui");
@@ -20,6 +25,11 @@ const linux = std.os.linux;
 const sys = zui.os.sys;
 const disk = core.disk;
 const Document = core.Document;
+
+/// The most rescue copies of one file in one place: `#name#` and `#name#.2` to `#name#.99`.
+pub const max_copies = 99;
+/// What a number adds to a name, at most (".99").
+const number_room = 3;
 
 /// A path to a rescue copy, in a fixed buffer.
 pub const Copy = struct {
@@ -55,8 +65,9 @@ pub fn besideName(path: []const u8, buf: *[linux.NAME_MAX]u8) ?[]const u8 {
 
 /// The copy's name in folio's own folder: the absolute path with each `/` as `!`, between `#`s
 /// ("#!home!me!notes!a.md#"). A path too long for one name keeps its end, after a hash of the
-/// whole path so two long paths never share a copy.
-pub fn stateName(absolute: []const u8, buf: *[linux.NAME_MAX]u8) []const u8 {
+/// whole path so two long paths never share a copy; room is left for a number (`max_copies`).
+pub fn stateName(absolute: []const u8, buf_whole: *[linux.NAME_MAX]u8) []const u8 {
+    const buf = buf_whole[0 .. buf_whole.len - number_room];
     if (absolute.len + 2 <= buf.len) {
         buf[0] = '#';
         for (absolute, buf[1..][0..absolute.len]) |c, *o| o.* = if (c == '/') '!' else c;
@@ -111,8 +122,9 @@ fn besideCopy(io: Io, abs: []const u8, doc: *const Document, out: *Copy) !void {
     const folder = split(abs)[0];
     var dir = try Io.Dir.cwd().openDir(io, folder, .{});
     defer dir.close(io);
-    try disk.writeCopy(dir, name, doc);
-    try out.set(&.{ folder, if (std.mem.eql(u8, folder, "/")) "" else "/", name });
+    var used_buf: [linux.NAME_MAX + 1]u8 = undefined;
+    const used = try disk.writeCopy(dir, name, max_copies, doc, &used_buf);
+    try out.set(&.{ folder, if (std.mem.eql(u8, folder, "/")) "" else "/", used });
 }
 
 fn stateCopy(io: Io, abs: []const u8, doc: *const Document, env: sys.Environ, out: *Copy) !void {
@@ -121,36 +133,54 @@ fn stateCopy(io: Io, abs: []const u8, doc: *const Document, env: sys.Environ, ou
     const name = stateName(abs, &name_buf);
     var dir = try Io.Dir.cwd().openDir(io, folder.slice(), .{});
     defer dir.close(io);
-    try disk.writeCopy(dir, name, doc);
-    try out.set(&.{ folder.slice(), "/", name });
+    var used_buf: [linux.NAME_MAX + 1]u8 = undefined;
+    const used = try disk.writeCopy(dir, name, max_copies, doc, &used_buf);
+    try out.set(&.{ folder.slice(), "/", used });
 }
 
-/// A rescue copy for the file at `path` that is newer than the file (or any, when the file
-/// doesn't exist): its absolute path in `out`. Beside the file first, then folio's folder.
-pub fn find(io: Io, path: []const u8, env: sys.Environ, out: *Copy) bool {
+/// The rescue copies for the file at `path` newer than the file (all, when the file doesn't
+/// exist), beside it and in folio's folder: how many, and the newest one's absolute path in `out`.
+pub fn find(io: Io, path: []const u8, env: sys.Environ, out: *Copy) usize {
     var abs_buf: [4096]u8 = undefined;
-    const abs = absolutePath(path, &abs_buf) catch return false;
-    const cwd = Io.Dir.cwd();
-    const file_time: ?i96 = if (cwd.statFile(io, abs, .{})) |st| st.mtime.nanoseconds else |_| null;
+    const abs = absolutePath(path, &abs_buf) catch return 0;
+    const file_time: ?i96 = if (Io.Dir.cwd().statFile(io, abs, .{})) |st| st.mtime.nanoseconds else |_| null;
+    var found: Found = .{ .out = out, .file_time = file_time };
     var name_buf: [linux.NAME_MAX]u8 = undefined;
-    if (besideName(abs, &name_buf)) |name| {
-        const folder = split(abs)[0];
-        out.set(&.{ folder, if (std.mem.eql(u8, folder, "/")) "" else "/", name }) catch return false;
-        if (newer(io, out.path(), file_time)) return true;
-    }
-    const base = (sys.appFolder(env, "XDG_STATE_HOME", ".local/state", "folio") catch return false) orelse return false;
-    out.set(&.{ base.slice(), "/rescued/", stateName(abs, &name_buf) }) catch return false;
-    return newer(io, out.path(), file_time);
+    if (besideName(abs, &name_buf)) |name| found.scan(io, split(abs)[0], name);
+    const base = (sys.appFolder(env, "XDG_STATE_HOME", ".local/state", "folio") catch return found.count) orelse return found.count;
+    var folder: Copy = .{};
+    folder.set(&.{ base.slice(), "/rescued" }) catch return found.count;
+    found.scan(io, folder.path(), stateName(abs, &name_buf));
+    return found.count;
 }
 
-fn newer(io: Io, copy: []const u8, file_time: ?i96) bool {
-    const st = Io.Dir.cwd().statFile(io, copy, .{ .follow_symlinks = false }) catch return false;
-    if (st.kind != .file) return false;
-    const t = file_time orelse return true;
-    // The same time counts: timestamps come from a coarse clock, and a notice too many is
-    // better than a rescue copy nobody hears of.
-    return st.mtime.nanoseconds >= t;
-}
+const Found = struct {
+    out: *Copy,
+    file_time: ?i96,
+    count: usize = 0,
+    newest: ?i96 = null,
+
+    /// `base`, `base.2`, ... in `folder`: every number, as the person may have deleted some.
+    fn scan(f: *Found, io: Io, folder: []const u8, base: []const u8) void {
+        var n: u32 = 1;
+        while (n <= max_copies) : (n += 1) {
+            var num_buf: [8]u8 = undefined;
+            const number = if (n == 1) "" else std.fmt.bufPrint(&num_buf, ".{d}", .{n}) catch unreachable;
+            var copy: Copy = .{};
+            copy.set(&.{ folder, if (std.mem.eql(u8, folder, "/")) "" else "/", base, number }) catch return;
+            const st = Io.Dir.cwd().statFile(io, copy.path(), .{ .follow_symlinks = false }) catch continue;
+            if (st.kind != .file) continue;
+            // The same time counts: timestamps come from a coarse clock, and a notice too many is
+            // better than a rescue copy nobody hears of.
+            if (f.file_time) |t| if (st.mtime.nanoseconds < t) continue;
+            f.count += 1;
+            if (f.newest == null or st.mtime.nanoseconds >= f.newest.?) {
+                f.newest = st.mtime.nanoseconds;
+                f.out.* = copy;
+            }
+        }
+    }
+};
 
 // ── Tests ──
 
@@ -176,7 +206,8 @@ test "names: #name# beside the file; the absolute path with ! in folio's folder;
     const a = std.fmt.bufPrint(&a_buf, "/{s}/x/note.md", .{&deep}) catch unreachable;
     const b = std.fmt.bufPrint(&b_buf, "/{s}/y/note.md", .{&deep}) catch unreachable;
     const na = stateName(a, &buf);
-    try testing.expectEqual(@as(usize, linux.NAME_MAX), na.len);
+    // Room is left for a number: ".99".
+    try testing.expectEqual(@as(usize, linux.NAME_MAX - 3), na.len);
     try testing.expect(std.mem.endsWith(u8, na, "!x!note.md#"));
     try testing.expect(na[0] == '#' and std.mem.findScalar(u8, na[1..17], '!') == null);
     const keep = try testing.allocator.dupe(u8, na);
@@ -223,15 +254,15 @@ test "a rescue copy goes beside the file, private, BOM kept, and is found when t
     try testing.expectEqualStrings("old\n", file);
 
     var found: Copy = .{};
-    try testing.expect(find(io, path, .empty, &found));
+    try testing.expectEqual(@as(usize, 1), find(io, path, .empty, &found));
     try testing.expectEqualStrings(out.path(), found.path());
     // Once the file is newer (saved after), the copy is old news.
     const later: Io.Timestamp = .{ .nanoseconds = st.mtime.nanoseconds + std.time.ns_per_s };
     try tmp.dir.setTimestamps(io, "a.md", .{ .modify_timestamp = .{ .new = later } });
-    try testing.expect(!find(io, path, .empty, &found));
+    try testing.expectEqual(@as(usize, 0), find(io, path, .empty, &found));
 }
 
-test "a symlink planted at #name# is replaced, not followed" {
+test "a symlink planted at #name# is left alone, not followed: the copy takes the next name" {
     const io = testing.io;
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -243,11 +274,73 @@ test "a symlink planted at #name# is replaced, not followed" {
     defer d.deinit();
     var out: Copy = .{};
     try testing.expect(save(io, path, &d, .empty, &out) == .written);
+    try testing.expect(std.mem.endsWith(u8, out.path(), "/#a.md#.2"));
     const precious = try tmp.dir.readFileAlloc(io, "precious", testing.allocator, .limited(100));
     defer testing.allocator.free(precious);
     try testing.expectEqualStrings("keep me\n", precious);
     const st = try tmp.dir.statFile(io, "#a.md#", .{ .follow_symlinks = false });
-    try testing.expectEqual(Io.File.Kind.file, st.kind);
+    try testing.expectEqual(Io.File.Kind.sym_link, st.kind);
+}
+
+test "a second stop keeps the first rescue copy: #name#.2, and the newest is found (review F1-final 1)" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "old\n" });
+    var path_buf: [4096]u8 = undefined;
+    const path = try tmpPath(&tmp, "a.md", &path_buf);
+    var first = try dirtyDoc("first draft\n");
+    defer first.deinit();
+    var second = try dirtyDoc("second\n");
+    defer second.deinit();
+    var out: Copy = .{};
+    try testing.expect(save(io, path, &first, .empty, &out) == .written);
+    try testing.expect(save(io, path, &second, .empty, &out) == .written);
+    try testing.expect(std.mem.endsWith(u8, out.path(), "/#a.md#.2"));
+    for ([_][2][]const u8{ .{ "#a.md#", "first draft\n" }, .{ "#a.md#.2", "second\n" } }) |c| {
+        const back = try tmp.dir.readFileAlloc(io, c[0], testing.allocator, .limited(100));
+        defer testing.allocator.free(back);
+        try testing.expectEqualStrings(c[1], back);
+    }
+    // The newer of the two is named, and both are counted. (Same timestamps: the higher number.)
+    const later: Io.Timestamp = .{ .nanoseconds = (try tmp.dir.statFile(io, "#a.md#", .{})).mtime.nanoseconds + std.time.ns_per_s };
+    try tmp.dir.setTimestamps(io, "#a.md#.2", .{ .modify_timestamp = .{ .new = later } });
+    var found: Copy = .{};
+    try testing.expectEqual(@as(usize, 2), find(io, path, .empty, &found));
+    try testing.expectEqualStrings(out.path(), found.path());
+    // A copy deleted in the middle: the next stop fills the gap, and the others still count.
+    try tmp.dir.deleteFile(io, "#a.md#");
+    try testing.expectEqual(@as(usize, 1), find(io, path, .empty, &found));
+    try testing.expect(save(io, path, &first, .empty, &out) == .written);
+    try testing.expect(std.mem.endsWith(u8, out.path(), "/#a.md#"));
+    try testing.expectEqual(@as(usize, 2), find(io, path, .empty, &found));
+}
+
+test "all 99 names taken beside the file: folio's own folder" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buf: [4096]u8 = undefined;
+    const path = try tmpPath(&tmp, "a.md", &path_buf);
+    for (1..max_copies + 1) |n| {
+        var name_buf: [16]u8 = undefined;
+        const name = if (n == 1) "#a.md#" else try std.fmt.bufPrint(&name_buf, "#a.md#.{d}", .{n});
+        try tmp.dir.writeFile(io, .{ .sub_path = name, .data = "older\n" });
+    }
+    var state_buf: [4096]u8 = undefined;
+    const state = try tmpPath(&tmp, "state", &state_buf);
+    var entry_buf: [4200]u8 = undefined;
+    const entry = try std.fmt.bufPrintSentinel(&entry_buf, "XDG_STATE_HOME={s}", .{state}, 0);
+    const block = [_:null]?[*:0]const u8{entry.ptr};
+    const env: sys.Environ = .{ .block = &block };
+    var d = try dirtyDoc("rescued\n");
+    defer d.deinit();
+    var out: Copy = .{};
+    try testing.expect(save(io, path, &d, env, &out) == .written);
+    try testing.expect(std.mem.startsWith(u8, out.path(), state));
+    var found: Copy = .{};
+    // No file: every copy counts.
+    try testing.expectEqual(@as(usize, max_copies + 1), find(io, path, env, &found));
 }
 
 test "a folder that won't take it: folio's own folder; neither: lost, with both reasons" {
@@ -285,7 +378,7 @@ test "a folder that won't take it: folio's own folder; neither: lost, with both 
     const fst = try Io.Dir.cwd().statFile(io, folder, .{});
     try testing.expectEqual(@as(u32, 0o700), @as(u32, @intCast(fst.permissions.toMode() & 0o777)));
     var found: Copy = .{};
-    try testing.expect(find(io, path, env, &found));
+    try testing.expectEqual(@as(usize, 1), find(io, path, env, &found));
     try testing.expectEqualStrings(out.path(), found.path());
 
     // No home for folio's folder either.

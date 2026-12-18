@@ -306,7 +306,7 @@ pub fn save(a: *App, force: bool) bool {
     const new = a.identity == null;
     var report: disk.Report = .{};
     const id = a.save_fn(a.io, a.gpa, a.dir, a.path, &a.doc, a.identity, .{ .force = force, .report = &report }) catch |err| {
-        a.sayError(err);
+        a.sayError(err, force);
         // A write in place that failed and couldn't put the old text back: say where it is.
         if (report.backup()) |b| a.ed.say(.err, "\"{s}\" E667: Write failed, and the old text couldn't be put back. It is in {s}, beside the file", .{ a.name, b });
         return false;
@@ -319,7 +319,7 @@ pub fn save(a: *App, force: bool) bool {
     return true;
 }
 
-fn sayError(a: *App, err: anyerror) void {
+fn sayError(a: *App, err: anyerror, forced: bool) void {
     const n = a.name;
     switch (err) {
         error.ChangedOnDisk => a.ed.say(.err, "WARNING: The file has been changed since reading it!!! Use :w! to write anyway", .{}),
@@ -327,7 +327,11 @@ fn sayError(a: *App, err: anyerror) void {
         error.ReadOnlyFile => a.ed.say(.err, "\"{s}\" E505: is read-only (add ! to override)", .{n}),
         error.FolderNotWritable => a.ed.say(.err, "\"{s}\": its folder is read-only, so it can't be replaced safely. Use :w! to write in place", .{n}),
         error.AccessDenied, error.PermissionDenied, error.ReadOnlyFileSystem => a.ed.say(.err, "\"{s}\" E212: Can't open file for writing", .{n}),
-        error.NoSpaceLeft, error.DiskQuota => a.ed.say(.err, "\"{s}\" E514: Write error (file system full?)", .{n}),
+        // `:w!` writes in place, which needs room only for what the text grew by.
+        error.NoSpaceLeft, error.DiskQuota => if (forced)
+            a.ed.say(.err, "\"{s}\" E514: Write error (file system full?)", .{n})
+        else
+            a.ed.say(.err, "\"{s}\" E514: Write error (file system full?). Use :w! to write in place", .{n}),
         error.IsDir => a.ed.say(.err, "\"{s}\" E502: is a directory", .{n}),
         error.NotSupported => a.ed.say(.err, "\"{s}\" can't be saved safely here (no replace by rename). Use :w! to write in place", .{n}),
         error.OutOfMemory => a.ed.say(.err, "E342: Out of memory! The file was not written", .{}),
@@ -590,7 +594,7 @@ test "close guard: a Save that fails keeps the window, the buffer and says why" 
     f.keyDown('s', .s, .{}, 4);
     try testing.expect(!f.app.quit and f.app.prompt == null);
     try testing.expect(f.app.doc.dirty());
-    try testing.expectEqualStrings("\"binsar.md\" E514: Write error (file system full?)", f.app.ed.message.text());
+    try testing.expectEqualStrings("\"binsar.md\" E514: Write error (file system full?). Use :w! to write in place", f.app.ed.message.text());
 }
 
 fn Failing(comptime e: disk.SaveError) type {
@@ -654,7 +658,7 @@ test "each save error shows its message, keeps the buffer, and :wq doesn't quit"
         .{ error.ReadOnlyFile, "\"binsar.md\" E505: is read-only (add ! to override)" },
         .{ error.FolderNotWritable, "\"binsar.md\": its folder is read-only, so it can't be replaced safely. Use :w! to write in place" },
         .{ error.AccessDenied, "\"binsar.md\" E212: Can't open file for writing" },
-        .{ error.NoSpaceLeft, "\"binsar.md\" E514: Write error (file system full?)" },
+        .{ error.NoSpaceLeft, "\"binsar.md\" E514: Write error (file system full?). Use :w! to write in place" },
         .{ error.IsDir, "\"binsar.md\" E502: is a directory" },
         .{ error.NotSupported, "\"binsar.md\" can't be saved safely here (no replace by rename). Use :w! to write in place" },
         .{ error.InputOutput, "\"binsar.md\" E667: Write failed (InputOutput)" },
@@ -682,6 +686,21 @@ test "each save error shows its message, keeps the buffer, and :wq doesn't quit"
         defer testing.allocator.free(back);
         try testing.expectEqualStrings("abc\n", back);
     }
+}
+
+test "a full disk: :w points to :w!, which writes in place; when that fails too, no hint (review F1-final 2)" {
+    var f: Fixture = undefined;
+    try f.init("abc\n");
+    defer f.deinit();
+    f.app.save_fn = Failing(error.NoSpaceLeft).save;
+    f.typeText("i");
+    f.typeText("x");
+    f.keyDown(input.keys.keysym.escape, .escape, .{}, 1);
+    f.typeText(":");
+    f.typeText("w!");
+    f.keyDown(input.keys.keysym.enter, .enter, .{}, 2);
+    try testing.expectEqualStrings("\"binsar.md\" E514: Write error (file system full?)", f.app.ed.message.text());
+    try testing.expect(f.app.doc.dirty());
 }
 
 test ":w! after the disk changed writes anyway" {
@@ -751,7 +770,7 @@ test "a click places the cursor where the view drew that character" {
     defer f.deinit();
     const v = &f.app.view;
     const l = v.lineLayout(&f.app.doc, 1);
-    const s = l.stops.items[3];
+    const s = l.pieces.items[0].stops.items[3];
     const y = v.m.editorTop() + v.top_y + v.m.line_h * 1.5;
     try testing.expectEqual(Press.none, f.app.press(v.gutter.width + s.x + 1, y));
     try testing.expectEqual(f.app.doc.lineRange(1).start + 3, f.app.ed.cursor);

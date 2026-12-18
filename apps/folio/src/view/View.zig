@@ -71,8 +71,10 @@ painted: ?Placed = null,
 shown: ?Placed = null,
 /// Laid-out lines by line number, valid for `version` and `wrap_w`.
 cache: std.AutoHashMapUnmanaged(usize, *LineLayout) = .empty,
-/// Layouts no line uses, kept for reuse (they keep their memory).
+/// Layouts no line uses, kept for reuse (they keep their memory; a long line's are freed).
 spare: std.ArrayList(*LineLayout) = .empty,
+/// What laying out a line needs only while it runs, shared by all.
+layout_scratch: layout.Scratch = .{},
 version: u64 = 0,
 wrap_w: f32 = 0,
 /// How many digits the line numbers were sized for.
@@ -105,12 +107,19 @@ pub fn deinit(v: *View) void {
     for (v.spare.items) |l| v.freeLayout(l);
     v.spare.deinit(v.gpa);
     v.scratch.deinit(v.gpa);
+    v.layout_scratch.deinit(v.gpa);
     v.* = undefined;
 }
 
 fn freeLayout(v: *View, l: *LineLayout) void {
     l.deinit(v.gpa);
     v.gpa.destroy(l);
+}
+
+/// A layout no line uses any more: kept for reuse, unless it was a long line's (megabytes).
+fn retire(v: *View, l: *LineLayout) void {
+    if (l.pieces.items.len > 1) return v.freeLayout(l);
+    v.spare.append(v.gpa, l) catch v.freeLayout(l);
 }
 
 fn docStyle(v: *const View) text.Style {
@@ -139,12 +148,15 @@ pub fn sync(v: *View, doc: *const Document) void {
         const w = text.measure(v.fonts, .{ .face = face_regular, .size = v.m.num_size }, widest);
         v.gutter = v.m.gutter(w);
     }
+    if (doc.version != v.version) {
+        if (doc.changedSince(v.version)) |c| v.shift(c) else v.forgetAll();
+    }
     const wrap_w = @max(v.m.width - v.gutter.width - v.m.pad_right, 1);
     if (wrap_w != v.wrap_w) {
         v.wrap_w = wrap_w;
-        v.forgetAll();
-    } else if (doc.version != v.version) {
-        if (doc.changedSince(v.version)) |c| v.shift(c) else v.forgetAll();
+        // Glyph positions don't depend on the width: every line keeps them and wraps again.
+        var it = v.cache.valueIterator();
+        while (it.next()) |l| l.*.stale = true;
     }
     v.version = doc.version;
     // The anchor's line may be gone.
@@ -162,14 +174,24 @@ pub fn sync(v: *View, doc: *const Document) void {
 
 fn forgetAll(v: *View) void {
     var it = v.cache.valueIterator();
-    while (it.next()) |l| v.spare.append(v.gpa, l.*) catch v.freeLayout(l.*);
+    while (it.next()) |l| v.retire(l.*);
     v.cache.clearRetainingCapacity();
 }
 
 /// Applies `Document.Changes`: lines before `first` keep their layout, lines from `end - delta`
-/// on move by `delta`, the ones between are gone. The anchor moves with its line.
+/// on move by `delta`, the ones between are gone (or, when no line came or went, marked stale:
+/// laid out again when next asked for, keeping the pieces of a long line that didn't change).
+/// The anchor moves with its line.
 fn shift(v: *View, c: Document.Changes) void {
     const old_end: usize = @intCast(@as(isize, @intCast(c.end)) - c.delta);
+    if (c.delta == 0 and c.end - c.first <= v.cache.count()) {
+        // Typing within lines: nothing moves, so the map stays as it is (review F1-final 5:
+        // rebuilding it made each key cost more the more lines had been seen).
+        for (c.first..c.end) |line| if (v.cache.get(line)) |l| {
+            l.stale = true;
+        };
+        return;
+    }
     var moved: std.ArrayList(struct { line: usize, l: *LineLayout }) = .empty;
     defer moved.deinit(v.gpa);
     var it = v.cache.iterator();
@@ -181,7 +203,7 @@ fn shift(v: *View, c: Document.Changes) void {
                 v.freeLayout(e.value_ptr.*);
                 continue;
             };
-        } else v.spare.append(v.gpa, e.value_ptr.*) catch v.freeLayout(e.value_ptr.*);
+        } else v.retire(e.value_ptr.*);
     }
     // Take out everything at or after `first`, then put back the ones that moved.
     var keep: std.AutoHashMapUnmanaged(usize, *LineLayout) = .empty;
@@ -256,29 +278,34 @@ fn lineBytes(v: *View, doc: *const Document, line: usize) []const u8 {
 
 /// Line `line` laid out (cached). Out of memory gives an empty line, so drawing goes on.
 pub fn lineLayout(v: *View, doc: *const Document, line: usize) *const LineLayout {
-    if (v.cache.get(line)) |l| return l;
-    const l = v.spare.pop() orelse blk: {
+    const cached = v.cache.get(line);
+    if (cached) |l| if (!l.stale) return l;
+    const l = cached orelse v.spare.pop() orelse blk: {
         const fresh = v.gpa.create(LineLayout) catch return v.emptyLayout();
         fresh.* = .{};
         break :blk fresh;
     };
     const bytes = v.lineBytes(doc, line);
-    l.layout(v.gpa, v.fonts, v.docStyle(), bytes, v.wrap_w) catch {
-        v.spare.append(v.gpa, l) catch v.freeLayout(l);
+    l.layout(v.gpa, v.fonts, v.docStyle(), bytes, v.wrap_w, &v.layout_scratch) catch {
+        if (cached != null) _ = v.cache.remove(line);
+        v.retire(l);
         return v.emptyLayout();
     };
+    l.stale = false;
     v.laid_out += 1;
-    v.cache.put(v.gpa, line, l) catch {
-        v.spare.append(v.gpa, l) catch v.freeLayout(l);
+    if (cached == null) v.cache.put(v.gpa, line, l) catch {
+        v.retire(l);
         return v.emptyLayout();
     };
     return l;
 }
 
 /// What a line that couldn't be laid out (no memory) shows: one empty row.
-var empty_rows = [1]layout.Row{.{ .first = 0, .end = 0 }};
+var empty_pieces = [1]layout.Piece{.{}};
+var empty_rows = [1]layout.Row{.{ .piece = 0, .first = 0, .end = 0 }};
 
 fn emptyLayout(v: *View) *const LineLayout {
+    v.fallback.pieces.items = &empty_pieces;
     v.fallback.rows.items = &empty_rows;
     return &v.fallback;
 }
@@ -542,7 +569,8 @@ fn paintRows(v: *View, list: *draw.List, s: Scene) !void {
             }
             const top = v.centredTop(face_regular, m.doc, y, m.line_h);
             const x0 = v.gutter.width - l.rowX(row);
-            try v.addRun(list, l, bytes, row.first, row.end, x0, top, t.text);
+            const p = l.pieceOf(row);
+            try v.addRun(list, p, bytes[p.start..][0..p.len], row.first, row.end, x0, top, t.text);
             // The `:` line and the prompt take the keyboard: the reference hides the cursor then.
             if (active and s.prompt == null and s.ed.mode != .command) {
                 const at: u32 = @intCast(s.ed.cursor - start);
@@ -569,9 +597,10 @@ fn paintRows(v: *View, list: *draw.List, s: Scene) !void {
     }
 }
 
-/// Draws stops `first` to `end` of `l` (a row), as runs between tabs, shifted by `x0`.
-fn addRun(v: *View, list: *draw.List, l: *const LineLayout, bytes: []const u8, first: u32, end: u32, x0: f32, top: f32, color: Color) !void {
-    const stops = l.stops.items;
+/// Draws stops `first` to `end` of piece `p` (a row; `bytes` are the piece's), as runs between
+/// tabs, shifted by `x0`.
+fn addRun(v: *View, list: *draw.List, p: *const layout.Piece, bytes: []const u8, first: u32, end: u32, x0: f32, top: f32, color: Color) !void {
+    const stops = p.stops.items;
     var i = first;
     while (i < end) {
         if (stops[i].kind == .tab) {
@@ -582,7 +611,7 @@ fn addRun(v: *View, list: *draw.List, l: *const LineLayout, bytes: []const u8, f
         while (j < end and stops[j].kind != .tab) j += 1;
         const from = stops[i].at;
         const to = if (j < stops.len) stops[j].at else @as(u32, @intCast(bytes.len));
-        const right = if (j < stops.len) stops[j].x else l.end_x;
+        const right = p.xAt(j);
         _ = try text.render.addMeasured(list, v.fonts, v.docStyle(), x0 + stops[i].x, top, color, bytes[from..to], right - stops[i].x, null);
         i = j;
     }
@@ -809,9 +838,10 @@ test "a click on the second row of a wrapped line lands in that row, by the draw
     const second = l.rowBytes(l.rows.items[1]);
     const line_top = f.view.m.editorTop() + f.view.top_y + f.view.m.line_h;
     // The middle of the row's third cluster.
-    const stops = l.stops.items;
-    const s = stops[l.rows.items[1].first + 2];
-    const x = f.view.gutter.width + s.x - l.rowX(l.rows.items[1]) + s.w * 0.4;
+    const p = l.pieceOf(l.rows.items[1]);
+    const i = l.rows.items[1].first + 2;
+    const s = p.stops.items[i];
+    const x = f.view.gutter.width + s.x - l.rowX(l.rows.items[1]) + p.width(i) * 0.4;
     const at = f.view.hit(&f.doc, x, line_top + f.view.m.line_h * 1.5);
     try std.testing.expectEqual(f.doc.lineRange(1).start + second[0] + 2, at);
     // Past the end of the first row: its last cluster, not the next row's first.
@@ -881,8 +911,13 @@ test "an edit lays out only the line it changed; the lines after it keep their l
     defer list.deinit();
     try f.view.paint(&list, f.scene());
     const before = f.view.laid_out;
+    const map = f.view.cache.metadata;
+    const d_layout = f.view.cache.get(3).?;
     try f.doc.replace(.{ .start = 2, .end = 2 }, "x");
     f.view.sync(&f.doc);
+    // Typing within a line keeps the map as it is: no rebuild per key (review F1-final 5).
+    try std.testing.expectEqual(map, f.view.cache.metadata);
+    try std.testing.expectEqual(d_layout, f.view.cache.get(3).?);
     try f.view.paint(&list, f.scene());
     try std.testing.expectEqual(before + 1, f.view.laid_out);
     // An inserted line: the core counts it and the line it split as changed; "c" and "d" keep
@@ -891,6 +926,60 @@ test "an edit lays out only the line it changed; the lines after it keep their l
     f.view.sync(&f.doc);
     try f.view.paint(&list, f.scene());
     try std.testing.expectEqual(before + 3, f.view.laid_out);
+}
+
+test "typing in a long line lays out only the piece it is in; the line keeps its layout (review F1-final 3)" {
+    // "top", then 96,000 bytes of words of 1 to 9 letters on one line, then "end".
+    const gpa = std.testing.allocator;
+    var bytes: std.ArrayList(u8) = .empty;
+    defer bytes.deinit(gpa);
+    try bytes.appendSlice(gpa, "top\n");
+    var prng: std.Random.DefaultPrng = .init(7);
+    while (bytes.items.len < 4 + 96_000) {
+        for (0..prng.random().intRangeAtMost(usize, 1, 9)) |_| try bytes.append(gpa, 'a' + prng.random().uintLessThan(u8, 26));
+        try bytes.append(gpa, ' ');
+    }
+    const long = bytes.items.len - 4;
+    try bytes.appendSlice(gpa, "\nend");
+    var f: Fixture = undefined;
+    try f.init(bytes.items, 920, 724);
+    defer f.deinit();
+    var list: draw.List = .init(std.testing.allocator);
+    defer list.deinit();
+    try f.view.paint(&list, f.scene());
+    const l = f.view.cache.get(1).?;
+    try std.testing.expect(l.pieces.items.len > 2);
+    const at = f.doc.lineRange(1).start + 50_000;
+    try f.doc.replace(.{ .start = at, .end = at }, "x");
+    f.view.sync(&f.doc);
+    try f.view.paint(&list, f.scene());
+    const again = f.view.lineLayout(&f.doc, 1);
+    try std.testing.expectEqual(@as(*const LineLayout, l), again);
+    try std.testing.expect(again.laid >= 1 and again.laid <= 3);
+    try std.testing.expectEqual(long + 1, again.len);
+}
+
+test "a resize wraps every line again at the new width, without laying out its glyphs again" {
+    var f: Fixture = undefined;
+    try f.init(comptime "short\n" ++ repeat("word ", 60) ++ "\nend", 920, 724);
+    defer f.deinit();
+    var list: draw.List = .init(std.testing.allocator);
+    defer list.deinit();
+    try f.view.paint(&list, f.scene());
+    const wide = f.view.lineLayout(&f.doc, 1).rows.items.len;
+    // Narrower, at the same font size (it steps down below 800).
+    f.view.resize(&f.doc, 820, 724);
+    try f.view.paint(&list, f.scene());
+    const l = f.view.lineLayout(&f.doc, 1);
+    try std.testing.expect(l.rows.items.len > wide);
+    try std.testing.expectEqual(@as(usize, 0), l.laid);
+    // As a fresh layout at that width.
+    var fresh: LineLayout = .{};
+    defer fresh.deinit(std.testing.allocator);
+    var scratch: layout.Scratch = .{};
+    defer scratch.deinit(std.testing.allocator);
+    try fresh.layout(std.testing.allocator, &f.fonts, f.view.docStyle(), f.view.lineBytes(&f.doc, 1), f.view.wrap_w, &scratch);
+    try std.testing.expectEqualSlices(layout.Row, fresh.rows.items, l.rows.items);
 }
 
 test "a cursor move redraws only the rows it left and entered and the status bar's position" {

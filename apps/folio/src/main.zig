@@ -186,7 +186,7 @@ fn run(io: Io, environ: std.process.Environ, path: []const u8, started: u64) u8 
     // Before the rescue note, which matters more and so is the one left showing.
     if (font.unsure) app.ed.say(.info, "fontconfig's fc-match didn't answer within a second, so the font is {s} for now", .{font.name()});
     var found_copy: rescue.Copy = .{};
-    if (rescue.find(io, path, env, &found_copy)) app.ed.say(.err, "{s} holds text folio rescued when it last had to stop. Compare it with this file, then delete it", .{found_copy.path()});
+    sayRescued(&app.ed, rescue.find(io, path, env, &found_copy), found_copy.path());
 
     // From here a stop signal waits for the loop, which rescues unsaved changes first. (After
     // the font lookup: a child started with these blocked would keep them blocked.)
@@ -256,6 +256,16 @@ fn rescueLine(io: Io, env: sys.Environ, path: []const u8, doc: *const core.Docum
         line.len = short.len;
     }
     return line;
+}
+
+/// The status bar's note on opening a file that has `count` rescue copies newer than it, the
+/// newest at `newest`.
+fn sayRescued(ed: *core.Editor, count: usize, newest: []const u8) void {
+    switch (count) {
+        0 => {},
+        1 => ed.say(.err, "{s} holds text folio rescued when it last had to stop. Compare it with this file, then delete it", .{newest}),
+        else => ed.say(.err, "{s} holds text folio rescued when it last had to stop, the newest of {d} rescue copies. Compare them with this file, then delete them", .{ newest, count }),
+    }
 }
 
 fn oom(io: Io) u8 {
@@ -341,6 +351,19 @@ test "stopping: a clean file says why; unsaved changes go to a rescue copy, name
     const back = try tmp.dir.readFileAlloc(io, "#note.md#", gpa, .limited(100));
     defer gpa.free(back);
     try std.testing.expectEqualStrings("not saved\n", back);
+}
+
+test "the note on opening a file with rescue copies names the newest and counts them" {
+    var doc: core.Document = try .init(std.testing.allocator, "");
+    defer doc.deinit();
+    var ed: core.Editor = .init(std.testing.allocator, &doc);
+    defer ed.deinit();
+    sayRescued(&ed, 0, "/n/#a.md#");
+    try std.testing.expectEqualStrings("", ed.message.text());
+    sayRescued(&ed, 1, "/n/#a.md#");
+    try std.testing.expectEqualStrings("/n/#a.md# holds text folio rescued when it last had to stop. Compare it with this file, then delete it", ed.message.text());
+    sayRescued(&ed, 3, "/n/#a.md#.3");
+    try std.testing.expectEqualStrings("/n/#a.md#.3 holds text folio rescued when it last had to stop, the newest of 3 rescue copies. Compare them with this file, then delete them", ed.message.text());
 }
 
 test "an opened file is held once, by its document, not twice for the session (review A8)" {

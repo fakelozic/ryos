@@ -579,7 +579,7 @@ test "a click on a wrapped line, and the wheel, go where the drawing says" {
     try testing.expect(l.rows.items.len >= 2);
     // The second row's fourth cluster, by the layout the view draws.
     const row = l.rows.items[1];
-    const s = l.stops.items[row.first + 3];
+    const s = l.pieceOf(row).stops.items[row.first + 3];
     const x = v.gutter.width + s.x - l.rowX(row) + 1;
     // Line 0 is one row; line 1's second row is the third row down.
     const y = v.m.editorTop() + v.top_y + v.m.line_h * 2.5;

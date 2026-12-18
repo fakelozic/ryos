@@ -36,7 +36,25 @@ const Edit = struct {
         e.inserted.deinit(gpa);
     }
 };
-const Group = struct { edits: std.ArrayList(Edit) = .empty, before: u64, after: u64, cursor: usize };
+const Group = struct {
+    edits: std.ArrayList(Edit) = .empty,
+    before: u64,
+    after: u64,
+    cursor: usize,
+    /// The memory it holds, counted when it is committed (it doesn't change after).
+    cost: usize = 0,
+
+    fn measure(g: *const Group) usize {
+        var n: usize = @sizeOf(Group) + g.edits.capacity * @sizeOf(Edit);
+        for (g.edits.items) |*e| n += e.removed.capacity + e.inserted.capacity;
+        return n;
+    }
+};
+
+/// How much memory undo and redo history may hold before the oldest steps go, as Emacs's
+/// `undo-strong-limit` does (review F1-final 4). A day of writing holds about 1 MB, so it is
+/// for huge pastes and replacements. The newest step always stays, however big.
+pub const history_limit_default: usize = 64 << 20;
 
 /// Which lines changed between two versions: lines before `first` are as they were, and line
 /// `i >= end` is the line that was `i - delta`. Lines `first` to `end` are new or changed.
@@ -83,6 +101,9 @@ line_ending: LineEnding = .lf,
 bom: bool = false,
 undo_stack: std.ArrayList(Group) = .empty,
 redo_stack: std.ArrayList(Group) = .empty,
+/// What the groups in both stacks hold (their `cost`s).
+history_bytes: usize = 0,
+history_limit: usize = history_limit_default,
 /// Nesting of `begin`/`commit`; edits made while > 0 join `open`.
 depth: u32 = 0,
 open: ?Group = null,
@@ -217,7 +238,24 @@ pub fn commit(d: *Document) !void {
         return;
     }
     // `replace` made room for it.
+    g.cost = g.measure();
     d.undo_stack.appendAssumeCapacity(g);
+    d.history_bytes += g.cost;
+    if (d.history_bytes > d.history_limit) d.forgetOldest();
+}
+
+/// Drops the oldest undo steps until history is down to three quarters of the limit: in a
+/// batch, so a long session over the limit moves the stack once per many steps, not each time.
+fn forgetOldest(d: *Document) void {
+    const goal = d.history_limit / 4 * 3;
+    const groups = d.undo_stack.items;
+    var n: usize = 0;
+    // The redo stack is empty here (a new edit cleared it), so this is all of history.
+    while (n + 1 < groups.len and d.history_bytes > goal) : (n += 1) {
+        d.history_bytes -= groups[n].cost;
+        freeGroup(d.gpa, &groups[n]);
+    }
+    d.undo_stack.replaceRangeAssumeCapacity(0, n, &.{});
 }
 
 /// Replaces the bytes in `r` with `with`. Outside a group it is a group of its own. On error
@@ -233,7 +271,10 @@ pub fn replace(d: *Document, r: Range, with: []const u8) !void {
     try d.reserve(with.len, std.mem.countScalar(u8, with, '\n'));
     try d.record(r, with);
 
-    for (d.redo_stack.items) |*g| freeGroup(d.gpa, g);
+    for (d.redo_stack.items) |*g| {
+        d.history_bytes -= g.cost;
+        freeGroup(d.gpa, g);
+    }
     d.redo_stack.clearRetainingCapacity();
     const changes = d.apply(r.start, r.len(), with);
     d.state = d.next_state;
