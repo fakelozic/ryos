@@ -1199,6 +1199,8 @@ const big_sum = 40;
 const big_answer = 46;
 /// The line under the sum: its answer so far, or what went wrong.
 const res_base = 22;
+/// "Click to copy" and "Copied" in that line: a caption, as small as a last sum's row.
+const note_size = 13;
 /// A last sum's row in the display: the sum, then its answer after it.
 const drow_sum = 14;
 const drow_answer = 16;
@@ -1306,7 +1308,7 @@ fn display(ui: *Ui, app: *App, g: Geo, pal: *const theme.Palette, avoid: Rect) v
         element(ui, "note");
         const words_ = app.note.text();
         const a: f32 = if (app.note == .copied) copied_a else 1;
-        rightLine(ui, style(face, fitSize(ui, face, words_, res_size, 13, room)), words_, right, res_bottom, res_line, faded(pal.muted, a));
+        rightLine(ui, style(face, fitSize(ui, face, words_, note_size, 11, room)), words_, right, res_bottom, res_line, faded(pal.muted, a));
     }
 }
 
