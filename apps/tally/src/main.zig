@@ -417,6 +417,7 @@ test {
     _ = engine;
     _ = history;
     _ = @import("theme.zig");
+    _ = @import("glow.zig");
     _ = screen;
     _ = @import("scenes.zig");
     _ = @import("centre.zig");

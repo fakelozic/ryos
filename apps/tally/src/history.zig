@@ -7,7 +7,7 @@
 //! The file, line by line:
 //!
 //!     tally 1
-//!     look quiet            quiet | dot
+//!     look quiet            quiet | dot | glow
 //!     mode system           system | dark | light
 //!     keys basic            basic | science
 //!     angle deg             deg | rad

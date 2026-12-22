@@ -1,4 +1,4 @@
-//! Tally's two looks, each light and dark: the phone calculator's colours
+//! Tally's three looks, each light and dark. Two are the phone calculator's colours
 //! (zroid-tools/apps/calculator/src/theme.zig) with the PC's own: the history column and the
 //! science keys, as the design prototype has them (ryos/apps/tally/design/prototypes.html,
 //! `.look-quiet` and `.look-dot`, `--tape` and `--sci`). The science keys are clearer than
@@ -8,6 +8,8 @@
 //! - **Quiet**: keys without faces, only labels, regular (400) Inter Display; a solid round "="
 //!   in papaya (#FF8000), the one thing that stands out.
 //! - **Dot**: round keys with faces, JetBrains Mono digits, a red "=".
+//! - **Glow** (2026-12-23): Watchtower's colours (its `src/look.zig`): a blue-grey night or a pale
+//!   day, blue operators, one orange "=", and its grained light behind the keys (`glow.zig`).
 //!
 //! Every label reads at 4.5:1 or better on what it sits on (WCAG AA), checked in the tests. WCAG
 //! passes dark pairs that read poorly, so the dark looks' grey text and Quiet's dark operators
@@ -18,7 +20,8 @@ const std = @import("std");
 const zui = @import("zui");
 const Color = zui.draw.Color;
 
-pub const Look = enum { quiet, dot };
+pub const Look = enum { quiet, dot, glow };
+pub const looks = @typeInfo(Look).@"enum".field_names.len;
 
 pub const Palette = struct {
     bg: Color,
@@ -136,11 +139,72 @@ pub const dot_light: Palette = .{
     .accent = hex(0xc4141c),
 };
 
+/// The key faces are solid: the light goes behind them, never through a label.
+pub const glow_dark: Palette = .{
+    .bg = hex(0x101116),
+    .ink = hex(0xf4f5fb),
+    .muted = hex(0xb1b5c6),
+    .faint = hex(0x272931),
+    .key = hex(0x1a1c24),
+    .key_ink = hex(0xf4f5fb),
+    .fn_face = hex(0x272a35),
+    .fn_ink = hex(0xd9dbe6),
+    .op = hex(0x20222c),
+    .op_ink = hex(0xa9b6ff),
+    .eq = hex(0xff8045),
+    .eq_ink = hex(0x1f0a02),
+    .sci = hex(0x1a1c24),
+    .sci_ink = hex(0xd9dbe6),
+    .err = hex(0xff8888),
+    .tape = hex(0x14151b),
+    .sheet = hex(0x1a1c25),
+    .accent = hex(0xff8045),
+};
+
+pub const glow_light: Palette = .{
+    .bg = hex(0xf1f3f8),
+    .ink = hex(0x151720),
+    .muted = hex(0x5d6476),
+    .faint = hex(0xd9dde6),
+    .key = hex(0xffffff),
+    .key_ink = hex(0x151720),
+    .fn_face = hex(0xe5e8f0),
+    .fn_ink = hex(0x353945),
+    .op = hex(0xfcfdff),
+    .op_ink = hex(0x364ddc),
+    .eq = hex(0xff6c2e),
+    .eq_ink = hex(0x1f0a02),
+    .sci = hex(0xffffff),
+    .sci_ink = hex(0x353945),
+    .err = hex(0xb82236),
+    .tape = hex(0xe9ecf3),
+    .sheet = hex(0xfcfdff),
+    .accent = hex(0xb93c0c),
+};
+
 pub fn palette(look: Look, dark: bool) *const Palette {
     return switch (look) {
         .quiet => if (dark) &quiet_dark else &quiet_light,
         .dot => if (dark) &dot_dark else &dot_light,
+        .glow => if (dark) &glow_dark else &glow_light,
     };
+}
+
+/// A look `dark` of the way from its light colours to its dark ones.
+pub fn at(look: Look, dark: f32) Palette {
+    return mixed(palette(look, false), palette(look, true), dark);
+}
+
+/// The looks mixed by their weights: for fading from one to another, also when a third is picked
+/// on the way. At least one weight is more than 0.
+pub fn blend(from: *const [looks]Palette, weights: [looks]f32) Palette {
+    var out = from[0];
+    var sum = weights[0];
+    for (from[1..], weights[1..]) |*p, w| if (w > 0) {
+        sum += w;
+        out = mixed(&out, p, w / sum);
+    };
+    return out;
 }
 
 /// Every colour of two palettes mixed: `t` 0 is `a`, 1 is `b`. For fading from one look or mode
@@ -199,7 +263,7 @@ test "apca matches apca-w3's own figures" {
 }
 
 test "the dark looks' grey text and labels reach APCA Lc 60" {
-    for ([_]*const Palette{ &quiet_dark, &dot_dark }) |p| {
+    for ([_]*const Palette{ &quiet_dark, &dot_dark, &glow_dark }) |p| {
         const pairs = [_][2]Color{
             .{ p.muted, p.bg },
             .{ p.muted, p.tape },
@@ -229,7 +293,7 @@ fn over(face: Color, under: Color) Color {
 }
 
 test "every label reads at 4.5:1 or better" {
-    for ([_]*const Palette{ &quiet_dark, &quiet_light, &dot_dark, &dot_light }) |p| {
+    for ([_]*const Palette{ &quiet_dark, &quiet_light, &dot_dark, &dot_light, &glow_dark, &glow_light }) |p| {
         const pairs = [_][2]Color{
             .{ p.ink, p.bg },
             .{ p.muted, p.bg },
@@ -241,6 +305,8 @@ test "every label reads at 4.5:1 or better" {
             .{ p.sci_ink, over(p.sci, p.bg) },
             .{ p.err, p.bg },
             .{ p.accent, p.tape },
+            .{ p.accent, p.sheet },
+            .{ p.eq_ink, p.eq },
         };
         for (pairs) |pair| {
             const r = contrast(pair[0], pair[1]);

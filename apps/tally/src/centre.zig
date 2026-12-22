@@ -137,6 +137,7 @@ pub fn report(gpa: std.mem.Allocator, fonts: *const zui.text.Fonts, all: bool, l
     const which = [_]scenes.Scene{
         .{ .name = "basic quiet dark", .scale = scale },
         .{ .name = "basic dot dark", .look = .dot, .scale = scale },
+        .{ .name = "basic glow dark", .look = .glow, .scale = scale },
         .{ .name = "science quiet light", .keys = .science, .dark = false, .scale = scale },
         .{ .name = "science dot light", .keys = .science, .look = .dot, .dark = false, .scale = scale },
     };

@@ -6,7 +6,7 @@
 //! the phone calculator's (zroid-tools/apps/calculator/src/screen.zig). Every size here is the
 //! prototype's, in logical pixels.
 //!
-//! Every key is a circle, in both looks (on the phone Dot's are tiles; on the PC the user wanted
+//! Every key is a circle, in every look (on the phone Dot's are tiles; on the PC the user wanted
 //! circles). A key acts when it goes down; a press runs Tally's dither light out from the pointer
 //! inside the circle and fades in 0.3 s: the one textured thing in a flat, calm window, the break
 //! that gives it character. Nothing grows, shrinks or shakes. = moves the sum up into the last
@@ -33,6 +33,7 @@ const ms = motion.ms;
 const engine = @import("engine.zig");
 const history = @import("history.zig");
 const theme = @import("theme.zig");
+const glow = @import("glow.zig");
 const fonts_mod = @import("fonts.zig");
 const label_mod = @import("label.zig");
 const Face = fonts_mod.Face;
@@ -272,11 +273,15 @@ pub const App = struct {
     /// has replaced it when it differs (`shared.zig`).
     known: ?u64 = null,
 
-    look_t: Tween = .init(0, 250, ease),
+    /// How much of each look shows: one of them all of it, or two or more while they change.
+    look_w: [theme.looks]Tween = .{ .init(1, 250, ease), .init(0, 250, ease), .init(0, 250, ease) },
+    /// Glow's light behind the keys, and the small one on its tile.
+    light: glow.Painter,
+    tile_light: glow.Painter,
     dark_t: Tween = .init(1, 250, ease),
     card_open: bool = false,
     card_t: Tween = .init(0, 220, glide),
-    tile_on: [2]Tween = .{ .init(1, 250, ease_out), .init(0, 250, ease_out) },
+    tile_on: [theme.looks]Tween = .{ .init(1, 250, ease_out), .init(0, 250, ease_out), .init(0, 250, ease_out) },
     sky_t: Tween = .init(1, 420, ease),
     morph_t: Tween = .init(1, 450, settle),
     rays_t: Tween = .init(0, 300, ease),
@@ -339,6 +344,8 @@ pub const App = struct {
     answer_rect: ?Rect = null,
     /// What the line under the answer said in the last frame (for tests).
     note: Note = .none,
+    /// Where the card's tiles were drawn: the looks, then the mode (for tests).
+    tiles: [theme.looks + 1]Rect = @splat(.{}),
     /// Where the undo's button was drawn, while it is offered (for tests).
     undo_btn: ?Rect = null,
     /// Where the mode switch was drawn: its track, then Basic's and Science's places (for tests).
@@ -355,13 +362,15 @@ pub const App = struct {
     const Fit = struct { w: u32, scale: draw.Scale };
 
     pub fn init(gpa: std.mem.Allocator) App {
-        return .{ .gpa = gpa, .hist = .init(gpa), .undo = .init(gpa) };
+        return .{ .gpa = gpa, .hist = .init(gpa), .undo = .init(gpa), .light = .{ .gpa = gpa }, .tile_light = .{ .gpa = gpa } };
     }
 
     pub fn deinit(app: *App) void {
         app.hist.deinit();
         app.undo.deinit();
         app.queued.deinit(app.gpa);
+        app.light.deinit();
+        app.tile_light.deinit();
     }
 
     /// Reads what was kept in `dir` (and keeps things there from now on).
@@ -718,13 +727,18 @@ pub fn view(ui: *Ui, app: *App, env: Env) void {
         app.settled = true;
         settleTracks(app, dark);
     }
-    app.look_t.set(ui, if (settings.look == .dot) 1 else 0, 0);
+    for (&app.look_w, 0..) |*w, i| w.set(ui, if (@backingInt(settings.look) == i) 1 else 0, 0);
     app.dark_t.set(ui, if (dark) 1 else 0, 0);
     setMode(app, ui, dark);
 
-    const pal = currentPalette(app, ui);
-    const quiet = theme.mixed(&theme.quiet_light, &theme.quiet_dark, app.dark_t.get(ui));
-    const dot = theme.mixed(&theme.dot_light, &theme.dot_dark, app.dark_t.get(ui));
+    const dark_t = app.dark_t.get(ui);
+    var looks: [theme.looks]theme.Palette = undefined;
+    var weights: [theme.looks]f32 = undefined;
+    for (&looks, &weights, &app.look_w, 0..) |*p, *w, *tw, i| {
+        p.* = theme.at(@fromBackingInt(@intCast(i)), dark_t);
+        w.* = tw.get(ui);
+    }
+    const pal = theme.blend(&looks, weights);
     app.bg = pal.bg;
     fitKeys(ui, app);
     const q = scienceIn(ui, app);
@@ -747,13 +761,14 @@ pub fn view(ui: *Ui, app: *App, env: Env) void {
         else => {},
     };
 
+    lightBehind(ui, app, g, weights[@backingInt(theme.Look.glow)], dark_t);
     column(ui, app, g, &pal);
     const sw = switchRects(ui, g);
     display(ui, app, g, &pal, sw[0]);
     modeSwitch(ui, app, g, &pal, sw);
     keypad(ui, app, g, &pal);
     toast(ui, app, g, &pal);
-    card(ui, app, env, g, &pal, &quiet, &dot);
+    card(ui, app, env, g, &pal, &looks);
 }
 
 /// The science keys open by themselves when the window is made wide enough for them, and close
@@ -799,21 +814,49 @@ fn scienceIn(ui: *Ui, app: *App) f32 {
     return q;
 }
 
-fn currentPalette(app: *App, ui: *Ui) theme.Palette {
-    const look_t = app.look_t.get(ui);
-    const dark_t = app.dark_t.get(ui);
-    const quiet = theme.mixed(&theme.quiet_light, &theme.quiet_dark, dark_t);
-    const dot = theme.mixed(&theme.dot_light, &theme.dot_dark, dark_t);
-    return theme.mixed(&quiet, &dot, look_t);
+/// Glow's light, from the window's bottom right corner up behind the keys, `a` of it.
+fn lightBehind(ui: *Ui, app: *App, g: Geo, a: f32, dark: f32) void {
+    if (a <= 0) return app.light.forget();
+    const f = ui.info.scale.factor();
+    const to = g.main.snapped(ui.info.scale);
+    const need: u32 = @intFromFloat(@ceil(to.w * f));
+    if (need == 0) return;
+    const high: u32 = @intFromFloat(@ceil(glow.Picture.tall * f));
+    // A bit wider than needed: a window growing by a few pixels a frame isn't painted anew each time.
+    var pic: glow.Picture = .{ .width = std.mem.alignForward(u32, need, 256), .height = high, .scale = f, .dark = dark >= 0.5 };
+    if (app.light.now) |x| if (x.width >= need and x.width <= pic.width + 512) {
+        pic.width = x.width;
+    };
+    app.light.want(pic) catch return;
+    // Between dark and light it goes out and comes back in the other's inks.
+    const shown = a * @abs(2 * dark - 1);
+    if (shown <= 0) return;
+    element(ui, "light");
+    ui.list.pushClip(to) catch |e| ui.fail(e);
+    const w = @as(f32, @floatFromInt(pic.width)) / f;
+    const h = @as(f32, @floatFromInt(pic.height)) / f;
+    ui.list.image(.{ .rect = .{ .x = to.right() - w, .y = to.bottom() - h, .w = w, .h = h }, .image = .{ .pixels = app.light.pixels, .width = pic.width, .height = pic.height, .id = app.light.id }, .opacity = shown }) catch |e| ui.fail(e);
+    ui.list.popClip() catch |e| ui.fail(e);
+}
+
+/// The one warm or red colour of a look, for Undo, its six seconds and the wipe's edge.
+fn accentOf(look: theme.Look, pal: *const theme.Palette) Color {
+    return switch (look) {
+        .quiet => pal.op_ink,
+        .dot => pal.eq,
+        .glow => pal.accent,
+    };
 }
 
 fn settleTracks(app: *App, dark: bool) void {
     const s = app.saved.settings;
     const d: f32 = if (dark) 1 else 0;
-    app.look_t.jump(if (s.look == .dot) 1 else 0);
     app.dark_t.jump(d);
-    app.tile_on[0].jump(if (s.look == .quiet) 1 else 0);
-    app.tile_on[1].jump(if (s.look == .dot) 1 else 0);
+    for (&app.look_w, &app.tile_on, 0..) |*w, *on, i| {
+        const v: f32 = if (@backingInt(s.look) == i) 1 else 0;
+        w.jump(v);
+        on.jump(v);
+    }
     app.sky_t.jump(d);
     app.morph_t.jump(d);
     app.rays_t.jump(1 - d);
@@ -990,7 +1033,7 @@ const KeyLook = struct {
 pub fn labelOf(i: usize, look: theme.Look, d: f32) Label {
     const k = keys[i];
     const dot = look == .dot;
-    const face: Face = if (!dot) .light else if (k.kind == .num) .mono else .display;
+    const face: Face = if (look == .quiet) .light else if (dot and k.kind == .num) .mono else .display;
     // + − × ÷ = have less ink than a digit at the same size: a little bigger, they look as big.
     const share: f32 = switch (k.kind) {
         .num => 0.42,
@@ -1124,11 +1167,19 @@ fn pressLight(ui: *Ui, app: *App, i: usize, kl: KeyLook, f: Rect, now: u64) void
             continue;
         }
         ui.request(.frame);
-        ui.list.dithered(f, .{ .burst = .{ .radius = f.w / 2, .exponent = draw.circle_exponent, .light = .{
-            .from = .{ p.x, p.y },
-            .t = t,
-            .color = kl.light,
-        } } }) catch |e| ui.fail(e);
+        ui.list.dithered(f, .{
+            .burst = .{
+                .radius = f.w / 2,
+                .exponent = draw.circle_exponent,
+                .light = .{
+                    .from = .{ p.x, p.y },
+                    .t = t,
+                    .color = kl.light,
+                    // As fine as the light behind the keys.
+                    .dot = if (app.saved.settings.look == .glow) 1 else 2,
+                },
+            },
+        }) catch |e| ui.fail(e);
     }
 }
 
@@ -1574,8 +1625,12 @@ fn column(ui: *Ui, app: *App, g: Geo, pal: *const theme.Palette) void {
         ui.list.dithered(area, .{ .wipe = .{
             .t = t,
             .under = pal.tape,
-            .edge = if (app.saved.settings.look == .dot) pal.eq else pal.op_ink,
-            .dot = if (app.saved.settings.look == .dot) 4 else 2,
+            .edge = accentOf(app.saved.settings.look, pal),
+            .dot = switch (app.saved.settings.look) {
+                .quiet => 2,
+                .dot => 4,
+                .glow => 1,
+            },
             .round = app.saved.settings.look == .dot,
         } }) catch |err| ui.fail(err);
     }
@@ -1635,7 +1690,7 @@ fn lookButton(ui: *Ui, app: *App, g: Geo, pal: *const theme.Palette) void {
     const x0 = cx - 13;
     if (app.saved.settings.look == .dot) {
         box(ui, .{ .x = x0, .y = cy - 8, .w = 16, .h = 16 }, .{ .radius = 5, .exponent = 4, .fill = pal.key_ink }, null);
-    } else circle(ui, x0 + 8, cy, 8, pal.key_ink);
+    } else circle(ui, x0 + 8, cy, 8, if (app.saved.settings.look == .glow) pal.op_ink else pal.key_ink);
     circle(ui, x0 + 18, cy, 10, pal.tape);
     circle(ui, x0 + 18, cy, 8, pal.eq);
 }
@@ -1645,25 +1700,24 @@ fn openCard(app: *App, ui: *Ui, open: bool) void {
     app.card_t.set(ui, if (open) 1 else 0, 0);
 }
 
-fn card(ui: *Ui, app: *App, env: Env, g: Geo, pal: *const theme.Palette, quiet: *const theme.Palette, dot: *const theme.Palette) void {
+fn card(ui: *Ui, app: *App, env: Env, g: Geo, pal: *const theme.Palette, looks: *const [theme.looks]theme.Palette) void {
     const t = app.card_t.get(ui);
-    if (t <= 0 and !app.card_open) return;
+    if (t <= 0 and !app.card_open) return app.tile_light.forget();
     const settings = &app.saved.settings;
 
     const head = style(.strong, 13);
     const head_line = lineOf(ui, head);
     const tile_h: f32 = 86;
     const tile_w: f32 = 110;
-    const w: f32 = 16 + tile_w + 10 + tile_w + 10 + tile_h + 16;
-    const h: f32 = 14 + head_line + 12 + tile_h + 16;
+    // Two by two: the looks, and the mode after them.
+    const w: f32 = 16 + tile_w + 10 + tile_w + 16;
+    const h: f32 = 14 + head_line + 12 + tile_h + 10 + tile_h + 16;
     const x = @max(@min(g.look_btn.x - 8, g.win.w - w - 12), 12);
     const r: Rect = .{ .x = x, .y = g.look_btn.bottom() + 8 - 6 * (1 - t), .w = w, .h = h };
     const ty = r.y + 14 + head_line + 12;
-    const tiles = [3]Rect{
-        .{ .x = r.x + 16, .y = ty, .w = tile_w, .h = tile_h },
-        .{ .x = r.x + 16 + tile_w + 10, .y = ty, .w = tile_w, .h = tile_h },
-        .{ .x = r.right() - 16 - tile_h, .y = ty, .w = tile_h, .h = tile_h },
-    };
+    var tiles: [theme.looks + 1]Rect = undefined;
+    for (&tiles, 0..) |*tr, i| tr.* = .{ .x = r.x + 16 + @as(f32, @floatFromInt(i % 2)) * (tile_w + 10), .y = ty + @as(f32, @floatFromInt(i / 2)) * (tile_h + 10), .w = tile_w, .h = tile_h };
+    app.tiles = tiles;
     const dark = app.dark(env);
 
     // Input: a click anywhere else closes it, the look button too (this handle is over it);
@@ -1680,8 +1734,8 @@ fn card(ui: *Ui, app: *App, env: Env, g: Geo, pal: *const theme.Palette, quiet: 
             const ht = handleN(ui, "tile", i, tr);
             if (!clicked(ui, ht, tr)) continue;
             switch (i) {
-                0, 1 => {
-                    const look: theme.Look = if (i == 0) .quiet else .dot;
+                0...theme.looks - 1 => {
+                    const look: theme.Look = @fromBackingInt(@intCast(i));
                     if (settings.look != look) {
                         settings.look = look;
                         app.save();
@@ -1706,9 +1760,8 @@ fn card(ui: *Ui, app: *App, env: Env, g: Geo, pal: *const theme.Palette, quiet: 
     }, .{ .dy = 10, .blur = 30, .color = Color.black.withAlpha(0.3 * t) });
     if (t < 0.02) return;
     leftLine(ui, head, "Look", r.x + 18, r.y + 14, null, faded(pal.muted, t));
-    lookTile(ui, app, tiles[0], .quiet, quiet, 0, t);
-    lookTile(ui, app, tiles[1], .dot, dot, 1, t);
-    modeTile(ui, app, tiles[2], t);
+    for (looks, 0..) |*p, i| lookTile(ui, app, tiles[i], @fromBackingInt(@intCast(i)), p, i, t);
+    modeTile(ui, app, tiles[theme.looks], t);
 }
 
 /// A look's tile is that look: its background, one row of its keys (1 2 3 =) and its name in its
@@ -1722,23 +1775,32 @@ fn lookTile(ui: *Ui, app: *App, t: Rect, look: theme.Look, p: *const theme.Palet
     elementN(ui, "tile", i);
     if (on > 0) box(ui, t.inset(-4), .{ .radius = radius + 4, .exponent = exponent, .border = .{ .width = 2, .color = faded(p.eq, on * a) } }, null);
     box(ui, t, .{ .radius = radius, .exponent = exponent, .fill = faded(p.bg, a), .border = .{ .width = 1, .color = Color.hexAlpha(0x7f7f7f, 0.25 * a) } }, null);
+    if (look == .glow) tileLight(ui, app, t.inset(1), radius - 1, a);
 
     const inside: Rect = .{ .x = t.x + 12, .y = t.y + 11, .w = t.w - 24, .h = t.h - 23 };
     // The name, after a dot that grows in when chosen.
     const name_style: text.Style = if (dot)
         .{ .face = Face.mono.id(), .size = 11.5, .spacing = 1.61 }
     else
-        .{ .face = Face.light.id(), .size = 14, .spacing = 0.14 };
+        .{ .face = if (look == .glow) Face.medium.id() else Face.light.id(), .size = if (look == .glow) 13.5 else 14, .spacing = if (look == .glow) 0 else 0.14 };
     const name_line = lineOf(ui, style(.light, 14));
     const dot_w = 7 * on;
     if (dot_w > 0.1) box(ui, .{ .x = inside.x, .y = inside.y + name_line / 2 - 3.5, .w = dot_w, .h = 7 }, .{ .radius = 3.5, .exponent = draw.circle_exponent, .fill = faded(p.eq, a) }, null);
     const nl = lineOf(ui, name_style);
-    leftLine(ui, name_style, if (dot) "DOT" else "Quiet", inside.x + dot_w + 7, inside.y + (name_line - nl) / 2, null, faded(p.ink, a));
+    leftLine(ui, name_style, switch (look) {
+        .quiet => "Quiet",
+        .dot => "DOT",
+        .glow => "Glow",
+    }, inside.x + dot_w + 7, inside.y + (name_line - nl) / 2, null, faded(p.ink, a));
 
     // 1 2 3 =, all round, as the keys are.
     const kd = @min((inside.w - 12) / 4, 24);
     const ky = inside.bottom() - kd;
-    const ks: text.Style = if (dot) style(.mono, 12) else style(.light, 14);
+    const ks: text.Style = switch (look) {
+        .quiet => style(.light, 14),
+        .dot => style(.mono, 12),
+        .glow => style(.display, 13),
+    };
     const tw = [_][]const u8{ "1", "2", "3", "=" };
     const step = (inside.w - kd) / 3;
     for (tw, 0..) |w, k| {
@@ -1748,6 +1810,17 @@ fn lookTile(ui: *Ui, app: *App, t: Rect, look: theme.Look, p: *const theme.Palet
         if (fill.a > 0) box(ui, kr, .{ .radius = kd / 2, .exponent = draw.circle_exponent, .fill = faded(fill, a) }, null);
         label_mod.add(&ui.list, ui.fonts, &app.labels, .{ .text = .{ .words = w, .style = ks } }, kr, faded(if (eq) p.eq_ink else p.ink, a)) catch |e| ui.fail(e);
     }
+}
+
+/// The light on Glow's own tile, a small one of the one behind the keys.
+fn tileLight(ui: *Ui, app: *App, t: Rect, radius: f32, a: f32) void {
+    const dark = app.dark_t.get(ui);
+    const at = t.snapped(ui.info.scale);
+    const f = ui.info.scale.factor();
+    const pic: glow.Picture = .{ .width = @intFromFloat(@round(at.w * f)), .height = @intFromFloat(@round(at.h * f)), .scale = f, .dark = dark >= 0.5, .size = 0.37 };
+    if (pic.width == 0 or pic.height == 0) return;
+    app.tile_light.want(pic) catch return;
+    ui.list.image(.{ .rect = at, .radius = radius, .exponent = draw.circle_exponent, .image = .{ .pixels = app.tile_light.pixels, .width = pic.width, .height = pic.height, .id = app.tile_light.id }, .opacity = a * @abs(2 * dark - 1) }) catch |e| ui.fail(e);
 }
 
 /// The mode switch: a square, sky-coloured for the mode it is in, with the sun or the moon. Sun
@@ -1840,7 +1913,7 @@ fn capsule(out: *[14][2]f32, ang: f32, from: f32, to: f32, half: f32) void {
 /// The undo after Clear: the phone calculator's card (`zroid-tools/apps/calculator/src/screen.zig`)
 /// in each look, at the top of the history column it cleared, with its text sized to the column.
 /// Quiet: the column's own colour with a soft shadow, Undo as orange text, and the six seconds
-/// as an orange line along the bottom. Dot: a key-grey card in the mono type, a red Undo button,
+/// as an orange line along the bottom; Glow the same, on its lighter card. Dot: a key-grey card in the mono type, a red Undo button,
 /// and twelve red dots going out one each half second.
 fn toast(ui: *Ui, app: *App, g: Geo, pal: *const theme.Palette) void {
     const now = ui.time();
@@ -1854,7 +1927,9 @@ fn toast(ui: *Ui, app: *App, g: Geo, pal: *const theme.Palette) void {
     }
     const a = app.toast_t.get(ui);
     if (a <= 0) return;
-    const dot = app.saved.settings.look == .dot;
+    const look = app.saved.settings.look;
+    const dot = look == .dot;
+    const accent = accentOf(look, pal);
     const tf: Face = if (dot) .mono else .text;
     const bf: Face = if (dot) .mono else .medium;
     const card_w = @max(g.tape.w - 16, 0);
@@ -1893,7 +1968,11 @@ fn toast(ui: *Ui, app: *App, g: Geo, pal: *const theme.Palette) void {
     const radius: f32 = if (dot) 18 else 14;
     const exponent: f32 = if (dot) 4 else draw.circle_exponent;
     const shadow: draw.Shadow = .{ .dy = 8, .blur = 24, .color = Color.black.withAlpha((if (dot) @as(f32, 0.3) else 0.28) * a) };
-    box(ui, panel, .{ .radius = radius, .exponent = exponent, .fill = faded(if (dot) pal.key else pal.tape, a) }, shadow);
+    box(ui, panel, .{ .radius = radius, .exponent = exponent, .fill = faded(switch (look) {
+        .quiet => pal.tape,
+        .dot => pal.key,
+        .glow => pal.sheet,
+    }, a), .border = if (look == .glow) .{ .width = 1, .color = faded(pal.faint, a) } else .{} }, shadow);
     const ty = panel.y + pad_t + (inner_h - words_h) / 2;
     leftLine(ui, title, "History cleared", panel.x + pad_l, ty, null, faded(pal.ink, a));
     var n_buf: [32]u8 = undefined;
@@ -1902,9 +1981,9 @@ fn toast(ui: *Ui, app: *App, g: Geo, pal: *const theme.Palette) void {
     if (dot) {
         box(ui, br, .{ .radius = 10, .exponent = 4, .fill = faded(pal.eq, (if (hovered) @as(f32, 0.85) else 1) * a) }, null);
     } else if (hovered) {
-        box(ui, br, .{ .radius = br.h / 2, .exponent = draw.circle_exponent, .fill = faded(pal.op_ink, 0.12 * a) }, null);
+        box(ui, br, .{ .radius = br.h / 2, .exponent = draw.circle_exponent, .fill = faded(accent, 0.12 * a) }, null);
     }
-    leftLine(ui, bs, "Undo", br.x + btn_pad, br.y + (br.h - lineOf(ui, bs)) / 2, null, faded(if (dot) pal.eq_ink else pal.op_ink, a));
+    leftLine(ui, bs, "Undo", br.x + btn_pad, br.y + (br.h - lineOf(ui, bs)) / 2, null, faded(if (dot) pal.eq_ink else accent, a));
 
     // The six seconds, counting down.
     const at = app.toast_at orelse return;
@@ -1918,7 +1997,9 @@ fn toast(ui: *Ui, app: *App, g: Geo, pal: *const theme.Palette) void {
     } else {
         const gone = @as(f32, @floatFromInt(now -| at)) / @as(f32, @floatFromInt(ms(toast_ms)));
         ui.list.pushClip(panel) catch |e| ui.fail(e);
-        box(ui, .{ .x = panel.x, .y = panel.bottom() - 2, .w = panel.w * @max(1 - gone, 0), .h = 2 }, .{ .fill = faded(pal.op_ink, a) }, null);
+        // On Glow's framed card it stays between the round corners.
+        const in: f32 = if (look == .glow) radius else 0;
+        box(ui, .{ .x = panel.x + in, .y = panel.bottom() - 2, .w = (panel.w - 2 * in) * @max(1 - gone, 0), .h = 2 }, .{ .fill = faded(accent, a) }, null);
         ui.list.popClip() catch |e| ui.fail(e);
         ui.request(.frame);
     }

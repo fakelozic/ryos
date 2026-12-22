@@ -82,6 +82,24 @@ pub const scenes = [_]Scene{
     .{ .name = "card-scale2", .look = .dot, .scale = .{ .per120 = 240 }, .run = openCard },
     .{ .name = "undo-scale2", .scale = .{ .per120 = 240 }, .run = clearDone },
     .{ .name = "science-hover-foot-scale2", .keys = .science, .dark = false, .scale = .{ .per120 = 240 }, .run = hoverClear },
+    .{ .name = "glow-dark", .look = .glow },
+    .{ .name = "glow-light", .look = .glow, .dark = false },
+    .{ .name = "science-glow-dark", .keys = .science, .look = .glow },
+    .{ .name = "science-glow-light", .keys = .science, .look = .glow, .dark = false },
+    .{ .name = "glow-press", .look = .glow, .run = pressSeven },
+    .{ .name = "glow-press-equals", .look = .glow, .run = pressEquals },
+    .{ .name = "glow-answer-light", .look = .glow, .dark = false, .run = equalsDone },
+    .{ .name = "glow-switching-early", .look = .glow, .run = switchEarly },
+    .{ .name = "glow-card", .look = .glow, .run = openCard },
+    .{ .name = "glow-card-light", .look = .glow, .dark = false, .run = openCard },
+    .{ .name = "glow-wipe", .look = .glow, .run = clearMid },
+    .{ .name = "glow-undo", .look = .glow, .run = clearDone },
+    .{ .name = "glow-undo-light", .look = .glow, .dark = false, .run = clearDone },
+    .{ .name = "glow-empty", .look = .glow, .empty = true },
+    .{ .name = "glow-small", .look = .glow, .size = screen.minFor(.basic) },
+    .{ .name = "glow-wide", .look = .glow, .size = .{ 980, 620 } },
+    .{ .name = "glow-scale-1.25", .look = .glow, .scale = .{ .per120 = 150 } },
+    .{ .name = "glow-card-scale2", .look = .glow, .scale = .{ .per120 = 240 }, .run = openCard },
     .{ .name = "quiet-copy-hint", .run = hoverAnswer },
     .{ .name = "dot-copied", .look = .dot, .run = copiedAnswer },
     .{ .name = "quiet-copied-light", .dark = false, .run = copiedAnswer },
@@ -682,6 +700,49 @@ test "the Look button opens its card and closes it again" {
     try p.settle();
     try p.tap(b.x + b.w / 2, b.y + b.h / 2);
     try std.testing.expect(app.card_open);
+}
+
+test "each look can be picked on the card, also a third while two still fade, and Glow's light comes and goes" {
+    const fonts = fonts_mod.forTests();
+    var h: Harness = undefined;
+    var app: screen.App = undefined;
+    try play(std.testing.allocator, .{ .name = "t", .run = openCard }, &h, &fonts, &app);
+    defer h.deinit();
+    defer app.deinit();
+    var p: Play = .{ .h = &h, .app = &app, .env = .{}, .size = screen.sizeFor(.basic) };
+    try p.settle();
+    try std.testing.expectEqual(@as(usize, 0), app.light.pixels.len);
+    h.check_every_frame = true;
+    for ([_]theme.Look{ .dot, .glow, .quiet, .glow }) |look| {
+        const t = app.tiles[@backingInt(look)];
+        try p.tap(t.x + t.w / 2, t.y + t.h / 2);
+        try std.testing.expectEqual(look, app.saved.settings.look);
+        // The next is picked before this one is all there.
+        h.advance(ms(60));
+        try p.frame();
+    }
+    try p.settle();
+    try std.testing.expectEqual(theme.palette(.glow, true).bg.premultiplied().pixel(), app.bg.premultiplied().pixel());
+    try std.testing.expect(app.light.pixels.len > 0);
+    // Light: painted anew in the other inks, once.
+    const id = app.light.id;
+    const mode = app.tiles[theme.looks];
+    try p.tap(mode.x + mode.w / 2, mode.y + mode.h / 2);
+    try p.settle();
+    try std.testing.expectEqual(theme.palette(.glow, false).bg.premultiplied().pixel(), app.bg.premultiplied().pixel());
+    try std.testing.expectEqual(id + 1, app.light.id);
+    // The science keys bring the window wider; the light isn't painted for every width on the way.
+    app.setKeys(.science);
+    for (0..40) |_| {
+        try p.frame();
+        h.advance(ms(10));
+    }
+    try std.testing.expect(app.light.id <= id + 3);
+    const t = app.tiles[@backingInt(theme.Look.quiet)];
+    try p.tap(t.x + t.w / 2, t.y + t.h / 2);
+    try p.settle();
+    try std.testing.expectEqual(theme.palette(.quiet, false).bg.premultiplied().pixel(), app.bg.premultiplied().pixel());
+    try std.testing.expectEqual(@as(usize, 0), app.light.pixels.len);
 }
 
 test "AC drops the letters typed towards a name" {
