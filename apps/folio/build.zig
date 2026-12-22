@@ -27,7 +27,9 @@ pub fn build(b: *std.Build) void {
 
     const version = b.addOptions();
     version.addOption([]const u8, "version", "0.1.0-dev");
-    version.addOption([]const u8, "zui", "83e93d0950991557f1a9a237fc08c0afde941f358092a70cf0212c746e02cdf5");
+    // The commit in build.zig.zon, so that `--version` can't name another.
+    const zui_url = @import("build.zig.zon").dependencies.zui.url;
+    version.addOption([]const u8, "zui", zui_url[std.mem.findScalarLast(u8, zui_url, '#').? + 1 ..]);
 
     const core = b.createModule(.{
         .root_source_file = b.path("src/core/root.zig"),
