@@ -58,8 +58,6 @@ renderer: text.Renderer,
 built: [3]u32 = .{ 0, 0, 0 },
 /// The window edge under the pointer (`xdg_toplevel.ResizeEdge`), or 0.
 edge: u32 = 0,
-/// Helps with large repaints.
-crew: zui.os.Crew = .{},
 /// Whether the corners were cut in the last frame: when that changes the whole window is drawn
 /// again.
 rounded: ?bool = null,
@@ -127,7 +125,6 @@ pub fn init(w: *Window, gpa: std.mem.Allocator, display: *surface.Display, seat:
 }
 
 pub fn deinit(w: *Window) void {
-    w.crew.deinit();
     w.toplevel.deinit();
     w.damage.deinit();
     w.list.deinit();
@@ -279,7 +276,7 @@ fn drawFrame(w: *Window) !void {
     if (w.toplevel.wantsFrame()) if (try w.toplevel.begin()) |frame| {
         var canvas = frame.canvas();
         const redraw = frame.redraw.items();
-        draw.replay(&canvas, &w.list, redraw, .{ .text = w.renderer.textRenderer(), .helpers = .of(&w.crew) });
+        draw.replay(&canvas, &w.list, redraw, .{ .text = w.renderer.textRenderer() });
         chrome.finish(&w.toplevel, frame.pixels, frame.width, frame.height, frame.scale, redraw);
         for (redraw) |r| w.painted += r.area();
         try w.toplevel.present(&frame);

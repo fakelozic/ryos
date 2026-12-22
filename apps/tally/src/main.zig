@@ -39,8 +39,6 @@ const Main = struct {
     window: surface.Toplevel = undefined,
     ui: Ui,
     renderer: text.Renderer,
-    /// Helps with large repaints.
-    crew: zui.os.Crew = .{},
     app: *screen.App,
     dark: dark_mod.Watch,
     /// The dark watch's place in the loop.
@@ -294,7 +292,6 @@ const Main = struct {
             draw.replay(&canvas, &m.ui.list, redraw, .{
                 .background = m.app.bg,
                 .text = m.renderer.textRenderer(),
-                .helpers = .of(&m.crew),
             });
             m.chrome.finish(&m.window, frame.pixels, frame.width, frame.height, frame.scale, redraw);
             try m.window.present(&frame);
@@ -385,7 +382,6 @@ pub fn main(init: std.process.Init.Minimal) !void {
     };
     defer m.clip.deinit();
     defer m.ui.deinit();
-    defer m.crew.deinit();
     defer m.dark.deinit();
     defer m.stopPaste();
     m.shared = .init(app.data_dir);
