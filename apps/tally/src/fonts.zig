@@ -5,7 +5,6 @@
 
 const zui = @import("zui");
 const text = zui.text;
-const desktop_fonts = @import("desktop_fonts.zig");
 
 /// Where each face is in the fonts.
 pub const Face = enum(u8) {
@@ -29,7 +28,7 @@ pub const Face = enum(u8) {
 
 /// One step heavier than the design's 300–600 (2026-12-14): thin strokes lose contrast on a
 /// dark background, and dark themes should avoid weights under 400.
-const roles = [_]desktop_fonts.Role{
+const roles = [_]text.desktop.Role{
     .{ .kind = .sans, .weight = 500 },
     .{ .kind = .sans, .weight = 700 },
     .{ .kind = .sans, .weight = 400, .display = true },
@@ -39,8 +38,8 @@ const roles = [_]desktop_fonts.Role{
 };
 
 /// Every face from the desktop's fonts, in `Face`'s order.
-pub fn desktop(fonts: *text.Fonts, env: zui.os.sys.Environ) !void {
-    try desktop_fonts.loadRoles(fonts, env, &roles);
+pub fn desktop(fonts: *text.Fonts, env: zui.os.sys.Environ) text.desktop.Error!text.desktop.Loaded {
+    return text.desktop.load(fonts, env, &roles, text.desktop.limit_ns);
 }
 
 /// Every face from zui's Inter (the mono one too: zui ships no monospace font), for the tests.

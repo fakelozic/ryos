@@ -1,4 +1,4 @@
-//! tally: the calculator. A window without a title bar (`chrome.zig`): the history on the left,
+//! tally: the calculator. A window without a title bar (`surface.Chrome`): the history on the left,
 //! the sum and its answer at the top, the keys under it. Click or type; the answer is there as
 //! you go. `screen.zig` draws it with zui.Ui; this file is its loop, which zui.run's would be but
 //! for what tally adds: its own corners and edges, the zoom (Ctrl + − 0), the modes (Ctrl+1
@@ -11,8 +11,6 @@ const std = @import("std");
 const zui = @import("zui");
 const screen = @import("screen.zig");
 const history = @import("history.zig");
-const clip_mod = @import("clip.zig");
-const chrome = @import("chrome.zig");
 const dark_mod = @import("dark.zig");
 const shared_mod = @import("shared.zig");
 const fonts_mod = @import("fonts.zig");
@@ -37,7 +35,7 @@ const Main = struct {
     gpa: std.mem.Allocator,
     display: *surface.Display,
     seat: *input.Seat,
-    clip: clip_mod.Clip,
+    clip: input.Clipboard,
     window: surface.Toplevel = undefined,
     ui: Ui,
     renderer: text.Renderer,
@@ -51,9 +49,13 @@ const Main = struct {
     shared_slot: ?usize = null,
     /// A paste from another app on its way (Ctrl+V), and its place in the loop. A new Ctrl+V
     /// replaces it.
-    pasting: ?clip_mod.Reading = null,
+    pasting: ?input.clipboard.Reading = null,
     pasting_slot: ?usize = null,
     closing: bool = false,
+    /// Font lookups that didn't answer in time and still run (`text.desktop`).
+    late_fonts: text.desktop.Late = .{},
+    /// The window's round corners and resizing edges.
+    chrome: surface.Chrome = .{},
     /// The window edge under the pointer (`xdg_toplevel.ResizeEdge`), or 0.
     edge: u32 = 0,
     /// The size, scale and zoom (in hundredths) the last build was for.
@@ -74,7 +76,7 @@ const Main = struct {
             .close => m.closing = true,
             else => {},
         };
-        _ = try m.clip.handle(msg);
+        try m.clip.handle(msg);
         if (try m.seat.handle(msg)) |event| try m.take(event);
     }
 
@@ -86,12 +88,12 @@ const Main = struct {
             .pointer => |*f| {
                 const window = m.window.surface.id;
                 if (f.left != 0) m.edge = 0;
-                if (f.surface == window) m.edge = chrome.edgeAt(&m.window, f.x, f.y);
+                if (f.surface == window) m.edge = m.chrome.edgeAt(&m.window, f.x, f.y);
                 // The edges resize before anything inside sees the press.
                 if (m.edge != 0 and f.pressed(input.pointer.button.left)) {
                     return m.window.resize(m.seat.id, m.seat.lastSerial(), m.edge);
                 }
-                if (f.surface == window or f.entered) _ = try m.seat.setCursor(chrome.cursor(m.edge) orelse .default);
+                if (f.surface == window or f.entered) _ = try m.seat.setCursor(input.Shape.forEdge(m.edge) orelse .default);
                 const z = m.zoom();
                 if (f.target() == window and (f.scroll.dy != 0 or f.scroll.steps120[1] != 0)) {
                     const dy = if (f.scroll.steps120[1] != 0)
@@ -135,7 +137,7 @@ const Main = struct {
                 m.stopPaste();
                 // Another app's text comes later, through the loop (`pasteStep`): waiting for it
                 // here would hold up every event and frame.
-                switch (m.clip.start(.clipboard, .text, max_paste) catch .none) {
+                switch (m.clip.paste(.text, max_paste) catch .none) {
                     .none => return,
                     .now => |s| {
                         defer m.gpa.free(s);
@@ -187,7 +189,7 @@ const Main = struct {
     fn copy(m: *Main) bool {
         var buf: [engine.max_text]u8 = undefined;
         const s = m.app.copyText(&buf) orelse return false;
-        m.clip.copy(.{ null, null, s }, m.seat.lastSerial()) catch return false;
+        m.clip.copy(.{ .text = s }, m.seat.lastSerial()) catch return false;
         m.app.copied = true;
         return true;
     }
@@ -212,7 +214,7 @@ const Main = struct {
 
     /// Drops the paste on its way, if there is one.
     fn stopPaste(m: *Main) void {
-        if (m.pasting) |*r| r.deinit(m.gpa);
+        if (m.pasting) |*r| r.deinit();
         m.pasting = null;
     }
 
@@ -222,7 +224,7 @@ const Main = struct {
         if (m.pasting_slot) |i| loop.remove(i);
         m.pasting_slot = null;
         const r = if (m.pasting) |*r| r else return;
-        const done = r.step(m.gpa, now) catch return m.stopPaste();
+        const done = r.step(now) catch return m.stopPaste();
         if (done) {
             m.app.paste(trimmed(r.got.items), now);
             m.stopPaste();
@@ -239,13 +241,15 @@ const Main = struct {
         if (m.watched) |i| if (loop.ready(i) != 0 and m.dark.again()) m.ui.refresh();
         if (m.shared_slot) |i| if (loop.ready(i) != 0 and m.shared.again(m.app)) m.ui.refresh();
         m.pasteStep(loop, now);
+        m.clip.step(now);
+        if (m.late_fonts.count > 0) _ = m.late_fonts.reap();
         while (m.seat.repeat(now)) |event| try m.take(event);
         _ = m.window.surface.check(now);
         const s = &m.window.surface;
         const scale = s.wanted();
         const z = m.zoom();
         const z100: u32 = @intFromFloat(@round(z * 100));
-        const round = chrome.rounded(&m.window);
+        const round = surface.Chrome.rounded(&m.window);
         if (m.rounded != round) {
             m.rounded = round;
             m.ui.invalidate();
@@ -289,11 +293,12 @@ const Main = struct {
                 .background = m.app.bg,
                 .text = m.renderer.textRenderer(),
             });
-            chrome.finish(&m.window, frame.pixels, frame.width, frame.height, frame.scale, redraw);
+            m.chrome.finish(&m.window, frame.pixels, frame.width, frame.height, frame.scale, redraw);
             try m.window.present(&frame);
         };
         loop.wakeAt(s.deadline());
         loop.wakeAt(m.seat.deadline());
+        loop.wakeAt(m.clip.deadline());
         if (m.ui.deadline()) |t| if (t > now) loop.wakeAt(t);
     }
 
@@ -343,7 +348,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     const gpa = std.heap.c_allocator;
     const env: sys.Environ = .of(init.environ);
     var fonts: text.Fonts = .{};
-    try fonts_mod.desktop(&fonts, env);
+    const loaded = try fonts_mod.desktop(&fonts, env);
     var cache: text.GlyphCache = try .init(gpa, .{});
     defer cache.deinit();
 
@@ -373,6 +378,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .renderer = .{ .fonts = &fonts, .cache = &cache },
         .app = &app,
         .dark = .init(env),
+        .late_fonts = loaded.late,
     };
     defer m.clip.deinit();
     defer m.ui.deinit();
@@ -388,7 +394,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .app_id = "tally",
         .size = scaled(screen.sizeFor(keys), z),
         .min_size = scaled(screen.least(), z),
-        .decorations = chrome.decorations,
+        .decorations = .client,
         .surface = .{ .format = .argb8888 },
     });
     defer m.window.deinit();
@@ -396,6 +402,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var loop: surface.Loop = .init(&display.conn);
     if (m.dark.fd >= 0) m.watched = try loop.add(m.dark.fd, std.os.linux.POLL.IN);
     if (m.shared.fd >= 0) m.shared_slot = try loop.add(m.shared.fd, std.os.linux.POLL.IN);
+    // Readable when an app that is taking what was copied can take more.
+    _ = try loop.add(m.clip.fd, std.os.linux.POLL.IN);
     try loop.run(&m);
     // Another window may have saved since the loop last looked: take that first, so this
     // window's save keeps it.
@@ -404,9 +412,6 @@ pub fn main(init: std.process.Init.Minimal) !void {
 }
 
 test {
-    _ = chrome;
-    _ = @import("desktop_fonts.zig");
-    _ = clip_mod;
     _ = dark_mod;
     _ = shared_mod;
     _ = engine;

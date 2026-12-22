@@ -13,7 +13,9 @@ const screen = @import("screen.zig");
 const history = @import("history.zig");
 const engine = @import("engine.zig");
 const theme = @import("theme.zig");
-const chrome = @import("chrome.zig");
+const Chrome = zui.surface.Chrome;
+const corner = zui.draw.corner;
+const Corner = corner.Corner;
 const fonts_mod = @import("fonts.zig");
 
 const Harness = zui.ui.testing.Harness;
@@ -411,9 +413,7 @@ pub fn main(init: std.process.Init) !void {
     // `--centre`: how far every label is from its middle, with the desktop's fonts.
     if (args.len > 1 and std.mem.eql(u8, args[1], "--centre")) {
         var fonts: zui.text.Fonts = .{};
-        fonts_mod.desktop(&fonts, .of(init.minimal.environ)) catch {
-            fonts = fonts_mod.forTests();
-        };
+        if (fonts_mod.desktop(&fonts, .of(init.minimal.environ))) |_| {} else |_| fonts = fonts_mod.forTests();
         for ([_]u32{ 1, 2 }) |k| {
             std.debug.print("at {d}x:\n", .{k});
             const worst = try @import("centre.zig").report(gpa, &fonts, true, 0, .whole(k));
@@ -427,9 +427,8 @@ pub fn main(init: std.process.Init) !void {
     // The pictures take the desktop's fonts, as the window does (Dot's digits in its monospace
     // font); the tests take zui's Inter.
     var fonts: zui.text.Fonts = .{};
-    fonts_mod.desktop(&fonts, .of(init.minimal.environ)) catch {
-        fonts = fonts_mod.forTests();
-    };
+    if (fonts_mod.desktop(&fonts, .of(init.minimal.environ))) |_| {} else |_| fonts = fonts_mod.forTests();
+    var chrome: Chrome = .{};
     if (corners_only) return corners(gpa, io, dir, &fonts);
     for (scenes) |scene| {
         var h: Harness = undefined;
@@ -459,6 +458,7 @@ fn corners(gpa: std.mem.Allocator, io: std.Io, dir: []const u8, fonts: *const zu
         .{ .scale = .{ .per120 = 150 }, .name = "1.25x" },
         .{ .scale = .whole(2), .name = "2x" },
     };
+    var chrome: Chrome = .{};
     std.debug.print("window corner: radius {d}, exponent {d:.4}\n", .{ chrome.radius, chrome.exponent });
     for (scenes) |base| for (names) |want| {
         if (!std.mem.eql(u8, base.name, want)) continue;
@@ -477,7 +477,7 @@ fn corners(gpa: std.mem.Allocator, io: std.Io, dir: []const u8, fonts: *const zu
             defer gpa.free(png);
             var name: [160]u8 = undefined;
             try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fmt.bufPrint(&name, "{s}/{s}@{s}.png", .{ dir, scene.name, sc.name }), .data = png });
-            for (room.corners, 0..) |c, i| std.debug.print("{s: <18} @{s: <5} {t: <12}: nearest drawn {d:.2} in from the sides, {d:.2} from the edge; least room past the sides' {d:.3} device px\n", .{ scene.name, sc.name, @as(chrome.Corner, @fromBackingInt(@intCast(i))), c.side, c.edge, c.margin });
+            for (room.corners, 0..) |c, i| std.debug.print("{s: <18} @{s: <5} {t: <12}: nearest drawn {d:.2} in from the sides, {d:.2} from the edge; least room past the sides' {d:.3} device px\n", .{ scene.name, sc.name, @as(Corner, @fromBackingInt(@intCast(i))), c.side, c.edge, c.margin });
         }
     };
 }
@@ -489,7 +489,7 @@ fn corners(gpa: std.mem.Allocator, io: std.Io, dir: []const u8, fonts: *const zu
 /// device pixels; infinite when nothing is drawn near.
 pub const Room = struct { side: f64, edge: f64, margin: f64 };
 
-/// `Room` at each corner (`chrome.Corner` order) of an uncut frame, `width` × `height` device
+/// `Room` at each corner (`Corner` order) of an uncut frame, `width` × `height` device
 /// pixels, for a window of device shape `window`. A pixel is drawn when it differs from the
 /// pixels at both of the window's edges level with it, along its row and its column: the
 /// background there, whichever area it lies in (the history column's or the keys'). Each counts
@@ -500,9 +500,9 @@ pub fn cornerRoom(pixels: []const u32, width: usize, height: usize, window: zui.
     // Only within 4.5 R of a corner can the curve come nearer to a point than the sides do (it
     // lies in the R × R square: the point would need hypot(u − R, v − R) < min(u, v)). Past that,
     // 64 logical px for the report.
-    const look: usize = @intFromFloat(@max(@ceil(4.5 * R) + 2, 64 * R / chrome.radius));
+    const look: usize = @intFromFloat(@max(@ceil(4.5 * R) + 2, 64 * R / (Chrome{}).radius));
     for (&out, 0..) |*room, k| {
-        const at: chrome.Corner = @fromBackingInt(@intCast(k));
+        const at: Corner = @fromBackingInt(@intCast(k));
         const left = at == .top_left or at == .bottom_left;
         const top = at == .top_left or at == .top_right;
         const edge_x = if (left) 0 else width - 1;
@@ -523,7 +523,7 @@ pub fn cornerRoom(pixels: []const u32, width: usize, height: usize, window: zui.
                 room.edge = @min(room.edge, side);
                 continue;
             }
-            const edge = chrome.clearance(window, u, v);
+            const edge = corner.clearance(window, u, v);
             room.edge = @min(room.edge, edge);
             room.margin = @min(room.margin, edge - side);
         };
@@ -550,7 +550,8 @@ fn hoverDeg(p: *Play) !void {
 }
 
 test "the window's corner is the house corner, and comes no nearer to what tally draws than the sides do" {
-    // Folio's corner (see `chrome.radius`).
+    // Folio's corner, zui's default.
+    const chrome: Chrome = .{};
     try std.testing.expectEqual(@as(f32, 10), chrome.radius);
     try std.testing.expectApproxEqAbs(std.math.pow(f32, 2, 1.25), chrome.exponent, 1e-5);
     // What is drawn nearest each corner: HISTORY at the top left, the last sums at the top right,
@@ -581,7 +582,7 @@ test "the window's corner is the house corner, and comes no nearer to what tally
             if (c.side < 64 * scale.factor()) seen[i] = true;
             // Up to f64 rounding, the curve leaves at least the room the sides do.
             const ok = c.margin >= -1e-6;
-            if (!ok) std.debug.print("{s} at {d}, {t}: {any}\n", .{ scene.name, scale.factor(), @as(chrome.Corner, @fromBackingInt(@intCast(i))), c });
+            if (!ok) std.debug.print("{s} at {d}, {t}: {any}\n", .{ scene.name, scale.factor(), @as(Corner, @fromBackingInt(@intCast(i))), c });
             try std.testing.expect(ok);
         }
     };
