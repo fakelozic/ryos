@@ -1,7 +1,8 @@
 //! Not part of the app: `zig build probe` prints what the reader sees, to check it against other
 //! tools; `zig build probe -- FILE.png [KEYS…]` draws the window with it, without opening one
 //! (the picture shows what really runs on this PC: keep it to yourself); `zig build probe --
-//! stop NAME` or `start NAME` does it to a service of the person's own session.
+//! stop NAME` or `start NAME` does it to a service of the person's own session; `zig build probe --
+//! csv FILE` writes what "Export activity as CSV" would, `csv-made-up FILE` that of nasty names.
 
 const std = @import("std");
 const zui = @import("zui");
@@ -25,6 +26,8 @@ pub fn main(init: std.process.Init) !void {
     var out: read.Sample = .{ .arena = .init(gpa) };
     if (args.len == 2 and std.mem.eql(u8, args[1], "hardware")) return hardware(gpa, init.arena.allocator(), env, &s, &out);
     if (args.len == 3) for ([_][]const u8{ "stop", "start" }) |w| if (std.mem.eql(u8, args[1], w)) return order(gpa, env, args[2], w.len == 5);
+    if (args.len == 3 and std.mem.eql(u8, args[1], "csv")) return export_(init.io, gpa, &s, &out, args[2], false);
+    if (args.len == 3 and std.mem.eql(u8, args[1], "csv-made-up")) return export_(init.io, gpa, &s, &out, args[2], true);
     if (args.len > 1) return draw(init.io, gpa, env, &s, &out, args[1], args[2..]);
     s.extras.store(true, .monotonic);
     var m: model_mod.Model = try .init(gpa);
@@ -41,6 +44,30 @@ pub fn main(init: std.process.Init) !void {
     const c = out.machine;
     std.debug.print("{s} {d}/{d}; {d:.1} of {d:.0} GB {s} {d}, {d} of {d} slots; {s} {d:.0} GB; {s} {s}, {d:.0} GB free; {s} {s}\n", .{ c.cpu, c.cores, c.threads, c.memory, c.installed, c.memory_kind, c.memory_speed, c.slots_used, c.slots, c.gpu, c.vram, c.disk, c.disk_dev, c.free, c.net, c.link });
     for (m.apps.items) |a| std.debug.print("{s:<24} {d:>3} {s:<8} {t} cpu {d:.2} mem {d:.3} gpu {d:.1} disk {d:.2} net {d:.4} threads {d:.0} swap {d:.2} fds {d}\n", .{ a.name, a.parts, a.user, a.state, a.v[0], a.v[1], a.v[2], a.v[3], a.v[4], a.v[7], a.extra.swap, a.extra.fds });
+}
+
+fn export_(io: std.Io, gpa: std.mem.Allocator, s: *read.Sampler, out: *read.Sample, path: []const u8, made_up: bool) !void {
+    var app: app_mod.App = try .init(gpa);
+    defer app.deinit();
+    s.extras.store(true, .monotonic);
+    for (0..2) |_| {
+        try s.take(out, sys.monoNs());
+        if (made_up) {
+            const a = out.arena.allocator();
+            const names_ = [_][]const u8{ "=1+1", "a \"quoted\", name", "two\nlines\r\nand one", "+2", "-3", "@four", "\xffbroken", "Grün 🙂", "'five" };
+            out.apps = out.apps[0..1];
+            out.procs = try a.alloc(read.Proc, names_.len);
+            for (out.procs, names_, 1..) |*p, n, i| p.* = .{ .id = i, .pid = @intCast(i), .parent = 0, .app = 0, .name = n, .cmd = n, .user = "sam", .started = 1_800_000_000, .nice = -5, .v = @splat(1.25) };
+        }
+        try app.take(out, sys.monoNs());
+        sys.sleepNs(std.time.ns_per_s);
+    }
+    var w: std.Io.Writer.Allocating = .init(gpa);
+    defer w.deinit();
+    const t = sys.monoNs();
+    try @import("csv.zig").write(&app, &w.writer, gpa);
+    std.debug.print("{d} us, {d} bytes, {d} processes\n", .{ (sys.monoNs() - t) / 1000, w.written().len, app.model.procs.items.len });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = w.written() });
 }
 
 /// The way the button on "Services" goes. Never the PC's own services: no password is asked for.

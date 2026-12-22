@@ -290,6 +290,8 @@ pub const App = struct {
     services: services.List = .{},
     order_asked: ?units.Order = null,
     startup: startup.Switches = .{},
+    /// To save the activity as a file, since that second of the model.
+    export_asked: ?u64 = null,
     /// Look again now, not only when it is time.
     again_asked: bool = false,
 
@@ -1010,6 +1012,7 @@ pub const App = struct {
 
     /// Whether what is dear to read is wanted now.
     pub fn wantsExtra(app: *const App) bool {
+        if (app.export_asked != null and app.pin == null) return true;
         if (app.page != .activity) return false;
         if (app.chosen) |set| {
             var it = set.iterator();

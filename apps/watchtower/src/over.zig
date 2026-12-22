@@ -50,6 +50,7 @@ const Do = union(enum) {
     look,
     pressure,
     users,
+    save,
     help,
     inspect,
     control,
@@ -98,6 +99,7 @@ fn menu(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
                 .{ .act = .{ .words = if (pal.light) "Dark mode" else "Light mode", .do = .look, .symbol = if (pal.light) .moon else .sun } },
                 .{ .act = .{ .words = "Resource pressure", .do = .pressure, .symbol = .line } },
                 .{ .act = .{ .words = "Users", .do = .users, .symbol = .user } },
+                .{ .act = .{ .words = "Export activity as CSV", .do = .save, .symbol = .download } },
                 .{ .act = .{ .words = "Shortcuts and filters", .do = .help, .symbol = .keyboard } },
             }) |x| l.appendAssumeCapacity(x);
             if (app.rights == .off or app.rights == .refused) l.appendAssumeCapacity(.{ .act = .{ .words = "Unlock all numbers", .do = .unlock, .symbol = .lock } });
@@ -218,6 +220,7 @@ fn act(app: *App, d: Do, W: f32) void {
         .look => app.turnLook(),
         .pressure => app.show(.pressure),
         .users => app.show(.users),
+        .save => app.export_asked = app.model.now,
         .help => app.show(.help),
         .inspect, .control => app.inspectIt(app.picked orelse return, if (d == .control) .control else .overview),
         .unlock => app.show(.unlock),

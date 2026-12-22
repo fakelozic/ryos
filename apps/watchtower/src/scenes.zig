@@ -14,6 +14,7 @@ const fonts_mod = @import("fonts.zig");
 const services = @import("services.zig");
 const units = @import("units.zig");
 const startup = @import("startup.zig");
+const csv = @import("csv.zig");
 const autostart = @import("autostart.zig");
 const App = app_mod.App;
 
@@ -1900,4 +1901,64 @@ test "paste: into the search of either page, and copied or cut from it" {
     try testing.expectEqualStrings("remote login", app.filter.words.items);
     try testing.expectEqualStrings("f", app.query.words.items);
     try testing.expectEqual(@as(usize, 1), app.services.rows.items.len);
+}
+
+test "csv: a press in the menu, all that is read only when asked for, and a line for each" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 12 });
+    defer r.deinit();
+    const app = &r.app;
+    try testing.expect(!app.wantsExtra() and !csv.ready(app));
+    try menuMore(&r.p);
+    const m = app.menu_rect;
+    try r.p.click(m.x + 60, m.y + 5 + 33 * 3.5);
+    try testing.expect(app.menu == null and app.export_asked != null);
+    try testing.expect(app.wantsExtra());
+    try r.p.second();
+    try testing.expect(csv.ready(app));
+    var w: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer w.deinit();
+    try csv.write(app, &w.writer, testing.allocator);
+    var lines = std.mem.splitSequence(u8, w.written(), "\r\n");
+    try testing.expectEqualStrings("\"Time\",\"Name\",\"PID\",\"Parent PID\",\"User\",\"Status\",\"CPU (%)\",\"Memory (GB)\",\"GPU (%)\",\"Disk (MB/s)\",\"Network (MB/s)\",\"Threads\",\"Started\",\"Nice\",\"Read (MB/s)\",\"Write (MB/s)\",\"Download (MB/s)\",\"Upload (MB/s)\",\"RSS (GB)\",\"Swap (GB)\",\"Open files\",\"Control group\",\"Waits for\",\"Command\"", lines.next().?);
+    var n: usize = 0;
+    while (lines.next()) |l| if (l.len > 0) {
+        n += 1;
+        try testing.expectEqual(@as(usize, 24 * 2), std.mem.countScalar(u8, l, '"'));
+    };
+    var there: usize = 0;
+    for (app.model.procs.items) |p| there += @intFromBool(p.alive);
+    try testing.expectEqual(there, n);
+    // At a second gone by: those there then, without what is only known of now.
+    app.pinAt(8);
+    try testing.expect(csv.ready(app));
+    w.clearRetainingCapacity();
+    try csv.write(app, &w.writer, testing.allocator);
+    lines = std.mem.splitSequence(u8, w.written(), "\r\n");
+    _ = lines.next();
+    var b: [24]u8 = undefined;
+    const first = lines.next().?;
+    try testing.expect(std.mem.startsWith(u8, first[1..], @import("words.zig").stamp(app.model.wall(8), .full, &b)));
+    try testing.expect(std.mem.find(u8, first, "sleeping") == null and std.mem.find(u8, first, "Running") == null);
+}
+
+test "csv: a home without anything in it gets the file, and a home that is no folder a note" {
+    const dir = zui.os.private_file.testing_dir;
+    const root = try dir.make("watchtower-export");
+    defer dir.removeTree(root.slice()) catch {};
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 3 });
+    defer r.deinit();
+    const app = &r.app;
+    var b: [300]u8 = undefined;
+    const home = [_:null]?[*:0]const u8{(try std.fmt.bufPrintSentinel(&b, "HOME={s}", .{root.slice()}, 0)).ptr};
+    app.export_asked = 1;
+    csv.save(app, .{ .block = &home });
+    try testing.expect(app.export_asked == null);
+    try testing.expectEqualStrings("Saved to your home folder", app.note);
+    try zui.os.sys.makePath((try zui.os.sys.Path.join(&.{ root.slice(), "Downloads" })).slice(), 0o700);
+    csv.save(app, .{ .block = &home });
+    try testing.expectEqualStrings("Saved to Downloads", app.note);
+    csv.save(app, .{ .block = &.{"HOME=/dev/null"} });
+    try testing.expectEqualStrings("The file couldn’t be saved.", app.note);
 }

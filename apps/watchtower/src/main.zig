@@ -12,6 +12,7 @@ const read = @import("read.zig");
 const detail = @import("detail.zig");
 const stop = @import("stop.zig");
 const keeper = @import("keeper.zig");
+const csv = @import("csv.zig");
 const units = @import("units.zig");
 const services = @import("services.zig");
 const autostart = @import("autostart.zig");
@@ -294,6 +295,10 @@ const Main = struct {
         m.end();
         m.change();
         m.order();
+        if (csv.ready(m.app)) {
+            csv.save(m.app, m.env);
+            m.ui.refresh();
+        }
         if (startup.write(m.app, m.folders)) {
             m.app.startup.written = sys.monoNs();
             m.app.again_asked = true;
@@ -469,6 +474,7 @@ test {
     _ = keeper;
     _ = @import("bus.zig");
     _ = @import("board.zig");
+    _ = csv;
     _ = units;
     _ = services;
     _ = autostart;
