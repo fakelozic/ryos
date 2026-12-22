@@ -70,6 +70,16 @@ pub fn back(secs: u64, buf: []u8) []const u8 {
     return print(buf, "{d}m {d}s", .{ secs / 60, secs % 60 }) catch "";
 }
 
+/// How long something has lasted: "45 s", "12 min", "8 h 16 min", "3 days 4 h".
+pub fn span(secs: u64, buf: []u8) []const u8 {
+    const m = secs / 60;
+    const h = m / 60;
+    if (secs < 60) return print(buf, "{d} s", .{secs}) catch "";
+    if (h == 0) return print(buf, "{d} min", .{m}) catch "";
+    if (h < 24) return print(buf, "{d} h {d} min", .{ h, m % 60 }) catch "";
+    return print(buf, "{d} {s} {d} h", .{ h / 24, if (h < 48) "day" else "days", h % 24 }) catch "";
+}
+
 const Tm = extern struct { sec: c_int, min: c_int, hour: c_int, mday: c_int, mon: c_int, year: c_int, wday: c_int, yday: c_int, isdst: c_int, gmtoff: c_long, zone: ?[*:0]const u8 };
 extern "c" fn localtime_r(*const c_long, *Tm) ?*Tm;
 extern "c" fn setlocale(c_int, [*:0]const u8) ?[*:0]const u8;
@@ -145,6 +155,10 @@ test "numbers as people say them" {
     try eq("1m 5s", back(65, &b));
     try eq("1h", back(3600, &b));
     try eq("45s", back(45, &b));
+    try eq("59 s", span(59, &b));
+    try eq("8 h 16 min", span(29793, &b));
+    try eq("1 day 0 h", span(86400, &b));
+    try eq("3 days 4 h", span(76 * 3600 + 59, &b));
     var t: Tm = undefined;
     t.hour = 0;
     t.min = 5;

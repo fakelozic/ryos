@@ -149,27 +149,10 @@ fn kept(b: *Body, r: detail.Refused) void {
         "Another user’s process: this is locked."
     else
         "This process guards itself: this is locked.";
-    b.y += 4;
-    const mid = b.y + 17;
-    var end = b.right;
-    if (!fixed) switch (b.app.rights) {
-        .off, .refused => {
-            const k = b.key("inspect unlock", "Show with password", mid);
-            if (k.hit) b.act = .unlock;
-            end = k.left - 12;
-        },
-        .asking => if (b.shows(34)) {
-            b.element();
-            end -= put(b.ui, style(.text, 12.5), "Waiting for your password …", b.right, mid, .right, null, b.pal.sub) + 12;
-        },
-        .on, .missing => {},
-    };
-    if (b.shows(34)) {
-        b.element();
-        look.symbol(b.ui, if (fixed) .info else .lock, b.x, mid, 15, b.pal.sub);
-        _ = put(b.ui, style(.text, 12.5), say, b.x + 23, mid, .left, end - b.x - 23, b.pal.txt);
-    }
-    b.y += 38;
+    if (fixed) {
+        b.y += 4;
+        flow.note(b, .info, say, b.right);
+    } else if (flow.locked(b, say)) b.act = .unlock;
 }
 
 const Act = union(enum) {
@@ -207,7 +190,6 @@ const Body = struct {
     const element = flow.element;
     const touch = flow.touch;
     const plate = flow.plate;
-    const key = flow.key;
     const specs = flow.specs;
     const title = flow.title;
     const say = flow.say;

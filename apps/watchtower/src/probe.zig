@@ -101,7 +101,20 @@ fn draw(io: std.Io, gpa: std.mem.Allocator, env: sys.Environ, s: *read.Sampler, 
         sys.sleepNs(500 * std.time.ns_per_ms);
         h.advance(std.time.ns_per_s);
     }
-    for (keys) |k| if (std.meta.stringToEnum(app_mod.Key, k)) |x| app.key(x) else if (std.meta.stringToEnum(model_mod.Metric, k)) |x| app.setMetric(x) else if (std.meta.stringToEnum(app_mod.Mode, k)) |x| app.setMode(x);
+    for (keys) |k| if (std.meta.stringToEnum(app_mod.Page, k)) |x| app.goTo(x) else if (std.meta.stringToEnum(app_mod.Key, k)) |x| app.key(x) else if (std.meta.stringToEnum(model_mod.Metric, k)) |x| app.setMetric(x) else if (std.meta.stringToEnum(app_mod.Mode, k)) |x| app.setMode(x);
+    // What the page reads for itself, twice: some numbers take two looks.
+    const folders: @import("autostart.zig").Folders = try .fromEnv(gpa, env);
+    var w: detail.Worker = try .init(gpa, .{});
+    defer w.deinit();
+    w.env = env;
+    w.startup = &folders;
+    var fresh: detail.Look = .{ .arena = .init(gpa) };
+    defer fresh.arena.deinit();
+    if (app.wants()) |ask| for (0..2) |_| {
+        try w.want(ask);
+        while (!w.take(&fresh)) sys.sleepNs(std.time.ns_per_ms);
+        app.learn(&fresh);
+    };
     for (0..60) |_| {
         h.ui.refresh();
         _ = try h.frame(build, &app);

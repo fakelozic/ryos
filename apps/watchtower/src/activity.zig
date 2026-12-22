@@ -8,6 +8,7 @@ const glow = @import("glow.zig");
 const look = @import("look.zig");
 const words = @import("words.zig");
 const table = @import("table.zig");
+const metrics = @import("metrics.zig");
 const edgeOf = @import("view.zig").edgeOf;
 
 const draw = zui.draw;
@@ -21,25 +22,6 @@ const put = look.put;
 const style = look.style;
 
 const slide_ns: u64 = 420 * std.time.ns_per_ms;
-
-pub fn metricName(m: Metric) []const u8 {
-    return switch (m) {
-        .cpu => "Processor",
-        .mem => "Memory",
-        .gpu => "Graphics",
-        .disk => "Disk",
-        .net => "Network",
-    };
-}
-pub fn metricSymbol(m: Metric) look.Symbol {
-    return switch (m) {
-        .cpu => .cpu,
-        .mem => .mem,
-        .gpu => .gpu,
-        .disk => .disk,
-        .net => .net,
-    };
-}
 
 /// The device behind a number, as people know it.
 pub fn device(app: *App, m: Metric) []const u8 {
@@ -61,50 +43,15 @@ pub fn view(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
     const y = chart.bottom();
 
     // The five first: what they change shows in this frame.
-    const pad = std.math.clamp(W * 0.015, 8, 14);
-    const gap: f32 = 6;
-    const left = edge - pad;
-    const each = (W - 2 * left - 4 * gap) / 5;
-    var over: [Metric.count]bool = undefined;
-    for (std.enums.values(Metric), &over, 0..) |m, *o, i| {
-        const r: Rect = .{ .x = left + @as(f32, @floatFromInt(i)) * (each + gap), .y = y + 54, .w = each, .h = 73 };
-        const h = ui.handle(@tagName(m), r);
-        if (look.clicked(ui, h, r)) app.setMetric(m);
-        o.* = h.hovered or h.held;
-    }
+    var five: metrics.Metrics = .of(W, y + 54);
+    five.press(ui, app, null);
 
     const s = app.trace();
     const hover = picture(ui, app, pal, s, chart, edge);
     heading(ui, app, pal, s, W, edge);
     legend(ui, app, pal, W, edge, y + 23);
 
-    look.element(ui, "tabs");
-    look.hair(ui, left, y + 126, W - 2 * left, pal.hair);
-    for (std.enums.values(Metric), over, 0..) |m, o, i| {
-        const on = m == app.metric;
-        const x = left + @as(f32, @floatFromInt(i)) * (each + gap);
-        if (o and !on) look.box(ui, .{ .x = x, .y = y + 54, .w = each, .h = 71 }, .{ .radius = 7, .fill = pal.fade });
-        const mid = x + each / 2;
-        const st = style(.medium, 13);
-        const name = metricName(m);
-        const show = W > 650;
-        const wide = look.wide(ui, st, name) + @as(f32, if (show) 22 else 0);
-        if (show) look.symbol(ui, metricSymbol(m), mid - wide / 2, y + 73, 16, if (on or o) pal.ink else pal.sub);
-        _ = put(ui, st, name, mid + wide / 2, y + 73, .right, null, if (on or o) pal.ink else pal.sub);
-        var b: [32]u8 = undefined;
-        const v = words.amount(m, app.model.total(m, app.at()), &b);
-        const n, const unit = std.mem.cutScalar(u8, v, ' ') orelse .{ v, "" };
-        const size = std.math.clamp(W * 0.029, 19, 25);
-        const big: zui.text.Style = .{ .face = look.Face.display.id(), .size = size, .spacing = -0.03 * size, .tabular = true };
-        const small = style(.medium, size * 0.65);
-        const nw = look.wide(ui, big, n);
-        const uw = if (unit.len > 0) look.wide(ui, small, unit) + 4 else 0;
-        const ink = if (on or o) pal.ink else pal.txt;
-        const at = mid - (nw + uw) / 2;
-        _ = put(ui, big, n, at, y + 100, .left, null, ink);
-        if (unit.len > 0) _ = put(ui, small, unit, at + nw + 4, y + 101.5, .left, null, ink);
-        if (on) look.box(ui, .{ .x = x + pad, .y = y + 126, .w = each - 2 * pad, .h = 2 }, .{ .radius = 1, .fill = pal.hot });
-    }
+    five.draw(ui, app, pal);
     const low = H < 760;
     if (!low) facts(ui, app, pal, W, edge, y + 149);
     table.view(ui, app, pal, W, H, edge, if (low) y + 158 else y + 197);
@@ -408,10 +355,22 @@ fn facts(ui: *Ui, app: *App, pal: *const Pal, W: f32, edge: f32, mid: f32) void 
     const vw = if (value.len > 0) look.wide(ui, strong, value) + 4 else 0;
     const sw = look.wide(ui, st, say) + 4 + vw + 14 + 10;
 
+    // The way to all the rest.
+    const link = "Details";
+    const more = look.wide(ui, st, link) + 4 + 14 + 16;
+    const lr: Rect = .{ .x = W - edge - more + 8, .y = mid - 13, .w = more, .h = 26 };
+    const l = look.press(ui, pal, "details", lr, 6);
+    if (l.hit) {
+        app.goTo(.hardware);
+        ui.refresh();
+    }
+    _ = put(ui, st, link, lr.x + 8, mid, .left, null, if (l.over) pal.ink else pal.sub);
+    look.symbol(ui, .right, lr.right() - 8 - 14, mid, 14, if (l.over) pal.ink else pal.sub);
+
     var x = edge;
     for (list[0..n], 0..) |p, i| {
         const w = look.wide(ui, st, p[0]) + 5 + look.wide(ui, strong, p[1]);
-        if (i > 0 and x + w + gap + sw > W - edge) break;
+        if (i > 0 and x + w + gap + sw + more > W - edge) break;
         x += put(ui, st, p[0], x, mid, .left, null, pal.sub) + 5;
         x += put(ui, strong, p[1], x, mid, .left, null, pal.ink) + gap;
     }

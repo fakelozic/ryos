@@ -8,7 +8,6 @@ const columns = @import("columns.zig");
 const look = @import("look.zig");
 const words = @import("words.zig");
 const table = @import("table.zig");
-const activity = @import("activity.zig");
 const view_mod = @import("view.zig");
 const inspect = @import("inspect.zig");
 

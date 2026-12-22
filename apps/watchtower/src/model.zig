@@ -8,6 +8,9 @@ const read = @import("read.zig");
 /// Seconds kept: an hour, and a little to hold a picture still in.
 pub const keep = 3720;
 
+/// In place of a processor thread's percent, when it isn't known.
+pub const unknown: u8 = 255;
+
 pub const Metric = enum(u3) {
     /// Percent of the whole processor.
     cpu,
@@ -164,6 +167,9 @@ pub const Model = struct {
     /// Second `t` is at `t % keep`.
     facts: []Half,
     walls: []i64,
+    /// Percent of each processor thread, `threads` of them for each second.
+    cores: []u8 = &.{},
+    threads: u32 = 0,
     blocks: [keep / Block.seconds + 2]Block = @splat(.{}),
     /// The number of the newest second; the first is 1.
     now: u64 = 0,
@@ -195,6 +201,7 @@ pub const Model = struct {
         for (&m.blocks) |*b| b.bytes.deinit(m.gpa);
         m.gpa.free(m.facts);
         m.gpa.free(m.walls);
+        m.gpa.free(m.cores);
     }
 
     fn drop(m: *Model, i: *Item) void {
@@ -230,6 +237,10 @@ pub const Model = struct {
         const k = m.now % keep;
         for (&m.facts[k], s.facts) |*to, v| to.* = half(v);
         m.walls[k] = s.wall;
+        if (s.cores.len > m.threads) try m.widen(@intCast(s.cores.len));
+        const row = m.cores[k * m.threads ..][0..m.threads];
+        @memset(row, unknown);
+        @memcpy(row[0..s.cores.len], s.cores);
         m.machine = s.machine;
         m.pressure = s.pressure;
         m.gpu_shares = s.gpu_shares;
@@ -299,6 +310,23 @@ pub const Model = struct {
         try m.log();
         m.sweep();
         if (m.then != 0) m.lookAt(m.then);
+    }
+
+    /// Room for more processor threads; what is known of the others stays.
+    fn widen(m: *Model, n: u32) error{OutOfMemory}!void {
+        const new = try m.gpa.alloc(u8, keep * @as(usize, n));
+        @memset(new, unknown);
+        for (0..keep) |k| @memcpy(new[k * n ..][0..m.threads], m.cores[k * m.threads ..][0..m.threads]);
+        m.gpa.free(m.cores);
+        m.cores = new;
+        m.threads = n;
+    }
+
+    /// Percent of processor thread `i` at second `t`, or NaN.
+    pub fn core(m: *const Model, i: usize, t: u64) f32 {
+        if (i >= m.threads or t < m.oldest() or t > m.now) return std.math.nan(f32);
+        const v = m.cores[(t % keep) * m.threads + i];
+        return if (v == unknown) std.math.nan(f32) else @floatFromInt(v);
     }
 
     fn rename(m: *Model, at_: *[]const u8, name: []const u8) error{OutOfMemory}!void {

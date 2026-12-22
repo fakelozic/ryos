@@ -9,6 +9,7 @@ const read = @import("read.zig");
 const model_mod = @import("model.zig");
 const glow = @import("glow.zig");
 const detail = @import("detail.zig");
+const board = @import("board.zig");
 const inspect = @import("inspect.zig");
 const fonts_mod = @import("fonts.zig");
 const App = app_mod.App;
@@ -114,6 +115,12 @@ fn sample(out: *read.Sample, mood: Mood, n: u64, without: ?u32) !void {
         for (&sum, v) |*o, x| o.* += x;
     }
     for (0..5) |k| out.facts[k] = sum[k];
+    out.cores = try a.alloc(u8, 12);
+    for (out.cores, 0..) |*c, i| {
+        const k: f32 = @floatFromInt(i);
+        const wave = 9 * @sin(t / 5 + 2.1 * k) + 5 * @sin(t / 2.3 + k);
+        c.* = @intFromFloat(std.math.clamp(sum[0] + wave, 0, 100));
+    }
     out.fact(.net).* += 0.2 * r.float(f32);
     if (!has_gpu) out.fact(.gpu).* = nan;
     out.fact(.read).* = sum[3] * 0.7;
@@ -139,12 +146,15 @@ const Teller = struct {
     words: usize = 0,
     many: bool = false,
     lowest: i8 = 0,
+    /// The PC tells nothing of itself.
+    bare: bool = false,
     /// Looks taken.
     looks: u64 = 0,
 
     /// What `detail.read` would say of a made-up process.
     fn answer(t: *Teller, a: std.mem.Allocator, to: detail.Ask, now: u64) !detail.Detail {
         t.looks += 1;
+        if (!to.part.near()) return tellOf(t, a, to, now);
         const pid = to.pids[0];
         var d: detail.Detail = .{ .part = to.part, .at = now, .refused = t.refused, .parent = "session", .nice = 0, .lowest = t.lowest };
         if (d.refused.of == 0) d.refused.of = @intCast(to.pids.len);
@@ -188,6 +198,31 @@ const Teller = struct {
         return d;
     }
 };
+
+/// What `detail.Worker` would say of a made-up PC.
+fn tellOf(t: *Teller, a: std.mem.Allocator, to: detail.Ask, now: u64) !detail.Detail {
+    var d: detail.Detail = .{ .part = to.part, .at = now };
+    if (t.bare) return d;
+    const h = &d.hard;
+    const n = t.looks;
+    switch (to.part) {
+        .cpu => h.* = .{ .l3 = 32 << 20, .load = .{ 2.24, 1.88, 1.03 }, .up = 19_260 + n, .virt = "AMD-V", .virt_on = true, .governor = "schedutil", .running = 3, .blocked = 1, .switches = .{ .sum = 9_000_000 + n * 12_345 } },
+        .mem => h.* = .{ .cached = 4.1, .dirty = 0.012, .swaps = "/dev/zram0", .faults = .{ .sum = 5000 + n * 3 } },
+        .gpu => h.* = .{ .driver = "amdgpu", .clock = 1845, .memory_clock = 2250, .fan = 34, .decode = 12, .watts_most = 245, .link = .{ 3, 16 }, .link_most = .{ 4, 16 } },
+        .disk => {
+            h.* = .{ .device = "nvme0n1", .scheduler = "none", .in_flight = 2, .reads = .{ .sum = 1000 + n * 312 }, .writes = .{ .sum = 1000 + n * 498 }, .spent = .{ .sum = 1000 + n * 97 } };
+            h.systems = try a.dupe(board.System, &.{ .{ .at = "/, /home", .kind = "btrfs", .used = 518, .all = 930 }, .{ .at = "/boot", .kind = "ext4", .used = 0.61, .all = 1.9 }, .{ .at = "/run/media/sam/Holiday pictures", .kind = "exfat", .used = 57, .all = 59 } });
+            h.drives = try a.dupe(board.Drive, &.{ .{ .name = "nvme0n1", .model = "Made-up SSD 1 TB", .size = 1000, .heat = 42, .health = .{ .left = 98, .state = .good } }, .{ .name = "sda", .model = "Old Spinning Disk", .size = 4000, .heat = 31, .health = .{ .state = .failing } }, .{ .name = "sdb", .model = "Memory stick", .size = 62 } });
+        },
+        .net => {
+            h.* = .{ .local = "192.0.2.7", .gateway = "192.0.2.1", .speed = 2500, .mtu = 1500, .packets_in = .{ .sum = n * 846 }, .packets_out = .{ .sum = n * 132 }, .dropped = .{ 2, 0 }, .errors = .{ 0, 0 } };
+            if (to.pids.len > 5) h.talks = try a.dupe(board.Talk, &.{ .{ .pid = to.pids[0], .remote = "192.0.2.80:443", .times = 13 }, .{ .pid = to.pids[3], .remote = "[2001:db8:aaaa:bbbb:cccc:dddd:eeee:ffff]:443" }, .{ .pid = to.pids[5], .remote = "198.51.100.4:3478", .udp = true }, .{ .pid = 0, .remote = "203.0.113.9:22" } });
+            d.refused = .{ .count = 1, .of = 16, .other = true };
+        },
+        else => {},
+    }
+    return d;
+}
 
 pub const Scene = struct {
     name: []const u8,
@@ -253,6 +288,20 @@ pub const scenes = [_]Scene{
     .{ .name = "unlock-light", .dark = false, .run = unlock },
     .{ .name = "disk", .run = disk },
     .{ .name = "network", .dark = false, .run = network },
+    .{ .name = "hardware", .run = hardwareCpu },
+    .{ .name = "hardware-end", .dark = false, .run = hardwareEnd },
+    .{ .name = "hardware-memory", .dark = false, .run = hardwareMemory },
+    .{ .name = "hardware-graphics", .run = hardwareGraphics },
+    .{ .name = "hardware-no-graphics", .dark = false, .mood = .no_gpu, .run = hardwareNoGraphics },
+    .{ .name = "hardware-disk", .run = hardwareDisk },
+    .{ .name = "hardware-network", .dark = false, .run = hardwareNetwork },
+    .{ .name = "hardware-pinned", .run = hardwarePinned },
+    .{ .name = "hardware-pinned-network", .run = hardwarePinnedNetwork },
+    .{ .name = "hardware-first-look", .seconds = 0, .run = hardwareBare },
+    .{ .name = "hardware-small", .size = view_mod.min_size, .run = hardwareCpu },
+    .{ .name = "hardware-small-disk", .size = view_mod.min_size, .dark = false, .run = hardwareDisk },
+    .{ .name = "hardware-1.25", .scale = .{ .per120 = 150 }, .run = hardwareCpu },
+    .{ .name = "hardware-2", .scale = .whole(2), .dark = false, .run = hardwareEnd },
     .{ .name = "no-graphics-card", .mood = .no_gpu, .run = graphics },
     .{ .name = "hour", .seconds = 1900, .run = hour },
     .{ .name = "first-look", .seconds = 0 },
@@ -394,6 +443,57 @@ fn disk(p: *Play) !void {
 }
 fn network(p: *Play) !void {
     try metric(p, 4);
+}
+fn hardware(p: *Play, n: f32) !void {
+    try p.click(p.width() - view_mod.edgeOf(p.width()) - 20, p.app.list.y - 48);
+    if (p.app.page != .hardware) p.app.goTo(.hardware);
+    if (n > 0) {
+        p.app.scrolls.getPtr(.hardware).at = 0;
+        p.h.ui.refresh();
+        try p.frame();
+        try p.click(p.width() / 5 * (n + 0.5), 205);
+    }
+    try p.second();
+    try p.second();
+    away(p);
+}
+fn hardwareCpu(p: *Play) !void {
+    try hardware(p, 0);
+}
+fn hardwareEnd(p: *Play) !void {
+    try hardware(p, 0);
+    p.app.key(.end);
+    p.h.ui.refresh();
+}
+fn hardwareMemory(p: *Play) !void {
+    try hardware(p, 1);
+}
+fn hardwareGraphics(p: *Play) !void {
+    try hardware(p, 2);
+}
+fn hardwareNoGraphics(p: *Play) !void {
+    p.teller.bare = true;
+    try hardware(p, 2);
+}
+fn hardwareDisk(p: *Play) !void {
+    try hardware(p, 3);
+}
+fn hardwareNetwork(p: *Play) !void {
+    try hardware(p, 4);
+}
+fn hardwarePinned(p: *Play) !void {
+    try hardware(p, 0);
+    p.app.pinAt(40);
+    p.h.ui.refresh();
+}
+fn hardwarePinnedNetwork(p: *Play) !void {
+    try hardware(p, 4);
+    p.app.pinAt(40);
+    p.h.ui.refresh();
+}
+fn hardwareBare(p: *Play) !void {
+    p.teller.bare = true;
+    try hardware(p, 0);
 }
 fn hover(p: *Play) !void {
     p.h.move(420, 250);
@@ -1023,6 +1123,88 @@ test "a press on a column sorts by it, again turns it round, and it can be put b
     try testing.expectEqualStrings("Web browser", r.first());
     r.app.setMetric(.mem);
     try testing.expectEqualStrings("Web browser", r.first());
+}
+
+test "hardware opens by its name and by Details, scrolls, and leads back" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "test", .run = idle });
+    defer r.deinit();
+    const p = &r.p;
+    const app = &r.app;
+    try testing.expect(app.wants() == null);
+    // Beside "Stalls", at the right end.
+    try p.click(p.width() - view_mod.edgeOf(p.width()) - 20, app.list.y - 48 - 62);
+    try testing.expectEqual(app_mod.Page.hardware, app.page);
+    try testing.expectEqual(detail.Part.cpu, app.wants().?.part);
+    // The keys and the wheel move it, no further than it goes.
+    app.key(.end);
+    p.h.ui.refresh();
+    try p.frame();
+    const s = app.scrolls.getPtr(.hardware);
+    try testing.expect(s.at > 0 and s.at == s.most);
+    try testing.expect(!app.wheel(300, 500, 0, 60));
+    try testing.expect(app.wheel(300, 500, 0, -100000));
+    try testing.expectEqual(@as(f32, 0), s.at);
+    try testing.expect(!app.wheel(300, 20, 0, 60));
+    p.h.ui.refresh();
+    try p.frame();
+    // Another of the five starts at its top; one second gone by asks for nothing.
+    app.key(.down);
+    try p.frame();
+    try p.click(p.width() / 5 * 3.5, 205 - 60);
+    try testing.expectEqual(model_mod.Metric.disk, app.metric);
+    try testing.expectEqual(@as(f32, 0), s.at);
+    try testing.expectEqual(detail.Part.disk, app.wants().?.part);
+    app.key(.left);
+    try testing.expect(app.pin != null);
+    try testing.expect(app.wants() == null);
+    app.key(.escape);
+    try testing.expect(app.pin == null);
+    try testing.expectEqual(app_mod.Page.hardware, app.page);
+    // Nothing in the list can be ended from here.
+    app.picked = app.rows.items[0].item.id;
+    app.key(.delete);
+    app.key(.enter);
+    try testing.expect(app.dialog == null);
+    // Back by the button.
+    try p.second();
+    try p.click(p.width() - view_mod.edgeOf(p.width()) - 40, 102);
+    try testing.expectEqual(app_mod.Page.activity, app.page);
+    try testing.expect(app.wants() == null);
+    // By its name, and back by Escape.
+    try p.click(195, 28);
+    try testing.expectEqual(app_mod.Page.hardware, app.page);
+    app.key(.escape);
+    try testing.expectEqual(app_mod.Page.activity, app.page);
+}
+
+test "hardware: an address is copied, a locked number and the stalls lead on" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "test", .run = hardwareNetwork });
+    defer r.deinit();
+    const p = &r.p;
+    const app = &r.app;
+    try p.click(p.width() - 100, 490);
+    try testing.expect(app.clip_asked);
+    try testing.expectEqualStrings("192.0.2.80:443", app.clip.items);
+    // The connection of another user.
+    try p.click(p.width() - 90, 602);
+    try testing.expect(app.unlock_asked);
+    app.unlock_asked = false;
+    app.key(.home);
+    app.setMetric(.cpu);
+    p.h.ui.refresh();
+    try p.frame();
+    try p.click(690, 390);
+    try testing.expect(app.dialog != null and app.dialog.? == .unlock);
+    app.key(.escape);
+    app.setRights(.on);
+    p.h.ui.refresh();
+    try p.frame();
+    try p.click(690, 390);
+    try testing.expect(app.dialog == null);
+    try p.click(870, 912);
+    try testing.expect(app.dialog != null and app.dialog.? == .pressure);
 }
 
 test "the menus: a press beside one only closes it, and the columns stay to pick more" {

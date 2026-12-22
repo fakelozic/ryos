@@ -191,3 +191,37 @@ pub fn bar(ui: *zui.Ui, pal: *const look.Pal, name: []const u8, clip: Rect, tall
     const y = track.y + (track.h - size) * scroll.* / most;
     look.box(ui, .{ .x = track.x, .y = y, .w = 5, .h = size }, .{ .radius = 2.5, .exponent = zui.draw.circle_exponent, .fill = if (grip.hovered or grip.held) pal.dim else pal.track });
 }
+
+/// What Linux keeps back, with a lock, and the button for the password while there is a way to give
+/// it. Whether that was pressed.
+pub fn locked(b: anytype, words: []const u8) bool {
+    b.y += 4;
+    const mid = b.y + 17;
+    var end = b.right;
+    var hit = false;
+    switch (b.app.rights) {
+        .off, .refused => {
+            const k = key(b, "unlock here", "Show with password", mid);
+            hit = k.hit;
+            end = k.left - 12;
+        },
+        .asking => if (shows(b, 34)) {
+            element(b);
+            end -= put(b.ui, style(.text, 12.5), "Waiting for your password …", b.right, mid, .right, null, b.pal.sub) + 12;
+        },
+        .on, .missing => {},
+    }
+    note(b, .lock, words, end);
+    return hit;
+}
+
+/// A line that explains, a symbol before it.
+pub fn note(b: anytype, symbol: look.Symbol, words: []const u8, end: f32) void {
+    const mid = b.y + 17;
+    if (shows(b, 34)) {
+        element(b);
+        look.symbol(b.ui, symbol, b.x, mid, 15, b.pal.sub);
+        _ = put(b.ui, style(.text, 12.5), words, b.x + 23, mid, .left, end - b.x - 23, b.pal.txt);
+    }
+    b.y += 38;
+}

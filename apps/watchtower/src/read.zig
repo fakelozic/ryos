@@ -98,6 +98,8 @@ pub const Sample = struct {
     pressure: [3]facts.Pressure = @splat(.{}),
     /// Wall clock, seconds.
     wall: i64 = 0,
+    /// Percent of each of the processor's threads; `model.unknown` for one that is off.
+    cores: []u8 = &.{},
     /// Each process's part of the graphics card can be read, and of the internet.
     gpu_shares: bool = false,
     net_shares: bool = false,
@@ -169,6 +171,8 @@ pub const Sampler = struct {
     last_ns: u64 = 0,
     cpu_busy: u64 = 0,
     cpu_all: u64 = 0,
+    /// The same of each thread: busy and all.
+    cores_used: std.ArrayList([2]u64) = .empty,
     disk_bytes: [2]u64 = .{ 0, 0 },
     net_bytes: [2]u64 = .{ 0, 0 },
 
@@ -225,6 +229,7 @@ pub const Sampler = struct {
     }
 
     pub fn deinit(s: *Sampler) void {
+        s.cores_used.deinit(s.gpa);
         var it = s.procs.valueIterator();
         while (it.next()) |p| {
             s.gpa.free(p.name);
@@ -271,7 +276,7 @@ pub const Sampler = struct {
         out.wall = @intCast(sys.wallNs() / std.time.ns_per_s);
 
         // The whole PC.
-        if (slurp(&buf, "{s}/stat", .{s.options.proc})) |t| s.processor(t, out, first);
+        if (slurp(&buf, "{s}/stat", .{s.options.proc})) |t| try s.processor(t, out, a, first);
         if (slurp(&buf, "{s}/meminfo", .{s.options.proc})) |t| {
             const all = field(t, "MemTotal:");
             s.machine.memory = gbOf(all);
@@ -391,9 +396,40 @@ pub const Sampler = struct {
         }
     }
 
-    fn processor(s: *Sampler, t: []const u8, out: *Sample, first: bool) void {
+    fn processor(s: *Sampler, t: []const u8, out: *Sample, a: std.mem.Allocator, first: bool) error{OutOfMemory}!void {
         var lines = std.mem.splitScalar(u8, t, '\n');
-        var words = std.mem.tokenizeScalar(u8, lines.next() orelse return, ' ');
+        const busy, const all = timesOf(lines.next() orelse return);
+        var cores: u32 = 0;
+        while (lines.next()) |l| {
+            if (std.mem.cutPrefix(u8, l, "cpu")) |rest| {
+                cores += 1;
+                const n = std.fmt.parseInt(usize, rest[0 .. std.mem.findScalar(u8, rest, ' ') orelse 0], 10) catch continue;
+                if (n >= 1024) continue;
+                while (s.cores_used.items.len <= n) try s.cores_used.append(s.gpa, .{ 0, 0 });
+                if (out.cores.len <= n) {
+                    // One that is off has no line.
+                    const wide = try a.alloc(u8, @max(n + 1, s.cores_used.items.len));
+                    @memset(wide, model.unknown);
+                    @memcpy(wide[0..out.cores.len], out.cores);
+                    out.cores = wide;
+                }
+                const now = timesOf(l);
+                const was = &s.cores_used.items[n];
+                if (was[1] > 0 and now[1] > was[1]) out.cores[n] = @intFromFloat(@round(@min(100, 100 * ratio(now[0] -| was[0], now[1] - was[1]))));
+                was.* = now;
+            }
+            if (std.mem.cutPrefix(u8, l, "btime ")) |b| s.boot = std.fmt.parseInt(i64, b, 10) catch 0;
+        }
+        s.cores = @floatFromInt(@max(1, cores));
+        // Linux lets the idle time step back a little now and then.
+        if (!first and all > s.cpu_all) out.fact(.cpu).* = @min(100, 100 * ratio(busy -| s.cpu_busy, all - s.cpu_all));
+        s.cpu_busy = busy;
+        s.cpu_all = all;
+    }
+
+    /// How long it was busy, and all the time, of a line of /proc/stat.
+    fn timesOf(l: []const u8) [2]u64 {
+        var words = std.mem.tokenizeScalar(u8, l, ' ');
         _ = words.next();
         var all: u64 = 0;
         var idle: u64 = 0;
@@ -403,17 +439,7 @@ pub const Sampler = struct {
             all += v;
             if (i == 3 or i == 4) idle += v;
         }
-        var cores: u32 = 0;
-        while (lines.next()) |l| {
-            if (std.mem.startsWith(u8, l, "cpu")) cores += 1;
-            if (std.mem.cutPrefix(u8, l, "btime ")) |b| s.boot = std.fmt.parseInt(i64, b, 10) catch 0;
-        }
-        s.cores = @floatFromInt(@max(1, cores));
-        const busy = all - idle;
-        // Linux lets the idle time step back a little now and then.
-        if (!first and all > s.cpu_all) out.fact(.cpu).* = @min(100, 100 * ratio(busy -| s.cpu_busy, all - s.cpu_all));
-        s.cpu_busy = busy;
-        s.cpu_all = all;
+        return .{ all - idle, all };
     }
 
     /// Bytes read and written since the start by the disks that are things, not made of others.
@@ -1096,6 +1122,32 @@ const Fake = struct {
         try f.put(try std.fmt.bufPrint(&p, "sys/fs/cgroup{s}/io.stat", .{group}), try std.fmt.bufPrint(&b, "251:0 rbytes=99999999 wbytes=0\n259:0 rbytes={d} wbytes=0 rios=1\n", .{bytes}));
     }
 };
+
+test "each processor thread, one of them off for a while" {
+    var s: Sampler = try .init(testing.allocator, .{ .folders = .{ .dirs = &.{} }, .gpu = false, .net = false });
+    defer s.deinit();
+    var out: Sample = .{ .arena = .init(testing.allocator) };
+    defer out.arena.deinit();
+    const a = out.arena.allocator();
+    try s.processor("cpu  0 0 0 300 0 0 0 0 0 0\ncpu0 0 0 0 100 0 0 0 0 0 0\ncpu1 0 0 0 100 0 0 0 0 0 0\ncpu2 0 0 0 100 0 0 0 0 0 0\n", &out, a, true);
+    try testing.expectEqualSlices(u8, &.{ 255, 255, 255 }, out.cores);
+    out.cores = &.{};
+    try s.processor("cpu  60 0 0 440 0 0 0 0 0 0\ncpu0 10 0 40 150 0 0 0 0 0 0\ncpu2 0 5 5 190 0 0 0 0 0 0\n", &out, a, false);
+    try testing.expectEqualSlices(u8, &.{ 50, 255, 10 }, out.cores);
+
+    var m: model.Model = try .init(testing.allocator);
+    defer m.deinit();
+    try m.take(&out);
+    try testing.expectEqual(@as(f32, 50), m.core(0, 1));
+    try testing.expect(std.math.isNan(m.core(1, 1)));
+    // One more comes along: what is known of the others stays.
+    out.cores = try a.dupe(u8, &.{ 1, 2, 3, 100 });
+    try m.take(&out);
+    try testing.expectEqual(@as(f32, 50), m.core(0, 1));
+    try testing.expect(std.math.isNan(m.core(3, 1)));
+    try testing.expectEqual(@as(f32, 100), m.core(3, 2));
+    try testing.expect(std.math.isNan(m.core(4, 2)) and std.math.isNan(m.core(0, 3)) and std.math.isNan(m.core(0, 0)));
+}
 
 test "apps from their units, the rest as background work, and what a second used" {
     const f: Fake = .{ .root = try zui.os.private_file.testing_dir.make("watchtower-read") };

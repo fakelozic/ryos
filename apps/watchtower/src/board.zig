@@ -644,3 +644,217 @@ const Card = union(enum) {
         return .{ gen, facts.number(u32, "{s}/" ++ which ++ "_link_width", .{d}) orelse 0 };
     }
 };
+
+const testing = std.testing;
+
+/// A made-up /proc and /sys.
+const Fake = struct {
+    root: sys.Path,
+    arena: std.heap.ArenaAllocator,
+    board: Board,
+
+    fn make(name: []const u8) !*Fake {
+        const f = try testing.allocator.create(Fake);
+        f.root = try zui.os.private_file.testing_dir.make(name);
+        f.arena = .init(testing.allocator);
+        const a = f.arena.allocator();
+        f.board = .init(testing.allocator, null, .{ .proc = try a.print("{s}/proc", .{f.root.slice()}), .sys = try a.print("{s}/sys", .{f.root.slice()}) });
+        return f;
+    }
+    fn deinit(f: *Fake) void {
+        f.board.deinit();
+        zui.os.private_file.testing_dir.removeTree(f.root.slice()) catch {};
+        f.arena.deinit();
+        testing.allocator.destroy(f);
+    }
+    fn put(f: *Fake, rel: []const u8, data: []const u8) !void {
+        const p = try sys.Path.join(&.{ f.root.slice(), rel });
+        try sys.makePath(p.parent().?, 0o700);
+        try zui.os.private_file.replaceQuick(p.slice(), data);
+    }
+    fn link(f: *Fake, rel: []const u8, to: [*:0]const u8) !void {
+        const p = try sys.Path.join(&.{ f.root.slice(), rel });
+        try sys.makePath(p.parent().?, 0o700);
+        _ = try sys.check(linux.symlink(to, p.z()));
+    }
+};
+
+test "processor: caches of two parts, load, and switches in a second" {
+    const f = try Fake.make("watchtower-board-1");
+    defer f.deinit();
+    const a = f.arena.allocator();
+    // Nothing there at all.
+    const none = try f.board.cpu(a);
+    try testing.expect(none.load == null and none.l3 == 0 and none.switches.sum == null and none.governor.len == 0);
+    for (0..4) |i| {
+        try f.put(try a.print("sys/devices/system/cpu/cpu{d}/cache/index3/id", .{i}), if (i < 2) "0\n" else "1\n");
+        try f.put(try a.print("sys/devices/system/cpu/cpu{d}/cache/index3/size", .{i}), "32768K\n");
+    }
+    try f.put("sys/devices/system/cpu/cpu0/cpufreq/scaling_governor", "schedutil\n");
+    try f.put("sys/class/misc/kvm/dev", "10:232\n");
+    try f.put("proc/loadavg", "0.46 1.62 12.21 1/1500 4242\n");
+    try f.put("proc/uptime", "29793.55 200000.10\n");
+    try f.put("proc/cpuinfo", "processor\t: 0\nflags\t\t: fpu svm_lock svm\n\nprocessor\t: 1\nflags\t\t: vmx\n");
+    try f.put("proc/stat", "cpu  1 2\nctxt 1000\nbtime 5\nprocesses 77\nprocs_running 3\nprocs_blocked 1\n");
+    const one = try f.board.cpu(a);
+    try testing.expectEqual(@as(u64, 64 << 20), one.l3);
+    try testing.expectEqual([3]f32{ 0.46, 1.62, 12.21 }, one.load.?);
+    try testing.expectEqual(@as(u64, 29793), one.up);
+    try testing.expectEqualStrings("AMD-V", one.virt);
+    try testing.expect(one.virt_on);
+    try testing.expectEqual([2]?u32{ 3, 1 }, [2]?u32{ one.running, one.blocked });
+    try testing.expect(std.math.isNan(one.switches.each));
+    try f.put("proc/stat", "cpu  1 2\nctxt 1500\nprocs_running 1\nprocs_blocked 0\n");
+    var two = try f.board.cpu(a);
+    follow(&one, &two, std.time.ns_per_s / 2);
+    try testing.expectEqual(@as(f32, 1000), two.switches.each);
+    // A look long ago says nothing of now.
+    two.switches.each = nan;
+    follow(&one, &two, 60 * std.time.ns_per_s);
+    try testing.expect(std.math.isNan(two.switches.each));
+}
+
+test "memory: the cache and every swap" {
+    const f = try Fake.make("watchtower-board-2");
+    defer f.deinit();
+    const a = f.arena.allocator();
+    try f.put("proc/meminfo", "MemTotal: 9 kB\nSwapCached: 7 kB\nCached:          1048576 kB\nDirty:             512 kB\n");
+    try f.put("proc/vmstat", "pgfault 900\npgmajfault 12\n");
+    try f.put("proc/swaps", "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n/var/swapfile                           file\t\t8388604\t\t0\t\t-2\n/dev/zram0                              partition\t8388604\t\t0\t\t100\n");
+    const h = try f.board.memory(a);
+    try testing.expectEqual(@as(f32, 1), h.cached);
+    try testing.expectEqual(@as(f32, 0.5 / 1024.0), h.dirty);
+    try testing.expectEqual(@as(u64, 12), h.faults.sum.?);
+    try testing.expectEqualStrings("/var/swapfile, /dev/zram0", h.swaps);
+}
+
+test "graphics: a card that tells through files" {
+    const f = try Fake.make("watchtower-board-3");
+    defer f.deinit();
+    const d = "sys/class/drm/card1/device/";
+    try f.put(d ++ "gpu_busy_percent", "7\n");
+    try f.put(d ++ "current_link_speed", "8.0 GT/s PCIe\n");
+    try f.put(d ++ "current_link_width", "16\n");
+    try f.put(d ++ "max_link_speed", "16.0 GT/s PCIe\n");
+    try f.put(d ++ "max_link_width", "16\n");
+    try f.put(d ++ "hwmon/hwmon4/temp1_input", "46000\n");
+    try f.put(d ++ "hwmon/hwmon4/freq1_input", "1845000000\n");
+    try f.put(d ++ "hwmon/hwmon4/freq2_input", "1124000000\n");
+    try f.put(d ++ "hwmon/hwmon4/pwm1", "51\n");
+    try f.put(d ++ "hwmon/hwmon4/power1_cap", "245000000\n");
+    const h = try f.board.graphics(f.arena.allocator());
+    try testing.expectEqualStrings("amdgpu", h.driver);
+    try testing.expectEqual([4]f32{ 1845, 1124, 20, 245 }, [4]f32{ h.clock, h.memory_clock, h.fan, h.watts_most });
+    try testing.expectEqual([2]u32{ 3, 16 }, h.link);
+    try testing.expectEqual([2]u32{ 4, 16 }, h.link_most);
+    try testing.expect(std.math.isNan(h.decode));
+}
+
+test "disk: each file system once, real disks only, and how long a request took" {
+    const f = try Fake.make("watchtower-board-4");
+    defer f.deinit();
+    const a = f.arena.allocator();
+    try f.put("proc/self/mountinfo",
+        \\22 1 0:30 / / rw shared:1 - btrfs /dev/disk0p2 rw
+        \\23 22 0:5 / /proc rw - proc proc rw
+        \\24 22 0:30 /home /tmp rw shared:2 - btrfs /dev/disk0p2 rw
+        \\25 22 0:30 /x /usr rw - btrfs /dev/disk0p2 rw
+        \\26 22 0:30 /y /var rw - btrfs /dev/disk0p2 rw
+        \\27 22 8:1 / /made\040up\040folder rw - ext4 /dev/sdz1 rw
+        \\28 22 7:0 / /snap rw - squashfs /dev/loop0 ro
+        \\
+    );
+    try f.put("sys/class/block/disk0p2/partition", "2\n");
+    try f.put("sys/block/disk0/queue/scheduler", "none [mq-deadline] kyber\n");
+    try f.put("sys/block/disk0/inflight", "       2        1\n");
+    try f.put("sys/block/disk0/stat", "  100 5 800 40 200 6 900 60 0 50 100\n");
+    try f.put("sys/block/disk0/device/model", "Made-up SSD   \n");
+    try f.put("sys/block/disk0/size", "1953525168\n");
+    try f.put("sys/block/disk0/device/hwmon3/temp1_input", "41850\n");
+    try f.put("sys/block/sr0/device/model", "Reader\n");
+    try f.put("sys/block/sr0/size", "0\n");
+    try f.put("sys/block/zram0/size", "100\n");
+    var one = try f.board.disk(a);
+    // "/made up folder" isn't there, so its size isn't known.
+    try testing.expectEqual(@as(usize, 1), one.systems.len);
+    try testing.expectEqualStrings("/, /tmp, /usr", one.systems[0].at);
+    try testing.expect(one.systems[0].all >= one.systems[0].used and one.systems[0].used > 0);
+    try testing.expectEqual(@as(usize, 1), one.drives.len);
+    try testing.expectEqualStrings("Made-up SSD", one.drives[0].model);
+    try testing.expectApproxEqAbs(@as(f32, 1000.2), one.drives[0].size, 0.1);
+    try testing.expectApproxEqAbs(@as(f32, 41.85), one.drives[0].heat, 0.01);
+    try testing.expectEqual(Health{}, one.drives[0].health);
+    try testing.expectEqualStrings("/made up folder", try plain(a, "/made\\040up\\040folder"));
+
+    // The latency stays as it was last seen when nothing is asked.
+    one = .{ .reads = .{ .sum = 100 }, .writes = .{ .sum = 200 }, .spent = .{ .sum = 100 } };
+    var two: Hard = .{ .reads = .{ .sum = 130 }, .writes = .{ .sum = 210 }, .spent = .{ .sum = 120 } };
+    follow(&one, &two, std.time.ns_per_s);
+    try testing.expectApproxEqAbs(@as(f32, 0.5), two.latency, 0.001);
+    var three = two;
+    three.latency = nan;
+    follow(&two, &three, std.time.ns_per_s);
+    try testing.expectApproxEqAbs(@as(f32, 0.5), three.latency, 0.001);
+    try testing.expectEqual(@as(f32, 0), three.reads.each);
+}
+
+test "network: the counters, and whose the connections are" {
+    const f = try Fake.make("watchtower-board-5");
+    defer f.deinit();
+    const a = f.arena.allocator();
+    // The real "lo" answers with its address; the rest is made up.
+    try f.put("proc/net/route", "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\nlo\t00000000\t010200C0\t0003\t0\t0\t100\t00000000\nlo\t000200C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\n");
+    try f.put("sys/class/net/lo/mtu", "1500\n");
+    try f.put("sys/class/net/lo/speed", "-1\n");
+    try f.put("sys/class/net/lo/wireless/x", "");
+    try f.put("proc/net/wireless", "Inter-| sta-|\n face | tus |\n    lo: 0000   57.  -53.  -256        0      0\n");
+    for ([_][]const u8{ "rx_packets", "tx_packets", "rx_dropped", "tx_dropped", "rx_errors", "tx_errors" }, 1..) |n, i| try f.put(try a.print("sys/class/net/lo/statistics/{s}", .{n}), try a.print("{d}\n", .{i}));
+    const head = "  sl  local_address rem_address   st\n";
+    const rest = " 00000000:00000000 00:00000000 00000000  1000        0 ";
+    const tcp = head ++
+        "   0: 070200C0:C350 010200C0:01BB 01" ++ rest ++ "500 1\n" ++
+        "   1: 070200C0:C351 010200C0:01BB 01" ++ rest ++ "501 1\n" ++
+        "   2: 0100007F:C352 0100007F:0050 01" ++ rest ++ "502 1\n" ++
+        "   3: 00000000:0016 00000000:0000 0A" ++ rest ++ "503 1\n" ++
+        "   4: 070200C0:C353 090200C0:0016 01" ++ rest ++ "504 1\n";
+    try f.put("proc/net/tcp", tcp);
+    try f.link("proc/60/fd/3", "socket:[500]");
+    try f.link("proc/60/fd/4", "socket:[501]");
+    const pids = [_]u32{ 60, 61, 62 };
+    var d = try f.board.network(a, &pids, null);
+    try testing.expectEqualStrings("127.0.0.1", d.hard.local);
+    try testing.expectEqualStrings("192.0.2.1", d.hard.gateway);
+    try testing.expectEqual(@as(i32, -53), d.hard.signal);
+    try testing.expectEqual(@as(u32, 0), d.hard.speed);
+    try testing.expectEqual([2]u64{ 3, 4 }, d.hard.dropped.?);
+    try testing.expectEqual(@as(usize, 2), d.hard.talks.len);
+    try testing.expectEqualDeep(Talk{ .pid = 60, .remote = "192.0.2.1:443", .times = 2 }, d.hard.talks[0]);
+    try testing.expectEqualDeep(Talk{ .pid = 0, .remote = "192.0.2.9:22" }, d.hard.talks[1]);
+    try testing.expectEqual([2]u32{ 1, 3 }, [2]u32{ d.refused.count, d.refused.of });
+
+    // One that may see more tells whose the last one is; once it is known nobody is asked again.
+    var ends: [2]sys.fd_t = undefined;
+    _ = try sys.check(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &ends));
+    const sees = try Fake.make("watchtower-board-6");
+    defer sees.deinit();
+    try sees.put("proc/net/none", "");
+    try sees.link("proc/61/fd/9", "socket:[504]");
+    try sees.put("proc/61/net/tcp", tcp);
+    try sys.setNonblocking(ends[0], true);
+    const t = try std.Thread.spawn(.{}, detail.serve, .{ testing.allocator, ends[1], sees.board.roots });
+    var stop: std.atomic.Value(bool) = .init(false);
+    d = try f.board.network(a, &pids, .{ .fd = &ends[0], .stop = &stop });
+    try testing.expectEqual(@as(u32, 61), d.hard.talks[1].pid);
+    try testing.expect(!d.refused.any());
+    sys.close(ends[0]);
+    t.join();
+    sys.close(ends[1]);
+    d = try f.board.network(a, &pids, null);
+    try testing.expectEqual(@as(u32, 61), d.hard.talks[1].pid);
+    // A new one is looked for.
+    try f.put("proc/net/tcp6", head ++ "   0: B80D0120000000000000000001000000:C353 B80D0120000000000100000002000000:0050 01" ++ rest ++ "505 1\n");
+    try f.link("proc/62/fd/3", "socket:[505]");
+    d = try f.board.network(a, &pids, null);
+    try testing.expectEqual(@as(usize, 3), d.hard.talks.len);
+    try testing.expectEqual(@as(u32, 62), d.hard.talks[1].pid);
+}
