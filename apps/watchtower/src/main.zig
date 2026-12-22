@@ -14,6 +14,8 @@ const stop = @import("stop.zig");
 const keeper = @import("keeper.zig");
 const units = @import("units.zig");
 const services = @import("services.zig");
+const autostart = @import("autostart.zig");
+const startup = @import("startup.zig");
 const words = @import("words.zig");
 const names = @import("names.zig");
 const dark_mod = @import("dark.zig");
@@ -53,6 +55,7 @@ const Main = struct {
     /// Stops and starts services.
     doer: *units.Doer,
     doer_slot: usize = 0,
+    folders: *const autostart.Folders,
     clipboard: input.Clipboard,
     clipboard_slot: usize = 0,
     dark: dark_mod.Watch,
@@ -248,6 +251,11 @@ const Main = struct {
         m.end();
         m.change();
         m.order();
+        if (startup.write(m.app, m.folders)) {
+            m.app.startup.written = sys.monoNs();
+            m.app.again_asked = true;
+            m.ui.refresh();
+        }
         if (m.app.again_asked) {
             m.app.again_asked = false;
             m.closer.again();
@@ -323,11 +331,11 @@ pub fn main(init: std.process.Init.Minimal) !void {
     worker.env = env;
     try worker.start();
 
-    const startup: @import("autostart.zig").Folders = try .fromEnv(names_arena.allocator(), env);
+    const folders: autostart.Folders = try .fromEnv(names_arena.allocator(), env);
     var closer: detail.Worker = try .init(gpa, .{});
     defer closer.deinit();
     closer.env = env;
-    closer.startup = &startup;
+    closer.startup = &folders;
 
     var doer: units.Doer = try .init(gpa, env);
     defer doer.deinit();
@@ -363,6 +371,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .worker = &worker,
         .closer = &closer,
         .doer = &doer,
+        .folders = &folders,
         .fresh = .{ .arena = .init(gpa) },
         .clipboard = try .init(gpa, &display.conn, &display.globals, seat.id),
         .dark = .init(env),
@@ -417,5 +426,5 @@ test {
     _ = @import("board.zig");
     _ = units;
     _ = services;
-    _ = @import("autostart.zig");
+    _ = autostart;
 }

@@ -13,6 +13,8 @@ const inspect = @import("inspect.zig");
 const fonts_mod = @import("fonts.zig");
 const services = @import("services.zig");
 const units = @import("units.zig");
+const startup = @import("startup.zig");
+const autostart = @import("autostart.zig");
 const App = app_mod.App;
 
 const Harness = zui.ui.testing.Harness;
@@ -161,6 +163,9 @@ const made_services = [_]struct { []const u8, []const u8, units.State, bool }{
     .{ "photo-sync", "Sends photos to another computer", .stopped, true },
 };
 
+/// What opens when nobody signs in.
+const made_startup = [_]struct { []const u8, bool }{ .{ "Backup", false }, .{ "Calendar with a very long name that says all it can do for you", true }, .{ "Music", true }, .{ "Notes", true }, .{ "Photos", false }, .{ "Terminal", false }, .{ "Watchtower", false }, .{ "Web browser", true } };
+
 /// How the made-up reader answers.
 const Teller = struct {
     /// Says nothing at all.
@@ -171,6 +176,13 @@ const Teller = struct {
         for (&x, made_services) |*o, m| o.* = m[2];
         break :blk x;
     },
+    /// Which of `made_startup` are on, and how long the PC took to start.
+    on: [made_startup.len]bool = blk: {
+        var x: [made_startup.len]bool = undefined;
+        for (&x, made_startup) |*o, m| o.* = m[1];
+        break :blk x;
+    },
+    boot: u64 = 32_819,
     /// Neither the PC's bus nor the session's answers.
     silent: bool = false,
     refused: detail.Refused = .{},
@@ -231,6 +243,12 @@ const Teller = struct {
                 if (t.many) for (0..200) |i| try out.append(a, .{ .name = try a.print("made-up-{d:0>3}", .{i}), .words = "One of many", .state = if (i % 3 == 0) .stopped else .running });
                 units.Units.sort(out.items);
                 d.services = out.items;
+            },
+            .startup => {
+                d.boot = t.boot;
+                const n: usize = if (t.silent) 0 else if (t.many) 60 else t.on.len;
+                d.startup = try a.alloc(autostart.Entry, n);
+                for (d.startup, 0..) |*e, i| e.* = if (i < t.on.len) .{ .file = try a.print("made-up-{d}.desktop", .{i}), .name = made_startup[i][0], .on = t.on[i] } else .{ .file = try a.print("made-up-{d}.desktop", .{i}), .name = try a.print("One of many {d}", .{i}), .on = i % 2 == 0 };
             },
             else => {},
         }
@@ -327,6 +345,17 @@ pub const scenes = [_]Scene{
     .{ .name = "services-nothing-yet", .mood = .served, .run = servicesNothingYet },
     .{ .name = "services-silent", .mood = .served, .dark = false, .run = servicesSilent },
     .{ .name = "services-200", .mood = .served, .run = servicesMany },
+    .{ .name = "startup", .run = startupHover },
+    .{ .name = "startup-light", .dark = false, .run = startupPage },
+    .{ .name = "startup-1.25", .scale = .{ .per120 = 150 }, .run = startupHover },
+    .{ .name = "startup-2", .scale = .whole(2), .dark = false, .run = startupHover },
+    .{ .name = "startup-small", .size = view_mod.min_size, .run = startupPage },
+    .{ .name = "startup-half-way", .run = startupHalfWay },
+    .{ .name = "startup-failed", .dark = false, .run = startupFailed },
+    .{ .name = "startup-pinned", .run = startupPinned },
+    .{ .name = "startup-nothing-yet", .run = startupNothingYet },
+    .{ .name = "startup-none", .dark = false, .run = startupNone },
+    .{ .name = "startup-many", .run = startupMany },
 };
 
 pub const Play = struct {
@@ -754,6 +783,57 @@ fn servicesMany(p: *Play) !void {
     p.teller.many = true;
     try servicesPage(p);
     for (0..4) |_| p.app.key(.down_page);
+}
+
+fn startupPage(p: *Play) !void {
+    try goTo(p, .startup);
+}
+/// Where a row's switch is.
+fn switchAt(p: *Play, n: usize) [2]f32 {
+    const s = p.app.scrolls.getPtr(.startup);
+    return .{ p.width() - view_mod.edgeOf(p.width()) - 6 - 17, s.body.y - s.at + 53 * @as(f32, @floatFromInt(n)) + 26 };
+}
+fn startupHover(p: *Play) !void {
+    try startupPage(p);
+    const at = switchAt(p, 3);
+    p.h.move(at[0], at[1]);
+}
+fn startupHalfWay(p: *Play) !void {
+    try startupPage(p);
+    const at = switchAt(p, 4);
+    try p.click(at[0], at[1]);
+    p.h.advance(ms(30));
+}
+/// Nobody may write below a folder that isn't there.
+fn startupFailed(p: *Play) !void {
+    try startupPage(p);
+    const at = switchAt(p, 4);
+    try p.click(at[0], at[1]);
+    _ = startup.write(p.app, &.{ .mine = "/proc/nowhere", .others = &.{} });
+    away(p);
+    p.h.ui.refresh();
+    try p.frame();
+    p.h.advance(ms(200));
+}
+fn startupPinned(p: *Play) !void {
+    try pin(p);
+    try startupPage(p);
+}
+fn startupNothingYet(p: *Play) !void {
+    p.teller.dumb = true;
+    try startupPage(p);
+}
+fn startupNone(p: *Play) !void {
+    p.teller.silent = true;
+    p.teller.boot = 0;
+    try startupPage(p);
+}
+fn startupMany(p: *Play) !void {
+    p.teller.many = true;
+    try startupPage(p);
+    p.app.key(.end);
+    p.h.ui.refresh();
+    try p.frame();
 }
 
 pub fn play(p: *Play, gpa: std.mem.Allocator, scene: Scene, h: *Harness, fonts: *const zui.text.Fonts, app: *App) !void {
@@ -1696,4 +1776,98 @@ test "services: the search, the wheel and the keys, and a second gone by" {
     try testing.expect(app.dialog == null);
     app.key(.escape);
     try testing.expect(app.pin == null and app.page == .services);
+}
+
+test "startup: a switch acts at once, slides, and an older look doesn't turn it back" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 3, .run = startupPage });
+    defer r.deinit();
+    const app = &r.app;
+    const list = &app.boards.getPtr(.startup).detail.startup;
+    const at = switchAt(&r.p, 4);
+    // A look that was begun before.
+    r.p.fresh.key = app.wants().?.key;
+    r.p.fresh.detail = try r.p.teller.answer(r.p.fresh.arena.allocator(), app.wants().?, r.h.now);
+    try r.p.click(at[0], at[1]);
+    try testing.expect(list.*[4].on);
+    try testing.expectEqual(@as(usize, 1), app.startup.asked.items.len);
+    app.learn(&r.p.fresh);
+    try testing.expect(list.*[4].on);
+    // It is under way for a moment, and then rests.
+    var frames: usize = 0;
+    while (r.h.ui.animating) : (frames += 1) {
+        r.h.advance(ms(16));
+        try r.p.frame();
+        if (frames > 12) return error.NeverRests;
+    }
+    try testing.expect(frames >= 6);
+    try r.h.expectFullRedraw();
+    // Back before it was written: nothing to do.
+    r.h.advance(ms(700));
+    try r.p.click(at[0], at[1]);
+    try testing.expect(!list.*[4].on and app.startup.asked.items.len == 0);
+    // Beside the switch nothing happens.
+    try r.p.click(300, at[1]);
+    try testing.expect(!list.*[4].on);
+    // Without motion it is there at once.
+    r.h.ui.setMotion(false);
+    try r.p.click(at[0], at[1]);
+    try testing.expect(list.*[4].on and !r.h.ui.animating);
+}
+
+test "startup: what is switched is written, and what can't be goes back and says so" {
+    const dir = zui.os.private_file.testing_dir;
+    const root = try dir.make("watchtower-startup");
+    defer dir.removeTree(root.slice()) catch {};
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const f: autostart.Folders = .{ .mine = try a.print("{s}/home/autostart", .{root.slice()}), .others = &.{try a.print("{s}/pc", .{root.slice()})} };
+    try zui.os.sys.makePath(f.others[0], 0o700);
+    try zui.os.private_file.replaceQuick(try a.print("{s}/made-up-4.desktop", .{f.others[0]}), "[Desktop Entry]\nName=Photos\nExec=photos\n");
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 3, .run = startupPage });
+    defer r.deinit();
+    r.p.teller.on[4] = true;
+    try r.p.second();
+    const list = &r.app.boards.getPtr(.startup).detail.startup;
+    const at = switchAt(&r.p, 4);
+    try testing.expect(!startup.write(&r.app, &f));
+    try r.p.click(at[0], at[1]);
+    try testing.expect(startup.write(&r.app, &f));
+    try testing.expect(!list.*[4].on and r.app.note.len == 0 and r.app.startup.asked.items.len == 0);
+    const now = try f.list(a);
+    try testing.expect(now.len == 1 and !now[0].on);
+    // One that has gone meanwhile can't be written.
+    r.h.advance(ms(700));
+    const gone = switchAt(&r.p, 5);
+    try r.p.click(gone[0], gone[1]);
+    try testing.expect(list.*[5].on);
+    try testing.expect(startup.write(&r.app, &f));
+    try testing.expect(!list.*[5].on);
+    try testing.expectEqualStrings("Terminal couldn’t be switched on.", r.app.note);
+}
+
+test "startup: what runs, its memory, and the last boot" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 12, .run = startupPage });
+    defer r.deinit();
+    // Of those that are on: Music, Notes and the Web browser run.
+    var sum: f32 = 0;
+    for (r.app.model.apps.items) |i| for ([_][]const u8{ "Music", "Notes", "Web browser" }) |n| if (std.mem.eql(u8, i.name, n)) {
+        sum += i.v[1];
+    };
+    try testing.expect(sum > 2);
+    try testing.expectApproxEqAbs(sum, startup.memoryOfAll(&r.app), 0.001);
+    // It isn't counted any more once it is closed.
+    r.p.without = 2;
+    try r.p.second();
+    try testing.expect(startup.memoryOfAll(&r.app) < 0.5);
+    r.app.pinAt(8);
+    try testing.expect(startup.memoryOfAll(&r.app) > 2);
+    // The wheel moves the rows.
+    r.p.teller.many = true;
+    try r.p.second();
+    try testing.expect(r.app.wheel(300, 600, 0, 120));
+    try testing.expectEqual(@as(f32, 120), r.app.scrolls.getPtr(.startup).at);
 }

@@ -13,6 +13,7 @@ const detail = @import("detail.zig");
 const stop = @import("stop.zig");
 const units = @import("units.zig");
 const services = @import("services.zig");
+const startup = @import("startup.zig");
 const Field = @import("field.zig").Field;
 const Settings = @import("settings.zig").Settings;
 const Rights = @import("keeper.zig").State;
@@ -288,6 +289,7 @@ pub const App = struct {
     // The pages "Services" and "Startup", and what they ask of `main.zig`.
     services: services.List = .{},
     order_asked: ?units.Order = null,
+    startup: startup.Switches = .{},
     /// Look again now, not only when it is time.
     again_asked: bool = false,
 
@@ -306,6 +308,7 @@ pub const App = struct {
         app.query.deinit(app.gpa);
         app.filter.deinit(app.gpa);
         app.services.deinit(app.gpa);
+        app.startup.deinit(app.gpa);
         for (&app.boards.values) |*b| b.arena.deinit();
         app.inspect.order.deinit(app.gpa);
         app.inspect.look.arena.deinit();
@@ -517,6 +520,7 @@ pub const App = struct {
         if (was == p) return;
         if (was == .services) services.leave(app);
         if (p == .services) services.open(app);
+        if (p == .startup) startup.open(app);
     }
     /// How far the page is scrolled.
     pub fn scrolled(app: *App) *Scroll {
@@ -835,6 +839,7 @@ pub const App = struct {
         const w = &app.inspect;
         const p = new.detail.part;
         if (!p.near() and new.key == pageKey(p)) {
+            if (p == .startup and !app.startup.knows(new.detail.at)) return;
             const b = app.boards.getPtr(p);
             if (b.key == new.key) detail.follow(&b.detail, &new.detail, app.gpa) catch {};
             if (p == .services) services.keep(app, new) catch {};
