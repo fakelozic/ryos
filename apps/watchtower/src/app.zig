@@ -11,6 +11,8 @@ const columns = @import("columns.zig");
 const look = @import("look.zig");
 const detail = @import("detail.zig");
 const stop = @import("stop.zig");
+const units = @import("units.zig");
+const services = @import("services.zig");
 const Field = @import("field.zig").Field;
 const Settings = @import("settings.zig").Settings;
 const Rights = @import("keeper.zig").State;
@@ -105,6 +107,13 @@ pub const Dialog = union(enum) {
     help,
     /// What the password is for.
     unlock,
+    /// Whether to stop it.
+    service: units.Order,
+
+    /// It can be answered with yes.
+    fn asks(d: Dialog) bool {
+        return d == .end or d == .unlock or d == .service;
+    }
 };
 
 pub const Tab = enum {
@@ -276,6 +285,12 @@ pub const App = struct {
     /// The wall clock, for the tests to set.
     clock: ?i64 = null,
 
+    // The pages "Services" and "Startup", and what they ask of `main.zig`.
+    services: services.List = .{},
+    order_asked: ?units.Order = null,
+    /// Look again now, not only when it is time.
+    again_asked: bool = false,
+
     pub fn init(gpa: std.mem.Allocator) error{OutOfMemory}!App {
         const scratch = try gpa.alloc(f32, model_mod.keep);
         errdefer gpa.free(scratch);
@@ -290,6 +305,7 @@ pub const App = struct {
         app.rows.deinit(app.gpa);
         app.query.deinit(app.gpa);
         app.filter.deinit(app.gpa);
+        app.services.deinit(app.gpa);
         for (&app.boards.values) |*b| b.arena.deinit();
         app.inspect.order.deinit(app.gpa);
         app.inspect.look.arena.deinit();
@@ -354,6 +370,7 @@ pub const App = struct {
         }
         if (app.note.len > 0 and m.now >= app.note_until) app.note = "";
         app.lead();
+        services.tick(app);
         if (app.pin != null) return;
         app.beat += 1;
         if (app.beat < 4 or (app.beat % 2 == 0 and !app.in_list)) app.sort() else try app.fill();
@@ -495,7 +512,11 @@ pub const App = struct {
     pub fn goTo(app: *App, p: Page) void {
         app.typing = false;
         app.menu = null;
+        const was = app.page;
         app.page = p;
+        if (was == p) return;
+        if (was == .services) services.leave(app);
+        if (p == .services) services.open(app);
     }
     /// How far the page is scrolled.
     pub fn scrolled(app: *App) *Scroll {
@@ -573,6 +594,7 @@ pub const App = struct {
             app.picked = null;
         };
         app.sort();
+        if (app.page == .services) services.fill(app) catch {};
     }
 
     pub fn setRange(app: *App, r: Range) void {
@@ -815,7 +837,9 @@ pub const App = struct {
         if (!p.near() and new.key == pageKey(p)) {
             const b = app.boards.getPtr(p);
             if (b.key == new.key) detail.follow(&b.detail, &new.detail, app.gpa) catch {};
+            if (p == .services) services.keep(app, new) catch {};
             std.mem.swap(detail.Look, b, new);
+            if (p == .services) services.learnt(app);
             return;
         }
         if (new.key != w.key()) return;
@@ -902,6 +926,10 @@ pub const App = struct {
             app.unlock_asked = true;
             return;
         }
+        if (d == .service) {
+            app.show(null);
+            return services.begin(app, d.service);
+        }
         if (d != .end) return;
         app.show(null);
         const i = app.model.byId(d.end.id) orelse return;
@@ -947,6 +975,7 @@ pub const App = struct {
     pub fn queryChanged(app: *App) void {
         if (app.page != .activity) {
             app.scrolled().at = 0;
+            if (app.page == .services) services.fill(app) catch {};
             return;
         }
         app.scroll = 0;
@@ -972,7 +1001,7 @@ pub const App = struct {
         if (app.dialog) |d| {
             if (d == .inspect) return app.inspectKey(k);
             if (k == .escape) app.closeDialog();
-            if (k == .enter) if (d == .end or d == .unlock) app.yes() else app.closeDialog();
+            if (k == .enter) if (d.asks()) app.yes() else app.closeDialog();
             return;
         }
         if (app.menu != null) {

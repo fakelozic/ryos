@@ -239,8 +239,9 @@ fn dialog(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
         .help => 598,
         .inspect => inspect.height,
         .unlock => 262,
+        .service => |o| if (o.mine) 152 else 171,
     };
-    const w = @min(@as(f32, if (d == .end or d == .unlock) 420 else 510), W - 24);
+    const w = @min(@as(f32, if (d == .end or d == .unlock or d == .service) 420 else 510), W - 24);
     const h = @min(high, H - 24);
     const r: Rect = .{ .x = @round((W - w) / 2), .y = @round((H - h) * 0.42), .w = w, .h = h };
     const away = ui.handle("shade", .{ .x = 0, .y = 0, .w = W, .h = H });
@@ -274,6 +275,7 @@ fn dialog(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
         .help => "Shortcuts and filters",
         .inspect => unreachable,
         .unlock => "Unlock all numbers",
+        .service => |o| app.fmt("Stop {s}?", .{o.name()}),
     };
     _ = put(ui, .{ .face = look.Face.title.id(), .size = 18, .spacing = -0.5 }, name, x, r.y + 30, .left, cr.x - x - 10, pal.ink);
     switch (d) {
@@ -285,7 +287,23 @@ fn dialog(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
         .help => help(ui, app, pal, x, right, r.y + 66),
         .inspect => unreachable,
         .unlock => unlock(ui, app, pal, r),
+        .service => |o| {
+            const say = if (o.mine) "Apps that use it may stop working." else "Apps that use it may stop working. Linux will ask for your password.";
+            _ = look.wrapped(ui, style(.text, 13), say, x, r.y + 66, r.w - 44, 19, 2, pal.sub);
+            answer(ui, app, pal, r, "Stop", pal.bad);
+        },
     }
+}
+
+/// The two buttons under a question.
+fn answer(ui: *Ui, app: *App, pal: *const Pal, r: Rect, yes: []const u8, ink: draw.Color) void {
+    const mid = r.bottom() - 38;
+    var hit = false;
+    var no = false;
+    const left = look.button(ui, pal, "yes", yes, r.right() - 22, mid, 32, ink, &hit);
+    _ = look.button(ui, pal, "no", "Cancel", left - 7, mid, 32, pal.txt, &no);
+    if (no) app.closeDialog() else if (hit and ui.time() -| app.dialog_at > 400 * std.time.ns_per_ms) app.yes();
+    if (no or hit) ui.refresh();
 }
 
 fn end(ui: *Ui, app: *App, pal: *const Pal, r: Rect, e: app_mod.End) void {
@@ -297,13 +315,7 @@ fn end(ui: *Ui, app: *App, pal: *const Pal, r: Rect, e: app_mod.End) void {
     // The background work isn't an app: something may lean on it.
     const lean = if (i.sys) app.fmt("{s} Your PC may need it.", .{say}) else say;
     _ = look.wrapped(ui, st, lean, x, r.y + 66, r.w - 44, 19, 2, pal.sub);
-    const mid = r.bottom() - 38;
-    var hit = false;
-    var no = false;
-    const left = look.button(ui, pal, "yes", if (e.force) "Force stop" else "End task", r.right() - 22, mid, 32, pal.bad, &hit);
-    _ = look.button(ui, pal, "no", "Cancel", left - 7, mid, 32, pal.txt, &no);
-    if (no) app.closeDialog() else if (hit and ui.time() -| app.dialog_at > 400 * std.time.ns_per_ms) app.yes();
-    if (no or hit) ui.refresh();
+    answer(ui, app, pal, r, if (e.force) "Force stop" else "End task", pal.bad);
 }
 
 fn unlock(ui: *Ui, app: *App, pal: *const Pal, r: Rect) void {
@@ -317,13 +329,7 @@ fn unlock(ui: *Ui, app: *App, pal: *const Pal, r: Rect) void {
         y += 23;
     }
     _ = look.wrapped(ui, st, "Watchtower can then only read, and only until you close it.", x, y + 8, r.w - 44, 19, 2, pal.sub);
-    const mid = r.bottom() - 38;
-    var hit = false;
-    var no = false;
-    const left = look.button(ui, pal, "yes", "Enter password", r.right() - 22, mid, 32, pal.txt, &hit);
-    _ = look.button(ui, pal, "no", "Cancel", left - 7, mid, 32, pal.txt, &no);
-    if (no) app.closeDialog() else if (hit and ui.time() -| app.dialog_at > 400 * std.time.ns_per_ms) app.yes();
-    if (no or hit) ui.refresh();
+    answer(ui, app, pal, r, "Enter password", pal.txt);
 }
 
 const Pressure = @import("facts.zig").Pressure;
@@ -411,7 +417,7 @@ fn users(app: *App, to: ?Draw) usize {
         _ = put(d.ui, style(.medium, 12.5), "Show processes", r.x + w / 2, mid, .middle, null, if (over) d.pal.ink else d.pal.txt);
         if (look.clicked(d.ui, h, r)) {
             app.dialog = null;
-            app.page = .activity;
+            app.goTo(.activity);
             app.setMode(.processes);
             app.query.set(app.gpa, app.fmt("user:{s}", .{u.name}), 0);
             app.query.caret = app.query.words.items.len;

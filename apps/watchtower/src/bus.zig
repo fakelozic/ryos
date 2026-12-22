@@ -32,9 +32,10 @@ pub const Bus = struct {
     why_buf: [120]u8 = undefined,
     why: []const u8 = "",
 
-    pub const Error = error{ NoBus, Refused };
+    /// How long an answer may take.
+    patience: u64 = 3 * std.time.ns_per_s,
 
-    const patience = 3 * std.time.ns_per_s;
+    pub const Error = error{ NoBus, Refused };
 
     pub fn close(b: *Bus) void {
         if (b.conn) |*c| {
@@ -63,7 +64,7 @@ pub const Bus = struct {
                 c.connect(a catch return error.NoBus) catch return error.NoBus;
             },
         }
-        c.waitReady(patience) catch {
+        c.waitReady(b.patience) catch {
             c.close();
             return error.NoBus;
         };
@@ -87,7 +88,7 @@ pub const Bus = struct {
             w.value(signature[at..][0..comptime dbus.wire.singleLength(signature[at..])], arg);
         }
         if (!c.send(&w)) return error.NoBus;
-        const until = sys.monoNs() + @as(u64, if (what.asks) 10 * std.time.ns_per_min else patience);
+        const until = sys.monoNs() + @as(u64, if (what.asks) 10 * std.time.ns_per_min else b.patience);
         while (true) {
             const m = c.waitReply(serial, 200 * std.time.ns_per_ms) catch |e| {
                 if (e == error.Timeout and sys.monoNs() < until and !(b.stop != null and b.stop.?.load(.acquire))) continue;
@@ -118,3 +119,40 @@ pub const Bus = struct {
         return if (std.mem.eql(u8, sig, signature)) r else null;
     }
 };
+
+const testing = std.testing;
+const Systemd = @import("fake.zig").Systemd;
+
+test "a no is a no with its name, an answer that never comes ends the line, and the next call makes a new one" {
+    const s = try Systemd.start(testing.allocator, "SYSTEM");
+    defer s.deinit();
+    s.finish = 7;
+    try s.play();
+    const env = [_:null]?[*:0]const u8{s.variable()};
+    var b: Bus = .{ .gpa = testing.allocator, .env = .{ .block = &env }, .which = .system, .patience = 300 * std.time.ns_per_ms };
+    defer b.close();
+    const what: Call = .{ .to = "x.y", .path = "/x", .interface = "x.y", .member = "Do" };
+    try testing.expectEqualStrings("o", (try b.call(what, "", .{})).signature);
+    s.answer.store(.denied, .release);
+    try testing.expectError(error.Refused, b.call(what, "", .{}));
+    try testing.expectEqualStrings("org.freedesktop.DBus.Error.AccessDenied", b.why);
+    s.answer.store(.mute, .release);
+    const from = sys.monoNs();
+    try testing.expectError(error.NoBus, b.call(what, "", .{}));
+    const took = sys.monoNs() - from;
+    try testing.expect(took >= 300 * std.time.ns_per_ms and took < 2 * std.time.ns_per_s);
+    s.answer.store(.yes, .release);
+    var r = b.property("x.y", "/x", "x.y", "Finish", "t").?;
+    try testing.expectEqual(@as(u64, 7), try r.uint64());
+    try testing.expectEqualStrings("", b.why);
+    // Of another type than expected it is nothing.
+    try testing.expect(b.property("x.y", "/x", "x.y", "Finish", "s") == null);
+}
+
+test "without a bus nothing waits, and it isn't looked for each time" {
+    const env = [_:null]?[*:0]const u8{"DBUS_SYSTEM_BUS_ADDRESS=unix:abstract=watchtower-nobody-here"};
+    var b: Bus = .{ .gpa = testing.allocator, .env = .{ .block = &env }, .which = .system };
+    defer b.close();
+    for (0..2) |_| try testing.expectError(error.NoBus, b.call(.{ .to = "x.y", .path = "/x", .interface = "x.y", .member = "Do" }, "", .{}));
+    try testing.expect(b.failed != 0);
+}

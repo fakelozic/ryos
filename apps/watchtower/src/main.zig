@@ -12,6 +12,8 @@ const read = @import("read.zig");
 const detail = @import("detail.zig");
 const stop = @import("stop.zig");
 const keeper = @import("keeper.zig");
+const units = @import("units.zig");
+const services = @import("services.zig");
 const words = @import("words.zig");
 const names = @import("names.zig");
 const dark_mod = @import("dark.zig");
@@ -48,6 +50,9 @@ const Main = struct {
     closer_slot: usize = 0,
     /// What it gives comes in here.
     fresh: detail.Look,
+    /// Stops and starts services.
+    doer: *units.Doer,
+    doer_slot: usize = 0,
     clipboard: input.Clipboard,
     clipboard_slot: usize = 0,
     dark: dark_mod.Watch,
@@ -193,6 +198,14 @@ const Main = struct {
         m.ui.refresh();
     }
 
+    /// Passes on what the page "Services" was asked for.
+    fn order(m: *Main) void {
+        const o = m.app.order_asked orelse return;
+        m.app.order_asked = null;
+        if (!m.doer.begin(o)) services.served(m.app, .failed, sys.monoNs());
+        m.ui.refresh();
+    }
+
     pub fn update(m: *Main, loop: *surface.Loop) !void {
         if (m.closing) return loop.stop();
         const now = sys.monoNs();
@@ -210,6 +223,10 @@ const Main = struct {
             m.app.learn(&m.fresh);
             m.ui.refresh();
         }
+        if (loop.ready(m.doer_slot) != 0) if (m.doer.take()) |came| {
+            services.served(m.app, came, now);
+            m.ui.refresh();
+        };
         if (loop.ready(m.clipboard_slot) != 0) m.clipboard.step(now);
         if (m.late_fonts.count > 0) _ = m.late_fonts.reap();
         while (m.seat.repeat(now)) |event| try m.take(event);
@@ -230,6 +247,11 @@ const Main = struct {
         }
         m.end();
         m.change();
+        m.order();
+        if (m.app.again_asked) {
+            m.app.again_asked = false;
+            m.closer.again();
+        }
         // Nothing for a window that nobody sees.
         m.closer.want(if (m.window.states.suspended) null else m.app.wants()) catch {};
         if (m.app.clip_asked) {
@@ -307,6 +329,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
     closer.env = env;
     closer.startup = &startup;
 
+    var doer: units.Doer = try .init(gpa, env);
+    defer doer.deinit();
+
     var fonts: text.Fonts = .{};
     const loaded = try fonts_mod.desktop(&fonts, env);
     var cache: text.GlyphCache = try .init(gpa, .{});
@@ -337,6 +362,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .app = &app,
         .worker = &worker,
         .closer = &closer,
+        .doer = &doer,
         .fresh = .{ .arena = .init(gpa) },
         .clipboard = try .init(gpa, &display.conn, &display.globals, seat.id),
         .dark = .init(env),
@@ -359,6 +385,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var loop: surface.Loop = .init(&display.conn);
     m.worker_slot = try loop.add(worker.ready.fd, std.os.linux.POLL.IN);
     m.closer_slot = try loop.add(closer.ready.fd, std.os.linux.POLL.IN);
+    m.doer_slot = try loop.add(doer.ready.fd, std.os.linux.POLL.IN);
     m.clipboard_slot = try loop.add(m.clipboard.fd, std.os.linux.POLL.IN);
     if (m.dark.fd >= 0) m.dark_slot = try loop.add(m.dark.fd, std.os.linux.POLL.IN);
     try loop.run(&m);
@@ -381,12 +408,14 @@ test {
     _ = @import("gpu.zig");
     _ = @import("columns.zig");
     _ = @import("detail.zig");
+    _ = @import("inspect.zig");
     _ = @import("wire.zig");
     _ = @import("symbols.zig");
     _ = settings;
     _ = keeper;
     _ = @import("bus.zig");
     _ = @import("board.zig");
-    _ = @import("units.zig");
+    _ = units;
+    _ = services;
     _ = @import("autostart.zig");
 }
