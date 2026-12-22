@@ -15,7 +15,10 @@ pub const Palette = struct {
     canvas: Color,
     rail: Color,
     bar: Color,
+    /// Between the parts of the window: half as strong as `edge`, over whatever is there.
     line: Color,
+    /// Round a menu and a field, and the short upright lines between buttons.
+    edge: Color,
     /// Under the headings: fainter than `line`.
     fine: Color,
     ink: Color,
@@ -42,8 +45,9 @@ pub const dark: Palette = .{
     .canvas = .hex(0x17181b),
     .rail = .hex(0x202125),
     .bar = .hex(0x1e1f23),
-    .line = .hex(0x2e2f34),
-    .fine = .hex(0x292a2f),
+    .line = alpha(0x2e2f34, 0x80),
+    .edge = .hex(0x2e2f34),
+    .fine = alpha(0x292a2f, 0x80),
     .ink = .hex(0xf1f1f3),
     .label = .hex(0xd4d4d9),
     .secondary = .hex(0xb5b6c0),
@@ -56,15 +60,16 @@ pub const dark: Palette = .{
     .focus = .hex(0xbcc1fb),
     .popup = .hex(0x28292e),
     .shadow = alpha(0x050508, 0x52),
-    .rim = alpha(0xffffff, 0x14),
+    .rim = alpha(0xffffff, 0x0a),
 };
 
 pub const light: Palette = .{
     .canvas = .hex(0xffffff),
     .rail = .hex(0xf2f2f4),
     .bar = .hex(0xf6f6f7),
-    .line = .hex(0xe2e2e7),
-    .fine = .hex(0xededf1),
+    .line = alpha(0xe2e2e7, 0x80),
+    .edge = .hex(0xe2e2e7),
+    .fine = alpha(0xededf1, 0x80),
     .ink = .hex(0x1c1d22),
     .label = .hex(0x34363c),
     .secondary = .hex(0x535560),
@@ -77,7 +82,7 @@ pub const light: Palette = .{
     .focus = .hex(0x5359a0),
     .popup = .hex(0xffffff),
     .shadow = alpha(0x10101d, 0x24),
-    .rim = alpha(0x16161e, 0x14),
+    .rim = alpha(0x16161e, 0x0a),
 };
 
 fn alpha(rgb: u24, a: u8) Color {

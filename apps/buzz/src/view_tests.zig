@@ -238,6 +238,7 @@ test "the arrows in a grid, and in a list" {
     const b = &r.b;
     for (0..9) |i| try r.file(try r.arena.allocator().print("z{d}", .{i}), "");
     b.app.reload();
+    b.app.previews = false; // it would make the grid narrower
     b.key(.digit_2, true);
     try expectEqual(.grid, b.app.layout().view);
     const across = b.app.layout().across;
@@ -479,17 +480,26 @@ test "a menu stays in the window, and scrolls where that is too low" {
     defer r.deinit();
     const b = &r.b;
     b.app.pickName("notes.txt");
-    for ([_][2]f32{ .{ 958, 600 }, .{ 360, 300 } }) |size| {
+    for ([_][2]f32{ .{ 958, 600 }, .{ 360, 240 } }) |size| {
         b.app.size = size;
         for ([_][2]f32{ .{ 1, 1 }, .{ size[0] - 1, size[1] - 1 }, .{ size[0] / 2, size[1] / 2 }, .{ 1, size[1] - 1 } }) |p| {
             b.app.fileMenu(&.{ "One program", "Another program with a long name" }, p);
             const box = b.app.menu.?.box;
             try expect(box.x >= 6 and box.y >= 6 and box.right() <= size[0] - 6 and box.bottom() <= size[1] - 6);
+            // And the one beside it.
+            b.key(.down, false);
+            b.key(.down, false);
+            b.key(.right, false);
+            const side = b.app.menu.?.beside.?.box;
+            try expect(side.x >= 6 and side.y >= 6 and side.right() <= size[0] - 6 and side.bottom() <= size[1] - 6);
+            try paint(b);
+            b.key(.left, false);
         }
     }
     // The last line is reached with the keys, and with the wheel.
     const m = &b.app.menu.?;
     const last = m.lines.len - 1;
+    m.hover = null;
     try expect(draw_mod.lineAt(m, last).bottom() > m.box.bottom());
     b.key(.up, false);
     try expectEqual(last, m.hover.?);
@@ -759,4 +769,253 @@ test "a bar's corner is never cut by the window's" {
         }
     }
     b.app.choosing = null;
+}
+
+/// Where line `words` of the open menu is.
+fn lineOf(b: *bench.Bench, words: []const u8) [2]f32 {
+    const m = &b.app.menu.?;
+    for (m.lines, 0..) |l, i| if (std.mem.eql(u8, l.words, words)) {
+        const r = draw_mod.lineAt(m, i);
+        return .{ r.x + 20, r.y + r.h / 2 };
+    };
+    std.debug.panic("no line {s}", .{words});
+}
+fn besideOf(b: *bench.Bench, n: usize) [2]f32 {
+    const r = draw_mod.besideLine(&b.app.menu.?, n);
+    return .{ r.x + 20, r.y + r.h / 2 };
+}
+
+test "Open with: one line, and a menu of the programs beside it" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    b.app.pickName("notes.txt");
+    const names = [_][]const u8{ "First", "Second", "Third" };
+    // With one program there is nothing to choose, with none nothing to say.
+    b.app.fileMenu(names[0..1], .{ 300, 100 });
+    try expect(has(b, "Open with First") and !has(b, "Open with"));
+    try expectEqual(app_mod.Want.open_with, try choose(b, "Open with First"));
+    b.app.fileMenu(&.{}, .{ 300, 100 });
+    try expect(!has(b, "Open with"));
+
+    // It opens when the pointer comes, and a click in it picks.
+    b.app.fileMenu(&names, .{ 300, 100 });
+    try expect(has(b, "Open with") and !has(b, "Open with First"));
+    var p = lineOf(b, "Open with");
+    b.move(p[0], p[1]);
+    try expectEqual(3, b.app.menu.?.openers.len);
+    try expect(b.app.menu.?.beside.?.hover == null);
+    // The two stand a little apart; between them the pointer closes nothing, nor does a click.
+    const first = b.app.menu.?.box;
+    const second = b.app.menu.?.beside.?.box;
+    try expectEqual(4, second.x - first.right());
+    b.move(first.right() + 2, p[1]);
+    b.app.now += 500 * ms;
+    try paint(b);
+    try expectEqual(app_mod.Want.nothing, b.click(left, first.right() + 2, p[1]));
+    try expect(b.app.menu.?.beside != null);
+    p = besideOf(b, 1);
+    // On its way it crosses another line: the second menu waits.
+    const other = lineOf(b, "Copy");
+    b.move(other[0], other[1]);
+    try expect(b.app.menu.?.beside != null);
+    try expect(b.app.wake(b.app.now) != null);
+    b.app.now += 100 * ms;
+    try paint(b);
+    b.move(p[0], p[1]);
+    b.app.now += 500 * ms;
+    try paint(b);
+    try expectEqual(1, b.app.menu.?.beside.?.hover.?);
+    try expectEqual(b.app.menu.?.beside.?.line, b.app.menu.?.hover.?);
+    try expectEqual(app_mod.Want.open_with, b.click(left, p[0], p[1]));
+    try expectEqual(1, b.app.choice);
+    try expectEqual(null, b.app.menu);
+
+    // Staying on another line closes it; the first menu is still there.
+    b.app.fileMenu(&names, .{ 300, 100 });
+    p = lineOf(b, "Open with");
+    b.move(p[0], p[1]);
+    b.move(other[0], other[1]);
+    b.app.now += 300 * ms;
+    try paint(b);
+    try expect(b.app.menu != null and b.app.menu.?.beside == null);
+    // A click on the line opens it too, and a second one leaves it open.
+    try expectEqual(app_mod.Want.nothing, b.click(left, p[0], p[1]));
+    try expectEqual(app_mod.Want.nothing, b.click(left, p[0], p[1]));
+    try expect(b.app.menu.?.beside != null);
+    // One outside both closes everything.
+    b.press(left, 950, 580);
+    try expectEqual(null, b.app.menu);
+}
+
+test "Open with, by the keys" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    b.app.pickName("notes.txt");
+    b.app.fileMenu(&.{ "First", "Second", "Third" }, .{ 300, 100 });
+    b.key(.down, false);
+    b.key(.right, false); // "Open" has none
+    try expect(b.app.menu.?.beside == null);
+    b.key(.down, false);
+    b.key(.right, false);
+    try expectEqual(0, b.app.menu.?.beside.?.hover.?);
+    b.key(.up, false);
+    try expectEqual(2, b.app.menu.?.beside.?.hover.?);
+    b.key(.down, false);
+    b.key(.down, false);
+    try expectEqual(1, b.app.menu.?.beside.?.hover.?);
+    b.key(.escape, false);
+    try expect(b.app.menu != null and b.app.menu.?.beside == null);
+    b.key(.enter, false);
+    b.key(.down, false);
+    b.key(.left, false);
+    b.key(.right, false);
+    b.key(.down, false);
+    const w = b.app.key(&.{ .key = .enter, .state = .pressed }, b.app.now);
+    try expectEqual(app_mod.Want.open_with, w);
+    try expectEqual(1, b.app.choice);
+    try expectEqual(null, b.app.menu);
+}
+
+test "a file clicked in a place shows its preview" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    const app = &b.app;
+    try expect(app.layout().panes == .places and app.layout().info.w == 0);
+    b.app.pickName("docs"); // a folder brings none
+    try expect(app.layout().info.w == 0);
+    _ = b.clickRow(left, 2);
+    try expect(app.layout().info.w > 200 and app.layout().panes == .places);
+    try expectEqualStrings("notes.txt", app.looked().?.name);
+    try paint(b);
+    try b.apart();
+    // It stays, for a folder as well and for nothing; another folder starts without.
+    b.key(.home, false);
+    try expect(app.looked().?.folder and app.layout().info.w > 0);
+    try paint(b);
+    b.press(left, app.layout().pane.right() - 20, app.layout().items.bottom() - 5);
+    try expect(app.picked() == 0 and app.layout().info.w > 0);
+    try paint(b);
+    app.go(list.recent_path, .new);
+    try expect(app.layout().info.w == 0);
+    app.go(r.home, .new);
+    try expect(app.layout().info.w == 0);
+    // The arrows bring it too.
+    b.key(.end, false);
+    try expect(app.layout().info.w > 0);
+    // F11 and the ⋯ menu put it away, and it stays away until asked for.
+    b.key(.f11, false);
+    try expect(app.layout().info.w == 0 and !app.previews);
+    _ = b.clickRow(left, 3);
+    app.go(r.home, .new);
+    _ = b.clickRow(left, 3);
+    try expect(app.layout().info.w == 0);
+    _ = b.clickOn(.more);
+    _ = try choose(b, "Show preview");
+    try expect(app.layout().info.w > 0 and app.previews);
+    _ = b.clickOn(.more);
+    try expect(has(b, "Hide preview"));
+    app.closeMenu();
+    // A narrow window has no room for it, nor says it has.
+    app.size = .{ 640, 500 };
+    try expect(app.layout().info.w == 0);
+    _ = b.clickOn(.more);
+    try expect(!has(b, "Hide preview") and !has(b, "Show preview"));
+    app.closeMenu();
+    app.size = .{ 958, 600 };
+    try expect(app.layout().info.w > 0);
+}
+
+test "a double click opens the file it began on, though the preview moves it" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    const app = &b.app;
+    for (0..60) |i| try r.file(try r.arena.allocator().print("z{d:0>2}", .{i}), "");
+    for ([_]layout.View{ .grid, .list }) |view| for ([_]usize{ 4, 9, 33 }) |n| {
+        app.go(list.recent_path, .new);
+        app.view = view;
+        app.go(r.home, .new);
+        app.now += 1000 * ms;
+        const l = app.layout();
+        app.scrollTo(l.item(n).y - l.items.y - 200, false);
+        const p = b.row(n);
+        const y = l.item(n).y - app.top();
+        try expectEqual(app_mod.Want.nothing, b.click(left, p[0], p[1]));
+        try expect(app.layout().info.w > 0);
+        const name = app.item(n).name;
+        try expectEqualStrings(name, app.looked().?.name);
+        // It is as high as it was, unless the top or the end is nearer.
+        if (n == 33) try testing.expectApproxEqAbs(y, app.layout().item(n).y - app.top(), 1);
+        app.now += 100 * ms;
+        try expectEqual(app_mod.Want.open, b.click(left, p[0], p[1]));
+        try expectEqualStrings(name, app.looked().?.name);
+        // A third click so soon starts anew.
+        app.now += 100 * ms;
+        try expectEqual(app_mod.Want.nothing, b.click(left, p[0], p[1]));
+        // Later it is just a click on what is there now.
+        app.now += 1000 * ms;
+        try expectEqual(app_mod.Want.nothing, b.click(left, p[0], p[1]));
+    };
+}
+
+test "the slider makes a grid's icons larger and smaller" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    const app = &b.app;
+    for (0..90) |i| try r.file(try r.arena.allocator().print("z{d:0>2}", .{i}), "");
+    app.reload();
+    try expectEqual(null, draw_mod.find(app, .art)); // a list has none
+    b.key(.digit_2, true);
+    const s = draw_mod.find(app, .art).?;
+    const mid = s.y + s.h / 2;
+    const before = app.layout();
+    // Held at one end and pulled past the other.
+    _ = b.button(left, true, s.x + 1, mid);
+    try expectEqual(layout.stops[0], app.art);
+    try expect(app.layout().across > before.across);
+    var was = app.art;
+    var x = s.x;
+    while (x < s.right() + 60) : (x += 3) {
+        b.move(x, mid - 40); // it needn't stay on it
+        try expect(app.art >= was);
+        was = app.art;
+        try paint(b);
+    }
+    try expectEqual(layout.stops[layout.stops.len - 1], app.art);
+    try expect(app.layout().across < before.across and app.layout().cell[1] > before.cell[1]);
+    _ = b.button(left, false, s.right() + 60, mid - 40);
+    b.move(s.x, mid);
+    try expectEqual(was, app.art);
+    // The wheel over it goes a stop at a time, and the files stay where they are.
+    var f: zui.input.Frame = .{ .surface = 1, .x = s.x + 20, .y = mid };
+    f.scroll.steps120[1] = 120;
+    _ = app.mouse(&f, app.now);
+    try expectEqual(layout.stops[layout.stops.len - 2], app.art);
+    f.scroll.steps120[1] = -120;
+    for (0..3) |_| _ = app.mouse(&f, app.now);
+    try expectEqual(was, app.art);
+    // The file looked at stays where it was, whatever the size.
+    app.pickName("z60");
+    app.show(app.cursor.?);
+    app.now += 1000 * ms;
+    const y = app.layout().item(app.cursor.?).y - app.top();
+    for ([_]f32{ 2, 30, 50, 70, 94 }) |to| {
+        b.press(left, s.x + to, mid);
+        app.now += 1000 * ms;
+        try testing.expectApproxEqAbs(y, app.layout().item(app.cursor.?).y - app.top(), 1);
+        try b.apart();
+    }
+    // Ctrl with + is still the whole window's.
+    was = app.art;
+    b.key(.equal, true);
+    try expectEqual(was, app.art);
 }

@@ -10,11 +10,12 @@ const bench = @import("bench.zig");
 const fs = @import("fs.zig");
 const list = @import("list.zig");
 const places = @import("places.zig");
+const draw_mod = @import("draw.zig");
 const draw = zui.draw;
 const sys = zui.os.sys;
 const linux = std.os.linux;
 
-const State = enum { home, downloads, grid, menu, columns, folder, notes, picked, rename, rename_grid, hover, question, note, progress, search, nothing, path, bare, sorting, more, places, deep, trash, recent, disk, empty, failed, peek, peek_text, box, many, open, open_many, open_folder, open_folders, save };
+const State = enum { home, downloads, grid, menu, columns, folder, notes, picked, rename, rename_grid, hover, question, note, progress, search, nothing, path, bare, sorting, more, places, deep, trash, recent, disk, empty, failed, peek, peek_text, box, many, preview, preview_grid, small_icons, large_icons, open_with, open, open_many, open_folder, open_folders, save };
 
 /// The state, its picture's name, whether it is dark, the scale in 120ths and the window's size.
 const Shot = struct { state: State, dark: bool = true, scale: u32 = 180, size: [2]u32 = .{ 958, 600 }, tag: []const u8 = "" };
@@ -164,7 +165,7 @@ fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !
     const downloads = try a.print("{s}/Downloads", .{home});
     const wallpapers = try a.print("{s}/Wallpapers", .{downloads});
     if (state != .home) app.go(switch (state) {
-        .grid, .rename_grid => home,
+        .grid, .rename_grid, .small_icons => home,
         .columns, .folder => wallpapers,
         .notes => try a.print("{s}/Fonts", .{downloads}),
         .deep => try a.print("{s}/Dark/A rather long name for a folder/and another/one", .{wallpapers}),
@@ -186,6 +187,21 @@ fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !
             app.fileMenu(&.{ "Text Editor", "Image Viewer" }, .{ @min(app.size[0] * 0.5, 368), 242 });
         },
         .columns => app.pickName("Flight.png"),
+        .preview, .preview_grid => {
+            if (state == .preview_grid) app.view = .grid;
+            _ = b.clickRow(0x110, app.rowNamed("Afterglow.jpg").?);
+            app.pointer = null;
+        },
+        .small_icons, .large_icons => {
+            app.view = .grid;
+            const s = draw_mod.find(app, .art).?;
+            b.press(0x110, s.x + s.w * @as(f32, if (state == .small_icons) 0 else 0.8), s.y + s.h / 2);
+        },
+        .open_with => {
+            app.pickName("Afterglow.jpg");
+            app.fileMenu(&.{ "Glance", "Gwenview", "Krita", "Firefox" }, .{ 330, 200 });
+            for ([_]zui.input.Key{ .down, .down, .right, .down }) |k| b.key(k, false);
+        },
         .notes => {
             app.go(downloads, .new);
             app.place = null; // as if it were no place, to have its preview

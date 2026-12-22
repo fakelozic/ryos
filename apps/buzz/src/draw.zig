@@ -97,12 +97,15 @@ const Pen = struct {
 
 // ── Buttons ──
 
+/// How wide the slider's knob is.
+pub const knob = 12;
+
 pub const Button = struct {
     r: Rect,
     act: Act,
     /// How it is drawn: in the bar, in the path, a place, a folder beside this one, a heading, in
     /// the bottom bar, a word there, or a picture in the preview.
-    how: enum { tool, crumb, place, beside, heading, small, word, accept, picture },
+    how: enum { tool, crumb, place, beside, heading, small, word, accept, picture, slider },
     symbol: ?Symbol = null,
     size: f32 = 16,
     words: []const u8 = "",
@@ -228,6 +231,15 @@ fn paintButton(p: Pen, b: Button, lit: bool, open: bool) void {
             p.plate(b.r, 5, c.marked.withAlpha(if (b.off) 0.5 else 1));
             if (lit) p.plate(b.r, 5, c.hover);
             _ = p.write(.{ .face = strong, .size = 12 }, b.r.x + accept_pad, mid, c.ink.withAlpha(if (b.off) 0.45 else 1), b.words, null);
+        },
+        .slider => {
+            const on = lit or p.app.sliding != null;
+            const n = std.mem.findScalar(f32, &layout_mod.stops, p.app.art) orelse 0;
+            const at = b.r.x + knob / 2 + (b.r.w - knob) * @as(f32, @floatFromInt(n)) / (layout_mod.stops.len - 1);
+            const track: Rect = .{ .x = b.r.x, .y = mid - 1.5, .w = b.r.w, .h = 3 };
+            p.plate(track, 1.5, c.button);
+            p.plate(.{ .x = track.x, .y = track.y, .w = at - track.x, .h = 3 }, 1.5, c.secondary.withAlpha(if (on) 0.9 else 0.6));
+            p.plate(.{ .x = at - knob / 2, .y = mid - knob / 2, .w = knob, .h = knob }, knob / 2, if (on) c.ink else c.label);
         },
         .picture => {
             const i = &p.app.listing.items[b.act.pick];
@@ -368,7 +380,7 @@ fn bar(p: Pen) void {
     const l = p.l;
     p.fill(l.bar, p.c.bar);
     p.line(l.bar, .bottom, p.c.line);
-    for ([_]?f32{ l.rule, l.tools_rule }) |maybe| if (maybe) |x| p.line(.{ .x = x, .y = 10, .w = 1, .h = 14 }, .left, p.c.line);
+    for ([_]?f32{ l.rule, l.tools_rule }) |maybe| if (maybe) |x| p.line(.{ .x = x, .y = 10, .w = 1, .h = 14 }, .left, p.c.edge);
     if (app.editing == .path or !app.seeking()) return;
     const r = pathBox(app, l);
     p.canvas.box(r, .{ .radius = 5, .exponent = round, .fill = p.c.canvas, .border = .{ .width = 1, .color = p.c.focus } });
@@ -460,7 +472,7 @@ pub fn caretIn(app: *const App, f: FieldAt, x: f32) usize {
 }
 
 fn field(p: Pen, f: FieldAt, on: bool) void {
-    p.canvas.box(f.box, .{ .radius = 5, .exponent = round, .fill = p.c.canvas, .border = .{ .width = 1, .color = if (on) p.c.focus else p.c.line } });
+    p.canvas.box(f.box, .{ .radius = 5, .exponent = round, .fill = p.c.canvas, .border = .{ .width = 1, .color = if (on) p.c.focus else p.c.edge } });
     const was = p.clip(.{ .x = f.x - 1, .y = f.box.y, .w = f.w + 2, .h = f.box.h });
     defer p.canvas.clip = was;
     const s = f.field.words.items;
@@ -580,9 +592,13 @@ fn pathIn(app: *const App, buf: *[std.os.linux.PATH_MAX]u8, i: *const list.Item)
 }
 
 /// How large the pictures beside the names are asked for: enough for an ordinary photo to fill
-/// its box from edge to edge.
+/// its box from edge to edge. In a grid it is one of a few sizes, so that the slider doesn't have
+/// every picture made again at each stop.
 fn smallPx(p: Pen) u32 {
-    return p.px(1.5 * if (p.l.view == .grid) @as(f32, 83) else p.l.icon);
+    const px = p.px(1.5 * p.l.pictureWide());
+    if (p.l.view != .grid) return px;
+    for ([_]u32{ 128, 192, 256, 384, 512, 768 }) |n| if (px <= n) return n;
+    return 1024;
 }
 
 /// Fills `r` with the middle of `image`.
@@ -616,7 +632,7 @@ fn face(p: Pen, i: *const list.Item, r: Rect, alpha: f32) void {
     var path: [std.os.linux.PATH_MAX]u8 = undefined;
     if (p.app.extras.pictured(i)) if (pathIn(p.app, &path, i)) |z| if (p.app.extras.picture(i, z, smallPx(p))) |image| {
         const grid = p.l.view == .grid;
-        const box: Rect = if (grid) .{ .x = r.x + (r.w - 83) / 2, .y = r.y + 3, .w = 83, .h = 60 } else r;
+        const box = p.l.pictureIn(r);
         const radius: f32 = if (grid) 4 else 3;
         // Kept apart from a background of its own colour.
         p.canvas.box(.{ .x = box.x - 1, .y = box.y - 1, .w = box.w + 2, .h = box.h + 2 }, .{ .radius = radius + 1, .exponent = round, .border = .{ .width = 1, .color = Color.hex(0x888888).withAlpha(0.133) } });
@@ -782,7 +798,7 @@ fn infoBox(l: *const Layout) Rect {
     return .{ .x = l.info.x + 1 + x, .y = l.info.y + 7, .w = @max(1, l.info.w - 1 - 2 * x), .h = l.info.h - 14 };
 }
 fn title_h(l: *const Layout) f32 {
-    return l.headings.h - 7;
+    return l.title - 7;
 }
 
 /// The most the preview can be scrolled.
@@ -984,7 +1000,7 @@ fn peek(p: Pen) void {
     p.canvas.clip = was;
     const r = cardAt(app);
     p.canvas.shadow(r, 9, round, .{ .blur = 24, .dy = 8, .color = Color.black.withAlpha(0.2) });
-    p.canvas.box(r, .{ .radius = 9, .exponent = round, .fill = p.c.canvas, .border = .{ .width = 1, .color = p.c.line } });
+    p.canvas.box(r, .{ .radius = 9, .exponent = round, .fill = p.c.canvas, .border = .{ .width = 1, .color = p.c.edge } });
     const before = p.clip(r.inset(1));
     defer p.canvas.clip = before;
     _ = detail(p, .{ .x = r.x + 18, .y = r.y + 14, .w = r.w - 36, .h = r.h - 28 }, room);
@@ -1044,6 +1060,7 @@ fn footButtons(app: *const App, l: *const Layout, out: *Buttons) void {
     }
     const word = if (l.view == .grid and l.over(.w520)) heading(app, app.sorted().key) else "";
     f.add(if (word.len == 0) 28 else @ceil(width(app, small, word)) + 15 + 6 + 12, l.foot_gap, .{ .r = undefined, .act = .sorting, .how = .small, .symbol = .sort, .size = 15, .words = word });
+    if (l.view == .grid and l.over(.w655)) f.add(96, l.foot_gap, .{ .r = undefined, .act = .art, .how = .slider });
     if (app.choosing != null) return if (hasFilter(app)) filterButton(app, l, &f);
 
     const Quick = struct { Act, Symbol };
@@ -1116,7 +1133,7 @@ fn foot(p: Pen) void {
     if (l.note.h > 0) p.line(l.foot, .top, p.c.fine);
     var b: Buttons = .{};
     footButtons(app, l, &b);
-    for (b.all()) |x| if (x.act == .view and x.act.view == .list and l.over(.w520)) p.line(.{ .x = x.r.x - l.foot_gap - 1, .y = l.foot.y + 11, .w = 1, .h = 14 }, .left, p.c.line);
+    for (b.all()) |x| if (x.act == .view and x.act.view == .list and l.over(.w520)) p.line(.{ .x = x.r.x - l.foot_gap - 1, .y = l.foot.y + 11, .w = 1, .h = 14 }, .left, p.c.edge);
 
     // The words, up to the first button of their line.
     const what = app.showing();
@@ -1201,7 +1218,7 @@ pub fn menuSize(app: *const App, lines: []const app_mod.Line) [2]f32 {
     var h: f32 = 12;
     for (lines) |l| {
         const tail: f32 = if (l.hint.len > 0) 22 + width(app, hint_style, l.hint) else 0;
-        w = @max(w, 12 + 18 + 26 + width(app, menu_style, l.words) + tail + @as(f32, if (l.on != null) 26 else 0));
+        w = @max(w, 12 + 18 + 26 + width(app, menu_style, l.words) + tail + @as(f32, if (l.on != null or l.more) 26 else 0));
         h += menu_row + @as(f32, if (l.gap) menu_gap else 0);
     }
     return .{ @ceil(w), h };
@@ -1209,36 +1226,53 @@ pub fn menuSize(app: *const App, lines: []const app_mod.Line) [2]f32 {
 
 /// Where line `n` is.
 pub fn lineAt(m: *const app_mod.Menu, n: usize) Rect {
-    var y = m.box.y + 6 - m.scroll;
-    for (m.lines[0..n]) |l| y += menu_row + @as(f32, if (l.gap) menu_gap else 0);
-    if (m.lines[n].gap) y += menu_gap;
-    return .{ .x = m.box.x + 6, .y = y, .w = m.box.w - 12, .h = menu_row };
+    return lineIn(m.box, m.scroll, m.lines, n);
+}
+/// Where line `n` of the menu beside it is.
+pub fn besideLine(m: *const app_mod.Menu, n: usize) Rect {
+    return lineIn(m.beside.?.box, 0, m.openers, n);
+}
+fn lineIn(box: Rect, scroll: f32, lines: []const app_mod.Line, n: usize) Rect {
+    var y = box.y + 6 - scroll;
+    for (lines[0..n]) |l| y += menu_row + @as(f32, if (l.gap) menu_gap else 0);
+    if (lines[n].gap) y += menu_gap;
+    return .{ .x = box.x + 6, .y = y, .w = box.w - 12, .h = menu_row };
 }
 
 fn menu(p: Pen) void {
+    const m = if (p.app.menu) |*m| m else return;
+    panel(p, m.lines, m.box, m.from, m.when, m.scroll, .{ m.hover, if (m.beside) |b| b.line else null });
+    if (m.beside) |b| panel(p, m.openers, b.box, lineAt(m, b.line), b.when, 0, .{ b.hover, null });
+}
+
+/// A menu's lines in `box`, which grew from `from` since `when`; those in `lit` stand out.
+fn panel(p: Pen, lines: []const app_mod.Line, box: Rect, from_: Rect, when: u64, scroll: f32, lit: [2]?usize) void {
     const app = p.app;
-    const m = if (app.menu) |*m| m else return;
     const c = p.c;
-    const t = app.progress(m.when, 95 * ms);
+    const t = app.progress(when, 95 * ms);
     const alpha = 0.4 + 0.6 * t;
     // It grows out of what it was opened from.
     const s = 0.977 + 0.023 * t;
-    const x = std.math.clamp(m.from.x + m.from.w / 2, m.box.x, m.box.right());
-    const y = if (m.box.y >= m.from.y) m.box.y else m.box.bottom();
-    const r: Rect = .{ .x = x + (m.box.x - x) * s, .y = y + (m.box.y - y) * s, .w = m.box.w * s, .h = m.box.h * s };
+    const x = std.math.clamp(from_.x + from_.w / 2, box.x, box.right());
+    const y = if (box.y >= from_.y) box.y else box.bottom();
+    const r: Rect = .{ .x = x + (box.x - x) * s, .y = y + (box.y - y) * s, .w = box.w * s, .h = box.h * s };
     p.canvas.shadow(r, 8, round, .{ .blur = 18, .dy = 5, .color = c.shadow.withAlpha(c.shadow.a * alpha) });
-    p.canvas.box(r, .{ .radius = 8, .exponent = round, .fill = c.popup.withAlpha(alpha), .border = .{ .width = 1, .color = c.line.withAlpha(alpha) } });
+    p.canvas.box(r, .{ .radius = 8, .exponent = round, .fill = c.popup.withAlpha(alpha), .border = .{ .width = 1, .color = c.edge.withAlpha(alpha) } });
     const was = p.clip(r.inset(1));
     defer p.canvas.clip = was;
-    for (m.lines, 0..) |l, i| {
-        const b = lineAt(m, i);
-        if (l.gap) p.line(.{ .x = b.x + 6, .y = b.y - 5, .w = b.w - 12, .h = 1 }, .top, c.line.withAlpha(alpha));
-        if (m.hover == i) p.plate(rowPlate(b), 5, c.hover);
+    for (lines, 0..) |l, i| {
+        const b = lineIn(box, scroll, lines, i);
+        if (l.gap) p.line(.{ .x = b.x + 6, .y = b.y - 5, .w = b.w - 12, .h = 1 }, .top, c.edge.withAlpha(alpha));
+        if (lit[0] == i or lit[1] == i) p.plate(rowPlate(b), 5, c.hover);
         const mid = b.y + b.h / 2;
         if (l.symbol) |n| p.symbol(n, .{ .x = b.x + 9, .y = b.y, .w = 16, .h = b.h }, 16, c.secondary.withAlpha(alpha));
         var end = b.right() - 9;
         if (l.on) |n| {
             p.symbol(n, .{ .x = end - 14, .y = b.y, .w = 14, .h = b.h }, 14, c.gold.withAlpha(alpha));
+            end -= 22;
+        }
+        if (l.more) {
+            p.symbol(.forward, .{ .x = end - 12, .y = b.y, .w = 14, .h = b.h }, 14, c.secondary.withAlpha(alpha));
             end -= 22;
         }
         if (l.hint.len > 0) {

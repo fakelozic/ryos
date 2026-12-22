@@ -213,9 +213,9 @@ pub const Main = struct {
             .window => _ = apps_mod.start(a, m.env, &.{ m.exe, try a.dupeSentinel(u8, m.app.listing.path, 0) }, false, null),
             .terminal => if (!apps_mod.start(a, m.env, &.{}, true, try a.dupeSentinel(u8, m.app.base(), 0))) m.app.say("There is no terminal here I know", .{}, false),
             .menu => {
-                var found: [4]*const apps_mod.App = undefined;
+                var found: [most_openers]*const apps_mod.App = undefined;
                 const able = try m.openers(a, &found);
-                var names: [4][]const u8 = undefined;
+                var names: [most_openers][]const u8 = undefined;
                 for (able, 0..) |o, i| names[i] = o.name;
                 m.app.fileMenu(names[0..able.len], m.app.pointer orelse return);
             },
@@ -404,7 +404,7 @@ pub const Main = struct {
         if (paths.len == 0) return;
         const here = try a.dupeSentinel(u8, app.base(), 0);
         if (with) |n| {
-            var found: [4]*const apps_mod.App = undefined;
+            var found: [most_openers]*const apps_mod.App = undefined;
             const all = try m.openers(a, &found);
             if (n < all.len and !apps_mod.open(m.gpa, m.env, all[n], paths, here)) app.say("{s} didn't start", .{all[n].name}, false);
             return;
@@ -566,7 +566,7 @@ pub const Main = struct {
         try m.carryOn(at);
         m.follow();
         try m.chrome.markOpaque(&m.window, true);
-        const kept: Kept = .{ .view = m.app.view, .sort = m.app.sort };
+        const kept: Kept = .{ .view = m.app.view, .sort = m.app.sort, .art = m.app.art, .preview = m.app.previews };
         if (!std.meta.eql(kept, m.kept)) {
             m.kept = kept;
             var buf: [32]u8 = undefined;
@@ -627,6 +627,9 @@ fn themeName(a: std.mem.Allocator, env: sys.Environ, config: []const u8, bases: 
     }
     return icon_theme.defaultTheme(bases);
 }
+
+/// The most programs that are offered for a file.
+const most_openers = 8;
 
 pub fn main(init: std.process.Init.Minimal) !void {
     var args = init.args.iterate();
@@ -744,6 +747,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
         if (trash_mod.readWhole(a, view)) |bytes| m.kept = .read(bytes);
         m.app.view = m.kept.view;
         m.app.sort = m.kept.sort;
+        m.app.art = m.kept.art;
+        m.app.previews = m.kept.preview;
     }
     m.app.go(start, .new);
     if (m.app.listing.path.len == 0) m.app.go(home, .new);

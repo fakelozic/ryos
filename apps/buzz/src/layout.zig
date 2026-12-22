@@ -27,7 +27,15 @@ pub const Ask = struct {
     makes: bool = true,
     /// A second line above the bottom bar (a note while another app asks for a file).
     notes: bool = false,
+    /// The places have a preview beside them too, where there is room.
+    preview: bool = false,
+    /// How large a grid's icons are asked to be: one of `stops`.
+    art: f32 = usual,
 };
+
+/// How large a grid's icons can be, and how large they are at first.
+pub const stops = [_]f32{ 48, 56, usual, 80, 96, 112, 128, 144, 160, 176, 192 };
+pub const usual = 66;
 
 pub const Layout = struct {
     /// The width class: what the design changes at 800, 655, 520 and 345.
@@ -59,6 +67,8 @@ pub const Layout = struct {
     items: Rect,
     /// The preview; its first pixel is a line.
     info: Rect,
+    /// How tall the preview's title is: the headings', also beside a grid, which has none.
+    title: f32,
 
     // ── The bottom ──
     note: Rect,
@@ -84,6 +94,7 @@ pub const Layout = struct {
     /// In a grid.
     across: usize,
     cell: [2]f32,
+    art: f32,
     grid_pad: f32,
 
     pub const Wide = enum { full, w800, w655, w520, w345 };
@@ -145,8 +156,21 @@ pub const Layout = struct {
 
     /// The icon in an item's row, or where it is in a grid's cell.
     pub fn iconIn(l: *const Layout, r: Rect) Rect {
-        if (l.view == .grid) return .{ .x = r.x + (r.w - grid_icon) / 2, .y = r.y + 9, .w = grid_icon, .h = grid_icon };
+        if (l.view == .grid) return .{ .x = r.x + (r.w - l.art) / 2, .y = r.y + 9, .w = l.art, .h = l.art };
         return .{ .x = r.x + l.rowPad(), .y = r.y + (r.h - l.icon) / 2, .w = l.icon, .h = l.icon };
+    }
+
+    /// Where a picture stands instead of the icon at `r`: wider than that in a grid.
+    pub fn pictureIn(l: *const Layout, r: Rect) Rect {
+        if (l.view != .grid) return r;
+        const w = l.pictureWide();
+        return .{ .x = r.x + (r.w - w) / 2, .y = r.y + @round(l.art / 22), .w = w, .h = @round(l.art * 60 / usual) };
+    }
+    pub fn pictureWide(l: *const Layout) f32 {
+        return if (l.view == .grid) widest(l.art) else l.icon;
+    }
+    fn widest(art: f32) f32 {
+        return @round(art * 83 / usual);
     }
 
     fn rowPad(l: *const Layout) f32 {
@@ -161,7 +185,7 @@ pub const Layout = struct {
 
     /// The name's box: beside the icon as far as the next column, or two lines under it.
     pub fn nameIn(l: *const Layout, r: Rect) Rect {
-        if (l.view == .grid) return .{ .x = r.x + 5, .y = r.y + 9 + grid_icon + 8, .w = r.w - 10, .h = r.h - 9 - grid_icon - 8 - 2 };
+        if (l.view == .grid) return .{ .x = r.x + 5, .y = r.y + 9 + l.art + 8, .w = r.w - 10, .h = r.h - 9 - l.art - 8 - 2 };
         const x = l.iconIn(r).right() + l.icon_gap;
         return .fromCorners(x, r.y, @max(x, l.sizeEnd(r) - l.size_w - (if (l.size_w > 0) l.column_gap else 0)), r.bottom());
     }
@@ -212,7 +236,6 @@ pub const Group = enum { mine, folders, work, disks };
 const side_inset = 7;
 /// Above the first row.
 const list_pad = 6;
-const grid_icon = 66;
 /// The line between two groups of places, and the room round it.
 const cut = 19;
 const side_end = 9;
@@ -273,17 +296,26 @@ pub fn of(a: Ask) Layout {
     const note: Rect = .{ .y = floor - @as(f32, if (a.notes) foot else 0), .w = w, .h = if (a.notes) foot else 0 };
     const mid: Rect = .fromCorners(0, top, w, @max(top, note.y));
     const side_w = if (a.panes == .none or columns and small) 0 else @min(rail, w);
-    const info_w = if (columns) @round(w * at(wide, .{ 0.34, 0.32, 0.30, 0.40, 0.40 })) else 0;
+    const preview = a.preview and a.panes == .places and (wide == .full or wide == .w800);
+    const info_w = if (columns or preview) @round(w * at(wide, .{ 0.34, 0.32, 0.30, 0.40, 0.40 })) else 0;
     const pane: Rect = .fromCorners(side_w, mid.y, @max(side_w, w - info_w), mid.bottom());
-    const heading = if (view == .grid) 0 else at(wide, .{ 35, 33, 33, 33, 33 });
+    const title = at(wide, .{ 35, 33, 33, 33, 33 });
+    const heading = if (view == .grid) 0 else title;
     const items: Rect = .fromCorners(pane.x, pane.y + heading, pane.right(), @max(pane.y + heading, pane.bottom()));
 
     const grid_pad = at(wide, .{ 14, 14, 8, 8, 8 });
     const room = items.w - 2 * grid_pad;
-    const across: usize = if (view == .list) 1 else switch (wide) {
-        .full, .w800 => @trunc(@max(1, (room + gap) / (125 + gap))),
-        .w655 => 3,
-        .w520, .w345 => 2,
+    const k = a.art / usual;
+    const across: usize = if (view == .list) 1 else @trunc(@max(1, switch (wide) {
+        .full, .w800 => (room + gap) / (Layout.widest(a.art) + 42 + gap),
+        .w655 => @round(3 / k),
+        .w520, .w345 => @round(2 / k),
+    }));
+    const cell_w = (room - gap * @as(f32, @floatFromInt(across - 1))) / @as(f32, @floatFromInt(across));
+    // As large as asked, or as fits.
+    var art: f32 = stops[0];
+    for (stops) |s| if (s <= a.art and Layout.widest(s) + 8 <= cell_w) {
+        art = s;
     };
     return .{
         .wide = wide,
@@ -305,6 +337,7 @@ pub fn of(a: Ask) Layout {
         .headings = .{ .x = pane.x, .y = pane.y, .w = pane.w, .h = heading },
         .items = items,
         .info = .{ .x = pane.right(), .y = mid.y, .w = info_w, .h = mid.h },
+        .title = title,
         .note = note,
         .foot = .{ .y = floor, .w = w, .h = foot },
         .foot_gap = if (small) 3 else 10,
@@ -315,13 +348,15 @@ pub fn of(a: Ask) Layout {
         .place_pad = at(wide, .{ 12, 9, 9, 6, 3 }),
         .place_gap = at(wide, .{ 12, 10, 7, 7, 5 }),
         .side_pad = if (wide == .full or wide == .w800) .{ 10, 8 } else .{ 8, 5 },
-        .size_w = if (columns) 0 else at(wide, .{ 104, 77, 82, 0, 0 }),
-        .when_w = if (columns) 0 else at(wide, .{ 174, 138, 0, 0, 0 }),
+        // The preview says both; the size stays while the names have room beside it.
+        .size_w = if (columns or preview and pane.w < 360) 0 else at(wide, .{ 104, 77, 82, 0, 0 }),
+        .when_w = if (columns or preview and pane.w < 640) 0 else at(wide, .{ 174, 138, 0, 0, 0 }),
         .column_gap = at(wide, .{ 18, 10, 6, 6, 6 }),
         .icon = if (columns) at(wide, .{ 23, 23, 23, 19, 19 }) else at(wide, .{ 26, 24, 24, 21, 21 }),
         .icon_gap = if (columns) at(wide, .{ 8, 8, 5, 5, 5 }) else at(wide, .{ 11, 9, 9, 6, 6 }),
         .across = across,
-        .cell = .{ (room - gap * @as(f32, @floatFromInt(across - 1))) / @as(f32, @floatFromInt(across)), 119 },
+        .cell = .{ cell_w, 9 + art + 8 + 36 },
+        .art = art,
         .grid_pad = grid_pad,
     };
 }
@@ -419,4 +454,32 @@ test "places: a line between groups, disks at the bottom, scrolled when short" {
     // The folder above stands beside the headings, the folders in it beside the rows.
     const c = of(.{ .size = .{ 958, 600 }, .panes = .columns });
     try expectEqual(c.item(0).y, c.siblingAt(1).y);
+}
+
+test "a grid's icons at every size fit their cells, and so do the pictures" {
+    for ([_]f32{ 1920, 958, 800, 700, 600, 500, 360, 330 }) |w| for (stops) |art| for ([_]bool{ false, true }) |preview| {
+        const l = of(.{ .size = .{ w, 600 }, .view = .grid, .art = art, .preview = preview });
+        try testing.expect(l.art <= art and l.across >= 1);
+        if (w == 1920 and !preview) try expectEqual(art, l.art);
+        for (0..12) |i| {
+            const r = l.item(i);
+            try testing.expect(r.x >= l.items.x and r.right() <= l.items.right() + 0.01);
+            for ([_]Rect{ l.iconIn(r), l.pictureIn(l.iconIn(r)), l.nameIn(r) }) |part|
+                try testing.expect(part.x >= r.x and part.right() <= r.right() and part.y >= r.y and part.bottom() <= r.bottom());
+            try testing.expect(l.pictureIn(l.iconIn(r)).bottom() <= l.nameIn(r).y);
+        }
+    };
+    // What it was before there was a slider.
+    const l = of(.{ .size = .{ 958, 600 }, .view = .grid });
+    try expectEqual(119, l.cell[1]);
+    try expectEqual(Rect{ .x = 0, .y = 3, .w = 83, .h = 60 }, l.pictureIn(.{ .x = 8.5, .w = 66, .h = 66 }));
+}
+
+test "a preview beside the places leaves the names room" {
+    for ([_]f32{ 1920, 1200, 958, 860, 801, 800, 700, 656 }) |w| {
+        const l = of(.{ .size = .{ w, 600 }, .preview = true });
+        try testing.expect(l.info.w > 0 and l.side.w > 0);
+        try testing.expect(l.nameIn(l.item(0)).w >= 130);
+    }
+    for ([_]f32{ 655, 520, 345 }) |w| try expectEqual(0, of(.{ .size = .{ w, 600 }, .preview = true }).info.w);
 }

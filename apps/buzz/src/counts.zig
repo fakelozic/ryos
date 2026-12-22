@@ -192,6 +192,7 @@ test "counts: many at once, and the ones that left the screen are let go" {
         };
         c.end();
     }
-    // Nothing goes on when all is there.
+    // The last count can be there a moment before the word of it. Then nothing goes on.
+    if (try data_tests.ready(c.fd, 50)) _ = c.take();
     try testing.expect(!try data_tests.ready(c.fd, 50));
 }

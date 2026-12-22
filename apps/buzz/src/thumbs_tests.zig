@@ -161,7 +161,21 @@ test "thumbs: a small picture stays small and is made once for all sizes" {
     // At once: no other size of it is any different.
     try testing.expectEqual(i.pixels.ptr, (try b.ask(tiny, 700)).?.pixels.ptr);
     try testing.expectEqual(i.pixels.ptr, (try b.ask(tiny, 20)).?.pixels.ptr);
-    try testing.expectEqual(null, try b.ask(tiny, 19));
+    // Smaller, it is made; until that is there the larger one stands in for it.
+    try testing.expectEqual(i.pixels.ptr, (try b.ask(tiny, 19)).?.pixels.ptr);
+    b.t.end();
+    try testing.expectEqual(19, (try b.show(tiny, 19)).?.width);
+}
+
+test "thumbs: until the right size is there, the nearest smaller one, or else the smallest" {
+    var b: Bench = undefined;
+    try b.init();
+    defer b.deinit();
+    const big = try b.home.file("big.png", try plain(b.home.arena.allocator(), 900, 600, .{ 9, 99, 199, 255 }), then);
+    for ([_]u32{ 300, 96, 600, 130 }) |px| try testing.expectEqual(px, (try b.show(big, px)).?.width);
+    b.t.begin();
+    for ([_][2]u32{ .{ 110, 96 }, .{ 200, 130 }, .{ 500, 300 }, .{ 800, 600 }, .{ 50, 96 } }) |c|
+        try testing.expectEqual(c[1], (try b.ask(big, c[0])).?.width);
     b.t.end();
 }
 

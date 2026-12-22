@@ -108,14 +108,15 @@ pub const Thumbs = struct {
         return false;
     }
 
-    /// The picture of `path`, its longest side at most `px` device pixels (its own shape kept), or
-    /// null: not here yet, or there is none. Never waits. The pixels stay valid until `end`.
+    /// The picture of `path`, its longest side `px` device pixels at most (its own shape kept), or
+    /// null: not here yet, or there is none. While the right one is made, what there is in another
+    /// size, larger or smaller. Never waits. The pixels stay valid until `end`.
     pub fn get(t: *Thumbs, path: [:0]const u8, mtime: i64, size: u64, px: u32) ?Image {
         if (px == 0) return null;
         // The biggest ones aren't in the cache, so a window being resized would have each made anew.
         const side = if (px > sides[sides.len - 1].px) @min(px - px % 64, helper_mod.most_side) else px;
         const key = fileKey(path, mtime, size);
-        // Until the right one is there, the best that is smaller.
+        // Until the right one is there: the best that is smaller, or else the smallest that is larger.
         var nearest: ?*Made = null;
         var useless = false;
         var none = false;
@@ -129,7 +130,11 @@ pub const Thumbs = struct {
             const long = @max(image.width, image.height);
             // One that came out smaller than it was asked for is all there is of the file.
             if (m.px == side or (long < m.px and long <= side)) return t.use(m);
-            if (long < side and (nearest == null or m.px > nearest.?.px)) nearest = m;
+            const n = nearest orelse {
+                nearest = m;
+                continue;
+            };
+            if (if (n.px < side) m.px > n.px and m.px < side else m.px < n.px) nearest = m;
         };
         // What failed at one size isn't tried at others.
         if (!useless and !(none and nearest == null)) if (t.words.allocator().dupeSentinel(u8, path, 0)) |mine| {

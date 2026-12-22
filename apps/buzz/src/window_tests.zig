@@ -633,14 +633,20 @@ test "the view and the order are kept for the next window" {
     try w.has(&.{}, &.{"config"});
     try w.key(.digit_2, true);
     try w.pass();
-    try testing.expectEqualStrings("grid name\n", trash_mod.readWhole(a, path).?);
+    try testing.expectEqualStrings("grid name 66\n", trash_mod.readWhole(a, path).?);
     w.m.app.sort = .{ .key = .size, .back = true };
     try w.pass();
-    try testing.expectEqualStrings("grid size back\n", trash_mod.readWhole(a, path).?);
+    try testing.expectEqualStrings("grid size back 66\n", trash_mod.readWhole(a, path).?);
+    w.m.app.art = 128;
+    w.m.app.previews = false;
+    try w.pass();
+    try testing.expectEqualStrings("grid size back 128 alone\n", trash_mod.readWhole(a, path).?);
+    w.m.app.art = 66;
+    w.m.app.previews = true;
     // The trash's own order is not kept.
     w.m.app.go(list.trash_path, .new);
     try w.pass();
-    try testing.expectEqualStrings("grid size back\n", trash_mod.readWhole(a, path).?);
+    try testing.expectEqualStrings("grid size back 66\n", trash_mod.readWhole(a, path).?);
 }
 
 test "at rest the loop sleeps, whatever is shown" {
@@ -648,17 +654,36 @@ test "at rest the loop sleeps, whatever is shown" {
     try w.init();
     defer w.deinit();
     const app = &w.m.app;
-    for (0..5) |what| {
+    for (0..7) |what| {
         switch (what) {
             0 => try w.key(.digit_2, true),
             1 => try w.go("docs"),
             2 => app.pickName("notes.txt"),
             3 => app.peek = true,
-            else => app.fileMenu(&.{}, .{ 300, 200 }),
+            4 => app.fileMenu(&.{}, .{ 300, 200 }),
+            5 => {
+                app.closeMenu();
+                app.peek = false;
+                try w.go("");
+                app.pickName("docs");
+                try w.key(.down, false);
+                try w.key(.down, false);
+                try testing.expect(app.looking and app.layout().info.w > 0);
+            },
+            // The second menu, on its way out and gone.
+            else => {
+                app.fileMenu(&.{ "One", "Two" }, .{ 300, 200 });
+                _ = app.menu.?;
+                try w.key(.down, false);
+                try w.key(.down, false);
+                try w.key(.enter, false);
+                try testing.expect(app.menu.?.beside != null);
+                app.menu.?.beside.?.left = app.now;
+            },
         }
         app.dirty = true;
         // Whatever moves has come to rest after this.
-        _ = try w.passes(180 * ms);
+        _ = try w.passes(300 * ms);
         for (0..3) |_| try w.pass();
         try testing.expectEqual(null, w.loop.deadline);
         const before = w.frames();

@@ -38,6 +38,8 @@ pub const Want = enum { nothing, close, copy, cut, paste, open, open_with, termi
 pub const Act = union(enum) {
     open,
     open_with: usize,
+    /// Opens the menu of the programs that can open it, beside its line.
+    openers,
     terminal,
     window,
     cut,
@@ -66,6 +68,10 @@ pub const Act = union(enum) {
     up,
     /// Hides the side panes, or brings them back.
     panes,
+    /// Shows a preview beside the places when a file is picked, or no more.
+    preview,
+    /// The slider that makes a grid's icons larger and smaller.
+    art,
     search,
     /// Opens a menu under its button.
     more,
@@ -83,7 +89,7 @@ pub const Act = union(enum) {
     close_peek,
 };
 
-pub const Line = struct { words: []const u8, act: Act, hint: []const u8 = "", symbol: ?Symbol = null, on: ?Symbol = null, gap: bool = false };
+pub const Line = struct { words: []const u8, act: Act, hint: []const u8 = "", symbol: ?Symbol = null, on: ?Symbol = null, gap: bool = false, more: bool = false };
 
 pub const Menu = struct {
     arena: std.heap.ArenaAllocator,
@@ -95,7 +101,25 @@ pub const Menu = struct {
     hover: ?usize = null,
     /// How far it is scrolled, where the window is too low for all of it.
     scroll: f32 = 0,
+    /// The programs that can open what is picked, for the menu beside the line `openers`.
+    openers: []const Line = &.{},
+    beside: ?Beside = null,
+
+    pub const Beside = struct {
+        line: usize,
+        box: Rect,
+        when: u64,
+        hover: ?usize = null,
+        /// Since when the pointer has been on another line of the first menu; 0 when it isn't. On
+        /// its way over here it may cross one.
+        left: u64 = 0,
+    };
 };
+
+/// The menu beside another one stays this long after the pointer went to another line.
+const linger_ns = 220 * ms;
+/// Between the two.
+const beside_gap = 4;
 
 /// A question in the bottom bar, with its answers.
 pub const Ask = struct {
@@ -169,6 +193,12 @@ pub const App = struct {
     beside: ?struct { arena: std.heap.ArenaAllocator, names: []const [:0]const u8 } = null,
     /// The side panes are hidden, for as long as this folder is shown.
     alone: bool = false,
+    /// A file picked in one of the places brings the preview: kept for the next window.
+    previews: bool = true,
+    /// It has, and stays for as long as this folder is shown.
+    looking: bool = false,
+    /// How large a grid's icons are, kept too.
+    art: f32 = layout_mod.usual,
     /// What is left on a disk, while its top folder is shown.
     space: ?Space = null,
     /// The large preview is open.
@@ -212,7 +242,7 @@ pub const App = struct {
     /// The button under the pointer.
     hot: ?Rect = null,
     mods: input.Mods = .{},
-    last_click: struct { row: usize = 0, when: u64 = 0 } = .{},
+    last_click: struct { row: usize = 0, when: u64 = 0, at: [2]f32 = .{ 0, 0 } } = .{},
     /// The left button is down here: on a folder, which opens when it comes up, or on the bar.
     held: ?struct { on: union(enum) { folder: usize, bar }, at: [2]f32 } = null,
     /// The last click that went to another folder or pressed the bar, and where: one right after it
@@ -221,6 +251,8 @@ pub const App = struct {
     /// A box being drawn around rows with the mouse, from here (y in the list, not the window).
     sweep: ?[2]f32 = null,
     grab: ?f32 = null,
+    /// The slider is held; it is here.
+    sliding: ?Rect = null,
     /// When the side panes last changed.
     swapped: u64 = 0,
     choice: usize = 0,
@@ -266,6 +298,7 @@ pub const App = struct {
     /// When the window should look again though nothing happened.
     pub fn wake(app: *App, now: u64) ?u64 {
         if (app.worker.now() != null) return now + 60 * ms;
+        if (app.menu) |*m| if (m.beside) |b| if (b.left > 0) return @max(b.left + linger_ns, now);
         return if (app.note_len > 0) @max(app.note_until, now) else null;
     }
 
@@ -331,6 +364,7 @@ pub const App = struct {
             app.searching = false;
             app.peek = false;
             app.alone = false;
+            app.looking = false;
             app.cursor = null;
             app.anchor = 0;
             app.target = 0;
@@ -373,6 +407,8 @@ pub const App = struct {
             .size = app.size,
             .panes = app.panes(),
             .view = app.view,
+            .art = app.art,
+            .preview = app.previews and app.looking,
             .makes = !app.isVirtual(),
             .notes = app.choosing != null and (now == .note or now == .busy),
         });
@@ -440,7 +476,7 @@ pub const App = struct {
         for (app.order.items, 0..) |i, r| if (app.listing.items[i].same(what)) return r;
         return null;
     }
-    fn rowNamed(app: *const App, name: []const u8) ?usize {
+    pub fn rowNamed(app: *const App, name: []const u8) ?usize {
         for (app.order.items, 0..) |i, r| if (std.mem.eql(u8, app.listing.items[i].name, name)) return r;
         return null;
     }
@@ -565,6 +601,50 @@ pub const App = struct {
         app.show(row);
     }
 
+    /// Where an item stands in the window, to bring it back there when everything around it moves.
+    const Standing = struct { row: usize, y: f32 };
+    fn standing(app: *const App, row_: ?usize) ?Standing {
+        const n = app.order.items.len;
+        if (n == 0) return null;
+        const l = app.layout();
+        const seen = l.items.y + app.target;
+        const row = row_ orelse for ([_]?usize{app.cursor}) |c| {
+            if (c) |x| if (x < n and l.item(x).bottom() > seen and l.item(x).y < seen + l.items.h) break x;
+        } else @min(n - 1, (l.lineAt(l.items.y, app.target) orelse 0) * l.across);
+        return .{ .row = row, .y = l.item(row).y - seen };
+    }
+    fn putBack(app: *App, was: ?Standing) void {
+        const l = app.layout();
+        if (was) |s| app.scrollTo(l.item(s.row).y - l.items.y - s.y, false);
+        app.dirty = true;
+        app.point();
+    }
+
+    /// A file was picked in one of the places: its preview comes, unless they are switched off.
+    fn bringPreview(app: *App, row: usize) void {
+        if (app.looking or app.peek or app.panes() != .places or app.item(row).folder) return;
+        const was = app.standing(row);
+        app.looking = true;
+        if (app.layout().info.w == 0) return;
+        app.putBack(was);
+        app.swapped = app.now;
+        app.animate(115 * ms);
+    }
+
+    /// Makes a grid's icons this large.
+    fn resize(app: *App, art: f32) void {
+        if (art == app.art) return;
+        const was = app.standing(null);
+        app.art = art;
+        app.putBack(was);
+    }
+    /// To where the slider at `r` was taken to.
+    fn slide(app: *App, r: Rect, x: f32) void {
+        const last = layout_mod.stops.len - 1;
+        const at = (x - r.x - draw_mod.knob / 2) / (r.w - draw_mod.knob);
+        app.resize(layout_mod.stops[@trunc(@round(std.math.clamp(at, 0, 1) * last))]);
+    }
+
     pub fn pickName(app: *App, name: []const u8) void {
         if (app.rowNamed(name)) |r| app.pickOnly(r);
     }
@@ -582,7 +662,10 @@ pub const App = struct {
         const n: isize = @intCast(app.order.items.len);
         if (n == 0) return;
         const r: usize = @intCast(std.math.clamp(to, 0, n - 1));
-        if (more and app.cursor != null and !app.oneOnly()) app.pickTo(r) else app.pickOnly(r);
+        if (more and app.cursor != null and !app.oneOnly()) app.pickTo(r) else {
+            app.bringPreview(r);
+            app.pickOnly(r);
+        }
     }
 
     fn oneOnly(app: *const App) bool {
@@ -593,13 +676,13 @@ pub const App = struct {
         return app.layout().deepest(app.order.items.len);
     }
 
-    fn scrollTo(app: *App, to: f32, smooth: bool) void {
+    pub fn scrollTo(app: *App, to: f32, smooth: bool) void {
         app.target = std.math.clamp(to, 0, app.deepest());
         if (smooth) app.scroll.set(app.target, app.now, if (app.look.still) 0 else 130 * ms) else app.scroll.jump(app.target);
         app.dirty = true;
     }
 
-    fn show(app: *App, row: usize) void {
+    pub fn show(app: *App, row: usize) void {
         const l = app.layout();
         const r = l.item(row);
         const above = r.y - l.item(0).y;
@@ -715,12 +798,22 @@ pub const App = struct {
                 app.swapped = app.now;
                 app.animate(115 * ms);
             },
+            .preview => {
+                const was = app.standing(null);
+                const shown = app.previews and app.looking;
+                app.previews = !shown;
+                app.looking = !shown;
+                app.putBack(was);
+                app.swapped = app.now;
+                app.animate(115 * ms);
+            },
             .search => {
                 const open_ = app.seeking();
                 app.find.clearRetainingCapacity();
                 if (open_) app.found();
                 app.searching = !open_;
             },
+            .art, .openers => unreachable, // `mouse`, `choose`
             .more, .places, .sorting, .filters, .fold => unreachable, // menus: `press`
             .close_peek => app.peek = false,
             .undo => app.takeBack(),
@@ -1119,11 +1212,24 @@ pub const App = struct {
         const held = e.state == .repeated;
         app.dirty = true;
         if (app.menu) |*m| {
+            if (m.beside) |*b| if (b.hover) |h| {
+                const n = m.openers.len;
+                switch (e.key) {
+                    .escape, .left => m.beside = null,
+                    .down, .tab => b.hover = (h + 1) % n,
+                    .up => b.hover = (h + n - 1) % n,
+                    .enter, .kp_enter, .space => if (!held) return app.chooseBeside(h),
+                    else => {},
+                }
+                return .nothing;
+            };
+            if (e.key == .right) if (m.hover) |h| if (m.lines[h].act == .openers) return app.choose(h);
             switch (e.key) {
                 .escape => app.closeMenu(),
                 .down, .up, .tab => {
                     const n = m.lines.len;
                     const back = e.key == .up or e.key == .tab and e.mods.shift;
+                    m.beside = null;
                     m.hover = if (m.hover) |h| (h + (if (back) n - 1 else 1)) % n else if (back) n - 1 else 0;
                 },
                 .enter, .kp_enter, .space => if (m.hover) |h| return app.choose(h),
@@ -1220,6 +1326,7 @@ pub const App = struct {
             .f2 => app.rename(),
             .f5 => app.reload(),
             .f9 => if (!held) return app.act(.panes),
+            .f11 => if (!held and app.panes() == .places) return app.act(.preview),
             // Up and down in a list; in a grid these two only move.
             .left => if (!held) app.up(),
             .right => if (!held) if (app.looked()) |i| if (opens(i)) app.enter(i),
@@ -1286,6 +1393,11 @@ pub const App = struct {
             app.press(a, m.from);
             return .nothing;
         }
+        if (a == .openers) {
+            if (m.beside == null) app.openBeside(n);
+            m.beside.?.hover = 0;
+            return .nothing;
+        }
         // A path in it lives in the menu: copied before that goes.
         if (a == .go) {
             const p = app.gpa.dupe(u8, a.go) catch return .nothing;
@@ -1298,9 +1410,27 @@ pub const App = struct {
         return app.act(a);
     }
 
+    fn chooseBeside(app: *App, n: usize) Want {
+        const a = app.menu.?.openers[n].act;
+        app.closeMenu();
+        return app.act(a);
+    }
+
+    /// Opens the menu of the programs beside line `n`, on the side that has room.
+    fn openBeside(app: *App, n: usize) void {
+        const m = &app.menu.?;
+        const w, const h = draw_mod.menuSize(app, m.openers);
+        var x = m.box.right() + beside_gap;
+        if (x + w + 6 > app.size[0]) x = m.box.x - w - beside_gap;
+        if (x < 6) x = @max(6, app.size[0] - w - 6);
+        const y = std.math.clamp(draw_mod.lineAt(m, n).y - 6, 6, @max(6, app.size[1] - h - 6));
+        m.beside = .{ .line = n, .box = .{ .x = x, .y = y, .w = w, .h = h }, .when = app.now };
+        app.animate(95 * ms);
+    }
+
     /// Opens a menu that grows from `from`: under it, or above where there is no room. Without
     /// lines there is none: in recent, say, when another app asks for a file.
-    pub fn openMenu(app: *App, arena: std.heap.ArenaAllocator, lines: []const Line, from: Rect) void {
+    pub fn openMenu(app: *App, arena: std.heap.ArenaAllocator, lines: []const Line, openers: []const Line, from: Rect) void {
         app.closeMenu();
         if (lines.len == 0) return arena.deinit();
         const size = draw_mod.menuSize(app, lines);
@@ -1308,7 +1438,7 @@ pub const App = struct {
         const h = @min(size[1], app.size[1] - 12);
         const below = @max(6, from.bottom() + 3);
         const y = if (below + h + 6 <= app.size[1]) below else @max(6, @min(from.y - 3, app.size[1] - 6) - h);
-        app.menu = .{ .arena = arena, .lines = lines, .from = from, .box = .{ .x = std.math.clamp(from.x, 6, @max(6, app.size[0] - w - 6)), .y = y, .w = w, .h = h }, .when = app.now };
+        app.menu = .{ .arena = arena, .lines = lines, .openers = openers, .from = from, .box = .{ .x = std.math.clamp(from.x, 6, @max(6, app.size[0] - w - 6)), .y = y, .w = w, .h = h }, .when = app.now };
         app.animate(95 * ms);
         app.point();
     }
@@ -1323,6 +1453,7 @@ pub const App = struct {
 
     fn scrollMenu(app: *App, by: f32) void {
         const m = if (app.menu) |*m| m else return;
+        m.beside = null;
         m.scroll = std.math.clamp(m.scroll + by, 0, draw_mod.menuSize(app, m.lines)[1] - m.box.h);
         app.dirty = true;
     }
@@ -1332,11 +1463,13 @@ pub const App = struct {
         var arena: std.heap.ArenaAllocator = .init(app.gpa);
         var l: std.ArrayList(Line) = .empty;
         const a = arena.allocator();
-        (if (app.picked() > 0) app.fileLines(a, &l, openers) else app.folderLines(a, &l)) catch return arena.deinit();
-        app.openMenu(arena, l.items, .{ .x = at[0], .y = at[1] });
+        var able: std.ArrayList(Line) = .empty;
+        for (openers, 0..) |o, i| able.append(a, .{ .words = a.dupe(u8, o) catch return arena.deinit(), .act = .{ .open_with = i } }) catch return arena.deinit();
+        (if (app.picked() > 0) app.fileLines(a, &l, able.items) else app.folderLines(a, &l)) catch return arena.deinit();
+        app.openMenu(arena, l.items, able.items, .{ .x = at[0], .y = at[1] });
     }
 
-    fn fileLines(app: *App, a: std.mem.Allocator, l: *std.ArrayList(Line), openers: []const []const u8) !void {
+    fn fileLines(app: *App, a: std.mem.Allocator, l: *std.ArrayList(Line), openers: []const Line) !void {
         const n = app.picked();
         if (app.inTrash()) {
             try l.append(a, .{ .words = "Put back", .act = .restore, .symbol = .restore });
@@ -1345,7 +1478,9 @@ pub const App = struct {
         }
         const one = app.looked();
         try l.append(a, .{ .words = "Open", .act = .open, .symbol = if (one != null and one.?.folder) .folder else .show, .hint = "Enter" });
-        if (app.choosing == null) for (openers, 0..) |o, i| try l.append(a, .{ .words = try a.print("Open with {s}", .{o}), .act = .{ .open_with = i }, .symbol = .outside });
+        // One program is said at once; more have a menu of their own.
+        if (app.choosing == null and openers.len == 1) try l.append(a, .{ .words = try a.print("Open with {s}", .{openers[0].words}), .act = openers[0].act, .symbol = .outside });
+        if (app.choosing == null and openers.len > 1) try l.append(a, .{ .words = "Open with", .act = .openers, .symbol = .outside, .more = true });
         if (one != null and one.?.full != null) try l.append(a, .{ .words = "Show in folder", .act = .reveal, .symbol = .forward });
         const starred = for (try app.pickedPaths(a)) |p| {
             if (!app.extras.isStarred(p)) break false;
@@ -1378,7 +1513,7 @@ pub const App = struct {
         var arena: std.heap.ArenaAllocator = .init(app.gpa);
         var l: std.ArrayList(Line) = .empty;
         app.menuLines(arena.allocator(), &l, a) catch return arena.deinit();
-        app.openMenu(arena, l.items, from);
+        app.openMenu(arena, l.items, &.{}, from);
     }
 
     fn menuLines(app: *App, a: std.mem.Allocator, l: *std.ArrayList(Line), what: Act) !void {
@@ -1386,6 +1521,8 @@ pub const App = struct {
             .more => {
                 const places = app.place != null or app.isVirtual();
                 try l.append(a, .{ .words = if (app.alone) (if (places) "Show sidebar" else "Show columns") else if (places) "Hide sidebar" else "Hide side panes", .act = .panes, .symbol = .sidebar, .hint = "F9" });
+                const at = app.layout();
+                if (at.panes == .places and at.over(.w655)) try l.append(a, .{ .words = if (at.info.w > 0) "Hide preview" else "Show preview", .act = .preview, .symbol = .show, .hint = "F11" });
                 if (app.panes() != .places) try l.append(a, .{ .words = "Places", .act = .places, .symbol = .home });
                 try l.append(a, .{ .words = if (app.seeking()) "Close search" else "Search here", .act = .search, .symbol = .search, .hint = "Ctrl F" });
                 try app.folderLines(a, l);
@@ -1414,6 +1551,35 @@ pub const App = struct {
         }
     }
 
+    fn besideLineAt(m: *const Menu, p: [2]f32) ?usize {
+        const b = m.beside orelse return null;
+        if (!b.box.inset(1).contains(p[0], p[1])) return null;
+        for (0..m.openers.len) |i| if (draw_mod.besideLine(m, i).contains(p[0], p[1])) return i;
+        return null;
+    }
+
+    /// What the pointer at `p` does to an open menu.
+    fn pointMenu(app: *App, m: *Menu, p: [2]f32) void {
+        if (m.beside) |*b| if (b.box.contains(p[0], p[1])) {
+            const h = besideLineAt(m, p) orelse b.hover;
+            if (h != b.hover or m.hover != b.line) app.dirty = true;
+            b.hover = h;
+            b.left = 0;
+            m.hover = b.line;
+            return;
+        };
+        const h = app.menuLineAt(p) orelse return;
+        if (h != m.hover) app.dirty = true;
+        m.hover = h;
+        if (m.beside) |*b| {
+            if (h != b.line) {
+                if (b.left == 0) b.left = @max(1, app.now);
+            } else b.left = 0;
+            if (b.hover != null) app.dirty = true;
+            b.hover = null;
+        } else if (m.lines[h].act == .openers) app.openBeside(h);
+    }
+
     pub fn menuLineAt(app: *const App, p: [2]f32) ?usize {
         const m = if (app.menu) |*m| m else return null;
         if (!m.box.inset(1).contains(p[0], p[1])) return null;
@@ -1440,11 +1606,7 @@ pub const App = struct {
         var row: ?usize = null;
         var hot: ?Rect = null;
         if (app.menu) |*m| {
-            const h = if (p) |x| app.menuLineAt(x) else null;
-            if (h != null and h != m.hover) {
-                m.hover = h;
-                app.dirty = true;
-            }
+            if (p) |x| app.pointMenu(m, x);
         } else if (p) |x| {
             if (draw_mod.hit(app, x)) |b| hot = b.r else if (!app.peek) row = app.rowAt(x);
         }
@@ -1472,6 +1634,8 @@ pub const App = struct {
             if (app.sweep != null or app.held != null) app.dirty = true;
             app.sweep = null;
             app.grab = null;
+            if (app.sliding != null) app.dirty = true;
+            app.sliding = null;
             const held = app.held;
             app.held = null;
             // A folder opens when the button comes up on it.
@@ -1486,6 +1650,10 @@ pub const App = struct {
             app.dirty = true;
             if (h.on == .bar) return .drag;
         };
+        if (app.sliding) |r| {
+            app.slide(r, p[0]);
+            return .nothing;
+        }
         if (app.grab) |g| {
             const l = app.layout();
             const s = app.barOf(&l) orelse return .nothing;
@@ -1501,8 +1669,10 @@ pub const App = struct {
         const on_bar = again_ and app.went.?.bar;
         app.went = null;
         if (app.menu) |*m| {
-            if (left) if (app.menuLineAt(p)) |n| return app.choose(n);
-            const inside = m.box.contains(p[0], p[1]);
+            if (left) if (besideLineAt(m, p)) |n| return app.chooseBeside(n);
+            const over = if (m.beside) |side| side.box.inset(-beside_gap).contains(p[0], p[1]) else false;
+            if (left and !over) if (app.menuLineAt(p)) |n| return app.choose(n);
+            const inside = over or m.box.contains(p[0], p[1]);
             if (!inside) app.closeMenu();
             if (left or inside) return .nothing;
             app.point();
@@ -1512,6 +1682,14 @@ pub const App = struct {
         if (app.peek) {
             app.peek = false;
             return .nothing;
+        }
+        // The second click on a file opens it, also where the first brought the preview and moved it.
+        const first = app.last_click;
+        if (left and app.editing == .no and !app.mods.ctrl and !app.mods.shift and now -| first.when < twice_ns and @max(@abs(p[0] - first.at[0]), @abs(p[1] - first.at[1])) <= still_px) {
+            if (app.looked()) |i| if (first.row < app.order.items.len and i == app.item(first.row)) {
+                app.last_click.when = 0;
+                return app.open();
+            };
         }
         if (left) if (draw_mod.fieldAt(app, p)) |at| {
             at.field.caret = draw_mod.caretIn(app, at, p[0]);
@@ -1525,6 +1703,10 @@ pub const App = struct {
             if (!left or hit.off) return .nothing;
             switch (hit.act) {
                 .more, .places, .sorting, .filters, .fold => app.press(hit.act, hit.r),
+                .art => {
+                    app.sliding = hit.r;
+                    app.slide(hit.r, p[0]);
+                },
                 .beside => {
                     app.went = .{ .at = p, .when = now };
                     return app.act(hit.act);
@@ -1566,7 +1748,7 @@ pub const App = struct {
             return .menu;
         }
         const twice = app.last_click.row == row and now -| app.last_click.when < twice_ns;
-        app.last_click = .{ .row = row, .when = if (twice) 0 else now };
+        app.last_click = .{ .row = row, .when = if (twice) 0 else now, .at = p };
         const alone = app.oneOnly();
         if (app.mods.shift and !alone) app.pickTo(row) else if (app.mods.ctrl and !alone) {
             app.item(row).picked = !app.item(row).picked;
@@ -1578,6 +1760,7 @@ pub const App = struct {
                 return .nothing;
             }
             if (twice) return app.open();
+            app.bringPreview(row);
             app.pickOnly(row);
             // Saving over a file, or under nearly its name.
             if (app.choosing) |*c| if (c.kind == .save and !app.item(row).folder) c.name.set(app.gpa, app.item(row).shown, fs.stemEnd(app.item(row).shown));
@@ -1593,6 +1776,12 @@ pub const App = struct {
         const by = if (steps != 0) steps / 120 * l.row * 3 else f.scroll.dy;
         if (app.menu != null) return app.scrollMenu(by);
         if (app.peek) return;
+        if (l.foot.contains(p[0], p[1])) {
+            const over = draw_mod.hit(app, p) orelse return;
+            if (over.act != .art or steps == 0) return;
+            const n = std.mem.findScalar(f32, &layout_mod.stops, app.art) orelse return;
+            return app.resize(layout_mod.stops[if (steps < 0) @min(n + 1, layout_mod.stops.len - 1) else n -| 1]);
+        }
         if (l.side.contains(p[0], p[1])) {
             app.side_top = std.math.clamp(app.side_top + by, 0, app.sideDeepest(&l));
         } else if (l.info.contains(p[0], p[1])) {
@@ -1621,6 +1810,9 @@ pub const App = struct {
     pub fn paint(app: *App, canvas: *zui.draw.Canvas, now: u64) void {
         app.now = now;
         if (app.note_len > 0 and now >= app.note_until) app.note_len = 0;
+        if (app.menu) |*m| if (m.beside) |b| if (b.left > 0 and now >= b.left + linger_ns) {
+            m.beside = null;
+        };
         // The window changed size, or a line at the bottom came or went.
         if (app.target > app.deepest()) app.scrollTo(app.target, false);
         const l = app.layout();
