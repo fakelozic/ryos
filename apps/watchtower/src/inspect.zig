@@ -7,6 +7,7 @@ const app_mod = @import("app.zig");
 const columns = @import("columns.zig");
 const detail = @import("detail.zig");
 const facts = @import("facts.zig");
+const flow = @import("flow.zig");
 const look = @import("look.zig");
 const model_mod = @import("model.zig");
 const table = @import("table.zig");
@@ -27,7 +28,8 @@ pub const height = 560;
 /// Where the part that scrolls begins.
 const body_top = 112;
 
-const mono: zui.text.Style = .{ .face = look.Face.mono.id(), .size = 12 };
+const mono = flow.mono;
+const Touch = flow.Touch;
 
 /// Draws it on its sheet `r`; `close` is where the close button begins.
 pub fn view(ui: *Ui, app: *App, pal: *const Pal, r: Rect, close: f32) void {
@@ -65,7 +67,7 @@ pub fn view(ui: *Ui, app: *App, pal: *const Pal, r: Rect, close: f32) void {
         look.element(ui, "above");
         look.hair(ui, clip.x, clip.y, clip.w, pal.hair);
     }
-    bar(ui, app, pal, clip, tall);
+    flow.bar(ui, pal, "inspect bar", clip, tall, &w.scroll, w.scroll_most);
 
     head(ui, app, pal, it, r, x, close);
     if (b.act) |a| {
@@ -135,25 +137,6 @@ fn head(ui: *Ui, app: *App, pal: *const Pal, it: *const Item, r: Rect, x: f32, c
     }
 }
 
-/// The strip that moves it.
-fn bar(ui: *Ui, app: *App, pal: *const Pal, clip: Rect, tall: f32) void {
-    const w = &app.inspect;
-    if (w.scroll_most <= 0) return;
-    const track: Rect = .{ .x = clip.right() - 8, .y = clip.y + 4, .w = 5, .h = clip.h - 14 };
-    const size = @max(28, track.h * clip.h / tall);
-    const grip = ui.handle("inspect bar", .{ .x = clip.right() - 13, .y = track.y, .w = 13, .h = track.h });
-    while (ui.dragged(grip)) |d| switch (d.phase) {
-        .grab, .move => {
-            w.scroll = std.math.clamp((d.y - size / 2 - track.y) / @max(1, track.h - size), 0, 1) * w.scroll_most;
-            ui.refresh();
-        },
-        else => {},
-    };
-    look.element(ui, "inspect bar");
-    const y = track.y + (track.h - size) * w.scroll / w.scroll_most;
-    look.box(ui, .{ .x = track.x, .y = y, .w = 5, .h = size }, .{ .radius = 2.5, .exponent = draw.circle_exponent, .fill = if (grip.hovered or grip.held) pal.dim else pal.track });
-}
-
 /// What couldn't be read, in the one place that says so.
 fn kept(b: *Body, r: detail.Refused) void {
     if (!r.any()) return;
@@ -170,7 +153,11 @@ fn kept(b: *Body, r: detail.Refused) void {
     const mid = b.y + 17;
     var end = b.right;
     if (!fixed) switch (b.app.rights) {
-        .off, .refused => end = b.key("inspect unlock", "Show with password", mid, .unlock) - 12,
+        .off, .refused => {
+            const k = b.key("inspect unlock", "Show with password", mid);
+            if (k.hit) b.act = .unlock;
+            end = k.left - 12;
+        },
         .asking => if (b.shows(34)) {
             b.element();
             end -= put(b.ui, style(.text, 12.5), "Waiting for your password …", b.right, mid, .right, null, b.pal.sub) + 12;
@@ -213,136 +200,28 @@ const Body = struct {
     act: ?Act = null,
     /// Bring what ends here into sight.
     bring: ?f32 = null,
+    /// What its handles and elements are called.
+    comptime called: []const u8 = "inspect",
 
-    /// Whether any of the next `h` is in sight.
-    fn shows(b: *const Body, h: f32) bool {
-        return b.y < b.clip.bottom() and b.y + h > b.clip.y;
-    }
-    fn element(b: *Body) void {
-        look.elementN(b.ui, "inspect", b.n);
-        b.n += 1;
-    }
+    const shows = flow.shows;
+    const element = flow.element;
+    const touch = flow.touch;
+    const plate = flow.plate;
+    const key = flow.key;
+    const specs = flow.specs;
+    const title = flow.title;
+    const say = flow.say;
+    const rule = flow.rule;
+    const line = flow.line;
+    const tail = flow.tail;
 
-    const Touch = struct { hit: bool = false, over: bool = false, held: bool = false };
-    /// Something to press, as far as it is in sight.
-    fn touch(b: *Body, name: []const u8, n: u64, r: Rect) Touch {
-        const top = @max(r.y, b.clip.y);
-        const end = @min(r.bottom(), b.clip.bottom());
-        if (end <= top) return .{};
-        const part: Rect = .{ .x = r.x, .y = top, .w = r.w, .h = end - top };
-        const h = look.handleN(b.ui, name, n, part);
-        const hit = look.clicked(b.ui, h, part);
-        return .{ .hit = hit, .over = h.hovered or h.held, .held = h.held };
-    }
-    fn plate(b: *Body, t: Touch, r: Rect) void {
-        if (t.over) look.box(b.ui, r, .{ .radius = 6, .fill = if (t.held) b.pal.track.withAlpha(0.55) else b.pal.fade });
-    }
-
-    /// A button at the right end, as far as it is in sight. Gives back its left edge.
-    fn key(b: *Body, id: []const u8, w: []const u8, mid: f32, does: Act) f32 {
-        const st = style(.medium, 12.5);
-        const wide = @ceil(look.wide(b.ui, st, w)) + 22;
-        const r: Rect = .{ .x = b.right - wide, .y = mid - 14, .w = wide, .h = 28 };
-        const t = b.touch(id, 0, r);
-        if (t.hit) b.act = does;
-        if (r.y < b.clip.bottom() and r.bottom() > b.clip.y) {
-            b.element();
-            look.box(b.ui, r, .{ .radius = 7, .fill = if (t.held) b.pal.track.withAlpha(0.55) else if (t.over) b.pal.fade else b.pal.track.withAlpha(0), .border = .{ .width = 1, .color = if (t.over) b.pal.track else b.pal.hair } });
-            _ = put(b.ui, st, w, r.x + wide / 2, mid, .middle, null, if (t.over) b.pal.ink else b.pal.txt);
-        }
-        return r.x;
-    }
-
-    /// Small words with a big one under each, three in a row.
-    fn specs(b: *Body, list: []const [2][]const u8) void {
-        const each = (b.right - b.x + 22) / 3;
-        for (list, 0..) |s, i| {
-            const col = i % 3;
-            if (b.shows(60)) {
-                if (col == 0) b.element();
-                const x = b.x + each * @as(f32, @floatFromInt(col));
-                _ = put(b.ui, style(.text, 12), s[0], x, b.y + 17, .left, each - 22, b.pal.sub);
-                _ = put(b.ui, style(.medium, 14), s[1], x, b.y + 40, .left, each - 22, b.pal.ink);
-            }
-            if (col == 2 or i + 1 == list.len) b.y += 60;
-        }
-    }
-
-    fn title(b: *Body, w: []const u8, aside: []const u8) void {
-        if (b.shows(32)) {
-            b.element();
-            const tw = put(b.ui, style(.strong, 13.5), w, b.x, b.y + 17, .left, null, b.pal.ink);
-            _ = put(b.ui, style(.text, 12), aside, b.right, b.y + 17, .right, b.right - b.x - tw - 16, b.pal.sub);
-        }
-        b.y += 32;
-    }
-
-    fn say(b: *Body, w: []const u8) void {
-        const st = style(.text, 12);
-        var lines: [4][]const u8 = undefined;
-        const n = zui.text.layout.wrap(b.ui.fonts, st, w, b.right - b.x, &lines);
-        for (lines[0..n]) |l| {
-            if (b.shows(18)) {
-                b.element();
-                _ = put(b.ui, st, std.mem.trim(u8, l, " "), b.x, b.y + 9, .left, b.right - b.x, b.pal.sub);
-            }
-            b.y += 18;
-        }
-    }
-
-    fn rule(b: *Body) void {
-        b.element();
-        look.hair(b.ui, b.x, b.y, b.right - b.x, b.pal.hair);
-        b.y += 10;
-    }
-
-    /// Words at the left, what they are at the right.
-    fn line(b: *Body, name: []const u8, value: []const u8) void {
-        if (b.shows(30)) {
-            b.element();
-            const nw = put(b.ui, style(.text, 13), name, b.x, b.y + 15, .left, null, b.pal.sub);
-            _ = put(b.ui, style(.medium, 13), if (value.len > 0) value else "—", b.right, b.y + 15, .right, b.right - b.x - nw - 16, b.pal.ink);
-        }
-        b.y += 30;
-    }
-
-    /// The same for an address: a press copies it.
+    /// An address at the right: a press copies it.
     fn place(b: *Body, name: []const u8, value: []const u8, n: u64) void {
-        if (b.shows(26)) {
-            const room = b.right - b.x - 66;
-            const vw = @min(room, look.wide(b.ui, mono, value));
-            const r: Rect = .{ .x = b.right - vw - 8, .y = b.y + 1, .w = vw + 16, .h = 24 };
-            const t = b.touch(name, n, r);
-            if (t.hit) b.act = .{ .copy = value };
-            b.element();
-            b.plate(t, r);
-            _ = put(b.ui, style(.text, 13), name, b.x, b.y + 13, .left, null, b.pal.sub);
-            _ = put(b.ui, mono, value, b.right, b.y + 13, .right, room, if (t.over) b.pal.ink else b.pal.txt);
-        }
-        b.y += 26;
+        if (flow.place(b, name, value, n)) b.act = .{ .copy = value };
     }
-
-    /// Words from a machine, all of them, in a frame. A press copies `copied`.
+    /// Words from a machine in a frame. A press copies `copied`.
     fn path(b: *Body, name: []const u8, w: []const u8, copied: []const u8) void {
-        var lines: [240][]const u8 = undefined;
-        const room = b.right - b.x - 20;
-        const n = zui.text.layout.wrap(b.ui.fonts, mono, w, room, &lines);
-        const step = 20;
-        const r: Rect = .{ .x = b.x, .y = b.y, .w = b.right - b.x, .h = @as(f32, @floatFromInt(@max(1, n))) * step + 16 };
-        const t: Touch = if (copied.len > 0) b.touch(name, 0, r) else .{};
-        if (t.hit) b.act = .{ .copy = copied };
-        if (b.shows(r.h)) {
-            b.element();
-            look.box(b.ui, r, .{ .radius = 6, .fill = if (t.held) b.pal.track.withAlpha(0.55) else b.pal.fade, .border = .{ .width = 1, .color = if (t.over) b.pal.track else b.pal.track.withAlpha(0) } });
-            const from: usize = @intFromFloat(@max(0, (b.clip.y - r.y - 8) / step));
-            for (lines[@min(from, n)..n], @min(from, n)..) |l, i| {
-                const mid = r.y + 8 + step * (@as(f32, @floatFromInt(i)) + 0.5);
-                if (mid - step > b.clip.bottom()) break;
-                _ = put(b.ui, mono, std.mem.trim(u8, l, " "), b.x + 10, mid, .left, room, b.pal.txt);
-            }
-            if (n == 0) _ = put(b.ui, mono, "—", b.x + 10, r.y + 18, .left, room, b.pal.sub);
-        }
-        b.y += r.h;
+        if (flow.path(b, name, w, copied.len > 0)) b.act = .{ .copy = copied };
     }
 
     // ── overview ────────────────────────────────────────────────────────────────────────────
@@ -517,24 +396,6 @@ const Body = struct {
             b.y += 6;
             b.say(app.fmt("And {s} more.", .{words.whole(d.more_files, &n[0])}));
         }
-    }
-
-    /// The end of a path says what it is: a long one loses its start.
-    fn tail(b: *Body, s: []const u8, room: f32) []const u8 {
-        if (look.wide(b.ui, mono, s) <= room) return s;
-        const left = room - look.wide(b.ui, mono, "…");
-        var low: usize = 0;
-        var high = s.len;
-        while (low < high) {
-            var mid = (low + high) / 2;
-            while (mid < high and s[mid] & 0xc0 == 0x80) mid += 1;
-            if (look.wide(b.ui, mono, s[mid..]) <= left) {
-                if (mid == high) break;
-                high = mid;
-            } else low = mid + 1;
-        }
-        while (high < s.len and s[high] & 0xc0 == 0x80) high += 1;
-        return b.app.fmt("…{s}", .{s[high..]});
     }
 
     // ── sockets ─────────────────────────────────────────────────────────────────────────────

@@ -122,9 +122,10 @@ const Main = struct {
         }
         const free = app.menu == null and app.dialog == null;
         if (app.typing and free) {
-            const was = std.hash.Wyhash.hash(0, app.query.words.items);
-            if (app.query.key(m.gpa, k)) {
-                if (was != std.hash.Wyhash.hash(0, app.query.words.items)) app.queryChanged();
+            const f = app.field();
+            const was = std.hash.Wyhash.hash(0, f.words.items);
+            if (f.key(m.gpa, k)) {
+                if (was != std.hash.Wyhash.hash(0, f.words.items)) app.queryChanged();
                 return;
             }
         }
@@ -300,8 +301,11 @@ pub fn main(init: std.process.Init.Minimal) !void {
     worker.env = env;
     try worker.start();
 
+    const startup: @import("autostart.zig").Folders = try .fromEnv(names_arena.allocator(), env);
     var closer: detail.Worker = try .init(gpa, .{});
     defer closer.deinit();
+    closer.env = env;
+    closer.startup = &startup;
 
     var fonts: text.Fonts = .{};
     const loaded = try fonts_mod.desktop(&fonts, env);
@@ -381,4 +385,8 @@ test {
     _ = @import("symbols.zig");
     _ = settings;
     _ = keeper;
+    _ = @import("bus.zig");
+    _ = @import("board.zig");
+    _ = @import("units.zig");
+    _ = @import("autostart.zig");
 }

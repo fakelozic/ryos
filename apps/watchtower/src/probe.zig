@@ -9,6 +9,7 @@ const model_mod = @import("model.zig");
 const view = @import("view.zig");
 const app_mod = @import("app.zig");
 const words = @import("words.zig");
+const detail = @import("detail.zig");
 const fonts_mod = @import("fonts.zig");
 const Icons = @import("icons.zig").Icons;
 const sys = zui.os.sys;
@@ -20,6 +21,7 @@ pub fn main(init: std.process.Init) !void {
     var s: read.Sampler = try .init(gpa, .{ .folders = try .fromEnv(init.arena.allocator(), env), .home = env.folder("HOME") orelse "/" });
     defer s.deinit();
     var out: read.Sample = .{ .arena = .init(gpa) };
+    if (args.len == 2 and std.mem.eql(u8, args[1], "hardware")) return hardware(gpa, init.arena.allocator(), env, &s, &out);
     if (args.len > 1) return draw(init.io, gpa, env, &s, &out, args[1], args[2..]);
     s.extras.store(true, .monotonic);
     var m: model_mod.Model = try .init(gpa);
@@ -36,6 +38,47 @@ pub fn main(init: std.process.Init) !void {
     const c = out.machine;
     std.debug.print("{s} {d}/{d}; {d:.1} of {d:.0} GB {s} {d}, {d} of {d} slots; {s} {d:.0} GB; {s} {s}, {d:.0} GB free; {s} {s}\n", .{ c.cpu, c.cores, c.threads, c.memory, c.installed, c.memory_kind, c.memory_speed, c.slots_used, c.slots, c.gpu, c.vram, c.disk, c.disk_dev, c.free, c.net, c.link });
     for (m.apps.items) |a| std.debug.print("{s:<24} {d:>3} {s:<8} {t} cpu {d:.2} mem {d:.3} gpu {d:.1} disk {d:.2} net {d:.4} threads {d:.0} swap {d:.2} fds {d}\n", .{ a.name, a.parts, a.user, a.state, a.v[0], a.v[1], a.v[2], a.v[3], a.v[4], a.v[7], a.extra.swap, a.extra.fds });
+}
+
+/// What the pages "Hardware", "Services" and "Startup" would be told.
+fn hardware(gpa: std.mem.Allocator, a: std.mem.Allocator, env: sys.Environ, s: *read.Sampler, out: *read.Sample) !void {
+    try s.take(out, sys.monoNs());
+    var pids: std.ArrayList(u32) = .empty;
+    for (out.procs) |p| try pids.append(a, p.pid);
+    const folders: @import("autostart.zig").Folders = try .fromEnv(a, env);
+    var w: detail.Worker = try .init(gpa, .{});
+    defer w.deinit();
+    w.env = env;
+    w.startup = &folders;
+    var old: detail.Look = .{ .arena = .init(gpa) };
+    var new: detail.Look = .{ .arena = .init(gpa) };
+    for ([_]detail.Part{ .cpu, .mem, .gpu, .disk, .net, .services, .startup }) |part| {
+        old.clear();
+        for (0..2) |i| {
+            const t = sys.monoNs();
+            if (i == 0) try w.want(.{ .key = @as(u64, @backingInt(part)) + 1, .pids = pids.items, .part = part });
+            while (!w.take(&new)) sys.sleepNs(std.time.ns_per_ms);
+            std.debug.print("{t} {d}: {d} ms\n", .{ part, i, (sys.monoNs() - t) / std.time.ns_per_ms });
+            if (i == 1) try detail.follow(&old.detail, &new.detail, gpa);
+            std.mem.swap(detail.Look, &old, &new);
+        }
+        const d = &old.detail;
+        const h = &d.hard;
+        inline for (@typeInfo(@TypeOf(h.*)).@"struct".field_names) |name| switch (@TypeOf(@field(h, name))) {
+            []const u8 => if (@field(h, name).len > 0) std.debug.print("  {s} {s}\n", .{ name, @field(h, name) }),
+            @import("board.zig").Count => if (@field(h, name).sum) |n| std.debug.print("  {s} {d}, {d:.1} a second\n", .{ name, n, @field(h, name).each }),
+            f32 => if (!std.math.isNan(@field(h, name))) std.debug.print("  {s} {d:.2}\n", .{ name, @field(h, name) }),
+            u32, i32, u64 => if (@field(h, name) != 0) std.debug.print("  {s} {d}\n", .{ name, @field(h, name) }),
+            else => {},
+        };
+        std.debug.print("  load {any} link {any} {any} dropped {any} errors {any} refused {any}\n", .{ h.load, h.link, h.link_most, h.dropped, h.errors, d.refused });
+        for (h.systems) |x| std.debug.print("  {s} {s} {d:.1} of {d:.1}\n", .{ x.at, x.kind, x.used, x.all });
+        for (h.drives) |x| std.debug.print("  {s} {s} {d:.0} GB {d:.0} C {any}\n", .{ x.name, x.model, x.size, x.heat, x.health });
+        for (h.talks) |x| std.debug.print("  {d} {s} x{d} udp {}\n", .{ x.pid, x.remote, x.times, x.udp });
+        for (d.services) |x| std.debug.print("  {s}{s} | {s} | {t}{s}\n", .{ if (x.mine) "~" else "", x.name, x.words, x.state, if (x.needed()) " needed" else "" });
+        for (d.startup) |x| std.debug.print("  {s} {s} {s} {}\n", .{ x.file, x.name, x.icon, x.on });
+        if (d.boot > 0) std.debug.print("  boot {d} ms\n", .{d.boot});
+    }
 }
 
 fn build(ui: *zui.Ui, app: *app_mod.App) void {

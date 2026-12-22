@@ -14,6 +14,7 @@ const stop = @import("stop.zig");
 const Field = @import("field.zig").Field;
 const Settings = @import("settings.zig").Settings;
 const Rights = @import("keeper.zig").State;
+const Scroll = @import("page.zig").Scroll;
 const Icons = @import("icons.zig").Icons;
 
 const Rect = zui.draw.Rect;
@@ -25,10 +26,16 @@ const sys = zui.os.sys;
 
 pub const Page = enum {
     activity,
+    hardware,
+    services,
+    startup,
 
     pub fn title(p: Page) []const u8 {
         return switch (p) {
             .activity => "Activity",
+            .hardware => "Hardware",
+            .services => "Services",
+            .startup => "Startup",
         };
     }
 };
@@ -177,6 +184,11 @@ pub const App = struct {
     settings_changed: bool = false,
 
     page: Page = .activity,
+    scrolls: std.EnumArray(Page, Scroll) = .initFill(.{}),
+    /// What was read for the pages beside "Activity", kept while another shows.
+    boards: std.EnumArray(detail.Part, detail.Look),
+    /// The search on "Services".
+    filter: Field = .{},
     metric: Metric = .cpu,
     mode: Mode = .apps,
     range: Range = .minute,
@@ -267,7 +279,7 @@ pub const App = struct {
     pub fn init(gpa: std.mem.Allocator) error{OutOfMemory}!App {
         const scratch = try gpa.alloc(f32, model_mod.keep);
         errdefer gpa.free(scratch);
-        return .{ .gpa = gpa, .model = try .init(gpa), .painter = .{ .gpa = gpa }, .scratch = scratch, .inspect = .{ .look = .{ .arena = .init(gpa) } } };
+        return .{ .gpa = gpa, .model = try .init(gpa), .painter = .{ .gpa = gpa }, .scratch = scratch, .inspect = .{ .look = .{ .arena = .init(gpa) } }, .boards = .initFill(.{ .arena = .init(gpa) }) };
     }
 
     pub fn deinit(app: *App) void {
@@ -277,6 +289,8 @@ pub const App = struct {
         app.shut.deinit(app.gpa);
         app.rows.deinit(app.gpa);
         app.query.deinit(app.gpa);
+        app.filter.deinit(app.gpa);
+        for (&app.boards.values) |*b| b.arena.deinit();
         app.inspect.order.deinit(app.gpa);
         app.inspect.look.arena.deinit();
         app.pids.deinit(app.gpa);
@@ -478,8 +492,23 @@ pub const App = struct {
         if (!all and app.rows.items.len == place + 1 and !f.matches(l, p)) app.rows.items.len = place;
     }
 
+    pub fn goTo(app: *App, p: Page) void {
+        app.typing = false;
+        app.menu = null;
+        app.page = p;
+    }
+    /// How far the page is scrolled.
+    pub fn scrolled(app: *App) *Scroll {
+        return app.scrolls.getPtr(app.page);
+    }
+    /// The words being typed on this page.
+    pub fn field(app: *App) *Field {
+        return if (app.page == .services) &app.filter else &app.query;
+    }
+
     pub fn setMetric(app: *App, m: Metric) void {
         if (app.metric == m) return;
+        app.scrolls.getPtr(.hardware).at = 0;
         app.metric = m;
         app.sort_by = null;
         app.rising = false;
@@ -729,10 +758,37 @@ pub const App = struct {
         }.before);
     }
 
-    /// What has to be read for it: only what shows, and nothing of a second gone by.
+    /// What the page shows that is read for it alone.
+    pub fn need(app: *const App) ?detail.Part {
+        return switch (app.page) {
+            .activity => null,
+            .hardware => switch (app.metric) {
+                .cpu => .cpu,
+                .mem => .mem,
+                .gpu => .gpu,
+                .disk => .disk,
+                .net => .net,
+            },
+            .services => .services,
+            .startup => .startup,
+        };
+    }
+    /// Never one of `Inspect.key`.
+    fn pageKey(p: detail.Part) u64 {
+        return (@as(u64, @backingInt(p)) + 1) * 2;
+    }
+
+    /// What has to be read: only what shows, and nothing of a second gone by.
     pub fn wants(app: *App) ?detail.Ask {
         const w = &app.inspect;
-        if (w.id == 0 or app.pin != null) return null;
+        if (w.id == 0) {
+            const p = app.need() orelse return null;
+            if (app.pin != null and app.page == .hardware) return null;
+            app.pids.clearRetainingCapacity();
+            if (p == .net) for (app.model.procs.items) |i| if (i.alive) app.pids.append(app.gpa, i.pid) catch return null;
+            return .{ .key = pageKey(p), .pids = app.pids.items, .part = p };
+        }
+        if (app.pin != null) return null;
         const i = app.inspected() orelse return null;
         const first = app.main(i) orelse return null;
         app.pids.clearRetainingCapacity();
@@ -755,6 +811,13 @@ pub const App = struct {
     pub fn learn(app: *App, new: *detail.Look) void {
         defer new.clear();
         const w = &app.inspect;
+        const p = new.detail.part;
+        if (!p.near() and new.key == pageKey(p)) {
+            const b = app.boards.getPtr(p);
+            if (b.key == new.key) detail.follow(&b.detail, &new.detail, app.gpa) catch {};
+            std.mem.swap(detail.Look, b, new);
+            return;
+        }
         if (new.key != w.key()) return;
         if (w.look.key == new.key) detail.follow(&w.look.detail, &new.detail, app.gpa) catch {};
         std.mem.swap(detail.Look, &w.look, new);
@@ -764,6 +827,12 @@ pub const App = struct {
     pub fn learnt(app: *const App) ?*const detail.Detail {
         const w = &app.inspect;
         return if (app.pin == null and w.look.key == w.key()) &w.look.detail else null;
+    }
+
+    /// The last look for the page, however old; null before the first.
+    pub fn board(app: *const App) ?*const detail.Detail {
+        const b = app.boards.getPtrConst(app.need() orelse return null);
+        return if (b.key != 0) &b.detail else null;
     }
 
     /// Whether it can be held still from here: Watchtower itself couldn't wake up again.
@@ -876,11 +945,15 @@ pub const App = struct {
     }
 
     pub fn queryChanged(app: *App) void {
+        if (app.page != .activity) {
+            app.scrolled().at = 0;
+            return;
+        }
         app.scroll = 0;
         app.sort();
     }
     pub fn clearQuery(app: *App) void {
-        app.query.set(app.gpa, "", 0);
+        app.field().set(app.gpa, "", 0);
         app.queryChanged();
     }
 
@@ -906,6 +979,27 @@ pub const App = struct {
             if (k == .escape) app.menu = null;
             return;
         }
+        if (app.page != .activity) switch (k) {
+            .up, .down, .up_page, .down_page, .home, .end => {
+                app.typing = false;
+                const s = app.scrolled();
+                const by_page = @max(60, s.body.h - 60);
+                _ = slide(&s.at, switch (k) {
+                    .up => -60,
+                    .down => 60,
+                    .up_page => -by_page,
+                    .down_page => by_page,
+                    .home => -s.at,
+                    else => s.most,
+                }, s.most);
+                return;
+            },
+            // There is no list here to do it to.
+            .enter, .delete => return,
+            .left, .right => if (app.page != .hardware) return,
+            .space => if (app.page != .hardware) return,
+            else => {},
+        };
         switch (k) {
             .up, .down, .up_page, .down_page, .home, .end => {
                 app.typing = false;
@@ -929,7 +1023,7 @@ pub const App = struct {
             },
             .left, .right => {
                 const row = for (app.rows.items) |r| {
-                    if (r.item.id == app.picked) break r;
+                    if (r.item.id == app.picked and app.page == .activity) break r;
                 } else {
                     app.pinAt(if (k == .left) app.at() -| 1 else app.at() + 1);
                     return;
@@ -952,16 +1046,16 @@ pub const App = struct {
                 } else app.fold(row, k == .right);
             },
             .enter => if (app.item()) |i| app.inspectIt(i.id, .overview),
-            .escape => if (app.typing or app.query.words.items.len > 0) {
+            .escape => if (app.typing or app.field().words.items.len > 0) {
                 app.typing = false;
-                if (app.query.words.items.len > 0) app.clearQuery();
+                if (app.field().words.items.len > 0) app.clearQuery();
             } else if (app.pin != null) app.pinAt(null) else if (app.page != .activity) {
-                app.page = .activity;
+                app.goTo(.activity);
             } else app.pick(null),
             .delete => app.askTo(false),
             .space => app.pinAt(if (app.pin == null) app.model.now else null),
             .find => {
-                app.page = .activity;
+                if (app.page != .services) app.goTo(.activity);
                 app.typing = true;
             },
             .look => app.turnLook(),
@@ -1002,7 +1096,11 @@ pub const App = struct {
             if (!app.menu_rect.contains(x, y)) return false;
             return slide(&app.menu_scroll, dy, app.menu_most);
         }
-        if (app.page != .activity or !app.list.contains(x, y)) return false;
+        if (app.page != .activity) {
+            const s = app.scrolled();
+            return s.body.contains(x, y) and slide(&s.at, dy, s.most);
+        }
+        if (!app.list.contains(x, y)) return false;
         const down = slide(&app.scroll, dy, app.scroll_most);
         return slide(&app.across, dx, app.across_most) or down;
     }

@@ -6,6 +6,9 @@ const zui = @import("zui");
 const app_mod = @import("app.zig");
 const look = @import("look.zig");
 const activity = @import("activity.zig");
+const hardware = @import("hardware.zig");
+const services = @import("services.zig");
+const startup = @import("startup.zig");
 const over = @import("over.zig");
 
 const Ui = zui.Ui;
@@ -49,6 +52,9 @@ pub fn view(ui: *Ui, app: *App) void {
     bar(ui, app, &pal, W);
     switch (app.page) {
         .activity => activity.view(ui, app, &pal, W, H),
+        .hardware => hardware.view(ui, app, &pal, W, H),
+        .services => services.view(ui, app, &pal, W, H),
+        .startup => startup.view(ui, app, &pal, W, H),
     }
     over.view(ui, app, &pal, W, H);
 }
@@ -66,7 +72,10 @@ fn bar(ui: *Ui, app: *App, pal: *const Pal, W: f32) void {
         const w = @ceil(look.wide(ui, s, p.title())) + 2 * pad;
         const r: Rect = .{ .x = x, .y = mid - 15.5, .w = w, .h = 31 };
         const h = look.press(ui, pal, p.title(), r, 6);
-        if (h.hit) app.page = p;
+        if (h.hit) {
+            app.goTo(p);
+            ui.refresh();
+        }
         const on = app.page == p;
         _ = put(ui, s, p.title(), x + w / 2, mid, .middle, null, if (on or h.over) pal.ink else pal.sub);
         if (on) look.box(ui, .{ .x = x + pad, .y = bar_height - 2, .w = w - 2 * pad, .h = 2 }, .{ .radius = 1, .fill = pal.hot });

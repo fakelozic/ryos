@@ -310,8 +310,8 @@ fn parsePressure(t: []const u8) Pressure {
 
 const Statfs = extern struct { kind: isize, bsize: isize, blocks: u64, bfree: u64, bavail: u64, files: u64, ffree: u64, fsid: [2]i32, namelen: isize, frsize: isize, flags: isize, spare: [4]isize };
 
-/// GB in all and still free of the file system `path` is on.
-pub fn space(path: []const u8) ?struct { all: f32, free: f32 } {
+/// GB in all, still free, and in use, of the file system `path` is on.
+pub fn space(path: []const u8) ?struct { all: f32, free: f32, used: f32 } {
     const p = sys.Path.from(path) catch return null;
     var s: Statfs = undefined;
     _ = sys.check(linux.syscall2(.statfs, @intFromPtr(p.z()), @intFromPtr(&s))) catch return null;
@@ -319,6 +319,7 @@ pub fn space(path: []const u8) ?struct { all: f32, free: f32 } {
     return .{
         .all = @floatCast(@as(f64, @floatFromInt(s.blocks)) * block / gib),
         .free = @floatCast(@as(f64, @floatFromInt(s.bavail)) * block / gib),
+        .used = @floatCast(@as(f64, @floatFromInt(s.blocks -| s.bfree)) * block / gib),
     };
 }
 

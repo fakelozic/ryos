@@ -110,7 +110,7 @@ fn tools(ui: *Ui, app: *App, pal: *const Pal, W: f32, edge: f32, mid: f32) void 
     }
     look.symbol(ui, .sliders, cr.x + 6.5, mid, 18, if (c.over) pal.ink else pal.sub);
     var right = cr.x - 10;
-    right = search(ui, app, pal, W, @max(taken, right - std.math.clamp(W * 0.26, 165, 260)), right, mid) - 10;
+    right = search(ui, app, pal, W, "Search or filter", @max(taken, right - std.math.clamp(W * 0.26, 165, 260)), right, mid) - 10;
 
     if (app.sort_by) |by| {
         const say = "Reset sort";
@@ -139,11 +139,11 @@ fn tools(ui: *Ui, app: *App, pal: *const Pal, W: f32, edge: f32, mid: f32) void 
     }
 }
 
-/// The search field. Gives back its left edge.
-fn search(ui: *Ui, app: *App, pal: *const Pal, W: f32, left: f32, right: f32, mid: f32) f32 {
+/// The search field of the page, `hint` in it while it is empty. Gives back its left edge.
+pub fn search(ui: *Ui, app: *App, pal: *const Pal, W: f32, hint: []const u8, left: f32, right: f32, mid: f32) f32 {
     const r: Rect = .{ .x = left, .y = mid - 16, .w = right - left, .h = 32 };
     const st = style(.text, 12.5);
-    const f = &app.query;
+    const f = app.field();
     const from = r.x + 9 + 16 + 7;
     const key = W > 650 and !app.typing and f.words.items.len == 0;
     const clear = f.words.items.len > 0;
@@ -166,7 +166,7 @@ fn search(ui: *Ui, app: *App, pal: *const Pal, W: f32, left: f32, right: f32, mi
     look.box(ui, r, .{ .radius = 7, .border = .{ .width = 1, .color = if (app.typing) pal.cool else if (h.hovered) pal.dim else pal.track } });
     look.symbol(ui, .search, r.x + 9, mid, 16, pal.sub);
     if (f.words.items.len == 0) {
-        _ = put(ui, st, "Search or filter", from, mid, .left, room, pal.dim);
+        _ = put(ui, st, hint, from, mid, .left, room, pal.dim);
     } else {
         ui.list.pushClip(.{ .x = from - 1, .y = r.y, .w = room + 2, .h = r.h }) catch |e| ui.fail(e);
         const sel = f.range();

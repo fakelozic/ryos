@@ -7,12 +7,42 @@ const std = @import("std");
 const zui = @import("zui");
 const facts = @import("facts.zig");
 const wire = @import("wire.zig");
+const board = @import("board.zig");
+const units = @import("units.zig");
+const autostart = @import("autostart.zig");
 const sys = zui.os.sys;
 const linux = std.os.linux;
 const Allocator = std.mem.Allocator;
 
 /// What is looked at: only what shows is read.
-pub const Part = enum { overview, threads, files, sockets, linux, control };
+pub const Part = enum {
+    overview,
+    threads,
+    files,
+    sockets,
+    linux,
+    control,
+    // of the whole PC: `board.zig`, `units.zig` and `autostart.zig`
+    cpu,
+    mem,
+    gpu,
+    disk,
+    net,
+    services,
+    startup,
+
+    /// Of some processes.
+    pub fn near(p: Part) bool {
+        return @backingInt(p) <= @backingInt(Part.control);
+    }
+    /// What it shows takes two looks: the second comes sooner.
+    fn hasty(p: Part) bool {
+        return switch (p) {
+            .threads, .cpu, .mem, .disk, .net => true,
+            else => false,
+        };
+    }
+};
 
 /// What Linux didn't tell.
 pub const Refused = struct {
@@ -65,6 +95,12 @@ pub const Detail = struct {
     /// Its nice value, and the lowest that Linux lets it have.
     nice: ?i8 = null,
     lowest: i8 = 20,
+
+    hard: board.Hard = .{},
+    services: []units.Service = &.{},
+    startup: []autostart.Entry = &.{},
+    /// Milliseconds the PC took to start, or 0.
+    boot: u64 = 0,
 };
 
 pub const Thread = struct {
@@ -91,6 +127,8 @@ pub const Link = struct {
     local: []const u8,
     remote: []const u8,
     inode: u64,
+    /// Whose it is; one of them when several share it.
+    pid: u32 = 0,
 
     pub const State = enum {
         established,
@@ -162,6 +200,8 @@ pub fn read(a: Allocator, roots: facts.Roots, pids: []const u32, part: Part) err
         .sockets => try r.sockets(pids),
         .linux => try r.kernel(pids),
         .control => try r.control(pids),
+        // Not to be had from here.
+        else => {},
     }
     return r.d;
 }
@@ -330,7 +370,7 @@ const Reader = struct {
                 var link: [64]u8 = undefined;
                 const rest = std.mem.cutPrefix(u8, dir.link(name, &link) orelse continue, "socket:[") orelse continue;
                 const inode = std.fmt.parseInt(u64, rest[0..rest.len -| 1], 10) catch continue;
-                try got.value_ptr.inodes.put(r.a, inode, {});
+                try got.value_ptr.inodes.put(r.a, inode, pid);
             }
         }
         var list: std.ArrayList(Link) = .empty;
@@ -343,12 +383,12 @@ const Reader = struct {
                 defer lines.close();
                 while (lines.next()) |l| {
                     const c = connection(l, table[0] == 'u') orelse continue;
-                    if (!n.inodes.contains(c.inode)) continue;
+                    const pid = n.inodes.get(c.inode) orelse continue;
                     if (list.items.len == most_links) {
                         r.d.more_links += 1;
                         continue;
                     }
-                    try list.append(r.a, .{ .udp = c.udp, .state = c.state, .inode = c.inode, .local = try r.address(c.local), .remote = try r.address(c.remote) });
+                    try list.append(r.a, .{ .udp = c.udp, .state = c.state, .inode = c.inode, .pid = pid, .local = try r.address(c.local), .remote = try r.address(c.remote) });
                 }
             }
             var lines = Lines.of(r.buf, "{s}/{d}/net/unix", .{ r.proc, n.pid }) orelse continue;
@@ -476,7 +516,20 @@ const Reader = struct {
     }
 };
 
-const Inodes = std.AutoHashMapUnmanaged(u64, void);
+/// Sockets by their number, and who has them open.
+pub const Inodes = std.AutoHashMapUnmanaged(u64, u32);
+
+/// Writes down which of `want` are `pid`'s.
+pub fn ownersIn(proc: []const u8, pid: u32, want: *Inodes) void {
+    var dir = Folder.at("{s}/{d}/fd", .{ proc, pid }) catch return;
+    defer dir.close();
+    while (dir.next()) |name| {
+        var link: [64]u8 = undefined;
+        const rest = std.mem.cutPrefix(u8, dir.link(name, &link) orelse continue, "socket:[") orelse continue;
+        const to = want.getPtr(std.fmt.parseInt(u64, rest[0..rest.len -| 1], 10) catch continue) orelse continue;
+        if (to.* == 0) to.* = pid;
+    }
+}
 
 fn add(to: *?u64, v: u64) void {
     to.* = (to.* orelse 0) + v;
@@ -512,20 +565,20 @@ const Folder = struct {
 };
 
 /// A long file line by line, through a buffer that needn't hold it all.
-const Lines = struct {
+pub const Lines = struct {
     fd: sys.fd_t,
     buf: []u8,
     here: usize = 0,
     end: usize = 0,
 
-    fn of(buf: []u8, comptime fmt: []const u8, args: anytype) ?Lines {
+    pub fn of(buf: []u8, comptime fmt: []const u8, args: anytype) ?Lines {
         return .{ .buf = buf, .fd = openAt(fmt, args, false) catch return null };
     }
-    fn close(l: *Lines) void {
+    pub fn close(l: *Lines) void {
         sys.close(l.fd);
     }
     /// Good until the next call. Every line in /proc has its end.
-    fn next(l: *Lines) ?[]const u8 {
+    pub fn next(l: *Lines) ?[]const u8 {
         while (true) {
             if (std.mem.findScalar(u8, l.buf[l.here..l.end], '\n')) |n| {
                 defer l.here += n + 1;
@@ -595,7 +648,7 @@ fn limitOf(t: []const u8, name: []const u8) ?[2]u64 {
     return .{ valueOf(w.next() orelse return null) orelse return null, valueOf(w.next() orelse return null) orelse return null };
 }
 
-const Address = struct {
+pub const Address = struct {
     bytes: [16]u8,
     v4: bool,
     port: u16,
@@ -617,7 +670,11 @@ const Address = struct {
         return x;
     }
 
-    fn words(x: Address, buf: *[64]u8) []const u8 {
+    /// This PC itself.
+    pub fn isHere(x: Address) bool {
+        return if (x.v4) x.bytes[0] == 127 else std.mem.allEqual(u8, x.bytes[0..15], 0) and x.bytes[15] == 1;
+    }
+    pub fn words(x: Address, buf: *[64]u8) []const u8 {
         const all = x.bytes[0..if (x.v4) 4 else 16];
         // Nobody.
         if (x.port == 0 and std.mem.allEqual(u8, all, 0)) return "";
@@ -655,10 +712,10 @@ const Address = struct {
     }
 };
 
-const Connection = struct { udp: bool, state: Link.State, inode: u64, local: Address, remote: Address };
+pub const Connection = struct { udp: bool, state: Link.State, inode: u64, local: Address, remote: Address };
 
 /// A line of /proc/net/tcp or udp.
-fn connection(l: []const u8, udp: bool) ?Connection {
+pub fn connection(l: []const u8, udp: bool) ?Connection {
     // sl local remote st tx:rx tr:when retrnsmt uid timeout inode
     var w = std.mem.tokenizeScalar(u8, l, ' ');
     _ = w.next();
@@ -681,6 +738,7 @@ fn connection(l: []const u8, udp: bool) ?Connection {
 /// What each thread used between two looks, and the order they had: the busiest first, as it was
 /// when the first look was taken. New ones come last.
 pub fn follow(old: *const Detail, new: *Detail, a: Allocator) error{OutOfMemory}!void {
+    board.follow(&old.hard, &new.hard, new.at -| old.at);
     if (new.threads.len == 0) return;
     const secs = @as(f64, @floatFromInt(new.at -| old.at));
     var places: std.AutoHashMapUnmanaged(u32, u32) = .empty;
@@ -746,6 +804,21 @@ fn askOther(a: Allocator, fd: sys.fd_t, pids: []const u32, part: Part, stop: *co
     if (r.left.len != 0 or d.part != part) return error.Rubbish;
     return d;
 }
+
+/// The one with the administrator's rights, while there is one.
+pub const Other = struct {
+    fd: *sys.fd_t,
+    stop: *const std.atomic.Value(bool),
+
+    /// Null when it is gone, for good then.
+    pub fn ask(o: Other, a: Allocator, pids: []const u32, part: Part) ?Detail {
+        return askOther(a, o.fd.*, pids, part, o.stop) catch {
+            sys.close(o.fd.*);
+            o.fd.* = -1;
+            return null;
+        };
+    }
+};
 
 /// To a line whose other end has died a write would end Watchtower as well.
 fn send(fd: sys.fd_t, all: []const u8) !void {
@@ -826,6 +899,9 @@ pub const Worker = struct {
     given: std.atomic.Value(sys.fd_t) = .init(-1),
     /// Looks taken, for the tests.
     looks: std.atomic.Value(u32) = .init(0),
+    /// Where the desktop is, for what only it knows. Null: that isn't asked.
+    env: ?sys.Environ = null,
+    startup: ?*const autostart.Folders = null,
 
     pub fn init(gpa: Allocator, roots: facts.Roots) !Worker {
         const ready: zui.os.sync.Bell = try .open();
@@ -871,6 +947,11 @@ pub const Worker = struct {
         w.asked.ring();
     }
 
+    /// Something was changed: look again now.
+    pub fn again(w: *Worker) void {
+        w.asked.ring();
+    }
+
     /// From now on `serve`, at the other end of `fd`, reads what is refused here. The line is ours.
     pub fn give(w: *Worker, fd: sys.fd_t) void {
         const old = w.given.swap(fd, .acq_rel);
@@ -899,6 +980,14 @@ pub const Worker = struct {
         var next: ?u64 = null;
         var other: sys.fd_t = -1;
         defer if (other >= 0) sys.close(other);
+        var tools: Tools = undefined;
+        tools.board = .init(w.gpa, w.env, w.roots);
+        tools.board.system.stop = &w.stop;
+        tools.units = .init(w.gpa, w.env, &tools.board.system);
+        tools.units.session.stop = &w.stop;
+        tools.startup = w.startup;
+        defer tools.board.deinit();
+        defer tools.units.deinit();
         while (true) {
             const now = sys.monoNs();
             if (next == null or now < next.?) {
@@ -926,19 +1015,19 @@ pub const Worker = struct {
             const from = sys.monoNs();
             _ = mine.arena.reset(.retain_capacity);
             mine.key = key;
-            mine.detail = if (got) |_| read(mine.arena.allocator(), w.roots, pids.items, part) catch .{ .part = part } else |_| .{ .part = part };
             const new = w.given.swap(-1, .acq_rel);
             if (new >= 0) {
                 if (other >= 0) sys.close(other);
                 other = new;
             }
+            const near = part.near();
+            const with: ?Other = if (other >= 0) .{ .fd = &other, .stop = &w.stop } else null;
+            const a = mine.arena.allocator();
+            mine.detail = if (got) |_| (if (near) read(a, w.roots, pids.items, part) else tools.read(a, pids.items, part, with)) catch .{ .part = part } else |_| .{ .part = part };
             // What may be changed is about our own rights, not about its.
-            if (other >= 0 and part != .control and mine.detail.refused.any()) {
-                if (askOther(mine.arena.allocator(), other, pids.items, part, &w.stop)) |d| mine.detail = d else |_| {
-                    sys.close(other);
-                    other = -1;
-                }
-            }
+            if (near and part != .control and mine.detail.refused.any()) if (with) |o| if (o.ask(a, pids.items, part)) |d| {
+                mine.detail = d;
+            };
             _ = w.looks.fetchAdd(1, .monotonic);
             w.mutex.lock();
             const still = key == w.key;
@@ -950,9 +1039,34 @@ pub const Worker = struct {
             if (still) w.ready.ring();
             // What takes two looks is there sooner; what takes long is looked at less often.
             const took = sys.monoNs() - from;
-            const gap: u64 = if (first and part == .threads) 400 * std.time.ns_per_ms else std.time.ns_per_s;
+            const gap: u64 = if (first and part.hasty()) 400 * std.time.ns_per_ms else if (part == .services or part == .startup) 3 * std.time.ns_per_s else std.time.ns_per_s;
             next = from + @max(gap, 20 * took);
         }
+    }
+};
+
+/// What the looks at the whole PC keep from one to the next.
+const Tools = struct {
+    board: board.Board,
+    units: units.Units,
+    startup: ?*const autostart.Folders,
+
+    fn read(t: *Tools, a: Allocator, pids: []const u32, part: Part, other: ?Other) error{OutOfMemory}!Detail {
+        var d: Detail = .{ .part = part, .at = sys.monoNs() };
+        switch (part) {
+            .cpu => d.hard = try t.board.cpu(a),
+            .mem => d.hard = try t.board.memory(a),
+            .gpu => d.hard = try t.board.graphics(a),
+            .disk => d.hard = try t.board.disk(a),
+            .net => return t.board.network(a, pids, other),
+            .services => d.services = try t.units.list(a),
+            .startup => {
+                if (t.startup) |f| d.startup = try f.list(a);
+                d.boot = t.units.bootTime();
+            },
+            else => {},
+        }
+        return d;
     }
 };
 
@@ -1263,6 +1377,7 @@ test "a real process, through the worker's thread, and nothing once nobody asks"
     var mine: Look = .{ .arena = .init(testing.allocator) };
     defer mine.arena.deinit();
     for (std.enums.values(Part), 1..) |part, key| {
+        if (!part.near()) continue;
         try w.want(.{ .key = key, .pids = &.{@intCast(pid)}, .part = part });
         try w.ready.wait();
         _ = w.ready.take();
@@ -1282,6 +1397,7 @@ test "a real process, through the worker's thread, and nothing once nobody asks"
                 try testing.expect(d.linux.limit.?[0] > 0 and d.linux.switches.?[0] > 0);
             },
             .control => try testing.expect(d.nice.? >= d.lowest),
+            else => unreachable,
         }
     }
     // The same one's threads, unfolded: at once, not when the next second is due. And again soon after:

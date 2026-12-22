@@ -183,7 +183,7 @@ const Teller = struct {
                 d.unix_names = try a.dupe([]const u8, &.{ "/run/made-up/bus", "@made-up-display" });
             },
             .linux => d.linux = .{ .rss = 4_600 << 20, .pss = if (closed) null else 3_400 << 20, .swap = 0, .policy = "SCHED_OTHER", .cpus = "0-11", .wait = "ep_poll", .fds = if (closed) null else 1162, .limit = .{ 1024, 524288 }, .switches = .{ 1_234_567, 8_910 }, .group = "/user.slice/made-up.slice/app.slice/app-made-up.scope", .groups = 1, .quota = detail.Linux.unlimited, .weight = 100, .group_memory = 3_900 << 20, .group_limit = detail.Linux.unlimited, .tasks = 149, .kills = 0 },
-            .control => {},
+            else => {},
         }
         return d;
     }
@@ -278,7 +278,7 @@ pub const Play = struct {
     }
     pub fn frame(p: *Play) !void {
         // The answer is there before the next picture.
-        if (p.app.wants()) |w| if (w.key != p.app.inspect.look.key or w.part != p.app.inspect.look.detail.part) try p.tell();
+        if (p.app.wants()) |w| if (if (w.part.near()) w.key != p.app.inspect.look.key or w.part != p.app.inspect.look.detail.part else p.app.board() == null) try p.tell();
         _ = try p.h.frame(draw, p);
     }
     /// The reader's answer to what the window wants to know.
