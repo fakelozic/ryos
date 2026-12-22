@@ -8,7 +8,10 @@ const apps_mod = @import("apps.zig");
 const ask = @import("ask.zig");
 const portal = @import("portal.zig");
 const details = @import("details.zig");
+const drag_mod = @import("drag.zig");
+const draw_mod = @import("draw.zig");
 const recent = @import("recent.zig");
+const Share = @import("share.zig").Share;
 const fs = @import("fs.zig");
 const icons_mod = @import("icons.zig");
 const icon_theme = @import("icon_theme.zig");
@@ -76,6 +79,12 @@ pub const Main = struct {
     title: ?[:0]const u8 = null,
     window: surface.Toplevel = undefined,
     closing: bool = false,
+    /// The press of the left button that holds what is dragged, as the desktop counts them.
+    press: u32 = 0,
+    /// The picture the desktop carries with the pointer.
+    held: ?surface.Surface = null,
+    /// Hands files to apps in a sandbox. Null in tests: it talks to the person's own bus.
+    share: ?Share = null,
     /// inotify, what it watches, and when to look after it said something.
     watch: linux.fd_t,
     watching: i32 = -1,
@@ -114,6 +123,7 @@ pub const Main = struct {
             .close => m.closing = true,
             else => {},
         };
+        if (m.held) |*h| _ = try h.handle(msg);
         try m.hearClip(msg);
         if (try m.seat.handle(msg)) |event| try m.take(event);
     }
@@ -122,6 +132,98 @@ pub const Main = struct {
         const was = m.clip.selection;
         try m.clip.handle(msg);
         if (m.clip.selection != was) m.clipChanged();
+        if (m.clip.takeDrag()) |e| try m.carried(e);
+    }
+
+    // ── Dragging, into other apps too ──
+
+    /// Has the desktop carry what was just taken hold of, or lets go there of what isn't held here
+    /// any more.
+    fn handOver(m: *Main) !void {
+        const d = if (m.app.drag) |*d| d else {
+            m.clip.endDrag();
+            if (m.held) |*h| h.deinit();
+            m.held = null;
+            return;
+        };
+        if (d.carrier != .new) return;
+        d.carrier = .us;
+        var arena: std.heap.ArenaAllocator = .init(m.gpa);
+        defer arena.deinit();
+        m.offer(arena.allocator(), d) catch |err| switch (err) {
+            // Inside the window it goes on as before.
+            error.Unsupported, error.OutOfMemory => return,
+            else => return err,
+        };
+        d.carrier = .asked;
+    }
+
+    fn offer(m: *Main, a: std.mem.Allocator, d: *const drag_mod.Drag) !void {
+        const paths = try a.alloc([:0]const u8, d.things.len);
+        var uris: std.Io.Writer.Allocating = .init(a);
+        for (d.things, paths) |*t, *path| {
+            path.* = t.path;
+            uris.writer.print("{s}\r\n", .{try apps_mod.uri(a, t.path)}) catch return error.OutOfMemory;
+        }
+        const key = if (m.share) |*s| s.key(a, paths) else null;
+        if (m.held) |*h| h.deinit();
+        m.held = null;
+        var h: surface.Surface = undefined;
+        // It is drawn once, so it needs no frames.
+        try h.init(m.display, .{ .format = .argb8888, .frame_callbacks = false });
+        errdefer h.deinit();
+        h.whole = m.window.surface.whole;
+        h.fractional_scale = m.window.surface.fractional_scale;
+        try m.clip.drag(
+            .{ .uris = uris.written(), .text = try std.mem.join(a, "\n", @ptrCast(paths)), .transfer = key },
+            .{ .origin = m.window.surface.id, .serial = m.press, .icon = h.id, .move = !d.trashed and !d.stuck },
+        );
+        const side: u32 = @ceil(draw_mod.held_px * m.zoom);
+        h.configure(side, side);
+        m.held = h;
+        try m.drawHeld();
+    }
+
+    fn drawHeld(m: *Main) !void {
+        const h = if (m.held) |*h| h else return;
+        if (m.app.drag == null or !h.wantsFrame()) return;
+        const frame = try h.begin() orelse return;
+        var canvas = frame.canvas();
+        canvas.scale = zoom_mod.scaled(frame.scale, m.zoom);
+        draw_mod.paintHeld(&m.app, &canvas);
+        try h.present(&frame);
+    }
+
+    /// What the desktop says of what it carries for us.
+    fn carried(m: *Main, e: input.clipboard.DragEvent) !void {
+        const app = &m.app;
+        const now = sys.monoNs();
+        if (app.drag == null) return;
+        switch (e) {
+            .over => |o| app.carriedTo(.{ @floatCast(o.x / m.zoom), @floatCast(o.y / m.zoom) }, now),
+            .out => app.carriedOff(),
+            .action => |x| if (x != .none) {
+                app.drag.?.copy = x == .copy;
+                app.dirty = true;
+            },
+            .dropped => app.carriedIn(true, now),
+            .ended => app.carriedIn(false, now),
+        }
+        try m.clip.acceptDrag(app.takes());
+    }
+
+    /// The pointer's own events while files are dragged. True: they say nothing about the files.
+    fn carriedAway(m: *Main, f: *const input.Frame) bool {
+        const d = if (m.app.drag) |*d| d else return false;
+        // It leaves the window because the desktop has it now.
+        if (d.carrier == .asked and (f.left != 0 or f.cancelled)) m.app.carriedOff();
+        if (d.carrier != .desktop) return false;
+        // The desktop never said that it was over.
+        if (f.pressed(input.pointer.button.left)) m.app.letGo();
+        return m.app.drag != null;
+    }
+    fn desktopHas(m: *const Main) bool {
+        return if (m.app.drag) |*d| d.carrier == .desktop else false;
     }
 
     pub fn take(m: *Main, event: input.Event) !void {
@@ -139,9 +241,13 @@ pub const Main = struct {
                 if (m.app.drag != null) m.app.dirty = true;
             },
             // Without the keys Esc and Ctrl can't be heard.
-            .focus => |x| if (!x.in) m.app.letGo(),
-            .devices => |d| if (d.cancelled) m.app.letGo(),
+            .focus => |x| if (!x.in and !m.desktopHas()) m.app.letGo(),
+            .devices => |d| if (d.cancelled and !m.desktopHas()) m.app.letGo(),
             .pointer => |*f| {
+                for (f.buttons()) |b| if (b.pressed and b.code == input.pointer.button.left) {
+                    m.press = b.serial;
+                };
+                if (m.carriedAway(f)) return;
                 if (f.left != 0) m.edge = 0;
                 if (f.surface != 0) m.edge = if (m.app.holding()) 0 else m.chrome.edgeAt(&m.window, f.x, f.y);
                 if (m.edge != 0 and f.pressed(input.pointer.button.left)) {
@@ -290,7 +396,7 @@ pub const Main = struct {
         return switch (kind) {
             .files => .uris,
             .uris => .text,
-            .text, .kde_cut => null,
+            .text, .kde_cut, .transfer => null,
         };
     }
 
@@ -330,6 +436,8 @@ pub const Main = struct {
                 if (try m.land(.uris, p.uris.?.got.items, std.mem.startsWith(u8, got, "1"))) return m.endPaste();
                 p.kind = .uris;
             },
+            // Only apps in a sandbox need it.
+            .transfer => unreachable,
         }
         r.deinit();
         p.reading = null;
@@ -624,6 +732,8 @@ pub const Main = struct {
             // loop: waking for a past time would spin it (window_tests.zig).
             if (t > at) loop.wakeAt(t);
         }
+        try m.handOver();
+        try m.drawHeld();
         if (m.app.dirty or m.app.moving(at)) s.damageAll();
         m.app.dirty = false;
         const dragged = m.app.drag != null;
@@ -638,6 +748,7 @@ pub const Main = struct {
             if (m.app.moving(at)) s.damageAll();
             // A drag may have begun or ended just now, or the list moved under one that lies still.
             if (dragged or m.app.drag != null) _ = try m.seat.setCursor(m.app.shape());
+            try m.handOver();
         };
         loop.wakeAt(m.seat.deadline());
         loop.wakeAt(s.deadline());
@@ -715,7 +826,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     var fonts: text.Fonts = .{};
     // A lookup too slow to wait for is collected with the programs we start (`Main.update`).
-    _ = try text.desktop.load(&fonts, env, &@import("draw.zig").roles, text.desktop.limit_ns);
+    _ = try text.desktop.load(&fonts, env, &draw_mod.roles, text.desktop.limit_ns);
     var cache: text.GlyphCache = try .init(gpa, .{});
     var renderer: text.Renderer = .{ .fonts = &fonts, .cache = &cache };
     var types: Types = .load(gpa, data);
@@ -769,6 +880,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .look = .init(env),
         .thumbs = &thumbs,
         .counts = &counts,
+        .share = .{ .gpa = gpa, .env = env },
         .places = .init(gpa),
         .watch = @intCast(try fs.ok(linux.inotify_init1(linux.IN.NONBLOCK | linux.IN.CLOEXEC))),
     };
@@ -806,6 +918,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .surface = .{ .format = .argb8888 },
     });
     defer m.window.deinit();
+    defer if (m.held) |*h| h.deinit();
+    defer m.share.?.deinit();
     var loop: surface.Loop = .init(&display.conn);
     m.bell = try loop.add(worker.wake, linux.POLL.IN);
     m.news = try loop.add(m.watch, linux.POLL.IN);

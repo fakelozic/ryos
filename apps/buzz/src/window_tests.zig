@@ -829,3 +829,181 @@ test "drag: files that arrive from the clipboard wait until nothing is held" {
     try testing.expect(app.ask != null);
     try testing.expectEqual(null, w.m.pasting);
 }
+
+const p = zui.wl.protocol;
+const Desk = input.testing.Compositor;
+
+/// Takes hold of `name` with the mouse, as the compositor's press number 7.
+fn takeHold(w: *Window, name: []const u8) !void {
+    const app = &w.m.app;
+    const r = app.layout().item(app.rowNamed(name).?).offset(0, -app.top());
+    var f: input.Frame = .{ .surface = w.m.window.surface.id, .x = (r.x + 60) * w.m.zoom, .y = (r.y + 9) * w.m.zoom, .button_count = 1 };
+    f.buttons_buf[0] = .{ .code = 0x110, .pressed = true, .serial = 7 };
+    try w.m.take(.{ .pointer = f });
+    sys.sleepNs(130 * ms);
+    try w.m.take(.{ .pointer = .{ .surface = w.m.window.surface.id, .x = (r.x + 100) * w.m.zoom, .y = (r.y + 9) * w.m.zoom, .moved = true } });
+    try testing.expect(app.drag != null);
+    for (0..4) |_| try w.pass();
+    try w.hear();
+}
+fn over(w: *Window, name: []const u8) [2]i32 {
+    const app = &w.m.app;
+    const r = app.layout().item(app.rowNamed(name).?).offset(0, -app.top());
+    return .{ @trunc((r.x + 100) * w.m.zoom), @trunc((r.y + r.h / 2) * w.m.zoom) };
+}
+fn desk(w: *Window, comptime what: anytype, args: anytype) !void {
+    try w.other.send(what, args);
+    try w.hear();
+}
+/// The desktop has taken the pointer: it leaves the window with the button down.
+fn taken(w: *Window) !void {
+    try w.m.take(.{ .pointer = .{ .left = w.m.window.surface.id, .cancelled = true } });
+}
+
+test "drag: the desktop carries files, into this window's folders as before" {
+    var w: Window = undefined;
+    try w.init();
+    defer w.deinit();
+    const app = &w.m.app;
+    const id = w.m.window.surface.id;
+    const comp = &w.other.comp;
+    // The second time everything is drawn larger.
+    for ([_]f32{ 1, 1.5 }, 1..) |zoom, n| {
+        w.m.zoom = zoom;
+        for (0..6) |_| try w.pass();
+        try takeHold(&w, "notes.txt");
+        try testing.expectEqual(n, comp.drag.count);
+        try testing.expectEqual(7, comp.drag.serial);
+        try testing.expectEqual(id, comp.drag.origin);
+        try testing.expectEqual(w.m.held.?.id, comp.drag.icon);
+        const A = p.wl_data_device_manager.DndAction;
+        try testing.expectEqual(A.copy | A.move, comp.drag.actions);
+        try testing.expect(w.m.held.?.shown and !w.m.held.?.wantsFrame());
+        // Losing the pointer and the keyboard is part of it.
+        try taken(&w);
+        try w.m.take(.{ .focus = .{ .surface = id, .in = false, .serial = 3 } });
+        try testing.expect(app.drag != null and app.pointer == null);
+        const at = over(&w, "music");
+        try desk(&w, Desk.dragEnter, .{ id, at[0], at[1] });
+        _ = try w.passes(200 * ms);
+        try testing.expectEqual(.move, app.drag.?.over.?.lit);
+        try testing.expect(comp.drag.accepted);
+        // The keys are the desktop's to read: ours may be old.
+        app.mods.ctrl = true;
+        try testing.expect(!app.drag.?.copies(true));
+        app.mods.ctrl = false;
+        try desk(&w, Desk.dragSource, .{p.wl_data_source.Event{ .action = .{ .dnd_action = A.copy } }});
+        _ = try w.passes(200 * ms);
+        try testing.expectEqual(.copy, app.drag.?.over.?.lit);
+        try desk(&w, Desk.dragSource, .{p.wl_data_source.Event{ .action = .{ .dnd_action = A.move } }});
+        _ = try w.passes(200 * ms);
+        // Out, and in again.
+        try desk(&w, Desk.dragEvent, .{p.wl_data_device.Event{ .leave = .{} }});
+        try testing.expect(app.drag.?.over == null);
+        try desk(&w, Desk.dragEnter, .{ id, at[0], at[1] });
+        _ = try w.passes(200 * ms);
+        try desk(&w, Desk.dragEvent, .{p.wl_data_device.Event{ .drop = .{} }});
+        try testing.expectEqual(null, app.drag);
+        try w.settle();
+        try w.has(&.{"music/notes.txt"}, &.{"notes.txt"});
+        try w.pass();
+        try testing.expect(w.m.held == null and !w.m.clip.dragging());
+        try w.key(.z, true);
+        try w.settle();
+        try w.has(&.{"notes.txt"}, &.{"music/notes.txt"});
+        app.mods = .{};
+        _ = try w.passes(300 * ms);
+    }
+}
+
+test "drag: another app reads the files, and nothing here changes" {
+    var w: Window = undefined;
+    try w.init();
+    defer w.deinit();
+    const app = &w.m.app;
+    try takeHold(&w, "notes.txt");
+    try taken(&w);
+    try desk(&w, Desk.dragSource, .{p.wl_data_source.Event{ .dnd_drop_performed = .{} }});
+    try testing.expectEqual(null, app.drag);
+    for (0..3) |_| try w.pass();
+    try testing.expect(w.m.held == null);
+    // It reads only now.
+    var ends: [2]sys.fd_t = undefined;
+    _ = try sys.check(linux.pipe2(&ends, .{ .CLOEXEC = true }));
+    defer sys.close(ends[0]);
+    try desk(&w, Desk.askSource, .{ uri_list, ends[1] });
+    var buf: [512]u8 = undefined;
+    try testing.expectEqualStrings(try w.address("notes.txt\r\n"), buf[0..try sys.read(ends[0], &buf)]);
+    try desk(&w, Desk.dragSource, .{p.wl_data_source.Event{ .dnd_finished = .{} }});
+    try w.settle();
+    try w.has(&.{"notes.txt"}, &.{"music/notes.txt"});
+}
+
+test "drag: refused, given up, never taken, and not said to be over" {
+    var w: Window = undefined;
+    try w.init();
+    defer w.deinit();
+    const app = &w.m.app;
+    const id = w.m.window.surface.id;
+    const comp = &w.other.comp;
+    const cancelled: p.wl_data_source.Event = .{ .cancelled = .{} };
+    const music = over(&w, "music");
+
+    // A folder can't go into itself, but that is no reason for a sign that says no.
+    try takeHold(&w, "music");
+    try taken(&w);
+    try desk(&w, Desk.dragEnter, .{ id, music[0], music[1] });
+    try testing.expect(comp.drag.accepted);
+    try desk(&w, Desk.dragSource, .{cancelled});
+    try testing.expectEqual(null, app.drag);
+
+    // Nothing can be put into it: the pointer says no, and letting go says why.
+    _ = try fs.ok(linux.fchmodat(linux.AT.FDCWD, try w.room.at("music"), 0o555));
+    defer _ = linux.fchmodat(linux.AT.FDCWD, w.room.at("music") catch unreachable, 0o755);
+    try takeHold(&w, "notes.txt");
+    try taken(&w);
+    try desk(&w, Desk.dragEnter, .{ id, music[0], music[1] });
+    if (linux.getuid() != 0) {
+        try testing.expect(!comp.drag.accepted);
+        try desk(&w, Desk.dragSource, .{cancelled});
+        try testing.expectEqualStrings("Nothing can be put into music", app.note[0..app.note_len]);
+    }
+    _ = try fs.ok(linux.fchmodat(linux.AT.FDCWD, try w.room.at("music"), 0o755));
+
+    // Given up over a folder that is lit: nothing moves.
+    try takeHold(&w, "notes.txt");
+    try taken(&w);
+    try desk(&w, Desk.dragEnter, .{ id, music[0], music[1] });
+    _ = try w.passes(200 * ms);
+    try testing.expectEqual(.move, app.drag.?.over.?.lit);
+    try desk(&w, Desk.dragSource, .{cancelled});
+    try testing.expectEqual(null, app.drag);
+
+    // The button came up before the desktop heard of it: the pointer goes on as if nothing were.
+    try takeHold(&w, "notes.txt");
+    var f: input.Frame = .{ .surface = id, .x = 300, .y = 440, .button_count = 1 };
+    f.buttons_buf[0] = .{ .code = 0x110, .pressed = false, .serial = 8 };
+    try w.m.take(.{ .pointer = f });
+    try testing.expectEqual(null, app.drag);
+    try w.pass();
+    try testing.expect(w.m.held == null and !w.m.clip.dragging());
+
+    // Esc, where the desktop leaves it to us.
+    try takeHold(&w, "notes.txt");
+    try taken(&w);
+    try w.key(.escape, false);
+    try testing.expectEqual(null, app.drag);
+    try w.pass();
+    try testing.expect(!w.m.clip.dragging());
+
+    // The desktop never says that it is over: the next press is a press.
+    try takeHold(&w, "notes.txt");
+    try taken(&w);
+    try w.m.take(.{ .pointer = .{ .surface = id, .x = 300, .y = 300, .moved = true } });
+    try testing.expect(app.drag != null and app.pointer == null);
+    f.buttons_buf[0].pressed = true;
+    try w.m.take(.{ .pointer = f });
+    try testing.expectEqual(null, app.drag);
+    try w.settle();
+    try w.has(&.{"notes.txt"}, &.{"music/notes.txt"});
+}

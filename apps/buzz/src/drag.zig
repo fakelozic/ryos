@@ -81,6 +81,19 @@ pub const Over = struct {
     }
 };
 
+/// Who carries what is held. The desktop does where it can: only it knows which window is under the
+/// pointer, and only it can give files to other apps.
+pub const Carrier = enum {
+    /// The desktop hasn't been asked yet.
+    new,
+    /// It can't: they go no further than this window.
+    us,
+    /// It was asked, and hasn't taken the pointer yet. If the button came up before, it never does.
+    asked,
+    /// It has the pointer, and says where that is.
+    desktop,
+};
+
 pub const Edge = enum { list_up, list_down, side_up, side_down };
 
 pub const Drag = struct {
@@ -98,6 +111,9 @@ pub const Drag = struct {
     /// One of the places is held, or a folder that one is in.
     place: ?[]const u8 = null,
     over: ?Over = null,
+    carrier: Carrier = .new,
+    /// What the desktop makes of the keys held, while it has the pointer.
+    copy: bool = false,
     /// The end of a list that the pointer is at, and since when.
     edge: ?struct { which: Edge, since: u64, last: u64 } = null,
 
@@ -107,7 +123,7 @@ pub const Drag = struct {
 
     /// Whether they would be copied, with these keys held.
     pub fn copies(d: *const Drag, ctrl: bool) bool {
-        return !d.trashed and (ctrl or d.stuck);
+        return !d.trashed and (d.stuck or if (d.carrier == .desktop) d.copy else ctrl);
     }
 
     /// What the folder under the pointer would do; null: there is none.

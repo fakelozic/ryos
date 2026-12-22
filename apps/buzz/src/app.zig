@@ -2131,6 +2131,47 @@ pub const App = struct {
         return true;
     }
 
+    /// The desktop took the pointer to carry what is dragged; or that left the window.
+    pub fn carriedOff(app: *App) void {
+        const d = &app.drag.?;
+        if (d.carrier != .desktop) {
+            d.copy = app.mods.ctrl;
+            d.carrier = .desktop;
+        }
+        app.pointer = null;
+        app.down = false;
+        app.dirty = true;
+        app.point();
+    }
+    /// The desktop carries it over the window, at `p`.
+    pub fn carriedTo(app: *App, p: [2]f32, now: u64) void {
+        app.now = now;
+        app.carriedOff();
+        app.pointer = p;
+        app.point();
+    }
+    /// Whether the window takes it where it is. Over what is no folder it does too, and nothing
+    /// comes of that: a pointer that says no all the way there would say too much.
+    pub fn takes(app: *const App) bool {
+        const d = &(app.drag orelse return false);
+        const a = d.answer(app.mods.ctrl) orelse return true;
+        return a == .yes or switch (a.no) {
+            .here, .itself => true,
+            .shut, .inside, .place => false,
+        };
+    }
+    /// It was let go over the window: `took`, where the window takes it. If not, or when it was
+    /// given up, nothing is done, and a folder that can't take it says why.
+    pub fn carriedIn(app: *App, took: bool, now: u64) void {
+        app.now = now;
+        const d = &(app.drag orelse return);
+        if (!took) if (d.over) |*o| if (o.lit != null) {
+            d.over = null;
+        };
+        app.drop();
+        app.catchUp();
+    }
+
     /// Finds the folder under what is dragged.
     fn aim(app: *App) void {
         const d = &app.drag.?;

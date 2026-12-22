@@ -1230,7 +1230,8 @@ fn status(p: Pen, x: f32, mid: f32, end: f32, buf: *[400]u8) void {
 fn dragged(p: Pen, d: *const drag_mod.Drag, x: f32, mid: f32, end: f32, buf: *[400]u8) void {
     const app = p.app;
     const what = if (d.things.len == 1) app.item(d.row).shown else many(buf[0..40], d.things.len, "item");
-    const copy = d.copies(app.mods.ctrl);
+    // Other apps never move what is in the trash.
+    const copy = d.copies(app.mods.ctrl) or d.trashed and d.carrier == .desktop and app.pointer == null;
     const a = d.answer(app.mods.ctrl);
     const where: []const u8 = if (a != null and a.? == .yes) std.fmt.bufPrint(buf[40..], " to {s}", .{app.called(d.over.?.path())}) catch "" else "";
     const verb = if (copy) "Copy " else "Move ";
@@ -1350,21 +1351,46 @@ fn panel(p: Pen, lines: []const app_mod.Line, box: Rect, from_: Rect, when: u64,
     }
 }
 
-/// What is dragged, beside the pointer: the picture of the one that was taken hold of, a sheet
-/// behind it when there are more, and how many. A plus when they would be copied.
+/// What is dragged, beside the pointer, while the desktop doesn't carry it. A plus when it would be
+/// copied.
 fn carried(p: Pen) void {
     const app = p.app;
     const c = p.c;
     const d = &(app.drag orelse return);
+    if (d.carrier == .asked or d.carrier == .desktop) return;
     const at = app.pointer orelse return;
     // Outside the window there is nothing to be seen of it.
     if (!(Rect{ .w = app.size[0], .h = app.size[1] }).contains(at[0], at[1])) return;
     const alpha = app.progress(d.since, drag_mod.fade_ns);
-    const i = app.item(d.row);
     const side_: f32 = carried_px;
     const x = @round(@min(at[0] + 14, app.size[0] - side_ - 14));
     const y = @round(@min(at[1] + 14, app.size[1] - side_ - 10));
-    const box: Rect = .{ .x = x, .y = y, .w = side_, .h = side_ };
+    const corner = held(p, d, .{ x, y }, alpha);
+    if (d.copies(app.mods.ctrl) and !(d.over != null and d.over.?.trash)) {
+        const pill = badge(p, .{ .x = corner[0], .y = corner[1] - 10, .w = 18, .h = 18 }, alpha);
+        for ([_]Rect{ .{ .x = pill.x + 5, .y = pill.y + 8, .w = 8, .h = 2 }, .{ .x = pill.x + 8, .y = pill.y + 5, .w = 2, .h = 8 } }) |bar_| p.plate(bar_, 0, c.canvas.withAlpha(alpha));
+    }
+}
+
+/// The same for the desktop to carry, on a small surface of its own whose corner is at the
+/// pointer. The pointer itself says whether it would be copied.
+pub fn paintHeld(app: *App, canvas: *draw.Canvas) void {
+    const l = app.layout();
+    const p: Pen = .{ .app = app, .canvas = canvas, .c = app.look.colors(), .l = &l };
+    canvas.clear(canvas.whole(), .{ .r = 0, .g = 0, .b = 0, .a = 0 });
+    _ = held(p, &(app.drag orelse return), .{ 14, 14 }, 1);
+}
+/// How large that surface is: room for the shadow, the sheet behind and the number.
+pub const held_px = 14 + carried_px + 18;
+
+/// The picture of the one that was taken hold of, a sheet behind it when there are more, and how
+/// many. Gives back where a sign at its bottom right goes.
+fn held(p: Pen, d: *const drag_mod.Drag, at: [2]f32, alpha: f32) [2]f32 {
+    const app = p.app;
+    const c = p.c;
+    const i = app.item(d.row);
+    const side_: f32 = carried_px;
+    const box: Rect = .{ .x = at[0], .y = at[1], .w = side_, .h = side_ };
     const several = d.things.len > 1;
     var top = box;
     const image = image: {
@@ -1395,16 +1421,13 @@ fn carried(p: Pen) void {
     if (several) {
         var buf: [20]u8 = undefined;
         const style: text.Style = .{ .face = strong, .size = 11.5, .tabular = true };
-        const s = std.fmt.bufPrint(&buf, "{d}", .{d.things.len}) catch return;
+        const s = std.fmt.bufPrint(&buf, "{d}", .{d.things.len}) catch unreachable;
         const w = width(app, style, s);
         const b = @max(18, @ceil(w + 11));
         const pill = badge(p, .{ .x = right_, .y = top.y - 8, .w = b, .h = 18 }, alpha);
         _ = p.write(style, pill.x + (pill.w - w) / 2, pill.y + pill.h / 2, c.canvas.withAlpha(alpha), s, null);
     }
-    if (d.copies(app.mods.ctrl) and !(d.over != null and d.over.?.trash)) {
-        const pill = badge(p, .{ .x = right_, .y = top.bottom() - 10, .w = 18, .h = 18 }, alpha);
-        for ([_]Rect{ .{ .x = pill.x + 5, .y = pill.y + 8, .w = 8, .h = 2 }, .{ .x = pill.x + 8, .y = pill.y + 5, .w = 2, .h = 8 } }) |bar_| p.plate(bar_, 0, c.canvas.withAlpha(alpha));
-    }
+    return .{ right_, top.bottom() };
 }
 /// A round sign on what is dragged, kept inside the window.
 fn badge(p: Pen, at: Rect, alpha: f32) Rect {
