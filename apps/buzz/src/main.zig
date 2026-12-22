@@ -1,4 +1,5 @@
-//! buzz: a small file manager. One list; type to find; nothing is ever lost.
+//! buzz: a small file manager. Everyday folders at the side, or the folder above; type to find;
+//! nothing is ever lost.
 
 const std = @import("std");
 const zui = @import("zui");
@@ -6,12 +7,20 @@ const app_mod = @import("app.zig");
 const apps_mod = @import("apps.zig");
 const ask = @import("ask.zig");
 const portal = @import("portal.zig");
+const details = @import("details.zig");
+const recent = @import("recent.zig");
 const fs = @import("fs.zig");
 const icons_mod = @import("icons.zig");
 const icon_theme = @import("icon_theme.zig");
 const jobs = @import("jobs.zig");
 const list = @import("list.zig");
 const look = @import("look.zig");
+const places_mod = @import("places.zig");
+const Counts = @import("counts.zig").Counts;
+const Kept = @import("kept.zig").Kept;
+const Starred = @import("starred.zig").Starred;
+const thumbs_mod = @import("thumbs.zig");
+const Thumbs = thumbs_mod.Thumbs;
 const trash_mod = @import("trash.zig");
 const Types = @import("types.zig").Types;
 
@@ -70,20 +79,31 @@ pub const Main = struct {
     /// inotify, what it watches, and when to look after it said something.
     watch: linux.fd_t,
     watching: i32 = -1,
+    watching_above: i32 = -1,
     watched_path: std.ArrayList(u8) = .empty,
     look_at: u64 = 0,
     bell: usize = 0,
     news: usize = 0,
     look: look.Watch,
     looked: ?usize = null,
+    /// Pictures and counts that arrive while the window goes on.
+    thumbs: *Thumbs,
+    counts: *Counts,
+    arrivals: [2]?usize = .{ null, null },
+    /// The disks that are mounted: which slot says they changed, and the places they give.
+    mounts: ?usize = null,
+    places: std.heap.ArenaAllocator,
     /// The window edge under the pointer (`xdg_toplevel.ResizeEdge`), or 0.
     edge: u32 = 0,
-    /// The window's round corners, its blur and its resizing edges.
+    /// The window's round corners and its resizing edges.
     chrome: surface.Chrome = .{},
     /// How much bigger than 100 % everything is drawn (zoom.zig).
     zoom: f32 = 1,
     /// Where the zoom is kept, or null.
     zoom_file: ?[]const u8 = null,
+    /// How files are shown, as last kept, and where.
+    kept: Kept = .{},
+    kept_file: ?[]const u8 = null,
 
     pub fn handle(m: *Main, msg: zui.wl.Message) !void {
         _ = try m.display.handle(msg);
@@ -136,9 +156,13 @@ pub const Main = struct {
         m.app.closeMenu();
         m.app.dirty = true;
         m.app.say("{d} %", .{zoom_mod.percent(zoom)}, false);
-        const path = m.zoom_file orelse return;
         var buf: [8]u8 = undefined;
-        const bytes = std.fmt.bufPrint(&buf, "{d}\n", .{zoom_mod.percent(zoom)}) catch return;
+        keep(m.zoom_file, std.fmt.bufPrint(&buf, "{d}\n", .{zoom_mod.percent(zoom)}) catch return);
+    }
+
+    /// Keeps `bytes` for the next window.
+    fn keep(path_: ?[]const u8, bytes: []const u8) void {
+        const path = path_ orelse return;
         if (std.fs.path.dirnamePosix(path)) |dir| sys.makePath(dir, 0o700) catch {};
         zui.os.private_file.replace(path, bytes) catch {};
     }
@@ -151,6 +175,7 @@ pub const Main = struct {
             .nothing => {},
             .close => m.closing = true,
             .drag => try m.window.move(m.seat.id, m.seat.lastSerial()),
+            .maximize => try m.window.setMaximized(!m.window.states.maximized),
             .copy, .cut => {
                 const paths = try m.app.pickedPaths(a);
                 if (paths.len == 0) return;
@@ -168,7 +193,7 @@ pub const Main = struct {
             },
             .copy_path => {
                 const paths = try m.app.pickedPaths(a);
-                const s = if (paths.len > 0) try std.mem.join(a, "\n", @ptrCast(paths)) else m.app.listing.path;
+                const s = if (paths.len > 0) try std.mem.join(a, "\n", @ptrCast(paths)) else m.app.base();
                 m.clip.copy(.{ .text = s }, m.seat.lastSerial()) catch return;
                 m.clipChanged();
                 m.app.say("Path copied", .{}, false);
@@ -186,7 +211,7 @@ pub const Main = struct {
             .open => try m.open(a, null),
             .open_with => try m.open(a, m.app.choice),
             .window => _ = apps_mod.start(a, m.env, &.{ m.exe, try a.dupeSentinel(u8, m.app.listing.path, 0) }, false, null),
-            .terminal => if (!apps_mod.start(a, m.env, &.{}, true, try a.dupeSentinel(u8, m.app.listing.path, 0))) m.app.say("There is no terminal here I know", .{}, false),
+            .terminal => if (!apps_mod.start(a, m.env, &.{}, true, try a.dupeSentinel(u8, m.app.base(), 0))) m.app.say("There is no terminal here I know", .{}, false),
             .menu => {
                 var found: [4]*const apps_mod.App = undefined;
                 const able = try m.openers(a, &found);
@@ -301,6 +326,10 @@ pub const Main = struct {
         const move = cut or kind == .files and std.mem.eql(u8, lines.peek() orelse "", "cut");
         while (lines.next()) |line| if (try apps_mod.fromUri(a, line)) |path| try paths.append(a, path);
         if (paths.items.len == 0) return false;
+        if (list.isVirtual(p.to)) {
+            app.say("Files can't be pasted here", .{}, false);
+            return true;
+        }
         app.bring(p.to, paths.items, move);
         // Cut files can be pasted once.
         if (move and !p.changed) {
@@ -312,6 +341,8 @@ pub const Main = struct {
 
     fn clipChanged(m: *Main) void {
         if (m.pasting) |*p| p.changed = true;
+        m.app.can_paste = m.clip.has(.files) or m.clip.has(.uris);
+        m.app.dirty = true;
     }
 
     pub fn endPaste(m: *Main) void {
@@ -361,7 +392,7 @@ pub const Main = struct {
             const i = &m.app.listing.items[o];
             if (!i.picked) continue;
             if (i.folder) return out[0..0];
-            return m.knownApps().openers(m.types, m.kindOf(try fs.joinPath(a, m.app.listing.path, i.name), i), out);
+            return m.knownApps().openers(m.types, m.kindOf(try m.app.pathOf(a, i), i), out);
         }
         return out[0..0];
     }
@@ -371,7 +402,7 @@ pub const Main = struct {
         if (app.inTrash()) return app.say("Put it back first, then it can be opened", .{}, false);
         const paths = try app.pickedPaths(a);
         if (paths.len == 0) return;
-        const here = try a.dupeSentinel(u8, app.listing.path, 0);
+        const here = try a.dupeSentinel(u8, app.base(), 0);
         if (with) |n| {
             var found: [4]*const apps_mod.App = undefined;
             const all = try m.openers(a, &found);
@@ -428,20 +459,67 @@ pub const Main = struct {
 
     // ── The window ──
 
+    /// Watches the folder shown, and the one above it where that is shown too.
     fn follow(m: *Main) void {
         if (std.mem.eql(u8, m.watched_path.items, m.app.listing.path)) return;
         m.watched_path.clearRetainingCapacity();
         m.watched_path.appendSlice(m.gpa, m.app.listing.path) catch return;
-        if (m.watching >= 0) _ = linux.inotify_rm_watch(m.watch, m.watching);
+        for ([_]i32{ m.watching, m.watching_above }) |w| if (w >= 0) {
+            _ = linux.inotify_rm_watch(m.watch, w);
+        };
         m.watching = -1;
-        const path = if (m.app.inTrash()) std.fmt.allocPrintSentinel(m.gpa, "{s}/files", .{m.app.trash.home}, 0) catch return else m.gpa.dupeSentinel(u8, m.app.listing.path, 0) catch return;
-        defer m.gpa.free(path);
-        const rc = linux.inotify_add_watch(m.watch, path, watched);
-        if (linux.errno(rc) == .SUCCESS) m.watching = @intCast(rc);
-        const name = if (m.app.inTrash()) "Trash" else fs.baseName(m.app.listing.path);
+        m.watching_above = -1;
+        const path = m.app.listing.path;
+        var buf: [linux.PATH_MAX]u8 = undefined;
+        if (std.mem.eql(u8, path, list.trash_path)) {
+            m.watching = m.watchFolder(std.fmt.bufPrint(&buf, "{s}/files", .{m.app.trash.home}) catch return, watched);
+        } else if (m.app.isVirtual()) {
+            // A list kept in a file, which is replaced as a whole.
+            const file = (if (std.mem.eql(u8, path, list.recent_path)) recent.file(m.env) else m.app.extras.stars.file()) orelse return;
+            m.watching = m.watchFolder(fs.parentPath(file.slice()) orelse return, linux.IN.MOVED_TO | linux.IN.CLOSE_WRITE | linux.IN.ONLYDIR);
+        } else {
+            m.watching = m.watchFolder(path, watched);
+            if (m.app.beside != null) m.watching_above = m.watchFolder(fs.parentPath(path).?, linux.IN.CREATE | linux.IN.DELETE | linux.IN.MOVED_FROM | linux.IN.MOVED_TO | linux.IN.ONLYDIR);
+        }
+        const name = if (m.app.place) |p| m.app.places[p].name else if (m.app.inTrash()) "Trash" else fs.baseName(path);
         const title = m.gpa.dupeSentinel(u8, name, 0) catch return;
         defer m.gpa.free(title);
         if (m.title == null) m.window.setTitle(title) catch {};
+    }
+
+    fn watchFolder(m: *Main, path: []const u8, mask: u32) i32 {
+        var buf: [linux.PATH_MAX]u8 = undefined;
+        const rc = linux.inotify_add_watch(m.watch, std.fmt.bufPrintSentinel(&buf, "{s}", .{path}, 0) catch return -1, mask);
+        return if (linux.errno(rc) == .SUCCESS) @intCast(rc) else -1;
+    }
+
+    /// Reads what inotify has to say. True when it is something shown: in the folder above, only
+    /// folders are.
+    fn heard(m: *Main) bool {
+        var buf: [8192]u8 align(8) = undefined;
+        var any = false;
+        while (true) {
+            const n = fs.ok(linux.read(m.watch, &buf, buf.len)) catch 0;
+            if (n == 0) return any;
+            var at: usize = 0;
+            while (at < n) {
+                const e: *align(1) const linux.inotify_event = @ptrCast(&buf[at]);
+                at += @sizeOf(linux.inotify_event) + e.len;
+                if (e.wd != m.watching_above or e.wd == m.watching or e.mask & linux.IN.ISDIR != 0) any = true;
+            }
+        }
+    }
+
+    /// The places, with the disks mounted now.
+    fn findPlaces(m: *Main) void {
+        var arena: std.heap.ArenaAllocator = .init(m.gpa);
+        const a = arena.allocator();
+        const all = places_mod.all(a, m.app.home, m.config[0], trash_mod.mounts(a) catch &.{}) catch return arena.deinit();
+        m.app.closeMenu(); // it may list them
+        m.app.places = all;
+        m.places.deinit();
+        m.places = arena;
+        if (m.app.listing.path.len > 0) m.app.reload();
     }
 
     pub fn update(m: *Main, loop: *surface.Loop) !void {
@@ -459,14 +537,22 @@ pub const Main = struct {
             m.app.finished();
         }
         if (m.looked) |i| if (loop.ready(i) != 0) {
-            m.look.again();
+            if (m.look.again()) {
+                m.app.look = m.look.now;
+                m.chrome.outline = m.look.now.colors().rim;
+                m.app.dirty = true;
+            }
+        };
+        if (m.arrivals[0]) |i| if (loop.ready(i) != 0 and m.thumbs.take()) {
             m.app.dirty = true;
         };
+        if (m.arrivals[1]) |i| if (loop.ready(i) != 0 and m.counts.take()) {
+            m.app.dirty = true;
+        };
+        if (m.mounts) |i| if (loop.ready(i) != 0) m.findPlaces();
         if (loop.ready(m.news) != 0) {
-            var buf: [8192]u8 align(8) = undefined;
-            while (fs.ok(linux.read(m.watch, &buf, buf.len)) catch 0 > 0) {}
             // A copy writing many files: a few looks a second are enough.
-            if (m.look_at == 0) m.look_at = at + 120 * ms;
+            if (m.heard() and m.look_at == 0) m.look_at = at + 120 * ms;
         }
         if (m.look_at != 0) {
             if (at >= m.look_at) {
@@ -479,7 +565,13 @@ pub const Main = struct {
         m.clip.step(at);
         try m.carryOn(at);
         m.follow();
-        if (try m.chrome.blur(&m.window)) m.app.dirty = true;
+        try m.chrome.markOpaque(&m.window, true);
+        const kept: Kept = .{ .view = m.app.view, .sort = m.app.sort };
+        if (!std.meta.eql(kept, m.kept)) {
+            m.kept = kept;
+            var buf: [32]u8 = undefined;
+            keep(m.kept_file, kept.write(&buf));
+        }
         const size = m.window.size();
         const now_size = [2]f32{ @as(f32, @floatFromInt(size[0])) / m.zoom, @as(f32, @floatFromInt(size[1])) / m.zoom };
         if (!std.meta.eql(now_size, m.app.size)) {
@@ -536,43 +628,19 @@ fn themeName(a: std.mem.Allocator, env: sys.Environ, config: []const u8, bases: 
     return icon_theme.defaultTheme(bases);
 }
 
-/// Home, and the folders in it the desktop has names for.
-fn places(a: std.mem.Allocator, home: []const u8, config: []const u8) ![]const app_mod.Place {
-    var out: std.ArrayList(app_mod.Place) = .empty;
-    try out.append(a, .{ .name = "Home", .path = home, .icon = &.{ "user-home", "folder-home", "folder" } });
-    const Known = struct { []const u8, []const u8, []const []const u8 };
-    const known = [_]Known{
-        .{ "DESKTOP", "Desktop", &.{ "user-desktop", "folder" } },
-        .{ "DOWNLOAD", "Downloads", &.{ "folder-download", "folder" } },
-        .{ "DOCUMENTS", "Documents", &.{ "folder-documents", "folder" } },
-        .{ "PICTURES", "Pictures", &.{ "folder-pictures", "folder" } },
-        .{ "MUSIC", "Music", &.{ "folder-music", "folder" } },
-        .{ "VIDEOS", "Videos", &.{ "folder-videos", "folder" } },
-    };
-    const own = trash_mod.readWhole(a, try a.printSentinel("{s}/user-dirs.dirs", .{config}, 0)) orelse "";
-    for (known) |k| {
-        var path: []const u8 = try a.print("{s}/{s}", .{ home, k[1] });
-        var lines = std.mem.tokenizeScalar(u8, own, '\n');
-        while (lines.next()) |line| {
-            const rest = std.mem.cutPrefix(u8, line, try a.print("XDG_{s}_DIR=\"", .{k[0]})) orelse continue;
-            const value = std.mem.sliceTo(rest, '"');
-            if (std.mem.cutPrefix(u8, value, "$HOME")) |r| path = try a.print("{s}{s}", .{ home, r }) else if (value.len > 0 and value[0] == '/') path = value;
-        }
-        path = std.mem.trimEnd(u8, path, "/");
-        if (std.mem.eql(u8, path, home)) continue;
-        const i = fs.infoAt(cwd, try a.dupeSentinel(u8, path, 0), 0) catch continue;
-        if (i.isDir()) try out.append(a, .{ .name = fs.baseName(path), .path = path, .icon = k[2] });
-    }
-    return out.items;
-}
-
 pub fn main(init: std.process.Init.Minimal) !void {
+    var args = init.args.iterate();
+    _ = args.skip();
+    const first = args.next();
+    // Before anything else: this process opens pictures nobody has checked.
+    if (first) |f| if (std.mem.eql(u8, f, thumbs_mod.argument)) thumbs_mod.helper();
     const gpa = std.heap.c_allocator;
     var arena: std.heap.ArenaAllocator = .init(gpa);
     const a = arena.allocator();
     const env: sys.Environ = .of(init.environ);
     const home = std.mem.trimEnd(u8, env.folder("HOME") orelse "/", "/");
     const data = try folders(a, env, "XDG_DATA_HOME", ".local/share", "XDG_DATA_DIRS", "/usr/local/share:/usr/share", home);
+    details.data = data;
     const config = try folders(a, env, "XDG_CONFIG_HOME", ".config", "XDG_CONFIG_DIRS", "/etc/xdg", home);
 
     var exe_buf: [4096]u8 = undefined;
@@ -581,18 +649,16 @@ pub fn main(init: std.process.Init.Minimal) !void {
     // Where to begin: a path, an address, or home. A file: the folder it is in, the file picked.
     var start: []const u8 = home;
     var pick: ?[]const u8 = null;
-    var args = init.args.iterate();
-    _ = args.skip();
     var asked: ?ask.Request = null;
-    if (args.next()) |first| {
-        if (std.mem.eql(u8, first, "--portal")) return portal.serve(gpa, env, try a.dupeSentinel(u8, exe_buf[0..exe_len], 0));
-        if (std.mem.eql(u8, first, "--choose")) asked = try ask.read(a, trash_mod.readWhole(a, "/proc/self/fd/0") orelse "");
+    if (first) |f| {
+        if (std.mem.eql(u8, f, "--portal")) return portal.serve(gpa, env, try a.dupeSentinel(u8, exe_buf[0..exe_len], 0));
+        if (std.mem.eql(u8, f, "--choose")) asked = try ask.read(a, trash_mod.readWhole(a, "/proc/self/fd/0") orelse "");
         // --pick shows a folder in the one it is in, as it does a file.
-        const always = std.mem.eql(u8, first, "--pick");
-        const arg = if (asked != null) if (asked.?.folder.len > 0) asked.?.folder else home else if (always) args.next() orelse home else first;
+        const always = std.mem.eql(u8, f, "--pick");
+        const arg = if (asked != null) if (asked.?.folder.len > 0) asked.?.folder else home else if (always) args.next() orelse home else f;
         var buf: [4096]u8 = undefined;
         const path = if (try apps_mod.fromUri(a, arg)) |p| p else arg;
-        if (std.mem.eql(u8, path, list.trash_path) or std.mem.startsWith(u8, path, "trash:")) start = list.trash_path else {
+        if (std.mem.startsWith(u8, path, "trash:")) start = list.trash_path else if (std.mem.eql(u8, path, list.recent_path) or std.mem.eql(u8, path, list.starred_path)) start = path else {
             start = try std.fs.path.resolvePosix(a, &.{ sys.currentFolder(&buf) catch "/", path });
             if (fs.infoAt(cwd, try a.dupeSentinel(u8, start, 0), 0)) |i| {
                 if (always or !i.isDir()) {
@@ -605,7 +671,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     var fonts: text.Fonts = .{};
     // A lookup too slow to wait for is collected with the programs we start (`Main.update`).
-    _ = try text.desktop.load(&fonts, env, &.{.{}}, text.desktop.limit_ns);
+    _ = try text.desktop.load(&fonts, env, &@import("draw.zig").roles, text.desktop.limit_ns);
     var cache: text.GlyphCache = try .init(gpa, .{});
     var renderer: text.Renderer = .{ .fonts = &fonts, .cache = &cache };
     var types: Types = .load(gpa, data);
@@ -617,6 +683,14 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var worker: jobs.Worker = .{ .gpa = gpa, .trash = &trash, .wake = try sys.eventFd(), .io = threaded.io() };
     // Last of all, when the window is gone: a copy under way is finished first.
     defer worker.deinit();
+
+    // The app they are for is gone before them.
+    var thumbs: Thumbs = try .init(gpa, env);
+    defer thumbs.deinit();
+    var counts: Counts = try .init(gpa, env);
+    defer counts.deinit();
+    var starred: Starred = .init(gpa, env);
+    defer starred.deinit();
 
     var display: surface.Display = undefined;
     try display.init(env);
@@ -633,11 +707,12 @@ pub fn main(init: std.process.Init.Minimal) !void {
             .fonts = &fonts,
             .renderer = &renderer,
             .icons = &icons,
+            .scaled = .{ .gpa = gpa },
             .types = &types,
             .trash = &trash,
             .worker = &worker,
             .home = home,
-            .places = try places(a, home, config[0]),
+            .extras = .{ .gpa = gpa, .env = env, .thumbs = &thumbs, .counts = &counts, .stars = &starred },
             .listing = .{ .arena = .init(gpa), .path = "" },
         },
         .display = &display,
@@ -648,16 +723,27 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .config = config,
         .exe = try a.dupeSentinel(u8, exe_buf[0..exe_len], 0),
         .look = .init(env),
+        .thumbs = &thumbs,
+        .counts = &counts,
+        .places = .init(gpa),
         .watch = @intCast(try fs.ok(linux.inotify_init1(linux.IN.NONBLOCK | linux.IN.CLOEXEC))),
     };
     defer m.clip.deinit();
     defer m.app.deinit();
     defer m.endPaste();
     m.app.now = sys.monoNs();
+    m.app.look = m.look.now;
+    m.chrome.outline = m.look.now.colors().rim;
+    m.findPlaces();
     if (sys.appFolder(env, "XDG_CONFIG_HOME", ".config", "buzz") catch null) |dir| {
         const path = try std.fs.path.joinZ(a, &.{ dir.slice(), "zoom" });
         m.zoom_file = path;
         if (trash_mod.readWhole(a, path)) |bytes| m.zoom = zoom_mod.parse(bytes) orelse 1;
+        const view = try std.fs.path.joinZ(a, &.{ dir.slice(), "view" });
+        m.kept_file = view;
+        if (trash_mod.readWhole(a, view)) |bytes| m.kept = .read(bytes);
+        m.app.view = m.kept.view;
+        m.app.sort = m.kept.sort;
     }
     m.app.go(start, .new);
     if (m.app.listing.path.len == 0) m.app.go(home, .new);
@@ -675,8 +761,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     try m.window.init(&display, .{
         .title = m.title orelse "Files",
         .app_id = "buzz",
-        .size = .{ 660, 460 },
-        .min_size = .{ 260, 200 },
+        .size = if (asked == null) .{ 958, 600 } else .{ 800, 560 },
+        .min_size = .{ 360, 300 },
         .decorations = .client,
         .surface = .{ .format = .argb8888 },
     });
@@ -686,6 +772,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
     m.news = try loop.add(m.watch, linux.POLL.IN);
     _ = try loop.add(m.clip.fd, linux.POLL.IN);
     if (m.look.fd >= 0) m.looked = try loop.add(m.look.fd, linux.POLL.IN);
+    m.arrivals = .{ try loop.add(thumbs.fd, linux.POLL.IN), try loop.add(counts.fd, linux.POLL.IN) };
+    // The kernel says so there when a disk is mounted or taken away.
+    if (sys.open("/proc/self/mountinfo", .{ .CLOEXEC = true }, 0)) |fd| m.mounts = try loop.add(fd, linux.POLL.PRI) else |_| {}
     try loop.run(&m);
 }
 
@@ -693,7 +782,9 @@ test {
     _ = zoom_mod;
     _ = @import("file_tests.zig");
     _ = @import("app_tests.zig");
+    _ = @import("view_tests.zig");
     _ = @import("window_tests.zig");
+    _ = @import("data_tests.zig");
     _ = Types;
     _ = ask;
     _ = portal;
@@ -701,4 +792,8 @@ test {
     _ = icon_theme;
     _ = list;
     _ = look;
+    _ = @import("kept.zig");
+    _ = @import("layout.zig");
+    _ = @import("symbols.zig");
+    _ = @import("scaled.zig");
 }

@@ -4,32 +4,37 @@ const std = @import("std");
 const zui = @import("zui");
 const fs = @import("fs.zig");
 const jobs = @import("jobs.zig");
+const layout_mod = @import("layout.zig");
 const list = @import("list.zig");
+const look_mod = @import("look.zig");
+const places_mod = @import("places.zig");
 const trash_mod = @import("trash.zig");
+const Extras = @import("extras.zig").Extras;
 const Types = @import("types.zig").Types;
 const Icons = @import("icons.zig").Icons;
+const Scaled = @import("scaled.zig").Scaled;
 const Field = @import("field.zig").Field;
+const Space = @import("extras.zig").Space;
+const Symbol = @import("symbols.zig").Name;
 const draw_mod = @import("draw.zig");
 
 const linux = std.os.linux;
 const text = zui.text;
 const input = zui.input;
 const Anim = zui.ui.anim.Anim;
+const Rect = zui.draw.Rect;
 const ms = std.time.ns_per_ms;
 
-pub const pad = 10;
-pub const bar_h = 40;
-pub const row_h = 30;
-pub const icon_px = 22;
-pub const strip_h = 34;
-pub const menu_row = 28;
-pub const foot_h = 48;
+/// A second click this soon after the first is a double click.
+const twice_ns = 400 * ms;
+/// A press that moves further than this is a drag.
+const still_px = 5;
 
 /// What the window has to do after an event. `menu`: look up what can open the files picked, then
 /// `fileMenu` at the pointer.
-pub const Want = enum { nothing, close, copy, cut, paste, open, open_with, terminal, window, copy_path, menu, choose, drag };
+pub const Want = enum { nothing, close, copy, cut, paste, open, open_with, terminal, window, copy_path, menu, choose, drag, maximize };
 
-/// What a click on a menu line or a word in the strip does.
+/// What a click on a menu line or a button does.
 pub const Act = union(enum) {
     open,
     open_with: usize,
@@ -45,31 +50,54 @@ pub const Act = union(enum) {
     restore,
     erase,
     empty,
+    star: bool,
+    /// Shows the folder that a file in recent or starred is in.
+    reveal,
     hidden,
-    sort: list.Sort,
+    sort: list.Sort.Key,
+    view: layout_mod.View,
     go: []const u8,
+    /// Item `pick` of the folder is picked.
+    pick: usize,
+    /// One of the folders beside this one, from 1; 0 is the folder they are in.
+    beside: usize,
+    back,
+    forward,
+    up,
+    /// Hides the side panes, or brings them back.
+    panes,
+    search,
+    /// Opens a menu under its button.
+    more,
+    places,
+    sorting,
+    filters,
+    /// The first folders of the path, which had no room.
+    fold: usize,
     undo,
     stop,
     answer: u8,
     accept,
     cancel,
     filter: usize,
+    close_peek,
 };
 
-pub const Line = struct { words: []const u8, act: Act, hint: []const u8 = "", icon: []const []const u8 = &.{}, on: bool = false, gap: bool = false };
+pub const Line = struct { words: []const u8, act: Act, hint: []const u8 = "", symbol: ?Symbol = null, on: ?Symbol = null, gap: bool = false };
 
 pub const Menu = struct {
     arena: std.heap.ArenaAllocator,
     lines: []const Line,
-    /// Where it was asked for: it grows from here.
-    from: [2]f32,
-    at: [2]f32,
-    size: [2]f32,
+    /// What it was opened from: a button, or the pointer. It grows from here.
+    from: Rect,
+    box: Rect,
     when: u64,
     hover: ?usize = null,
+    /// How far it is scrolled, where the window is too low for all of it.
+    scroll: f32 = 0,
 };
 
-/// A question in the strip, with its answers.
+/// A question in the bottom bar, with its answers.
 pub const Ask = struct {
     words: [160]u8 = undefined,
     len: usize = 0,
@@ -94,7 +122,7 @@ pub const Choose = struct {
     fn one(c: *const Choose) bool {
         return c.kind != .many and c.kind != .folders;
     }
-    fn wantsFolder(c: *const Choose) bool {
+    pub fn wantsFolder(c: *const Choose) bool {
         return c.kind == .folder or c.kind == .folders;
     }
 };
@@ -103,8 +131,6 @@ pub const Choose = struct {
 /// search. Text that another app is slow to send goes only where it was asked for.
 pub const Spot = struct { what: enum { field, name, find }, opened: u32 = 0 };
 
-pub const Place = struct { name: []const u8, path: []const u8, icon: []const []const u8 };
-
 const Kept = struct { r: jobs.Result };
 
 pub const App = struct {
@@ -112,13 +138,16 @@ pub const App = struct {
     fonts: *const text.Fonts,
     renderer: *text.Renderer,
     icons: *Icons,
+    scaled: Scaled,
     types: *const Types,
     trash: *const trash_mod.Trash,
     worker: *jobs.Worker,
     home: []const u8,
-    /// Home and the folders in it that have a name of their own.
-    places: []const Place = &.{},
-    size: [2]f32 = .{ 660, 460 },
+    extras: Extras,
+    /// What the side pane lists.
+    places: []const places_mod.Place = &.{},
+    size: [2]f32 = .{ 958, 600 },
+    look: look_mod.Look = .{},
 
     listing: list.Listing,
     order: std.ArrayList(u32) = .empty,
@@ -126,12 +155,35 @@ pub const App = struct {
     cursor: ?usize = null,
     anchor: usize = 0,
     find: std.ArrayList(u8) = .empty,
-    sort: list.Sort = .name,
+    /// The search field is open, though nothing may be in it.
+    searching: bool = false,
+    /// How folders are shown: kept for the next window.
+    view: layout_mod.View = .list,
+    sort: list.Sort = .{},
+    /// Recent and the trash start with the newest, whatever other folders are sorted by.
+    sort_here: ?list.Sort = null,
     hidden: bool = false,
+    /// The folder is this one of `places`, so they stand beside it.
+    place: ?usize = null,
+    /// The folders beside this one, where it is no place.
+    beside: ?struct { arena: std.heap.ArenaAllocator, names: []const [:0]const u8 } = null,
+    /// The side panes are hidden, for as long as this folder is shown.
+    alone: bool = false,
+    /// What is left on a disk, while its top folder is shown.
+    space: ?Space = null,
+    /// The large preview is open.
+    peek: bool = false,
+    /// How large its card is, as last drawn.
+    card: [2]f32 = .{ 0, 0 },
+    /// The beginning of the text file last looked at, and which one it was.
+    words: struct { key: u64 = 0, buf: [2048]u8 = undefined, len: ?usize = null } = .{},
     behind: std.ArrayList([]u8) = .empty,
     ahead: std.ArrayList([]u8) = .empty,
     scroll: Anim = .at(0),
     target: f32 = 0,
+    /// How far the side panes are scrolled.
+    side_top: f32 = 0,
+    info_top: f32 = 0,
 
     choosing: ?Choose = null,
     field: Field = .{},
@@ -146,21 +198,31 @@ pub const App = struct {
     note_len: usize = 0,
     note_until: u64 = 0,
     note_undo: bool = false,
+    /// There are files on the clipboard.
+    can_paste: bool = false,
     undo: std.ArrayList(Kept) = .empty,
     redo: std.ArrayList(Kept) = .empty,
-    /// Names cut from a folder, shown paler until they are pasted.
-    cut: ?struct { arena: std.heap.ArenaAllocator, in: []const u8, names: []const []const u8 } = null,
+    /// Files that were cut, shown paler until they are pasted.
+    cut: ?struct { arena: std.heap.ArenaAllocator, paths: []const [:0]const u8 } = null,
     /// Picked once the folder shows them.
     coming: ?struct { arena: std.heap.ArenaAllocator, paths: []const [:0]const u8, edit: bool } = null,
 
     pointer: ?[2]f32 = null,
     hover: ?usize = null,
+    /// The button under the pointer.
+    hot: ?Rect = null,
     mods: input.Mods = .{},
     last_click: struct { row: usize = 0, when: u64 = 0 } = .{},
+    /// The left button is down here: on a folder, which opens when it comes up, or on the bar.
+    held: ?struct { on: union(enum) { folder: usize, bar }, at: [2]f32 } = null,
+    /// The last click that went to another folder or pressed the bar, and where: one right after it
+    /// is the second half of a double click.
+    went: ?struct { at: [2]f32, when: u64, bar: bool = false } = null,
     /// A box being drawn around rows with the mouse, from here (y in the list, not the window).
     sweep: ?[2]f32 = null,
     grab: ?f32 = null,
-    enter: struct { when: u64 = 0, y: f32 = 0 } = .{},
+    /// When the side panes last changed.
+    swapped: u64 = 0,
     choice: usize = 0,
     dirty: bool = true,
     awake_until: u64 = 0,
@@ -171,6 +233,8 @@ pub const App = struct {
         app.dropPending();
         app.dropCut();
         app.dropComing();
+        app.dropBeside();
+        app.scaled.deinit();
         app.listing.deinit();
         app.order.deinit(app.gpa);
         app.find.deinit(app.gpa);
@@ -186,9 +250,15 @@ pub const App = struct {
         }
     }
 
-    pub fn animate(app: *App, until: u64) void {
-        app.awake_until = @max(app.awake_until, until);
+    /// Asks for frames for the next `long` ns, unless nothing is to move.
+    fn animate(app: *App, long: u64) void {
         app.dirty = true;
+        if (!app.look.still) app.awake_until = @max(app.awake_until, app.now + long);
+    }
+    /// How far something that began at `from` and takes `long` ns has come, 0 to 1.
+    pub fn progress(app: *const App, from: u64, long: u64) f32 {
+        if (app.look.still) return 1;
+        return zui.ui.anim.easeOut(std.math.clamp(@as(f32, @floatFromInt(app.now -| from)) / @as(f32, @floatFromInt(long)), 0, 1));
     }
     pub fn moving(app: *const App, now: u64) bool {
         return now < app.awake_until or app.scroll.moving(now);
@@ -202,20 +272,24 @@ pub const App = struct {
     pub fn inTrash(app: *const App) bool {
         return app.listing.isTrash();
     }
+    /// Not a folder on a disk: nothing can be put in it.
+    pub fn isVirtual(app: *const App) bool {
+        return list.isVirtual(app.listing.path);
+    }
     pub fn item(app: *const App, row: usize) *list.Item {
         return &app.listing.items[app.order.items[row]];
     }
 
     // ── Where we are ──
 
-    /// Shows the folder `path`; its rows come in from `from` (a height in the window).
+    /// Shows the folder `path`.
     pub fn go(app: *App, path_in: []const u8, how: enum { new, history, same }) void {
         const path = app.gpa.dupe(u8, path_in) catch return;
         defer app.gpa.free(path);
         const was = app.gpa.dupe(u8, app.listing.path) catch return;
         var held = false;
         defer if (!held) app.gpa.free(was);
-        var new = list.read(app.gpa, path, app.types, app.trash) catch return;
+        var new = app.read(path) catch return;
         const other = !std.mem.eql(u8, was, path);
         if (new.err) |err| if (other and how != .same) {
             new.deinit();
@@ -223,20 +297,28 @@ pub const App = struct {
         };
         if (how == .same) {
             // The same folder again: what was picked stays picked.
-            for (new.items) |*n| for (app.listing.items) |o| if (o.picked and std.mem.eql(u8, n.name, o.name) and (n.ref == null or std.mem.eql(u8, n.ref.?.name, o.ref.?.name))) {
-                n.picked = true;
-                break;
+            var had: std.StringHashMapUnmanaged(*const list.Item) = .empty;
+            defer had.deinit(app.gpa);
+            for (app.listing.items) |*o| if (o.picked) had.put(app.gpa, o.full orelse if (o.ref) |r| r.name else o.name, o) catch {};
+            if (had.count() > 0) for (new.items) |*n| if (had.get(n.full orelse if (n.ref) |r| r.name else n.name)) |o| {
+                n.picked = n.same(o);
             };
         }
-        const at: ?[]u8 = if (how == .same) if (app.cursor) |c| if (c < app.order.items.len) app.gpa.dupe(u8, app.item(c).name) catch null else null else null else null;
-        defer if (at) |a| app.gpa.free(a);
+        // The row the keyboard is at, found again by its thing: the old reading goes only then.
+        const at: ?*const list.Item = if (how == .same) if (app.cursor) |c| if (c < app.order.items.len) app.item(c) else null else null else null;
         app.stopEditing();
-        app.listing.deinit();
+        var old = app.listing;
+        defer old.deinit();
         app.listing = new;
         app.dirty = true;
+        const panes_were = app.panes();
+        app.place = places_mod.find(app.places, path);
+        app.readBeside();
+        app.space = if (app.place) |p| if (app.places[p].group == .disks) if (app.pathZ()) |z| app.extras.space(z) else null else null else null;
         if (how == .same) {
             app.arrange();
             app.cursor = if (at) |a| app.rowOf(a) else null;
+            if (app.cursor == null) app.peek = false;
         } else {
             if (how == .new and other and was.len > 0) {
                 app.behind.append(app.gpa, was) catch return;
@@ -246,31 +328,104 @@ pub const App = struct {
             }
             app.closeMenu();
             app.find.clearRetainingCapacity();
+            app.searching = false;
+            app.peek = false;
+            app.alone = false;
             app.cursor = null;
             app.anchor = 0;
             app.target = 0;
             app.scroll.jump(0);
-            app.sort = if (app.inTrash() or std.mem.endsWith(u8, path, "/Downloads")) .newest else .name;
+            app.info_top = 0;
+            app.sort_here = if (app.inTrash() or std.mem.eql(u8, path, list.recent_path)) .{ .key = .when } else null;
             app.arrange();
-            app.enter = .{ .when = app.now, .y = if (app.pointer) |p| p[1] else bar_h + row_h / 2 };
-            app.animate(app.now + 320 * ms);
             // Coming up from a folder: it is the one the eye is on.
             if (std.mem.startsWith(u8, was, path) and was.len > path.len) {
                 const rest = std.mem.trimStart(u8, was[path.len..], "/");
-                if (app.rowOf(std.mem.sliceTo(rest, '/'))) |r| app.pickOnly(r);
+                app.pickName(std.mem.sliceTo(rest, '/'));
             }
+            app.showBeside();
+        }
+        if (app.panes() != panes_were) {
+            app.swapped = app.now;
+            app.animate(115 * ms);
         }
         app.point();
+    }
+
+    fn read(app: *App, path: []const u8) !list.Listing {
+        if (!list.isVirtual(path) or std.mem.eql(u8, path, list.trash_path)) return list.read(app.gpa, path, app.types, app.trash);
+        var arena: std.heap.ArenaAllocator = .init(app.gpa);
+        defer arena.deinit();
+        return list.gather(app.gpa, path, app.types, try app.extras.entries(arena.allocator(), path));
+    }
+
+    /// Which panes stand beside the files. A folder that is one of the places shows the places; any
+    /// other shows the folder it is in, and a preview.
+    fn panes(app: *const App) layout_mod.Panes {
+        if (app.alone) return .none;
+        if (app.place != null or app.isVirtual()) return .places;
+        return if (app.beside != null) .columns else .none;
+    }
+
+    pub fn layout(app: *const App) layout_mod.Layout {
+        const now = app.showing();
+        return layout_mod.of(.{
+            .size = app.size,
+            .panes = app.panes(),
+            .view = app.view,
+            .makes = !app.isVirtual(),
+            .notes = app.choosing != null and (now == .note or now == .busy),
+        });
+    }
+
+    /// Reads the folders beside this one, where they are shown.
+    fn readBeside(app: *App) void {
+        app.dropBeside();
+        if (app.place != null or app.isVirtual()) return;
+        const above = fs.parentPath(app.listing.path) orelse return;
+        var arena: std.heap.ArenaAllocator = .init(app.gpa);
+        const names = list.folders(arena.allocator(), above, app.hidden) catch return arena.deinit();
+        app.beside = .{ .arena = arena, .names = names };
+    }
+    fn dropBeside(app: *App) void {
+        if (app.beside) |*b| b.arena.deinit();
+        app.beside = null;
+    }
+    /// Scrolls the pane so that this folder is seen among the others.
+    fn showBeside(app: *App) void {
+        app.side_top = 0;
+        const b = app.beside orelse return;
+        const l = app.layout();
+        for (b.names, 1..) |n, i| if (std.mem.eql(u8, n, fs.baseName(app.listing.path))) {
+            const r = l.siblingAt(i);
+            if (r.bottom() > l.side.bottom()) app.side_top = @min(r.y - l.side.y - r.h, app.sideDeepest(&l));
+        };
+    }
+
+    /// The group of each place, for the layout.
+    pub fn groups(app: *const App, buf: *[places_mod.most]layout_mod.Group) []const layout_mod.Group {
+        for (app.places, buf[0..app.places.len]) |p, *g| g.* = p.group;
+        return buf[0..app.places.len];
+    }
+
+    /// The most the side pane can be scrolled.
+    fn sideDeepest(app: *const App, l: *const layout_mod.Layout) f32 {
+        var buf: [places_mod.most]layout_mod.Group = undefined;
+        const tall = switch (l.panes) {
+            .none => 0,
+            .places => if (app.places.len == 0) 0 else l.placesTall(app.groups(&buf)),
+            .columns => l.siblingAt(app.beside.?.names.len).bottom() + 7 - l.side.y,
+        };
+        return @max(0, tall - l.side.h);
     }
 
     pub fn reload(app: *App) void {
         const path = app.gpa.dupe(u8, app.listing.path) catch return;
         defer app.gpa.free(path);
-        const editing = app.editing;
-        if (editing == .name) return;
+        if (app.editing == .name) return;
         // Gone: the nearest folder above that is still there.
         var at: []const u8 = path;
-        if (!app.inTrash()) while (true) {
+        if (!app.isVirtual()) while (true) {
             const z = app.gpa.dupeSentinel(u8, at, 0) catch return;
             defer app.gpa.free(z);
             if (fs.infoAt(linux.AT.FDCWD, z, 0)) |_| break else |err| if (err != error.NotFound) break;
@@ -281,13 +436,18 @@ pub const App = struct {
         app.pickComing();
     }
 
-    fn rowOf(app: *const App, name: []const u8) ?usize {
+    fn rowOf(app: *const App, what: *const list.Item) ?usize {
+        for (app.order.items, 0..) |i, r| if (app.listing.items[i].same(what)) return r;
+        return null;
+    }
+    fn rowNamed(app: *const App, name: []const u8) ?usize {
         for (app.order.items, 0..) |i, r| if (std.mem.eql(u8, app.listing.items[i].name, name)) return r;
         return null;
     }
 
     fn arrange(app: *App) void {
-        list.arrange(app.gpa, &app.order, app.listing.items, app.find.items, app.sort, app.hidden) catch {};
+        const at: ?u32 = if (app.cursor) |c| if (c < app.order.items.len) app.order.items[c] else null else null;
+        list.arrange(app.gpa, &app.order, app.listing.items, app.find.items, app.sorted(), app.hidden) catch {};
         if (app.choosing) |*c| if (c.kind != .save) {
             var n: usize = 0;
             for (app.order.items) |o| if (app.suits(c, &app.listing.items[o])) {
@@ -297,14 +457,22 @@ pub const App = struct {
             app.order.shrinkRetainingCapacity(n);
         };
         // What can't be seen isn't picked: deleting must never surprise.
-        for (app.listing.items) |*i| if (i.picked) {
-            i.picked = for (app.order.items) |o| {
-                if (&app.listing.items[o] == i) break true;
-            } else false;
-        };
+        const seen = app.gpa.alloc(bool, app.listing.items.len) catch return app.pickNone();
+        defer app.gpa.free(seen);
+        @memset(seen, false);
+        for (app.order.items) |o| seen[o] = true;
+        for (app.listing.items, seen) |*i, s| i.picked = i.picked and s;
+        app.cursor = if (at) |a| std.mem.findScalar(u32, app.order.items, a) else null;
+        app.anchor = app.cursor orelse 0;
         app.target = std.math.clamp(app.target, 0, app.deepest());
         app.scroll.jump(app.target);
         app.dirty = true;
+        app.point();
+    }
+
+    /// What this folder is sorted by.
+    pub fn sorted(app: *const App) list.Sort {
+        return app.sort_here orelse app.sort;
     }
 
     /// Whether an app that asks for files wants to see this one.
@@ -322,13 +490,8 @@ pub const App = struct {
         return false;
     }
 
-    /// The bottom of the list: the window's, or the top of the buttons when something is asked.
-    pub fn floor(app: *const App) f32 {
-        return app.size[1] - @as(f32, if (app.choosing != null) foot_h else 0);
-    }
-
     pub fn up(app: *App) void {
-        if (app.inTrash()) return app.go(app.home, .new);
+        if (app.isVirtual()) return app.go(app.home, .new);
         if (fs.parentPath(app.listing.path)) |p| app.go(p, .new);
     }
 
@@ -353,9 +516,39 @@ pub const App = struct {
         var out: std.ArrayList([:0]const u8) = .empty;
         for (app.order.items) |o| {
             const i = &app.listing.items[o];
-            if (i.picked) try out.append(a, if (i.ref) |r| try fs.joinPath(a, try fs.joinPath(a, r.trash, "files"), r.name) else try fs.joinPath(a, app.listing.path, i.name));
+            if (i.picked) try out.append(a, try app.pathOf(a, i));
         }
         return out.items;
+    }
+
+    /// Where `i` is on the disk.
+    pub fn pathOf(app: *const App, a: std.mem.Allocator, i: *const list.Item) ![:0]const u8 {
+        if (i.full) |f| return a.dupeSentinel(u8, f, 0);
+        const r = i.ref orelse return fs.joinPath(a, app.listing.path, i.name);
+        return a.printSentinel("{s}/files/{s}", .{ r.trash, r.name }, 0);
+    }
+
+    /// The one thing the preview is of, or null: nothing or several are picked.
+    pub fn looked(app: *const App) ?*list.Item {
+        const c = app.cursor orelse return null;
+        return if (c < app.order.items.len and app.item(c).picked and app.picked() == 1) app.item(c) else null;
+    }
+
+    /// The beginning of `i` where it is a text file, read when it is first looked at.
+    pub fn opening(app: *App, i: *const list.Item) ?[]const u8 {
+        if (!i.plain) return null;
+        var buf: [linux.PATH_MAX]u8 = undefined;
+        var fixed: std.heap.FixedBufferAllocator = .init(&buf);
+        const path = app.pathOf(fixed.allocator(), i) catch return null;
+        const w = &app.words;
+        const key_ = std.hash.Wyhash.hash(@bitCast(i.mtime), path) | 1;
+        if (w.key != key_) {
+            w.key = key_;
+            const s = app.extras.opening(path, &w.buf);
+            w.len = if (s) |x| x.len else null;
+            if (s) |x| if (x.ptr != &w.buf) std.mem.copyForwards(u8, &w.buf, x);
+        }
+        return w.buf[0 .. w.len orelse return null];
     }
 
     fn pickNone(app: *App) void {
@@ -366,13 +559,14 @@ pub const App = struct {
     fn pickOnly(app: *App, row: usize) void {
         app.pickNone();
         app.item(row).picked = true;
+        app.info_top = 0;
         app.cursor = row;
         app.anchor = row;
         app.show(row);
     }
 
     pub fn pickName(app: *App, name: []const u8) void {
-        if (app.rowOf(name)) |r| app.pickOnly(r);
+        if (app.rowNamed(name)) |r| app.pickOnly(r);
     }
 
     fn pickTo(app: *App, row: usize) void {
@@ -396,20 +590,22 @@ pub const App = struct {
     }
 
     fn deepest(app: *const App) f32 {
-        const all = @as(f32, @floatFromInt(app.order.items.len)) * row_h + pad + @as(f32, if (app.strip() != .none) strip_h + pad else 0);
-        return @max(0, all - (app.floor() - bar_h));
+        return app.layout().deepest(app.order.items.len);
     }
 
     fn scrollTo(app: *App, to: f32, smooth: bool) void {
         app.target = std.math.clamp(to, 0, app.deepest());
-        if (smooth) app.scroll.set(app.target, app.now, 130 * ms) else app.scroll.jump(app.target);
+        if (smooth) app.scroll.set(app.target, app.now, if (app.look.still) 0 else 130 * ms) else app.scroll.jump(app.target);
         app.dirty = true;
     }
 
     fn show(app: *App, row: usize) void {
-        const y = @as(f32, @floatFromInt(row)) * row_h;
-        const room = app.floor() - bar_h - pad - @as(f32, if (app.strip() != .none) strip_h + pad else 0);
-        if (y < app.target) app.scrollTo(y, true) else if (y + row_h > app.target + room) app.scrollTo(y + row_h - room, true);
+        const l = app.layout();
+        const r = l.item(row);
+        const above = r.y - l.item(0).y;
+        // The first row and the last bring the empty space beside them along.
+        const below = if (row / l.across == (app.order.items.len - 1) / l.across) app.deepest() else r.bottom() - l.items.bottom();
+        if (above < app.target) app.scrollTo(above, true) else if (below > app.target) app.scrollTo(below, true);
     }
 
     pub fn top(app: *const App) f32 {
@@ -417,9 +613,18 @@ pub const App = struct {
     }
 
     fn rowAt(app: *const App, p: [2]f32) ?usize {
-        if (p[1] < bar_h or p[1] >= app.floor()) return null;
-        const r: usize = @trunc((p[1] - bar_h + app.top()) / row_h);
-        return if (r < app.order.items.len and p[0] < app.size[0] - 8) r else null;
+        const l = app.layout();
+        if (app.barOf(&l)) |b| if (p[0] >= b.x) return null;
+        return l.itemAt(p, app.top(), app.order.items.len);
+    }
+
+    /// Where the scroll bar is taken hold of, or null where everything fits.
+    pub fn barOf(app: *const App, l: *const layout_mod.Layout) ?Rect {
+        const all = l.tall(app.order.items.len);
+        if (all <= l.items.h) return null;
+        const track = l.items.h - 6;
+        const h = @min(track, @max(28, track * l.items.h / all));
+        return .{ .x = l.items.right() - 7, .y = l.items.y + 3 + (track - h) * @min(1, app.top() / (all - l.items.h)), .w = 7, .h = h };
     }
 
     // ── Doing ──
@@ -457,20 +662,67 @@ pub const App = struct {
             .paste => return .paste,
             .copy_path => return .copy_path,
             .rename => app.rename(),
-            .folder => if (!app.inTrash()) app.do(.{ .folder = .{ .in = app.pathZ() orelse return .nothing, .name = "New folder" } }),
+            .folder => if (!app.isVirtual()) app.do(.{ .folder = .{ .in = app.pathZ() orelse return .nothing, .name = "New folder" } }),
             .discard => app.discard(),
             .restore => app.bringBack(),
             .erase => app.askErase(false),
             .empty => app.askErase(true),
+            .star => |on| {
+                var arena: std.heap.ArenaAllocator = .init(app.gpa);
+                defer arena.deinit();
+                for (app.pickedPaths(arena.allocator()) catch return .nothing) |p| app.extras.star(p, on);
+                if (std.mem.eql(u8, app.listing.path, list.starred_path)) app.reload();
+            },
+            .reveal => {
+                const i = app.looked() orelse return .nothing;
+                const path = app.gpa.dupe(u8, i.full orelse return .nothing) catch return .nothing;
+                defer app.gpa.free(path);
+                app.go(fs.parentPath(path) orelse "/", .new);
+                app.pickName(fs.baseName(path));
+            },
             .hidden => {
                 app.hidden = !app.hidden;
+                app.readBeside();
                 app.arrange();
             },
-            .sort => |s| {
-                app.sort = s;
+            .sort => |k| {
+                const s = if (app.sort_here) |*h| h else &app.sort;
+                const back = s.key == k and !s.back;
+                s.* = .{ .key = k, .back = back };
                 app.arrange();
+                if (app.cursor) |c| app.show(c);
+            },
+            .view => |v| {
+                app.view = v;
+                app.arrange();
+                if (app.cursor) |c| app.show(c);
             },
             .go => |p| app.go(p, .new),
+            .beside => |n| {
+                const above = fs.parentPath(app.listing.path) orelse return .nothing;
+                const path = (if (n == 0) app.gpa.dupeSentinel(u8, above, 0) else fs.joinPath(app.gpa, above, app.beside.?.names[n - 1])) catch return .nothing;
+                defer app.gpa.free(path);
+                if (n == 0 or !std.mem.eql(u8, path, app.listing.path)) app.go(path, .new);
+            },
+            .pick => |n| for (app.order.items, 0..) |o, r| if (o == n) app.pickOnly(r),
+            .back => app.travel(&app.behind, &app.ahead),
+            .forward => app.travel(&app.ahead, &app.behind),
+            .up => app.up(),
+            .panes => {
+                app.alone = !app.alone;
+                app.arrange();
+                app.showBeside();
+                app.swapped = app.now;
+                app.animate(115 * ms);
+            },
+            .search => {
+                const open_ = app.seeking();
+                app.find.clearRetainingCapacity();
+                if (open_) app.found();
+                app.searching = !open_;
+            },
+            .more, .places, .sorting, .filters, .fold => unreachable, // menus: `press`
+            .close_peek => app.peek = false,
             .undo => app.takeBack(),
             .stop => app.worker.stop(),
             .answer => |n| return app.answer(n),
@@ -481,6 +733,11 @@ pub const App = struct {
     var path_buf: [linux.PATH_MAX]u8 = undefined;
     fn pathZ(app: *const App) ?[:0]const u8 {
         return std.fmt.bufPrintSentinel(&path_buf, "{s}", .{app.listing.path}, 0) catch null;
+    }
+
+    /// Where programs are started: this folder, or home where it isn't one on a disk.
+    pub fn base(app: *const App) []const u8 {
+        return if (app.isVirtual()) app.home else app.listing.path;
     }
 
     fn discard(app: *App) void {
@@ -539,14 +796,23 @@ pub const App = struct {
     fn open(app: *App) Want {
         const c = &(app.choosing orelse return .open);
         // A folder is gone into, whatever is asked for.
-        if (app.picked() == 1) for (app.listing.items) |i| if (i.picked and i.folder) {
-            const path = fs.joinPath(app.gpa, app.listing.path, i.name) catch return .nothing;
-            defer app.gpa.free(path);
-            app.go(path, .new);
+        if (app.picked() == 1) for (app.listing.items) |*i| if (i.picked and opens(i)) {
+            app.enter(i);
             return .nothing;
         };
         if (c.wantsFolder()) return .nothing;
         return app.accept();
+    }
+
+    /// Whether a click opens `i` here: a folder, but not one in the trash.
+    fn opens(i: *const list.Item) bool {
+        return i.folder and i.ref == null;
+    }
+
+    fn enter(app: *App, i: *const list.Item) void {
+        const path = app.pathOf(app.gpa, i) catch return;
+        defer app.gpa.free(path);
+        app.go(path, .new);
     }
 
     /// The button: whether what is chosen can be handed over.
@@ -554,6 +820,11 @@ pub const App = struct {
         const c = &(app.choosing orelse return .nothing);
         if (app.inTrash()) {
             app.say("Not in the trash", .{}, false);
+            return .nothing;
+        }
+        // Recent and starred have files to hand over, but are no folder themselves.
+        if (app.isVirtual() and (c.kind == .save or c.wantsFolder() and app.picked() == 0)) {
+            app.say("Open a folder first", .{}, false);
             return .nothing;
         }
         if (c.wantsFolder()) return .choose;
@@ -605,7 +876,7 @@ pub const App = struct {
 
     /// Brings files from the clipboard into the folder `into`, the one shown when it was asked for.
     pub fn bring(app: *App, into: []const u8, paths: jobs.Paths, move: bool) void {
-        if (paths.len == 0 or std.mem.eql(u8, into, list.trash_path)) return;
+        if (paths.len == 0 or list.isVirtual(into)) return;
         app.dropPending();
         var arena: std.heap.ArenaAllocator = .init(app.gpa);
         const a = arena.allocator();
@@ -654,6 +925,7 @@ pub const App = struct {
         while (app.worker.take()) |r_in| {
             var r = r_in;
             app.tell(&r);
+            for (r.steps) |s| if (s == .moved) app.extras.moved(s.moved.from, s.moved.to);
             if (r.places.len > 0) {
                 app.dropComing();
                 var arena: std.heap.ArenaAllocator = .init(app.gpa);
@@ -711,7 +983,7 @@ pub const App = struct {
     fn pickComing(app: *App) void {
         const c = app.coming orelse return;
         var first: ?usize = null;
-        for (c.paths) |p| if (std.mem.eql(u8, fs.parentPath(p) orelse "", app.listing.path)) if (app.rowOf(fs.baseName(p))) |r| {
+        for (c.paths) |p| if (app.rowAtPath(p)) |r| {
             if (first == null) {
                 app.pickNone();
                 first = r;
@@ -726,6 +998,15 @@ pub const App = struct {
             app.show(r);
             if (edit) app.rename();
         }
+    }
+
+    fn rowAtPath(app: *const App, path: []const u8) ?usize {
+        for (app.order.items, 0..) |o, r| if (app.isAt(&app.listing.items[o], path)) return r;
+        return null;
+    }
+    fn isAt(app: *const App, i: *const list.Item, path: []const u8) bool {
+        if (i.full) |f| return std.mem.eql(u8, f, path);
+        return i.ref == null and std.mem.eql(u8, i.name, fs.baseName(path)) and std.mem.eql(u8, fs.parentPath(path) orelse "", app.listing.path);
     }
 
     fn dropPending(app: *App) void {
@@ -745,16 +1026,12 @@ pub const App = struct {
     pub fn markCut(app: *App) void {
         app.dropCut();
         var arena: std.heap.ArenaAllocator = .init(app.gpa);
-        const a = arena.allocator();
-        var names: std.ArrayList([]const u8) = .empty;
-        for (app.listing.items) |i| if (i.picked) names.append(a, a.dupe(u8, i.name) catch "") catch {};
-        app.cut = .{ .arena = arena, .in = a.dupe(u8, app.listing.path) catch "", .names = names.items };
-        app.cut.?.arena = arena;
+        const paths = app.pickedPaths(arena.allocator()) catch return arena.deinit();
+        app.cut = .{ .arena = arena, .paths = paths };
     }
     pub fn isCut(app: *const App, i: *const list.Item) bool {
         const c = app.cut orelse return false;
-        if (!std.mem.eql(u8, c.in, app.listing.path)) return false;
-        for (c.names) |n| if (std.mem.eql(u8, n, i.name)) return true;
+        for (c.paths) |p| if (app.isAt(i, p)) return true;
         return false;
     }
 
@@ -785,14 +1062,14 @@ pub const App = struct {
             .name => {
                 const c = app.cursor orelse return;
                 if (c >= app.order.items.len or words.len == 0 or std.mem.eql(u8, words, app.item(c).name)) return;
-                const path = fs.joinPath(app.gpa, app.listing.path, app.item(c).name) catch return;
+                const path = app.pathOf(app.gpa, app.item(c)) catch return;
                 defer app.gpa.free(path);
                 app.do(.{ .rename = .{ .path = path, .name = words } });
             },
             .path => {
                 if (words.len == 0) return;
                 var buf: [linux.PATH_MAX]u8 = undefined;
-                const full = (if (words[0] == '~') std.fmt.bufPrint(&buf, "{s}{s}", .{ app.home, words[1..] }) else if (words[0] == '/') std.fmt.bufPrint(&buf, "{s}", .{words}) else std.fmt.bufPrint(&buf, "{s}/{s}", .{ app.listing.path, words })) catch return;
+                const full = (if (words[0] == '~') std.fmt.bufPrint(&buf, "{s}{s}", .{ app.home, words[1..] }) else if (words[0] == '/') std.fmt.bufPrint(&buf, "{s}", .{words}) else std.fmt.bufPrint(&buf, "{s}/{s}", .{ app.base(), words })) catch return;
                 const clean = std.fs.path.resolvePosix(app.gpa, &.{full}) catch return;
                 defer app.gpa.free(clean);
                 app.go(clean, .new);
@@ -818,6 +1095,10 @@ pub const App = struct {
         app.dirty = true;
     }
 
+    /// Whether the search field shows.
+    pub fn seeking(app: *const App) bool {
+        return app.searching or app.find.items.len > 0;
+    }
     fn seek(app: *App, s: []const u8) void {
         app.find.appendSlice(app.gpa, s) catch {};
         app.found();
@@ -828,7 +1109,7 @@ pub const App = struct {
         app.arrange();
         app.cursor = null;
         if (app.find.items.len > 0 and app.order.items.len > 0) app.pickOnly(0);
-        app.hover = null;
+        app.point();
     }
 
     pub fn key(app: *App, e: *const input.KeyEvent, now: u64) Want {
@@ -848,6 +1129,7 @@ pub const App = struct {
                 .enter, .kp_enter, .space => if (m.hover) |h| return app.choose(h),
                 else => {},
             }
+            app.showLine();
             return .nothing;
         }
         if (app.editing != .no) {
@@ -866,6 +1148,20 @@ pub const App = struct {
                 .escape => return app.answer(@intCast(a.answers.len - 1)),
                 .enter, .kp_enter => if (!held) return app.answer(0),
                 else => {},
+            }
+            return .nothing;
+        }
+        if (app.peek) {
+            switch (e.key) {
+                .escape => app.peek = false,
+                .space => if (!held) {
+                    app.peek = false;
+                },
+                .enter, .kp_enter => if (!held) {
+                    app.peek = false;
+                    return app.open();
+                },
+                else => _ = app.arrow(e, true),
             }
             return .nothing;
         }
@@ -898,7 +1194,12 @@ pub const App = struct {
                 if (e.mods.shift) app.again(&app.redo, true) else app.takeBack();
             } else if (e.isKey(.y)) app.again(&app.redo, true) else if (e.isKey(.h)) _ = app.act(.hidden) else if (e.isKey(.n)) return if (e.mods.shift) app.act(.folder) else .window else if (e.isKey(.l)) {
                 app.editing = .path;
-                app.field.set(app.gpa, if (app.inTrash()) "" else app.listing.path, std.math.maxInt(usize));
+                app.field.set(app.gpa, if (app.isVirtual()) "" else app.listing.path, std.math.maxInt(usize));
+            } else if (e.isKey(.f)) {
+                if (!app.seeking()) return app.act(.search);
+            } else if (e.isKey(.digit_1) or e.isKey(.digit_2)) {
+                // Beside the folder above there are only names, whatever the view.
+                if (app.panes() != .columns) return app.act(.{ .view = if (e.isKey(.digit_1)) .list else .grid });
             } else if (e.isKey(.q) or e.isKey(.w)) return .close else if (e.isKey(.r)) app.reload();
             return .nothing;
         }
@@ -913,41 +1214,61 @@ pub const App = struct {
             return .nothing;
         }
         if (e.mods.super) return .nothing;
-        const c: isize = if (app.cursor) |x| @intCast(x) else -1;
-        const page: isize = @trunc((app.floor() - bar_h) / row_h - 1);
+        if (app.arrow(e, false)) return .nothing;
         switch (e.key) {
-            .down => app.step(c + 1, e.mods.shift),
-            .up => app.step(if (c < 0) @as(isize, @intCast(app.order.items.len)) - 1 else c - 1, e.mods.shift),
-            .page_down => app.step(c + page, e.mods.shift),
-            .page_up => app.step(c - page, e.mods.shift),
-            .home => app.step(0, e.mods.shift),
-            .end => app.step(std.math.maxInt(isize) - 1, e.mods.shift),
             .enter, .kp_enter => if (!held) return if (app.choosing != null and app.picked() == 0) app.accept() else app.open(),
             .f2 => app.rename(),
             .f5 => app.reload(),
+            .f9 => if (!held) return app.act(.panes),
+            // Up and down in a list; in a grid these two only move.
+            .left => if (!held) app.up(),
+            .right => if (!held) if (app.looked()) |i| if (opens(i)) app.enter(i),
             .delete => if (!held) app.discard(),
             .backspace => if (app.find.items.len > 0) {
                 var n = app.find.items.len - 1;
                 while (n > 0 and app.find.items[n] & 0xc0 == 0x80) n -= 1;
                 app.find.shrinkRetainingCapacity(n);
                 app.found();
+            } else if (app.searching) {
+                app.searching = false;
             } else if (!held) app.up(),
             .escape => if (app.worker.now() != null) app.worker.stop() else if (app.note_len > 0) {
                 app.note_len = 0;
-            } else if (app.find.items.len > 0) {
-                app.find.clearRetainingCapacity();
-                app.found();
+            } else if (app.seeking()) {
+                _ = app.act(.search);
             } else if (app.picked() > 0) {
                 app.pickNone();
                 app.cursor = null;
             } else if (!held) return .close,
             else => {
                 const s = e.text();
-                if (s.len == 0 or s[0] == ' ' and app.find.items.len == 0) return .nothing;
-                app.seek(s);
+                if (s.len == 0) return .nothing;
+                // A space belongs to what is being looked for, or else asks to look closer.
+                if (s[0] == ' ' and app.find.items.len == 0) app.peek = !held and app.looked() != null else app.seek(s);
             },
         }
         return .nothing;
+    }
+
+    /// Moves to another item, if `e` is a key for that. `all`: left and right move in a list too.
+    fn arrow(app: *App, e: *const input.KeyEvent, all: bool) bool {
+        const l = app.layout();
+        const n: isize = @intCast(app.order.items.len);
+        const c: isize = if (app.cursor) |x| @intCast(x) else -1;
+        const across: isize = @intCast(l.across);
+        const page: isize = @trunc(@max(1, l.items.h / l.pitch() - 1));
+        app.step(switch (e.key) {
+            .down => if (c < 0) 0 else c + across,
+            .up => if (c < 0) n - 1 else c - across,
+            .left => if (l.view == .grid or all) c - 1 else return false,
+            .right => if (l.view == .grid or all) c + 1 else return false,
+            .page_down => c + page * across,
+            .page_up => c - page * across,
+            .home => 0,
+            .end => n,
+            else => return false,
+        }, e.mods.shift);
+        return true;
     }
 
     // ── The menu ──
@@ -959,7 +1280,12 @@ pub const App = struct {
     }
 
     fn choose(app: *App, n: usize) Want {
-        const a = app.menu.?.lines[n].act;
+        const m = &app.menu.?;
+        const a = m.lines[n].act;
+        if (a == .places) {
+            app.press(a, m.from);
+            return .nothing;
+        }
         // A path in it lives in the menu: copied before that goes.
         if (a == .go) {
             const p = app.gpa.dupe(u8, a.go) catch return .nothing;
@@ -972,135 +1298,164 @@ pub const App = struct {
         return app.act(a);
     }
 
-    /// Opens a menu that grows from `from`.
-    pub fn openMenu(app: *App, arena: std.heap.ArenaAllocator, lines: []const Line, from: [2]f32) void {
+    /// Opens a menu that grows from `from`: under it, or above where there is no room. Without
+    /// lines there is none: in recent, say, when another app asks for a file.
+    pub fn openMenu(app: *App, arena: std.heap.ArenaAllocator, lines: []const Line, from: Rect) void {
         app.closeMenu();
-        var w: f32 = 120;
-        var h: f32 = 10;
-        for (lines) |l| {
-            const left: f32 = if (l.icon.len > 0) 30 else 0;
-            const right: f32 = if (l.hint.len > 0) 28 + text.measure(app.fonts, draw_mod.hint_style, l.hint) else if (l.on) 24 else 0;
-            w = @max(w, 34 + left + text.measure(app.fonts, draw_mod.menu_style, l.words) + right);
-            h += menu_row + @as(f32, if (l.gap) 9 else 0);
-        }
-        w = @min(@ceil(w), app.size[0] - 8);
-        const x = std.math.clamp(from[0], 4, @max(4, app.size[0] - w - 4));
-        const y = std.math.clamp(from[1], 4, @max(4, app.size[1] - h - 4));
-        app.menu = .{ .arena = arena, .lines = lines, .from = from, .at = .{ @round(x), @round(y) }, .size = .{ w, h }, .when = app.now };
-        app.animate(app.now + 160 * ms);
-        app.hover = null;
+        if (lines.len == 0) return arena.deinit();
+        const size = draw_mod.menuSize(app, lines);
+        const w = @min(size[0], app.size[0] - 14);
+        const h = @min(size[1], app.size[1] - 12);
+        const below = @max(6, from.bottom() + 3);
+        const y = if (below + h + 6 <= app.size[1]) below else @max(6, @min(from.y - 3, app.size[1] - 6) - h);
+        app.menu = .{ .arena = arena, .lines = lines, .from = from, .box = .{ .x = std.math.clamp(from.x, 6, @max(6, app.size[0] - w - 6)), .y = y, .w = w, .h = h }, .when = app.now };
+        app.animate(95 * ms);
+        app.point();
+    }
+
+    /// Scrolls the menu to the line the keys are at.
+    fn showLine(app: *App) void {
+        const m = if (app.menu) |*m| m else return;
+        const r = draw_mod.lineAt(m, m.hover orelse return);
+        if (r.y < m.box.y + 6) m.scroll -= m.box.y + 6 - r.y;
+        if (r.bottom() > m.box.bottom() - 6) m.scroll += r.bottom() - m.box.bottom() + 6;
+    }
+
+    fn scrollMenu(app: *App, by: f32) void {
+        const m = if (app.menu) |*m| m else return;
+        m.scroll = std.math.clamp(m.scroll + by, 0, draw_mod.menuSize(app, m.lines)[1] - m.box.h);
+        app.dirty = true;
     }
 
     /// The menu for what is picked, or for the folder. `openers` are programs that can open it.
-    pub fn fileMenu(app: *App, openers: []const []const u8, from: [2]f32) void {
+    pub fn fileMenu(app: *App, openers: []const []const u8, at: [2]f32) void {
         var arena: std.heap.ArenaAllocator = .init(app.gpa);
-        const a = arena.allocator();
         var l: std.ArrayList(Line) = .empty;
+        const a = arena.allocator();
+        (if (app.picked() > 0) app.fileLines(a, &l, openers) else app.folderLines(a, &l)) catch return arena.deinit();
+        app.openMenu(arena, l.items, .{ .x = at[0], .y = at[1] });
+    }
+
+    fn fileLines(app: *App, a: std.mem.Allocator, l: *std.ArrayList(Line), openers: []const []const u8) !void {
         const n = app.picked();
-        build: {
-            if (app.inTrash()) {
-                if (n > 0) {
-                    l.append(a, .{ .words = "Put back", .act = .restore }) catch break :build;
-                    l.append(a, .{ .words = "Delete for good", .act = .erase, .hint = "Del" }) catch break :build;
-                }
-                l.append(a, .{ .words = "Empty trash", .act = .empty, .gap = n > 0 }) catch break :build;
-            } else if (n > 0) {
-                l.append(a, .{ .words = "Open", .act = .open, .hint = "Enter" }) catch break :build;
-                if (app.choosing == null) for (openers, 0..) |o, i| l.append(a, .{ .words = a.print("Open with {s}", .{o}) catch break :build, .act = .{ .open_with = i } }) catch break :build;
-                l.append(a, .{ .words = "Cut", .act = .cut, .hint = "Ctrl X", .gap = true }) catch break :build;
-                l.append(a, .{ .words = "Copy", .act = .copy, .hint = "Ctrl C" }) catch break :build;
-                l.append(a, .{ .words = "Copy path", .act = .copy_path, .hint = "Ctrl Shift C" }) catch break :build;
-                if (n == 1) l.append(a, .{ .words = "Rename", .act = .rename, .hint = "F2", .gap = true }) catch break :build;
-                l.append(a, .{ .words = "Move to trash", .act = .discard, .hint = "Del", .gap = n > 1 }) catch break :build;
-            } else {
-                l.append(a, .{ .words = "New folder", .act = .folder, .hint = "Ctrl Shift N" }) catch break :build;
-                l.append(a, .{ .words = "Paste", .act = .paste, .hint = "Ctrl V" }) catch break :build;
-                if (app.choosing == null) l.append(a, .{ .words = "Open a terminal here", .act = .terminal, .gap = true }) catch break :build;
-                if (app.choosing == null) l.append(a, .{ .words = "New window", .act = .window, .hint = "Ctrl N" }) catch break :build;
-            }
+        if (app.inTrash()) {
+            try l.append(a, .{ .words = "Put back", .act = .restore, .symbol = .restore });
+            try l.append(a, .{ .words = "Delete for good", .act = .erase, .symbol = .trash, .hint = "Del" });
+            return l.append(a, .{ .words = "Empty trash", .act = .empty, .symbol = .trash, .gap = true });
         }
-        app.openMenu(arena, l.items, from);
+        const one = app.looked();
+        try l.append(a, .{ .words = "Open", .act = .open, .symbol = if (one != null and one.?.folder) .folder else .show, .hint = "Enter" });
+        if (app.choosing == null) for (openers, 0..) |o, i| try l.append(a, .{ .words = try a.print("Open with {s}", .{o}), .act = .{ .open_with = i }, .symbol = .outside });
+        if (one != null and one.?.full != null) try l.append(a, .{ .words = "Show in folder", .act = .reveal, .symbol = .forward });
+        const starred = for (try app.pickedPaths(a)) |p| {
+            if (!app.extras.isStarred(p)) break false;
+        } else true;
+        try l.append(a, .{ .words = if (starred) "Remove star" else "Star", .act = .{ .star = !starred }, .symbol = .star });
+        try l.append(a, .{ .words = "Cut", .act = .cut, .symbol = .cut, .hint = "Ctrl X", .gap = true });
+        try l.append(a, .{ .words = "Copy", .act = .copy, .symbol = .copy, .hint = "Ctrl C" });
+        try l.append(a, .{ .words = "Copy path", .act = .copy_path, .symbol = .link, .hint = "Ctrl Shift C" });
+        if (n == 1) try l.append(a, .{ .words = "Rename", .act = .rename, .symbol = .edit, .hint = "F2" });
+        try l.append(a, .{ .words = "Move to Trash", .act = .discard, .symbol = .trash, .hint = "Del", .gap = true });
     }
 
-    fn sortMenu(app: *App, from: [2]f32) void {
-        var arena: std.heap.ArenaAllocator = .init(app.gpa);
-        const lines = arena.allocator().dupe(Line, &.{
-            .{ .words = "A to Z", .act = .{ .sort = .name }, .on = app.sort == .name },
-            .{ .words = "Newest first", .act = .{ .sort = .newest }, .on = app.sort == .newest },
-            .{ .words = "Largest first", .act = .{ .sort = .largest }, .on = app.sort == .largest },
-            .{ .words = "Hidden files", .act = .hidden, .on = app.hidden, .gap = true },
-        }) catch return;
-        app.openMenu(arena, lines, from);
+    fn folderLines(app: *App, a: std.mem.Allocator, l: *std.ArrayList(Line)) !void {
+        if (app.inTrash()) return l.append(a, .{ .words = "Empty trash", .act = .empty, .symbol = .trash, .gap = l.items.len > 0 });
+        const from = l.items.len;
+        if (!app.isVirtual()) {
+            try l.append(a, .{ .words = "New folder", .act = .folder, .symbol = .new_folder, .hint = "Ctrl Shift N" });
+            if (app.can_paste) try l.append(a, .{ .words = "Paste", .act = .paste, .symbol = .paste, .hint = "Ctrl V" });
+        }
+        if (app.choosing == null) {
+            const gap = l.items.len > from;
+            if (!app.isVirtual()) try l.append(a, .{ .words = "Open a terminal here", .act = .terminal, .symbol = .terminal, .gap = gap });
+            try l.append(a, .{ .words = "New window", .act = .window, .symbol = .window, .hint = "Ctrl N" });
+        }
+        if (from < l.items.len) l.items[from].gap = from > 0;
     }
 
-    fn filterMenu(app: *App, from: [2]f32) void {
-        const c = &(app.choosing orelse return);
+    /// The menu of a button in the window, at `from`.
+    fn press(app: *App, a: Act, from: Rect) void {
         var arena: std.heap.ArenaAllocator = .init(app.gpa);
         var l: std.ArrayList(Line) = .empty;
-        for (c.filters[0..@min(c.filters.len, 12)], 0..) |f, i| l.append(arena.allocator(), .{ .words = f.name, .act = .{ .filter = i }, .on = i == c.filter }) catch return;
+        app.menuLines(arena.allocator(), &l, a) catch return arena.deinit();
         app.openMenu(arena, l.items, from);
     }
 
-    fn placesMenu(app: *App, from: [2]f32) void {
-        var arena: std.heap.ArenaAllocator = .init(app.gpa);
-        const a = arena.allocator();
-        var l: std.ArrayList(Line) = .empty;
-        for (app.places) |p| l.append(a, .{ .words = p.name, .act = .{ .go = p.path }, .icon = p.icon }) catch return;
-        var gap = true;
-        const mounts = trash_mod.mounts(a) catch &.{};
-        for (mounts) |m| for ([_][]const u8{ "/run/media/", "/media/", "/mnt/" }) |p| if (std.mem.startsWith(u8, m, p)) {
-            l.append(a, .{ .words = fs.baseName(m), .act = .{ .go = m }, .icon = &.{ "drive-removable-media", "drive-harddisk" }, .gap = gap }) catch return;
-            gap = false;
-        };
-        l.append(a, .{ .words = "Computer", .act = .{ .go = "/" }, .icon = &.{ "computer", "drive-harddisk" }, .gap = gap }) catch return;
-        l.append(a, .{ .words = "Trash", .act = .{ .go = list.trash_path }, .icon = &.{"user-trash"} }) catch return;
-        app.openMenu(arena, l.items, from);
+    fn menuLines(app: *App, a: std.mem.Allocator, l: *std.ArrayList(Line), what: Act) !void {
+        switch (what) {
+            .more => {
+                const places = app.place != null or app.isVirtual();
+                try l.append(a, .{ .words = if (app.alone) (if (places) "Show sidebar" else "Show columns") else if (places) "Hide sidebar" else "Hide side panes", .act = .panes, .symbol = .sidebar, .hint = "F9" });
+                if (app.panes() != .places) try l.append(a, .{ .words = "Places", .act = .places, .symbol = .home });
+                try l.append(a, .{ .words = if (app.seeking()) "Close search" else "Search here", .act = .search, .symbol = .search, .hint = "Ctrl F" });
+                try app.folderLines(a, l);
+                if (app.picked() > 0) {
+                    if (app.inTrash()) l.items.len -= 1; // the picked ones' lines have it too
+                    const from = l.items.len;
+                    try app.fileLines(a, l, &.{});
+                    l.items[from].gap = true;
+                }
+            },
+            .places => for (app.places, 0..) |p, i| try l.append(a, .{ .words = p.name, .act = .{ .go = p.path }, .symbol = p.symbol, .gap = i > 0 and p.group != app.places[i - 1].group, .on = if (app.place == i) .check else null }),
+            .sorting => {
+                const s = app.sorted();
+                for ([_]list.Sort.Key{ .name, .size, .when }) |k| try l.append(a, .{ .words = draw_mod.heading(app, k), .act = .{ .sort = k }, .on = if (s.key == k) (if ((k == .name) == !s.back) .up else .down) else null });
+                try l.append(a, .{ .words = "Hidden files", .act = .hidden, .hint = "Ctrl H", .on = if (app.hidden) .check else null, .gap = true });
+            },
+            .filters => {
+                const c = app.choosing.?;
+                for (c.filters[0..@min(c.filters.len, 12)], 0..) |f, i| try l.append(a, .{ .words = f.name, .act = .{ .filter = i }, .on = if (i == c.filter) .check else null });
+            },
+            .fold => |n| {
+                var buf: [draw_mod.max_crumbs]draw_mod.Crumb = undefined;
+                for (draw_mod.trail(app, &buf)[1 .. n + 1]) |c| try l.append(a, .{ .words = c.words, .act = .{ .go = try a.dupe(u8, app.listing.path[0..c.end]) }, .symbol = .folder });
+            },
+            else => unreachable,
+        }
     }
 
     pub fn menuLineAt(app: *const App, p: [2]f32) ?usize {
-        const m = app.menu orelse return null;
-        if (p[0] < m.at[0] or p[0] >= m.at[0] + m.size[0]) return null;
-        var y = m.at[1] + 5;
-        for (m.lines, 0..) |l, i| {
-            if (l.gap) y += 9;
-            if (p[1] >= y and p[1] < y + menu_row) return i;
-            y += menu_row;
-        }
+        const m = if (app.menu) |*m| m else return null;
+        if (!m.box.inset(1).contains(p[0], p[1])) return null;
+        for (0..m.lines.len) |i| if (draw_mod.lineAt(m, i).contains(p[0], p[1])) return i;
         return null;
     }
 
-    // ── The strip at the bottom ──
+    // ── The bottom bar ──
 
-    pub const Strip = enum { none, ask, busy, note, picked };
-    pub fn strip(app: *const App) Strip {
+    /// What the bottom bar is about.
+    pub const Showing = enum { ask, busy, note, files };
+    pub fn showing(app: *const App) Showing {
         if (app.ask != null) return .ask;
         if (app.worker.now()) |n| if (app.now -| n.since > 250 * ms) return .busy;
         if (app.note_len > 0 and app.note_until > app.now) return .note;
-        if (app.picked() > 1) return .picked;
-        return .none;
+        return .files;
     }
 
     // ── The pointer ──
 
+    /// Finds what is under the pointer.
     fn point(app: *App) void {
         const p = app.pointer;
         var row: ?usize = null;
+        var hot: ?Rect = null;
         if (app.menu) |*m| {
             const h = if (p) |x| app.menuLineAt(x) else null;
             if (h != null and h != m.hover) {
                 m.hover = h;
                 app.dirty = true;
             }
-        } else if (p) |x| row = if (draw_mod.stripAt(app, x)) null else app.rowAt(x);
-        if (row != app.hover) app.dirty = true;
+        } else if (p) |x| {
+            if (draw_mod.hit(app, x)) |b| hot = b.r else if (!app.peek) row = app.rowAt(x);
+        }
+        if (row != app.hover or !std.meta.eql(hot, app.hot)) app.dirty = true;
         app.hover = row;
+        app.hot = hot;
     }
 
-    pub fn shape(app: *const App) input.Shape {
+    pub fn shape(app: *App) input.Shape {
         const p = app.pointer orelse return .default;
-        if (app.menu == null and (draw_mod.barAt(app, p) != null or draw_mod.stripAct(app, p) != null)) return .pointer;
-        if (app.menu == null) if (draw_mod.footAt(app, p)) |h| return if (h == .name) .text else .pointer;
-        return .default;
+        return if (app.menu == null and draw_mod.fieldAt(app, p) != null) .text else .default;
     }
 
     pub fn mouse(app: *App, f: *const input.Frame, now: u64) Want {
@@ -1108,23 +1463,33 @@ pub const App = struct {
         const b = input.pointer.button;
         if (f.left != 0) app.pointer = null;
         if (f.surface != 0) app.pointer = .{ f.x, f.y };
-        if (f.scroll.any() and app.menu == null) {
-            const steps: f32 = @floatFromInt(f.scroll.steps120[1]);
-            if (steps != 0) app.scrollTo(app.target + steps / 120 * row_h * 3, true) else if (f.scroll.dy != 0) app.scrollTo(app.target + f.scroll.dy, false);
-        }
+        if (f.scroll.any()) app.wheel(f);
         app.point();
         if (f.pressed(b.side) or f.pressed(b.back)) app.travel(&app.behind, &app.ahead);
         if (f.pressed(b.extra) or f.pressed(b.forward)) app.travel(&app.ahead, &app.behind);
         const p = app.pointer orelse return .nothing;
         if (f.released(b.left) or f.cancelled) {
-            if (app.sweep != null) app.dirty = true;
+            if (app.sweep != null or app.held != null) app.dirty = true;
             app.sweep = null;
             app.grab = null;
+            const held = app.held;
+            app.held = null;
+            // A folder opens when the button comes up on it.
+            if (held) |h| if (h.on == .folder and !f.cancelled and app.hover == h.on.folder and opens(app.item(h.on.folder))) {
+                app.went = .{ .at = p, .when = now };
+                app.enter(app.item(h.on.folder));
+                return .nothing;
+            };
         }
+        if (app.held) |h| if (@max(@abs(p[0] - h.at[0]), @abs(p[1] - h.at[1])) > still_px) {
+            app.held = null;
+            app.dirty = true;
+            if (h.on == .bar) return .drag;
+        };
         if (app.grab) |g| {
-            const s = draw_mod.thumb(app) orelse return .nothing;
-            const room = app.floor() - bar_h - 6 - s.h;
-            app.scrollTo((p[1] - g - bar_h - 3) / @max(room, 1) * app.deepest(), false);
+            const l = app.layout();
+            const s = app.barOf(&l) orelse return .nothing;
+            app.scrollTo((p[1] - g - l.items.y - 3) / @max(l.items.h - 6 - s.h, 1) * app.deepest(), false);
             return .nothing;
         }
         if (app.sweep) |from| if (f.moved) app.sweepTo(from, p);
@@ -1132,61 +1497,60 @@ pub const App = struct {
         const right = f.pressed(b.right);
         if (!left and !right) return .nothing;
         app.dirty = true;
-        if (app.menu != null) {
+        const again_ = if (app.went) |w| left and now -| w.when < twice_ns and @max(@abs(p[0] - w.at[0]), @abs(p[1] - w.at[1])) <= still_px else false;
+        const on_bar = again_ and app.went.?.bar;
+        app.went = null;
+        if (app.menu) |*m| {
             if (left) if (app.menuLineAt(p)) |n| return app.choose(n);
-            const m = app.menu.?;
-            const inside = p[0] >= m.at[0] and p[0] < m.at[0] + m.size[0] and p[1] >= m.at[1] and p[1] < m.at[1] + m.size[1];
+            const inside = m.box.contains(p[0], p[1]);
             if (!inside) app.closeMenu();
             if (left or inside) return .nothing;
             app.point();
         }
-        if (app.editing != .no) {
-            if (app.editing == .name) app.typed() else app.stopEditing();
-        }
-        if (p[1] >= app.floor()) {
-            if (left) if (draw_mod.footAt(app, p)) |h| switch (h) {
-                .accept => return app.accept(),
-                .cancel => return .close,
-                .filter => app.filterMenu(p),
-                .name => {
-                    const c = &app.choosing.?;
-                    c.typing = true;
-                    c.name.caret = draw_mod.nameCaret(app, p[0]);
-                    if (!app.mods.shift) c.name.mark = c.name.caret;
-                },
-            };
+        // The second half of a double click that has already opened a folder.
+        if (again_ and !on_bar) return .nothing;
+        if (app.peek) {
+            app.peek = false;
             return .nothing;
         }
-        if (app.choosing) |*c| c.typing = false;
-        if (left) if (draw_mod.stripAct(app, p)) |a| return app.act(a);
-        if (draw_mod.stripAt(app, p)) return .nothing;
-        if (draw_mod.barAt(app, p)) |hit| switch (hit) {
-            .places => {
-                app.placesMenu(p);
-                return .nothing;
-            },
-            .new_folder => return app.act(.folder),
-            .sort => {
-                app.sortMenu(p);
-                return .nothing;
-            },
-            .crumb => |n| if (left) {
-                var buf: [linux.PATH_MAX]u8 = undefined;
-                const path = app.listing.path[0..n];
-                @memcpy(buf[0..n], path);
-                if (n < app.listing.path.len) app.go(buf[0..n], .new) else {
-                    app.target = 0;
-                    app.scrollTo(0, true);
-                }
-                return .nothing;
-            },
+        if (left) if (draw_mod.fieldAt(app, p)) |at| {
+            at.field.caret = draw_mod.caretIn(app, at, p[0]);
+            if (!app.mods.shift) at.field.mark = at.field.caret;
+            if (app.choosing) |*c| c.typing = at.field == &c.name;
+            return .nothing;
         };
-        if (left) if (draw_mod.thumb(app)) |t| if (p[0] >= app.size[0] - 12 and p[1] > bar_h) {
-            app.grab = if (p[1] >= t.y and p[1] < t.y + t.h) p[1] - t.y else t.h / 2;
+        if (app.editing == .name) app.typed() else app.stopEditing();
+        if (app.choosing) |*c| c.typing = false;
+        if (draw_mod.hit(app, p)) |hit| {
+            if (!left or hit.off) return .nothing;
+            switch (hit.act) {
+                .more, .places, .sorting, .filters, .fold => app.press(hit.act, hit.r),
+                .beside => {
+                    app.went = .{ .at = p, .when = now };
+                    return app.act(hit.act);
+                },
+                .go => |to| {
+                    app.went = .{ .at = p, .when = now };
+                    if (std.mem.eql(u8, to, app.listing.path)) app.scrollTo(0, true) else app.go(to, .new);
+                },
+                else => return app.act(hit.act),
+            }
+            return .nothing;
+        }
+        const l = app.layout();
+        if (l.bar.contains(p[0], p[1])) {
+            if (!left) return .nothing;
+            if (on_bar) return .maximize;
+            app.went = .{ .at = p, .when = now, .bar = true };
+            app.held = .{ .on = .bar, .at = p };
+            return .nothing;
+        }
+        if (!l.items.contains(p[0], p[1])) return .nothing;
+        if (left) if (app.barOf(&l)) |t| if (p[0] >= t.x) {
+            app.grab = if (p[1] >= t.y and p[1] < t.bottom()) p[1] - t.y else t.h / 2;
             return .nothing;
         };
         const row = app.hover orelse {
-            if (p[1] < bar_h) return if (left) .drag else .nothing; // the bar moves the window
             if (!app.mods.ctrl and !app.mods.shift) {
                 app.pickNone();
                 app.cursor = null;
@@ -1201,7 +1565,7 @@ pub const App = struct {
             app.cursor = row;
             return .menu;
         }
-        const twice = app.last_click.row == row and now -| app.last_click.when < 400 * ms;
+        const twice = app.last_click.row == row and now -| app.last_click.when < twice_ns;
         app.last_click = .{ .row = row, .when = if (twice) 0 else now };
         const alone = app.oneOnly();
         if (app.mods.shift and !alone) app.pickTo(row) else if (app.mods.ctrl and !alone) {
@@ -1209,6 +1573,10 @@ pub const App = struct {
             app.cursor = row;
             app.anchor = row;
         } else {
+            if (opens(app.item(row))) {
+                app.held = .{ .on = .{ .folder = row }, .at = p };
+                return .nothing;
+            }
             if (twice) return app.open();
             app.pickOnly(row);
             // Saving over a file, or under nearly its name.
@@ -1217,16 +1585,35 @@ pub const App = struct {
         return .nothing;
     }
 
+    /// Scrolls what is under the pointer.
+    fn wheel(app: *App, f: *const input.Frame) void {
+        const p = app.pointer orelse return;
+        const l = app.layout();
+        const steps: f32 = @floatFromInt(f.scroll.steps120[1]);
+        const by = if (steps != 0) steps / 120 * l.row * 3 else f.scroll.dy;
+        if (app.menu != null) return app.scrollMenu(by);
+        if (app.peek) return;
+        if (l.side.contains(p[0], p[1])) {
+            app.side_top = std.math.clamp(app.side_top + by, 0, app.sideDeepest(&l));
+        } else if (l.info.contains(p[0], p[1])) {
+            app.info_top = std.math.clamp(app.info_top + by, 0, draw_mod.infoDeepest(app, &l));
+        } else return app.scrollTo(app.target + by, steps != 0);
+        app.dirty = true;
+    }
+
     fn sweepTo(app: *App, from: [2]f32, p: [2]f32) void {
-        const a = from[1] - bar_h;
-        const b = p[1] + app.top() - bar_h;
-        if (@abs(a - b) < 4) return;
+        const y = p[1] + app.top();
+        if (@max(@abs(from[0] - p[0]), @abs(from[1] - y)) < still_px) return;
+        const l = app.layout();
         // Past the edge: the list moves along.
-        if (p[1] > app.floor() - 12) app.scrollTo(app.target + 8, false);
-        if (p[1] < bar_h + 6) app.scrollTo(app.target - 8, false);
+        if (p[1] > l.items.bottom() - 12) app.scrollTo(app.target + 8, false);
+        if (p[1] < l.items.y + 6) app.scrollTo(app.target - 8, false);
+        const box: Rect = .fromCorners(@min(from[0], p[0]), @min(from[1], y), @max(from[0], p[0]), @max(from[1], y));
         for (app.order.items, 0..) |o, r| {
-            const y = @as(f32, @floatFromInt(r)) * row_h;
-            app.listing.items[o].picked = y < @max(a, b) and y + row_h > @min(a, b);
+            const it = l.item(r);
+            // In a list the box may be drawn beside the names.
+            const hit = it.y < box.bottom() and it.bottom() > box.y and (l.view == .list or it.x < box.right() and it.right() > box.x);
+            app.listing.items[o].picked = hit;
         }
         app.dirty = true;
     }
@@ -1234,9 +1621,11 @@ pub const App = struct {
     pub fn paint(app: *App, canvas: *zui.draw.Canvas, now: u64) void {
         app.now = now;
         if (app.note_len > 0 and now >= app.note_until) app.note_len = 0;
-        // The strip came or went, or the window changed size.
+        // The window changed size, or a line at the bottom came or went.
         if (app.target > app.deepest()) app.scrollTo(app.target, false);
-        draw_mod.paint(app, canvas, now);
+        const l = app.layout();
+        app.side_top = @min(app.side_top, app.sideDeepest(&l));
+        draw_mod.paint(app, canvas);
     }
 };
 

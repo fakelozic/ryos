@@ -21,7 +21,8 @@ Four apps for the desktop, each its own Zig package on [zui](https://github.com/
 app's folder, `zig build -Doptimize=ReleaseSafe` and `zig build test`. They draw their own window
 corners, all the same shape, without a title bar.
 
-- [`apps/buzz`](apps/buzz): files.
+- [`apps/buzz`](apps/buzz): files. Everyday folders at the side, or the folder above and a preview;
+  dark or light with the desktop. Thumbnails are made in a separate, locked-down process.
 - [`apps/glance`](apps/glance): pictures ([README](apps/glance/README.md)).
 - [`apps/tally`](apps/tally): a calculator.
 - [`apps/folio`](apps/folio): a Vim-key editor for Markdown and plain-text notes, in progress

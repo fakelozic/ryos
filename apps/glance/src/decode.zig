@@ -18,6 +18,8 @@ pub const Error = error{ Unreadable, Unsupported, Broken, TooBig, NoDecoder, Out
 pub const max_pixels: u64 = 220_000_000;
 /// What this thread's current picture may have.
 threadlocal var room: u64 = max_pixels;
+/// The longest side it is wanted at, for `small`; 0 for all there is.
+threadlocal var wanted: u32 = 0;
 /// The most all frames of an animation may hold, in pixels; past it only the first ones play.
 pub const max_animation: u64 = 100_000_000;
 
@@ -69,24 +71,55 @@ pub fn known(name: []const u8) bool {
 
 /// Reads and decodes the file. What it is comes from its first bytes, not its name.
 pub fn open(path: [*:0]const u8, limit: u64) Error!Picture {
-    const data = try slurp(path);
+    const fd = sys.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true, .NONBLOCK = true }, 0) catch return error.Unreadable;
+    defer sys.close(fd);
+    const data = try slurp(fd);
     defer pages.free(data);
     room = limit;
     return decode(data);
 }
 
 pub fn decode(data: []const u8) Error!Picture {
-    const starts = std.mem.startsWith;
-    if (starts(u8, data, "\x89PNG\r\n\x1a\n")) return png(data);
-    if (starts(u8, data, "\xff\xd8\xff")) return jpeg(data);
-    if (starts(u8, data, "GIF8")) return gif.decode(data);
-    if (data.len > 12 and starts(u8, data, "RIFF") and std.mem.eql(u8, data[8..12], "WEBP")) return webp(data);
-    return error.Unsupported;
+    return switch (Format.of(data) orelse return error.Unsupported) {
+        .png => png(data),
+        .jpeg => jpeg(data),
+        .gif => gif.decode(data),
+        .webp => webp(data),
+    };
 }
 
-fn slurp(path: [*:0]const u8) Error![]u8 {
-    const fd = sys.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true, .NONBLOCK = true }, 0) catch return error.Unreadable;
-    defer sys.close(fd);
+/// Decodes a picture that will be shown at most `side` pixels long, with less work: a JPEG is read
+/// at a half, a quarter or an eighth where that is still enough, and an animation is its first
+/// frame. What comes back may be bigger than `side`.
+pub fn small(data: []const u8, side: u32, limit: u64) Error!Picture {
+    room = limit;
+    wanted = side;
+    defer {
+        room = max_pixels;
+        wanted = 0;
+    }
+    return decode(data);
+}
+
+pub const Format = enum {
+    png,
+    jpeg,
+    gif,
+    webp,
+
+    /// What the first bytes of a file say it is.
+    pub fn of(data: []const u8) ?Format {
+        const starts = std.mem.startsWith;
+        if (starts(u8, data, "\x89PNG\r\n\x1a\n")) return .png;
+        if (starts(u8, data, "\xff\xd8\xff")) return .jpeg;
+        if (starts(u8, data, "GIF8")) return .gif;
+        if (data.len > 12 and starts(u8, data, "RIFF") and std.mem.eql(u8, data[8..12], "WEBP")) return .webp;
+        return null;
+    }
+};
+
+/// All of an open file, in memory of its own.
+pub fn slurp(fd: sys.fd_t) Error![]u8 {
     const st = sys.fstat(fd) catch return error.Unreadable;
     if (st.kind != .file or st.size == 0) return error.Unreadable;
     if (st.size > 1 << 30) return error.TooBig;
@@ -209,6 +242,11 @@ fn jpeg(data: []const u8) Error!Picture {
     var sub: c_int = 0;
     var space: c_int = 0;
     if (lib.tjDecompressHeader3(tj, data.ptr, data.len, &w, &h, &sub, &space) != 0 or w <= 0 or h <= 0) return error.Broken;
+    // The library can leave detail out as it reads, which is several times faster.
+    var by: c_int = 1;
+    while (wanted > 0 and by < 8 and @divFloor(@max(w, h), by * 2) >= wanted) by *= 2;
+    w = @divCeil(w, by);
+    h = @divCeil(h, by);
     const pixels = try blank(@intCast(w), @intCast(h));
     errdefer pages.free(pixels);
     const bgra = 8;
@@ -292,7 +330,7 @@ pub const Film = struct {
 
     pub fn hasRoom(f: *const Film) bool {
         const each = @as(u64, f.width) * f.height;
-        return f.list.items.len == 0 or (f.list.items.len + 1) * each <= max_animation;
+        return f.list.items.len == 0 or (wanted == 0 and (f.list.items.len + 1) * each <= max_animation);
     }
 
     /// Takes `pixels`, also when it fails.
@@ -365,6 +403,35 @@ test "a real PNG, JPEG and WebP decode through the system's libraries" {
         try std.testing.expect(bottom & 0xff > 200 and bottom >> 16 & 0xff < 60);
     }
     if (missing) return error.SkipZigTest;
+}
+
+test "a JPEG is read smaller when little of it is wanted, and an animation is one frame" {
+    // 640×400, saved with Exif orientation 6: it stands on its side.
+    const photo = @embedFile("testdata/turned.jpg");
+    const cases = [_][3]u32{ .{ 1000, 400, 640 }, .{ 321, 400, 640 }, .{ 320, 200, 320 }, .{ 100, 100, 160 }, .{ 10, 50, 80 } };
+    for (cases) |c| {
+        var p = small(photo, c[0], max_pixels) catch |err| return if (err == error.NoDecoder) error.SkipZigTest else err;
+        defer p.deinit();
+        try std.testing.expectEqual(c[1], p.width);
+        try std.testing.expectEqual(c[2], p.height);
+        // Its left half was red as it lay: standing, that is the top.
+        const top = p.frames[0].pixels[p.width / 2];
+        const bottom = p.frames[0].pixels[p.frames[0].pixels.len - p.width / 2];
+        try std.testing.expect(top >> 16 & 0xff > 200 and top & 0xff < 60);
+        try std.testing.expect(bottom & 0xff > 200 and bottom >> 16 & 0xff < 60);
+    }
+    try std.testing.expectError(error.TooBig, small(photo, 1000, 640 * 400 - 1));
+    // Afterwards everything is read whole again.
+    var all = try decode(photo);
+    defer all.deinit();
+    try std.testing.expectEqual(640, all.height);
+
+    const film = @embedFile("testdata/two.gif");
+    var one = try small(film, 100, max_pixels);
+    defer one.deinit();
+    var two = try decode(film);
+    defer two.deinit();
+    try std.testing.expect(one.frames.len == 1 and one.frames[0].delay == 0 and two.frames.len == 2);
 }
 
 test "names" {

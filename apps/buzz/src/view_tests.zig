@@ -1,0 +1,762 @@
+//! What the window shows and how it answers the mouse and the keys: panes, views, menus, renaming,
+//! recent and starred.
+
+const std = @import("std");
+const zui = @import("zui");
+const app_mod = @import("app.zig");
+const bench = @import("bench.zig");
+const draw_mod = @import("draw.zig");
+const layout = @import("layout.zig");
+const list = @import("list.zig");
+const places = @import("places.zig");
+const fs = @import("fs.zig");
+const tests = @import("app_tests.zig");
+
+const Room = tests.Room;
+const Rect = zui.draw.Rect;
+const linux = std.os.linux;
+const testing = std.testing;
+const expect = testing.expect;
+const expectEqual = testing.expectEqual;
+const expectEqualStrings = testing.expectEqualStrings;
+const gpa = testing.allocator;
+const ms = std.time.ns_per_ms;
+const left = 0x110;
+const right = 0x111;
+
+fn folder(r: *Room, name: []const u8) !void {
+    _ = try fs.ok(linux.mkdirat(linux.AT.FDCWD, try r.at(name), 0o755));
+}
+/// Finds the places again, after folders were made.
+fn findPlaces(r: *Room) !void {
+    r.b.app.places = try places.all(r.b.arena.allocator(), r.home, r.home, &.{});
+    r.b.app.reload();
+}
+fn at(r: *Room, name: []const u8) !void {
+    try expectEqualStrings(std.mem.trimEnd(u8, try r.at(name), "/"), r.b.app.listing.path);
+}
+fn paint(b: *bench.Bench) !void {
+    const w: usize = @trunc(b.app.size[0]);
+    const h: usize = @trunc(b.app.size[1]);
+    const px = try gpa.alloc(u32, w * h);
+    defer gpa.free(px);
+    var canvas: zui.draw.Canvas = .init(px, w, h, .argb8888, .one);
+    b.app.paint(&canvas, b.app.now);
+}
+/// Does what the menu's line `words` says.
+fn choose(b: *bench.Bench, words: []const u8) !app_mod.Want {
+    const m = &b.app.menu.?;
+    for (m.lines, 0..) |l, i| if (std.mem.eql(u8, l.words, words)) {
+        const r = draw_mod.lineAt(m, i);
+        return b.click(left, r.x + 20, r.y + r.h / 2);
+    };
+    std.debug.print("no line \"{s}\"\n", .{words});
+    return error.TestUnexpectedResult;
+}
+fn has(b: *bench.Bench, words: []const u8) bool {
+    for (b.app.menu.?.lines) |l| if (std.mem.eql(u8, l.words, words)) return true;
+    return false;
+}
+
+test "a click opens a folder, when the button comes up on it" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    const p = b.row(0);
+    try expectEqual(.nothing, b.button(left, true, p[0], p[1]));
+    try at(&r, "");
+    // Away from it and up: nothing. Back on it: nothing either.
+    b.move(p[0], p[1] + 60);
+    _ = b.button(left, false, p[0], p[1]);
+    try at(&r, "");
+    _ = b.button(left, true, p[0], p[1]);
+    b.move(p[0] + 3, p[1]);
+    _ = b.button(left, false, p[0] + 3, p[1]);
+    try at(&r, "docs");
+    // The second half of a double click reaches nothing in the new folder: `deep` is under it now.
+    try expectEqual(0, b.app.hover);
+    b.app.now += 150 * ms;
+    b.press(left, p[0] + 3, p[1]);
+    try at(&r, "docs");
+    try r.shows("deep|notes.txt");
+    // A click of its own does.
+    b.app.now += 500 * ms;
+    b.press(left, p[0] + 3, p[1]);
+    try at(&r, "docs/deep");
+}
+
+test "one click picks a file, two open it; other clicks pick folders" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    try expectEqual(.nothing, b.clickRow(left, 2));
+    try r.shows("docs|music|[notes.txt]|photo 2.jpg|photo 10.jpg");
+    b.app.now += 100 * ms;
+    try expectEqual(.open, b.clickRow(left, 2));
+    b.app.now += 1000 * ms;
+    b.app.mods = .{ .ctrl = true };
+    _ = b.clickRow(left, 0);
+    try r.shows("[docs]|music|[notes.txt]|photo 2.jpg|photo 10.jpg");
+    b.app.mods = .{ .shift = true };
+    _ = b.clickRow(left, 1);
+    try r.shows("[docs]|[music]|notes.txt|photo 2.jpg|photo 10.jpg");
+    b.app.mods = .{};
+    try expectEqual(.menu, b.clickRow(right, 1));
+    try r.shows("[docs]|[music]|notes.txt|photo 2.jpg|photo 10.jpg");
+    try expectEqual(.menu, b.clickRow(right, 3));
+    try r.shows("docs|music|notes.txt|[photo 2.jpg]|photo 10.jpg");
+    // A box from the empty room under them.
+    const l = b.app.layout();
+    _ = b.button(left, true, l.items.right() - 20, l.items.bottom() - 10);
+    const to = b.row(1);
+    b.move(to[0], to[1]);
+    try r.shows("docs|[music]|[notes.txt]|[photo 2.jpg]|[photo 10.jpg]");
+    _ = b.button(left, false, to[0], to[1]);
+    try at(&r, "");
+}
+
+test "the bar moves the window, and twice makes it as large as the screen" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    const x = b.app.size[0] * 0.6;
+    try expectEqual(.nothing, b.button(left, true, x, 17));
+    try expectEqual(.drag, b.app.mouse(&.{ .surface = 1, .x = x + 9, .y = 17, .moved = true }, b.app.now));
+    // Only once.
+    try expectEqual(.nothing, b.app.mouse(&.{ .surface = 1, .x = x + 19, .y = 17, .moved = true }, b.app.now));
+    _ = b.button(left, false, x + 19, 17);
+    b.app.now += 1000 * ms;
+    try expectEqual(.nothing, b.click(left, x, 17));
+    b.app.now += 200 * ms;
+    try expectEqual(.maximize, b.click(left, x, 17));
+    // A third click is the first of the next two.
+    try expectEqual(.nothing, b.click(left, x, 17));
+    // A button in the bar is no part of it.
+    b.app.now += 1000 * ms;
+    const more = draw_mod.find(&b.app, .more).?;
+    try expectEqual(.nothing, b.button(left, true, more.x + 9, more.y + 9));
+    try expectEqual(.nothing, b.app.mouse(&.{ .surface = 1, .x = more.x + 60, .y = 17, .moved = true }, b.app.now));
+}
+
+test "a place has the places beside it, any other folder its own neighbours and a preview" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    try folder(&r, "Downloads");
+    try folder(&r, "Downloads/new");
+    try findPlaces(&r);
+    try expectEqual(.places, b.app.layout().panes);
+    b.app.go(try r.at("docs"), .new);
+    try expectEqual(.columns, b.app.layout().panes);
+    try expectEqualStrings("docs", b.app.beside.?.names[0]);
+    // To the one beside it, and to the one both are in.
+    _ = b.clickOn(.{ .beside = 3 });
+    try at(&r, "music");
+    b.app.now += 1000 * ms;
+    _ = b.clickOn(.{ .beside = 0 });
+    try at(&r, "");
+    b.app.now += 1000 * ms;
+    // By a place, and by another path to the same folder.
+    _ = b.clickOn(.{ .go = try r.at("Downloads") });
+    try at(&r, "Downloads");
+    try expectEqual(.places, b.app.layout().panes);
+    try expectEqualStrings("Downloads", b.app.places[b.app.place.?].name);
+    _ = try fs.ok(linux.symlinkat(try r.at("Downloads"), linux.AT.FDCWD, try r.at("docs/link")));
+    b.app.go(try r.at("docs/link"), .new);
+    try expectEqual(.places, b.app.layout().panes);
+    try expectEqualStrings("Downloads", b.app.places[b.app.place.?].name);
+    b.app.go(try r.at("docs/link/new"), .new);
+    try expectEqual(.columns, b.app.layout().panes);
+    for ([_][]const u8{ list.recent_path, list.starred_path, list.trash_path, "/" }) |p| {
+        b.app.go(p, .new);
+        try expectEqual(.places, b.app.layout().panes);
+    }
+}
+
+test "F9 hides the side panes, until another folder" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    b.key(.f9, false);
+    try expectEqual(.none, b.app.layout().panes);
+    try expectEqual(0, b.app.layout().pane.x);
+    // Looking at the same folder again changes nothing.
+    b.app.reload();
+    try expectEqual(.none, b.app.layout().panes);
+    b.key(.f9, false);
+    try expectEqual(.places, b.app.layout().panes);
+    _ = b.clickOn(.panes);
+    try expectEqual(.none, b.app.layout().panes);
+    b.app.go(try r.at("docs"), .new);
+    try expectEqual(.columns, b.app.layout().panes);
+    // The places are still in the menu, there and where there are none.
+    _ = b.clickOn(.more);
+    _ = try choose(b, "Places");
+    _ = try choose(b, "Home");
+    try at(&r, "");
+}
+
+test "a heading sorts, a second click turns it round, and other folders follow" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    try r.file("big.txt", &@as([900]u8, @splat(120)));
+    b.app.reload();
+    _ = b.clickOn(.{ .sort = .size });
+    try expectEqual(list.Sort{ .key = .size }, b.app.sort);
+    try expectEqualStrings("big.txt", b.app.item(2).name);
+    _ = b.clickOn(.{ .sort = .size });
+    try expectEqualStrings("big.txt", b.app.item(b.app.order.items.len - 1).name);
+    try expect(b.app.item(0).folder);
+    b.app.go(try r.at("docs"), .new);
+    try expectEqual(list.Sort{ .key = .size, .back = true }, b.app.sorted());
+    // By the bottom bar too.
+    _ = b.clickOn(.sorting);
+    _ = try choose(b, "Modified");
+    try expectEqual(list.Sort{ .key = .when }, b.app.sort);
+    // Recent and the trash start with the newest; what is chosen there stays there.
+    b.app.sort = .{ .key = .name };
+    b.app.go(list.trash_path, .new);
+    try expectEqual(list.Sort{ .key = .when }, b.app.sorted());
+    _ = b.clickOn(.{ .sort = .size });
+    try expectEqual(list.Sort{ .key = .size }, b.app.sorted());
+    try expectEqual(list.Sort{ .key = .name }, b.app.sort);
+    b.app.go(r.home, .new);
+    try expectEqual(list.Sort{ .key = .name }, b.app.sorted());
+}
+
+test "the arrows in a grid, and in a list" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    for (0..9) |i| try r.file(try r.arena.allocator().print("z{d}", .{i}), "");
+    b.app.reload();
+    b.key(.digit_2, true);
+    try expectEqual(.grid, b.app.layout().view);
+    const across = b.app.layout().across;
+    try expectEqual(5, across);
+    b.key(.right, false);
+    try expectEqual(0, b.app.cursor.?);
+    b.key(.right, false);
+    try expectEqual(1, b.app.cursor.?);
+    b.key(.down, false);
+    try expectEqual(1 + across, b.app.cursor.?);
+    b.key(.left, false);
+    try expectEqual(across, b.app.cursor.?);
+    b.key(.up, false);
+    try expectEqual(0, b.app.cursor.?);
+    try at(&r, "");
+    b.key(.end, false);
+    try expectEqual(13, b.app.cursor.?);
+    b.key(.down, false);
+    try expectEqual(13, b.app.cursor.?);
+    // A box in the grid takes what it touches.
+    const l = b.app.layout();
+    const one = l.item(5);
+    const gone = l.item(6);
+    _ = b.button(left, true, one.x + 20, one.bottom() + 3);
+    b.move(gone.x + 20, one.y + 30);
+    try expectEqual(2, b.app.picked());
+    _ = b.button(left, false, gone.x + 20, one.y + 30);
+    b.key(.digit_1, true);
+    try expectEqual(.list, b.app.layout().view);
+    // In a list: into the folder, and up again.
+    b.key(.home, false);
+    b.key(.right, false);
+    try at(&r, "docs");
+    b.key(.left, false);
+    try at(&r, "");
+    try expectEqualStrings("docs", b.app.looked().?.name);
+    b.key(.down, false);
+    b.key(.down, false);
+    b.key(.right, false); // a file: nothing to go into
+    try at(&r, "");
+    // Beside the folder above there are only names, but the grid is there again in a place.
+    b.key(.digit_2, true);
+    b.app.go(try r.at("docs"), .new);
+    try expectEqual(.list, b.app.layout().view);
+    b.key(.digit_1, true);
+    b.app.go(r.home, .new);
+    try expectEqual(.grid, b.app.layout().view);
+    _ = b.clickOn(.{ .view = .list });
+    try expectEqual(.list, b.app.layout().view);
+}
+
+test "Space looks closer" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    b.write(" ");
+    try expect(!b.app.peek); // nothing picked
+    _ = b.clickRow(left, 2);
+    const space: zui.input.KeyEvent = .{ .key = .space, .state = .pressed, .text_len = 1, .text_buf = [1]u8{' '} ++ @as(@FieldType(zui.input.KeyEvent, "text_buf"), @splat(0))[1..].* };
+    _ = b.app.key(&space, b.app.now);
+    try expect(b.app.peek);
+    try paint(b);
+    // The arrows go on to the next one; nothing under it can be clicked.
+    b.key(.right, false);
+    try expectEqualStrings("photo 2.jpg", b.app.looked().?.name);
+    b.key(.up, false);
+    try expectEqualStrings("notes.txt", b.app.looked().?.name);
+    try expect(b.app.peek);
+    b.move(b.row(0)[0], b.row(0)[1]);
+    try expectEqual(null, b.app.hover);
+    _ = b.app.key(&space, b.app.now);
+    try expect(!b.app.peek);
+    _ = b.app.key(&space, b.app.now);
+    b.key(.escape, false);
+    try expect(!b.app.peek);
+    try r.shows("docs|music|[notes.txt]|photo 2.jpg|photo 10.jpg");
+    _ = b.app.key(&space, b.app.now);
+    _ = b.clickRow(left, 0);
+    try expect(!b.app.peek);
+    try at(&r, "");
+    // Enter opens what is shown.
+    _ = b.app.key(&space, b.app.now);
+    try expectEqual(.open, b.app.key(&.{ .key = .enter, .state = .pressed }, b.app.now));
+    // In a search it is a letter.
+    b.write("photo");
+    _ = b.app.key(&space, b.app.now);
+    try expect(!b.app.peek);
+    try expectEqualStrings("photo ", b.app.find.items);
+}
+
+test "searching by Ctrl+F, by the button and by just typing" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    b.key(.f, true);
+    try expect(b.app.seeking());
+    b.write("mus");
+    try r.shows("[music]");
+    b.key(.f, true); // again: what is typed stays
+    try r.shows("[music]");
+    _ = b.clickOn(.search); // the × in the field
+    try expect(!b.app.seeking());
+    try r.shows("docs|music|notes.txt|photo 2.jpg|photo 10.jpg");
+    _ = b.clickOn(.search);
+    try expect(b.app.seeking());
+    b.key(.backspace, false); // empty: closed, and not up a folder
+    try expect(!b.app.seeking());
+    try at(&r, "");
+    b.write("no");
+    try r.shows("[notes.txt]");
+    b.key(.escape, false);
+    try expect(!b.app.seeking());
+}
+
+test "stars: given, shown, kept when renamed, taken" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    b.app.go(try r.at("docs"), .new);
+    _ = b.clickRow(right, 1);
+    b.app.fileMenu(&.{}, b.row(1));
+    _ = try choose(b, "Star");
+    try expect(b.app.extras.isStarred(try r.at("docs/notes.txt")));
+    b.app.fileMenu(&.{}, b.row(1));
+    try expect(has(b, "Remove star") and !has(b, "Show in folder"));
+    b.app.closeMenu();
+    b.app.go(r.home, .new);
+    b.app.pickName("music");
+    b.app.fileMenu(&.{}, b.row(1));
+    _ = try choose(b, "Star");
+    // Folders and files from everywhere, each with its own path.
+    b.app.go(list.starred_path, .new);
+    try r.shows("music|notes.txt");
+    b.app.pickName("notes.txt");
+    const paths = try b.app.pickedPaths(r.arena.allocator());
+    try expectEqualStrings(try r.at("docs/notes.txt"), paths[0]);
+    // Renamed here: it is the file that is renamed, and it stays starred.
+    b.key(.f2, false);
+    b.write("letter");
+    b.key(.enter, false);
+    b.settle();
+    try expect(r.has("docs/letter.txt"));
+    try r.shows("music|[letter.txt]");
+    // Nothing can be put here.
+    b.app.bring(b.app.listing.path, &.{try r.at("photo 2.jpg")}, true);
+    _ = b.app.key(&.{ .key = .n, .state = .pressed, .mods = .{ .ctrl = true, .shift = true } }, b.app.now);
+    b.settle();
+    try expect(r.has("photo 2.jpg") and b.app.ask == null and b.app.editing == .no and b.app.note_len == 0);
+    b.app.mods = .{};
+    b.app.can_paste = true;
+    try expectEqual(null, draw_mod.find(&b.app, .paste));
+    try expectEqual(null, draw_mod.find(&b.app, .folder));
+    // To where it is.
+    b.app.fileMenu(&.{}, b.row(1));
+    _ = try choose(b, "Show in folder");
+    try at(&r, "docs");
+    try expectEqualStrings("letter.txt", b.app.looked().?.name);
+    // Into the starred folder with a click, and back to take its star.
+    b.app.go(list.starred_path, .new);
+    _ = b.clickRow(left, 0);
+    try at(&r, "music");
+    b.app.go(list.starred_path, .new);
+    b.app.pickName("music");
+    b.app.fileMenu(&.{}, b.row(0));
+    _ = try choose(b, "Remove star");
+    try r.shows("letter.txt");
+    // Thrown away from here, the file goes.
+    b.app.pickName("letter.txt");
+    b.key(.delete, false);
+    b.settle();
+    try expect(!r.has("docs/letter.txt"));
+    try r.shows("");
+}
+
+test "recent: the newest first, what is gone left out" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    b.fake.recents = &.{
+        .{ .path = try r.at("photo 2.jpg"), .when = 1_600_000_000 },
+        .{ .path = try r.at("gone.txt"), .when = 1_700_000_000 },
+        .{ .path = try r.at("docs/notes.txt"), .when = 1_650_000_000 },
+    };
+    b.app.go(list.recent_path, .new);
+    try r.shows("notes.txt|photo 2.jpg");
+    try expectEqual(.columns, blk: {
+        b.app.pickName("notes.txt");
+        b.app.fileMenu(&.{}, b.row(0));
+        _ = try choose(b, "Show in folder");
+        break :blk b.app.layout().panes;
+    });
+    try at(&r, "docs");
+}
+
+test "a name is changed where it stands, in every view" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    for ([_][]const u8{ "", "", "docs" }, 0..) |in, n| {
+        b.app.go(std.mem.trimEnd(u8, try r.at(in), "/"), .new);
+        b.app.view = if (n == 1) .grid else .list;
+        b.app.reload();
+        const name = try r.arena.allocator().print("notes.txt", .{});
+        b.app.pickName(name);
+        const row = b.app.cursor.?;
+        b.key(.f2, false);
+        const cell = b.app.layout().item(row);
+        const f = draw_mod.fieldAt(&b.app, .{ b.row(row)[0], if (n == 1) cell.bottom() - 30 else b.row(row)[1] }) orelse return error.TestUnexpectedResult;
+        try expect(f.box.x >= cell.x and f.box.right() <= cell.right() and f.box.y >= cell.y and f.box.bottom() <= cell.bottom());
+        // A click in it moves the caret and keeps it open; what is typed goes there.
+        b.press(left, f.x + 1, f.box.y + f.box.h / 2);
+        try expect(b.app.editing == .name);
+        try expectEqual(0, b.app.field.caret);
+        b.write("my ");
+        try paint(b);
+        // A click elsewhere is as good as Enter.
+        b.press(left, b.app.layout().items.right() - 20, b.app.layout().items.bottom() - 5);
+        b.settle();
+        try expect(r.has(try r.arena.allocator().print("{s}/my notes.txt", .{in})));
+        b.key(.z, true);
+        b.settle();
+        try expect(r.has(try r.arena.allocator().print("{s}/notes.txt", .{in})));
+    }
+    // A new folder is there at once, being named.
+    _ = b.clickOn(.folder);
+    b.settle();
+    try expect(b.app.editing == .name and r.has("docs/New folder"));
+    try expectEqualStrings("New folder", b.app.field.words.items);
+}
+
+test "a menu stays in the window, and scrolls where that is too low" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    b.app.pickName("notes.txt");
+    for ([_][2]f32{ .{ 958, 600 }, .{ 360, 300 } }) |size| {
+        b.app.size = size;
+        for ([_][2]f32{ .{ 1, 1 }, .{ size[0] - 1, size[1] - 1 }, .{ size[0] / 2, size[1] / 2 }, .{ 1, size[1] - 1 } }) |p| {
+            b.app.fileMenu(&.{ "One program", "Another program with a long name" }, p);
+            const box = b.app.menu.?.box;
+            try expect(box.x >= 6 and box.y >= 6 and box.right() <= size[0] - 6 and box.bottom() <= size[1] - 6);
+        }
+    }
+    // The last line is reached with the keys, and with the wheel.
+    const m = &b.app.menu.?;
+    const last = m.lines.len - 1;
+    try expect(draw_mod.lineAt(m, last).bottom() > m.box.bottom());
+    b.key(.up, false);
+    try expectEqual(last, m.hover.?);
+    try expect(draw_mod.lineAt(m, last).bottom() <= m.box.bottom() and draw_mod.lineAt(m, last).y >= m.box.y);
+    b.key(.down, false);
+    try expect(draw_mod.lineAt(m, 0).y >= m.box.y);
+    var f: zui.input.Frame = .{ .surface = 1, .x = m.box.x + 30, .y = m.box.y + 30 };
+    f.scroll.steps120[1] = 1200;
+    _ = b.app.mouse(&f, b.app.now);
+    try expect(draw_mod.lineAt(m, last).bottom() <= m.box.bottom());
+    try paint(b);
+    // A button's menu is under it, or above it at the bottom.
+    b.app.size = .{ 958, 600 };
+    b.app.closeMenu();
+    _ = b.clickOn(.more);
+    try expect(b.app.menu.?.box.y > draw_mod.find(&b.app, .more).?.bottom());
+    b.app.closeMenu();
+    _ = b.clickOn(.sorting);
+    try expect(b.app.menu.?.box.bottom() < draw_mod.find(&b.app, .sorting).?.y);
+    // The same button closes it.
+    _ = b.clickOn(.sorting);
+    try expectEqual(null, b.app.menu);
+}
+
+test "the bottom bar's buttons" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    try folder(&r, "Documents");
+    try findPlaces(&r);
+    for ([_]app_mod.Act{ .copy, .rename, .discard, .paste }) |a| try expectEqual(null, draw_mod.find(&b.app, a));
+    b.app.can_paste = true;
+    try expectEqual(.paste, b.clickOn(.paste));
+    b.app.pickName("notes.txt");
+    try expectEqual(.copy, b.clickOn(.copy));
+    _ = b.clickOn(.rename);
+    try expect(b.app.editing == .name);
+    b.key(.escape, false);
+    // One of the places isn't thrown away with one click; it is with the key.
+    b.app.pickName("Documents");
+    try expectEqual(null, draw_mod.find(&b.app, .discard));
+    b.key(.a, true);
+    try expectEqual(null, draw_mod.find(&b.app, .rename));
+    _ = b.clickOn(.discard);
+    b.settle();
+    try r.shows("");
+    // Its question fills the bar: nothing else is there to click.
+    b.app.go(list.trash_path, .new);
+    _ = b.clickOn(.more);
+    _ = try choose(b, "Empty trash");
+    try expect(b.app.ask != null and draw_mod.find(&b.app, .sorting) == null);
+    _ = b.clickOn(.{ .answer = 1 });
+    try expectEqual(null, b.app.ask);
+}
+
+test "in a chooser a note has a line of its own, over the buttons" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    for (std.enums.values(@FieldType(app_mod.Choose, "kind"))) |kind| for ([_][2]f32{ .{ 800, 560 }, .{ 655, 460 }, .{ 520, 400 }, .{ 360, 300 } }) |size| {
+        if (b.app.choosing) |*c| c.name.deinit(gpa);
+        b.app.size = size;
+        tests.asks(&r, kind, "a.jpg", &.{.{ .name = "A rather long name for the pictures it takes", .globs = &.{"*"} }});
+        b.app.note_len = 0;
+        const before = b.app.layout();
+        b.app.say("Something went wrong with a very long explanation of what it was", .{}, true);
+        const l = b.app.layout();
+        try expectEqual(before.foot, l.foot);
+        try expect(l.note.h > 0 and l.note.bottom() == l.foot.y and l.items.bottom() == l.note.y);
+        try expect(draw_mod.find(&b.app, .undo).?.y < draw_mod.find(&b.app, .accept).?.y);
+        try b.apart();
+        try paint(b);
+    };
+    b.app.note_len = 0;
+    try expectEqual(.close, b.clickOn(.cancel));
+}
+
+test "no button lies on another, whatever is shown, down to the smallest window" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    try folder(&r, "docs/A folder with a name that is a good deal longer than most of them are");
+    const deep = try r.at("docs/A folder with a name that is a good deal longer than most of them are");
+    b.app.can_paste = true;
+    for ([_]f32{ 1400, 958, 801, 800, 700, 655, 560, 520, 440, 360 }) |w| for ([_][]const u8{ r.home, try r.at("docs"), deep, "/usr/share", list.trash_path, list.recent_path }) |path| {
+        b.app.size = .{ w, 300 };
+        b.app.go(path, .new);
+        for (std.enums.values(layout.View)) |v| for (0..6) |state| {
+            b.app.view = v;
+            b.app.note_len = 0;
+            b.app.ask = null;
+            b.app.find.clearRetainingCapacity();
+            b.app.searching = false;
+            b.app.alone = state == 1;
+            if (state == 2 and b.app.order.items.len > 0) b.key(.home, false);
+            if (state == 3) b.app.say("photo 2.jpg is in the trash", .{}, true);
+            if (state == 4) b.key(.f, true);
+            if (state == 5) b.app.ask = .{ .answers = &.{ "Keep both", "Replace", "Cancel" }, .about = .clash };
+            try b.apart();
+        };
+    };
+    b.app.ask = null;
+}
+
+test "a long path folds up, and the menu has what was left out" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    try folder(&r, "docs/deep/deeper still");
+    try folder(&r, "docs/deep/deeper still/and the last one of them");
+    b.app.size = .{ 655, 460 };
+    b.app.go(try r.at("docs/deep/deeper still/and the last one of them"), .new);
+    const fold = draw_mod.find(&b.app, .{ .fold = 2 }) orelse return error.TestUnexpectedResult;
+    try expectEqual(null, draw_mod.find(&b.app, .{ .go = try r.at("docs") }));
+    b.press(left, fold.x + 5, fold.y + 5);
+    // Not the root and not the last ones: those are in the bar.
+    try expectEqual(2, b.app.menu.?.lines.len);
+    try expect(has(b, "docs") and has(b, "deep"));
+    _ = try choose(b, "docs");
+    try at(&r, "docs");
+    // One step up by the path.
+    b.app.size = .{ 958, 600 };
+    _ = b.clickOn(.{ .go = r.home });
+    try at(&r, "");
+}
+
+test "a folder's pictures: two or three beside it, a click picks one" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    var red: [300 * 200]u32 = @splat(0xffc04040);
+    for ([_][]const u8{ "docs/a.jpg", "docs/b.jpg" }) |f| {
+        try r.file(f, "x");
+        try b.fake.pictures.put(gpa, fs.baseName(f), .{ .pixels = &red, .width = 300, .height = 200 });
+    }
+    b.app.go(try r.at("docs"), .new);
+    try paint(b);
+    try expectEqual(4, b.fake.asked); // two in the list, two beside it
+    const i = b.app.order.items[2];
+    _ = b.clickOn(.{ .pick = i });
+    try expectEqualStrings("b.jpg", b.app.looked().?.name);
+    try expectEqual(null, draw_mod.find(&b.app, .{ .pick = i }));
+    // Never asked for larger than the room there is, on a screen of twice the density either.
+    const px = try gpa.alloc(u32, 958 * 600 * 4);
+    defer gpa.free(px);
+    var canvas: zui.draw.Canvas = .init(px, 958 * 2, 1200, .argb8888, .whole(2));
+    b.app.paint(&canvas, b.app.now);
+    try expect(b.fake.largest <= @as(u32, @trunc(2 * b.app.layout().info.w)));
+    b.app.peek = true;
+    b.app.paint(&canvas, b.app.now);
+    try expect(b.fake.largest <= 958 * 2);
+}
+
+test "a preview fits its column, whatever size its picture comes in" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    try r.file("docs/a.jpg", "x");
+    const red = try gpa.alloc(u32, 1000 * 900);
+    defer gpa.free(red);
+    @memset(red, 0xffff0000);
+    for ([_][2]u32{ .{ 1000, 900 }, .{ 256, 40 }, .{ 40, 900 }, .{ 16, 16 }, .{ 240, 240 } }) |s| for ([_]f32{ 958, 655, 360 }) |w| {
+        try b.fake.pictures.put(gpa, "a.jpg", .{ .pixels = red.ptr[0 .. s[0] * s[1]], .width = s[0], .height = s[1] });
+        b.app.size = .{ w, 600 };
+        b.app.go(try r.at("docs"), .new);
+        b.app.pickName("a.jpg");
+        b.app.now += 1000 * ms;
+        const px = try gpa.alloc(u32, @as(usize, @trunc(w)) * 600);
+        defer gpa.free(px);
+        var canvas: zui.draw.Canvas = .init(px, @trunc(w), 600, .argb8888, .one);
+        b.app.paint(&canvas, b.app.now);
+        const l = b.app.layout();
+        var widest: usize = 0;
+        for (72..500) |y| {
+            const line = px[y * canvas.width ..][0..canvas.width];
+            for (line, 0..) |p, x| if (p == 0xffff0000 and @as(f32, @floatFromInt(x)) >= l.pane.right()) {
+                try expect(@as(f32, @floatFromInt(x)) >= l.info.x + 8 and @as(f32, @floatFromInt(x)) < l.info.right() - 7);
+                widest = @max(widest, x);
+            };
+        }
+        try expect(widest > 0);
+    };
+}
+
+test "at rest nothing asks for a frame or wakes the loop" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    const second = std.time.ns_per_s;
+    b.app.go(try r.at("docs"), .new); // the panes change: that moves for a moment
+    try expect(b.app.moving(b.app.now + 50 * ms));
+    b.app.pickName("notes.txt");
+    b.app.fileMenu(&.{}, .{ 300, 200 });
+    try expect(!b.app.moving(b.app.now + second));
+    try expectEqual(null, b.app.wake(b.app.now));
+    // Told to keep still, nothing moves at all.
+    b.app.closeMenu();
+    b.app.now += second;
+    b.app.look.still = true;
+    b.app.go(r.home, .new);
+    b.app.fileMenu(&.{}, .{ 300, 200 });
+    try expect(!b.app.moving(b.app.now));
+    try expectEqual(1, b.app.progress(b.app.menu.?.when, 95 * ms));
+    // A note goes by itself, and the loop is told when.
+    b.app.say("Hello", .{}, false);
+    try expectEqual(b.app.now + 6 * second, b.app.wake(b.app.now).?);
+}
+
+test "the places: what there is, in its order, each folder once" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const a = r.arena.allocator();
+    for ([_][]const u8{ "Desktop", "Bilder", "Videos", "projects", "disk" }) |f| try folder(&r, f);
+    try r.file("user-dirs.dirs", "# x\nXDG_PICTURES_DIR=\"$HOME/Bilder/\"\nXDG_MUSIC_DIR=\"$HOME\"\nXDG_DOCUMENTS_DIR=\"/nowhere/at all\"\n");
+    var names: std.ArrayList(u8) = .empty;
+    const mounts = [_][:0]const u8{ "/", "/proc", "/boot", try r.at("disk") };
+    const all = try places.all(a, r.home, r.home, &mounts);
+    for (all, 0..) |p, i| {
+        if (i > 0) try names.appendSlice(a, if (all[i - 1].group == p.group) ", " else " | ");
+        try names.appendSlice(a, p.name);
+    }
+    // Music is home itself here, and so is left out; the documents are nowhere.
+    try expectEqualStrings("Home, Recent, Starred | Desktop, Bilder, Videos | Developer, Trash | Local Disk", names.items);
+    try expectEqual(0, places.find(all, r.home));
+    try expectEqual(null, places.find(all, try r.at("disk")));
+    try expectEqual(4, places.find(all, try r.at("Desktop/../Bilder")));
+    try expectEqual(all.len - 1, places.find(all, "/"));
+}
+
+test "a bar's corner is never cut by the window's" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    const draw = zui.draw;
+    const chrome: zui.surface.Chrome = .{};
+    b.app.view = .grid;
+    for ([_][2]f32{ .{ 958, 600 }, .{ 801, 421 }, .{ 800, 560 }, .{ 655, 460 }, .{ 520, 400 }, .{ 360, 300 } }) |size| {
+        b.app.size = size;
+        b.app.choosing = null;
+        const back = draw_mod.find(&b.app, .back).?.inset(layout.plate);
+        const more = draw_mod.find(&b.app, .more).?.inset(layout.plate);
+        const grid = draw_mod.find(&b.app, .{ .view = .grid }).?;
+        b.app.choosing = .{ .kind = .save, .accept = "Save" };
+        const accept = draw_mod.find(&b.app, .accept).?;
+        const l = b.app.layout();
+        const name = draw_mod.fieldAt(&b.app, .{ 20, l.foot.y + l.foot.h / 2 }).?.box;
+        const parts = [_]struct { Rect, f32, draw.corner.Corner }{ .{ back, 4, .top_left }, .{ more, 4, .top_right }, .{ grid, 5, .bottom_right }, .{ accept, 5, .bottom_right }, .{ name, 5, .bottom_left } };
+        for ([_]draw.Scale{ .one, .{ .per120 = 150 }, .{ .per120 = 180 }, .whole(2) }) |scale| {
+            const window = chrome.shapeAt(.{ @trunc(size[0]), @trunc(size[1]) }, scale);
+            for (parts, 0..) |p, n| {
+                const band = draw.corner.band(window, draw.canvas.Shape.init(p[0].snap(scale), scale.px(p[1]), draw.circle_exponent), p[2]);
+                // Along the sides the band is the button's distance from them. Round its corner the
+                // window's curve may leave more room, never less.
+                const ok = band.least >= @min(band.side_x, band.side_y) - 1e-3;
+                if (!ok) std.debug.print("{any} at {d}, part {d}: {any}\n", .{ size, scale.factor(), n, band });
+                try expect(ok);
+            }
+        }
+    }
+    b.app.choosing = null;
+}

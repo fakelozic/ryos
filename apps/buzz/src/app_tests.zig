@@ -50,7 +50,7 @@ pub const Room = struct {
         r.arena.deinit();
     }
     /// The names shown, the picked ones in brackets.
-    fn shows(r: *Room, want: []const u8) !void {
+    pub fn shows(r: *Room, want: []const u8) !void {
         var out: std.ArrayList(u8) = .empty;
         const a = r.arena.allocator();
         for (r.b.app.order.items, 0..) |_, i| {
@@ -99,16 +99,16 @@ test "throwing away, bringing back" {
     try r.init();
     defer r.deinit();
     const b = &r.b;
-    b.press(0x110, 100, 40 + 30 * 2 + 10);
+    _ = b.clickRow(0x110, 2);
     b.app.mods = .{ .shift = true };
-    b.press(0x110, 100, 40 + 30 * 3 + 10);
+    _ = b.clickRow(0x110, 3);
     try r.shows("docs|music|[notes.txt]|[photo 2.jpg]|photo 10.jpg");
     b.key(.delete, false);
     b.settle();
     try r.shows("docs|music|photo 10.jpg");
     try testing.expectEqualStrings("2 things are in the trash", b.app.note[0..b.app.note_len]);
-    // The word Undo, at the right of the strip.
-    b.press(0x110, b.app.size[0] - 30, b.app.size[1] - 25);
+    // The word Undo, in the bottom bar.
+    _ = b.clickOn(.undo);
     b.settle();
     try r.shows("docs|music|[notes.txt]|[photo 2.jpg]|photo 10.jpg");
     _ = b.app.key(&.{ .key = .z, .state = .pressed, .mods = .{ .ctrl = true, .shift = true } }, b.app.now);
@@ -178,84 +178,115 @@ test "copy, cut, rename, new folder" {
     try testing.expectEqualStrings(try r.at("docs"), b.app.listing.path);
 }
 
-test "keys and clicks at random" {
-    var px: [700 * 500]u32 = undefined;
-    for (0..12) |seed| {
-        var r: Room = undefined;
-        try r.init();
-        defer r.deinit();
-        var prng: std.Random.DefaultPrng = .init(seed);
-        const rng = prng.random();
-        const b = &r.b;
-        // Half of the time as the window another app opened.
-        if (seed % 2 == 1) asks(&r, @fromBackingInt(@intCast(seed / 2 % 5)), "photo 2.jpg", &.{ .{ .name = "Pictures", .kinds = &.{"image/*"} }, .{ .name = "All", .globs = &.{"*"} } });
-        const keys = [_]zui.input.Key{ .up, .down, .left, .right, .enter, .escape, .backspace, .delete, .f2, .home, .end, .page_down, .tab, .a, .h, .x, .c, .n, .l, .z, .y };
-        for (0..700) |_| {
-            b.app.now += rng.uintLessThan(u64, 300) * ms;
-            // Stay in the room: this is a real disk.
-            const inside = b.app.inTrash() or std.mem.startsWith(u8, b.app.listing.path, r.home);
-            if (!inside) b.app.go(r.home, .new);
-            if (b.app.inTrash()) b.app.go(r.home, .new);
-            const x = rng.float(f32) * b.app.size[0];
-            const y = rng.float(f32) * b.app.size[1];
-            const want: app_mod.Want = switch (rng.uintLessThan(u8, 10)) {
-                0, 1, 2 => b.app.key(&.{ .key = keys[rng.uintLessThan(usize, keys.len)], .state = .pressed, .mods = .{ .ctrl = rng.uintLessThan(u8, 3) == 0, .shift = rng.boolean() } }, b.app.now),
-                3 => blk: {
-                    b.write(&.{"abnopt. "[rng.uintLessThan(usize, 8)]});
-                    break :blk .nothing;
-                },
-                4, 5 => b.click(0x110, x, y),
-                6 => b.click(0x111, x, y),
-                7 => blk: {
-                    b.move(x, y);
-                    break :blk .nothing;
-                },
-                8 => blk: {
-                    b.app.size = .{ 200 + rng.float(f32) * 500, 120 + rng.float(f32) * 380 };
-                    b.app.closeMenu();
-                    break :blk .nothing;
-                },
-                else => blk: {
-                    var f: zui.input.Frame = .{ .surface = 1, .x = x, .y = y };
-                    f.scroll.steps120[1] = if (rng.boolean()) 120 else -120;
-                    break :blk b.app.mouse(&f, b.app.now);
-                },
-            };
-            switch (want) {
-                .menu => b.app.fileMenu(&.{"Something"}, .{ x, y }),
-                .open => if (b.app.picked() == 1 and !b.app.inTrash()) for (b.app.order.items) |o| {
-                    const i = b.app.listing.items[o];
-                    if (i.picked and i.folder) {
-                        try r.open();
-                        break;
-                    }
-                },
-                .cut => b.app.markCut(),
-                .paste => b.app.bring(b.app.listing.path, &.{ try r.at("docs"), try r.at("notes.txt") }, rng.boolean()),
-                else => {},
-            }
-            if (rng.uintLessThan(u8, 4) == 0) b.settle();
-            const w: usize = @trunc(b.app.size[0]);
-            const h: usize = @trunc(b.app.size[1]);
-            var canvas: zui.draw.Canvas = .init(px[0 .. w * h], w, h, .argb8888, .one);
-            b.app.paint(&canvas, b.app.now);
-        }
-        b.settle();
-    }
+// Four tests, so that they can run side by side with -Dtest-filter.
+test "keys and clicks at random, 1" {
+    for (0..3) |seed| try random(seed);
+}
+test "keys and clicks at random, 2" {
+    for (3..6) |seed| try random(seed);
+}
+test "keys and clicks at random, 3" {
+    for (6..9) |seed| try random(seed);
+}
+test "keys and clicks at random, 4" {
+    for (9..12) |seed| try random(seed);
 }
 
-fn asks(r: *Room, kind: @FieldType(app_mod.Choose, "kind"), name: []const u8, filters: []const app_mod.Filter) void {
+fn random(seed: usize) !void {
+    var px: [1000 * 640]u32 = undefined;
+    var red: [90 * 60]u32 = @splat(0xffc04040);
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    var prng: std.Random.DefaultPrng = .init(seed);
+    const rng = prng.random();
+    const b = &r.b;
+    try b.fake.pictures.put(gpa, "photo 2.jpg", .{ .pixels = &red, .width = 90, .height = 60 });
+    try b.fake.counts.put(gpa, "docs", 2);
+    try b.fake.openings.put(gpa, "notes.txt", "one\ntwo");
+    b.fake.recents = &.{ .{ .path = try r.at("notes.txt"), .when = 1_700_000_000 }, .{ .path = try r.at("docs/notes.txt"), .when = 1_600_000_000 } };
+    // Half of the time as the window another app opened.
+    if (seed % 2 == 1) asks(&r, @fromBackingInt(@intCast(seed / 2 % 5)), "photo 2.jpg", &.{ .{ .name = "Pictures", .kinds = &.{"image/*"} }, .{ .name = "All", .globs = &.{"*"} } });
+    const keys = [_]zui.input.Key{ .up, .down, .left, .right, .enter, .escape, .backspace, .delete, .f2, .home, .end, .page_down, .tab, .a, .h, .x, .c, .n, .l, .z, .y, .f, .f9, .digit_1, .digit_2, .space };
+    for (0..700) |_| {
+        b.app.now += rng.uintLessThan(u64, 300) * ms;
+        // Stay in the room: this is a real disk.
+        const inside = std.mem.startsWith(u8, b.app.listing.path, r.home) or b.app.isVirtual() and !b.app.inTrash();
+        if (!inside) b.app.go(r.home, .new);
+        const x = rng.float(f32) * b.app.size[0];
+        const y = rng.float(f32) * b.app.size[1];
+        b.app.mods = .{ .ctrl = rng.uintLessThan(u8, 8) == 0, .shift = rng.uintLessThan(u8, 8) == 0 };
+        const want: app_mod.Want = switch (rng.uintLessThan(u8, 13)) {
+            0, 1, 2 => b.app.key(&.{ .key = keys[rng.uintLessThan(usize, keys.len)], .state = .pressed, .mods = .{ .ctrl = rng.uintLessThan(u8, 3) == 0, .shift = rng.boolean() } }, b.app.now),
+            3 => blk: {
+                b.write(&.{"abnopt. "[rng.uintLessThan(usize, 8)]});
+                break :blk .nothing;
+            },
+            4, 5 => b.click(0x110, x, y),
+            6 => b.click(0x111, x, y),
+            7 => blk: {
+                b.move(x, y);
+                break :blk .nothing;
+            },
+            8 => blk: {
+                b.app.size = .{ 200 + rng.float(f32) * 800, 120 + rng.float(f32) * 520 };
+                b.app.closeMenu();
+                break :blk .nothing;
+            },
+            9 => b.button(0x110, true, x, y),
+            10 => b.button(0x110, false, x, y),
+            11 => blk: {
+                switch (rng.uintLessThan(u8, 6)) {
+                    0 => b.app.go(list.recent_path, .new),
+                    1 => b.app.go(list.starred_path, .new),
+                    2 => b.app.go(try r.at("docs"), .new),
+                    3 => b.app.can_paste = !b.app.can_paste,
+                    4 => b.app.look.still = !b.app.look.still,
+                    else => for (try b.app.pickedPaths(r.arena.allocator())) |p| b.app.extras.star(p, true),
+                }
+                break :blk .nothing;
+            },
+            else => blk: {
+                var f: zui.input.Frame = .{ .surface = 1, .x = x, .y = y };
+                f.scroll.steps120[1] = if (rng.boolean()) 120 else -120;
+                break :blk b.app.mouse(&f, b.app.now);
+            },
+        };
+        switch (want) {
+            .menu => b.app.fileMenu(&.{"Something"}, .{ x, y }),
+            .open => if (b.app.picked() == 1 and !b.app.inTrash()) for (b.app.order.items) |o| {
+                const i = b.app.listing.items[o];
+                if (i.picked and i.folder) {
+                    try r.open();
+                    break;
+                }
+            },
+            .cut => b.app.markCut(),
+            .paste => b.app.bring(b.app.listing.path, &.{ try r.at("docs"), try r.at("notes.txt") }, rng.boolean()),
+            else => {},
+        }
+        if (rng.uintLessThan(u8, 4) == 0) b.settle();
+        const w: usize = @trunc(b.app.size[0]);
+        const h: usize = @trunc(b.app.size[1]);
+        var canvas: zui.draw.Canvas = .init(px[0 .. w * h], w, h, .argb8888, .one);
+        b.app.paint(&canvas, b.app.now);
+        if (w >= 360 and h >= 300) try b.apart();
+    }
+    b.settle();
+}
+
+pub fn asks(r: *Room, kind: @FieldType(app_mod.Choose, "kind"), name: []const u8, filters: []const app_mod.Filter) void {
     var c: app_mod.Choose = .{ .kind = kind, .accept = "Go", .filters = filters, .typing = kind == .save };
     c.name.set(gpa, name, fs.stemEnd(name));
     r.b.app.choosing = c;
     r.b.app.go(r.b.app.listing.path, .same);
 }
 
-fn press(r: *Room, k: zui.input.Key) app_mod.Want {
+pub fn press(r: *Room, k: zui.input.Key) app_mod.Want {
     return r.b.app.key(&.{ .key = k, .state = .pressed }, r.b.app.now);
 }
 
-fn chosen(r: *Room, want: []const u8) !void {
+pub fn chosen(r: *Room, want: []const u8) !void {
     const a = r.arena.allocator();
     var out: std.ArrayList(u8) = .empty;
     for (try r.b.app.chosen(a), 0..) |p, i| {
@@ -281,17 +312,19 @@ test "saving for another app" {
     try testing.expectEqual(.nothing, press(&r, .down));
     try testing.expectEqual(.nothing, press(&r, .enter));
     try r.shows("deep|notes.txt");
-    try testing.expectEqual(.choose, b.click(0x110, b.app.size[0] - 25, b.app.size[1] - 24));
+    try testing.expectEqual(.choose, b.clickOn(.accept));
     try chosen(&r, "/docs/cat.jpg");
     // A file there is asked about; no is the way out.
-    b.press(0x110, 100, 40 + 30 + 10);
+    _ = b.clickRow(0x110, 1);
     try testing.expectEqualStrings("notes.txt", b.app.choosing.?.name.words.items);
     try testing.expectEqual(.nothing, press(&r, .enter));
     try r.shows("deep|[notes.txt]");
-    _ = b.click(0x110, b.app.size[0] - 25, b.app.size[1] - 24);
     try testing.expect(b.app.ask != null);
     try testing.expectEqual(.nothing, press(&r, .escape));
-    _ = b.click(0x110, b.app.size[0] - 25, b.app.size[1] - 24);
+    _ = b.clickOn(.accept);
+    try testing.expect(b.app.ask != null);
+    try testing.expectEqual(.nothing, press(&r, .escape));
+    _ = b.clickOn(.accept);
     try testing.expectEqual(.choose, press(&r, .enter));
     // Names that can't be, and a folder nobody may write in.
     _ = press(&r, .tab);
@@ -315,14 +348,14 @@ test "opening for another app" {
     asks(&r, .open, "", &filters);
     try r.shows("docs|music|photo 2.jpg|photo 10.jpg");
     b.app.mods = .{ .ctrl = true };
-    b.press(0x110, 100, 40 + 60 + 10);
-    b.press(0x110, 100, 40 + 90 + 10);
+    _ = b.clickRow(0x110, 2);
+    _ = b.clickRow(0x110, 3);
     b.app.mods = .{};
     // Only one was asked for.
     try r.shows("docs|music|photo 2.jpg|[photo 10.jpg]");
     try testing.expectEqual(.choose, press(&r, .enter));
     try chosen(&r, "/photo 10.jpg");
-    b.press(0x110, 30, b.app.size[1] - 24);
+    _ = b.clickOn(.filters);
     _ = press(&r, .down);
     _ = press(&r, .down);
     _ = press(&r, .enter);
@@ -333,44 +366,9 @@ test "opening for another app" {
     b.app.choosing.?.kind = .folder;
     b.app.go(r.home, .new);
     try r.shows("docs|music");
-    try testing.expectEqual(.choose, b.click(0x110, b.app.size[0] - 25, b.app.size[1] - 24));
+    try testing.expectEqual(.choose, b.clickOn(.accept));
     try chosen(&r, "");
     _ = press(&r, .down);
-    _ = b.click(0x110, b.app.size[0] - 25, b.app.size[1] - 24);
+    _ = b.clickOn(.accept);
     try chosen(&r, "/docs");
-}
-
-test "the window's corner never cuts into the margin round the strip, the save dialog's foot or the places circle" {
-    const draw = zui.draw;
-    const chrome: zui.surface.Chrome = .{};
-    for ([_][2]f32{ .{ 660, 420 }, .{ 661, 421 }, .{ 900, 600 }, .{ 1280, 800 }, .{ 360, 240 } }) |size| {
-        const w = size[0];
-        const h = size[1];
-        // As `draw.zig` places them (`stripRect`, `footRects`, `bar`) and draws them (`strip`,
-        // `foot`, `bar`): at zui's G2 exponent the strip 8 px in, with corners of radius 8, and the
-        // save dialog's name field (bottom left) and button (bottom right) 10 px in, with radius
-        // 7; the places circle (top left), 14 px wide, 13 px in.
-        const strip: draw.Rect = .{ .x = 8, .y = h - app_mod.strip_h - 8, .w = w - 16, .h = app_mod.strip_h };
-        const foot_y = h - app_mod.foot_h + 8;
-        const foot_h = app_mod.foot_h - 18;
-        const g2 = draw.g2_exponent;
-        const parts = [_]struct { name: []const u8, rect: draw.Rect, radius: f32, exponent: f32 = g2, at: draw.corner.Corner }{
-            .{ .name = "strip", .rect = strip, .radius = 8, .at = .bottom_left },
-            .{ .name = "strip", .rect = strip, .radius = 8, .at = .bottom_right },
-            .{ .name = "name field", .rect = .{ .x = 10, .y = foot_y, .w = 120, .h = foot_h }, .radius = 7, .at = .bottom_left },
-            .{ .name = "button", .rect = .{ .x = w - 10 - 70, .y = foot_y, .w = 70, .h = foot_h }, .radius = 7, .at = .bottom_right },
-            .{ .name = "places circle", .rect = .{ .x = 13, .y = app_mod.bar_h / 2 - 7, .w = 14, .h = 14 }, .radius = 7, .exponent = draw.circle_exponent, .at = .top_left },
-        };
-        for ([_]draw.Scale{ .one, .{ .per120 = 150 }, .whole(2) }) |scale| {
-            const window = chrome.shapeAt(.{ @trunc(w), @trunc(h) }, scale);
-            for (parts) |p| {
-                const b = draw.corner.band(window, draw.canvas.Shape.init(p.rect.snap(scale), scale.px(p.radius), p.exponent), p.at);
-                // Along the sides the band is the content's inset. Round its corner the window's
-                // curve may leave more room, never less.
-                const ok = b.least >= @min(b.side_x, b.side_y) - 1e-3;
-                if (!ok) std.debug.print("{d}x{d} at {d}, {s} {t}: {any}\n", .{ w, h, scale.factor(), p.name, p.at, b });
-                try testing.expect(ok);
-            }
-        }
-    }
 }

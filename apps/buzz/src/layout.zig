@@ -1,0 +1,422 @@
+//! What is where in the window, in logical pixels, from its size and what it shows. Drawing and
+//! clicks both ask here, so they can't disagree. What depends on how wide words are (the path, the
+//! bottom bar) is worked out in draw.zig from these boxes.
+//!
+//! The numbers are the design's (design/navigation.html), which gets tighter at widths of 800,
+//! 655, 520 and 345.
+
+const std = @import("std");
+const zui = @import("zui");
+const Rect = zui.draw.Rect;
+
+/// Side panes: the places, the folder above and a preview, or none.
+pub const Panes = enum { places, columns, none };
+pub const View = enum { list, grid };
+
+/// A row's painted plate is this much smaller than the row above and below, so that two of them
+/// never touch. The whole row can be clicked.
+pub const plate = 2;
+/// Between the painted plates of two rows.
+pub const gap = 2 * plate;
+
+pub const Ask = struct {
+    size: [2]f32,
+    panes: Panes = .places,
+    view: View = .list,
+    /// The folder can take new folders.
+    makes: bool = true,
+    /// A second line above the bottom bar (a note while another app asks for a file).
+    notes: bool = false,
+};
+
+pub const Layout = struct {
+    /// The width class: what the design changes at 800, 655, 520 and 345.
+    wide: Wide,
+    panes: Panes,
+    view: View,
+
+    // ── The bar ──
+    bar: Rect,
+    back: Rect,
+    forward: ?Rect,
+    up: ?Rect,
+    toggle: Rect,
+    /// The thin upright lines, by their left edge.
+    rule: ?f32,
+    path: Rect,
+    search: Rect,
+    new_folder: ?Rect,
+    tools_rule: ?f32,
+    more: Rect,
+
+    // ── Between the bars ──
+    /// The places, or the folder above; its last pixel is a line.
+    side: Rect,
+    /// The files, with their headings.
+    pane: Rect,
+    /// Empty in a grid.
+    headings: Rect,
+    items: Rect,
+    /// The preview; its first pixel is a line.
+    info: Rect,
+
+    // ── The bottom ──
+    note: Rect,
+    foot: Rect,
+    /// Between things in the bottom bar.
+    foot_gap: f32,
+    foot_pad: [2]f32,
+
+    // ── Sizes ──
+    row: f32,
+    /// From the pane's side to the first letter of a heading.
+    edge: f32,
+    place: f32,
+    place_pad: f32,
+    place_gap: f32,
+    side_pad: [2]f32,
+    /// In the list: how wide the size and the date are; 0 for not shown.
+    size_w: f32,
+    when_w: f32,
+    column_gap: f32,
+    icon: f32,
+    icon_gap: f32,
+    /// In a grid.
+    across: usize,
+    cell: [2]f32,
+    grid_pad: f32,
+
+    pub const Wide = enum { full, w800, w655, w520, w345 };
+
+    /// Whether the window is `w` or wider still.
+    pub fn over(l: *const Layout, w: Wide) bool {
+        return @backingInt(l.wide) < @backingInt(w);
+    }
+
+    // ── Items ──
+
+    /// Where item `i` is before scrolling.
+    pub fn item(l: *const Layout, i: usize) Rect {
+        if (l.view == .grid) {
+            const x: f32 = @floatFromInt(i % l.across);
+            const y: f32 = @floatFromInt(i / l.across);
+            return .{ .x = l.items.x + l.grid_pad + x * (l.cell[0] + gap), .y = l.items.y + l.grid_pad + y * l.pitch(), .w = l.cell[0], .h = l.cell[1] };
+        }
+        return .{ .x = l.items.x + side_inset, .y = l.items.y + list_pad + @as(f32, @floatFromInt(i)) * l.row, .w = l.items.w - 2 * side_inset, .h = l.row };
+    }
+
+    /// From one line of items to the next.
+    pub fn pitch(l: *const Layout) f32 {
+        return if (l.view == .grid) l.cell[1] + grid_gap(l) else l.row;
+    }
+
+    fn grid_gap(l: *const Layout) f32 {
+        return if (l.over(.w655)) 6 else gap;
+    }
+
+    fn padding(l: *const Layout) f32 {
+        return if (l.view == .grid) l.grid_pad else list_pad;
+    }
+
+    /// The item at `p` when scrolled down by `scroll`, of `n`.
+    pub fn itemAt(l: *const Layout, p: [2]f32, scroll: f32, n: usize) ?usize {
+        if (!l.items.contains(p[0], p[1])) return null;
+        const line = l.lineAt(p[1], scroll) orelse return null;
+        for (line * l.across..(line + 1) * l.across) |i| if (i < n and l.item(i).offset(0, -scroll).contains(p[0], p[1])) return i;
+        return null;
+    }
+
+    /// The line of items at or above the height `y`; null above the first.
+    pub fn lineAt(l: *const Layout, y: f32, scroll: f32) ?usize {
+        const at = (y - l.items.y - l.padding() + scroll) / l.pitch();
+        return if (at < 0) null else @trunc(at);
+    }
+
+    /// How tall `n` items are, all told.
+    pub fn tall(l: *const Layout, n: usize) f32 {
+        const lines: f32 = @floatFromInt(std.math.divCeil(usize, n, l.across) catch unreachable);
+        return 2 * l.padding() + lines * l.pitch() - (if (l.view == .grid) l.grid_gap() else 0);
+    }
+
+    /// The most `n` items can be scrolled down.
+    pub fn deepest(l: *const Layout, n: usize) f32 {
+        return @max(0, l.tall(n) - l.items.h);
+    }
+
+    /// The icon in an item's row, or where it is in a grid's cell.
+    pub fn iconIn(l: *const Layout, r: Rect) Rect {
+        if (l.view == .grid) return .{ .x = r.x + (r.w - grid_icon) / 2, .y = r.y + 9, .w = grid_icon, .h = grid_icon };
+        return .{ .x = r.x + l.rowPad(), .y = r.y + (r.h - l.icon) / 2, .w = l.icon, .h = l.icon };
+    }
+
+    fn rowPad(l: *const Layout) f32 {
+        if (l.panes == .columns) return if (l.over(.w520)) 6 else 4;
+        return if (l.over(.w345)) l.edge - side_inset else 2;
+    }
+
+    fn rowEnd(l: *const Layout) f32 {
+        if (l.panes == .columns) return l.rowPad();
+        return if (l.over(.w345)) l.edge - gap else 2;
+    }
+
+    /// The name's box: beside the icon as far as the next column, or two lines under it.
+    pub fn nameIn(l: *const Layout, r: Rect) Rect {
+        if (l.view == .grid) return .{ .x = r.x + 5, .y = r.y + 9 + grid_icon + 8, .w = r.w - 10, .h = r.h - 9 - grid_icon - 8 - 2 };
+        const x = l.iconIn(r).right() + l.icon_gap;
+        return .fromCorners(x, r.y, @max(x, l.sizeEnd(r) - l.size_w - (if (l.size_w > 0) l.column_gap else 0)), r.bottom());
+    }
+
+    /// The right end of the size column, and of the date's.
+    pub fn sizeEnd(l: *const Layout, r: Rect) f32 {
+        return l.whenEnd(r) - l.when_w - (if (l.when_w > 0) l.column_gap else 0);
+    }
+    pub fn whenEnd(l: *const Layout, r: Rect) f32 {
+        // In columns a folder's arrow stands there.
+        return r.right() - l.rowEnd() - (if (l.panes == .columns) l.chevron() else 0);
+    }
+    pub fn chevron(l: *const Layout) f32 {
+        return if (l.over(.w520)) 25 else 14;
+    }
+
+    // ── The side ──
+
+    /// The side pane's things, one under another, before scrolling. `groups` tells the places
+    /// apart: a line is drawn between two groups, and the last group is at the bottom.
+    pub fn placeAt(l: *const Layout, groups: []const Group, i: usize) Rect {
+        var y = l.side.y + l.side_pad[0];
+        if (groups[i] == .disks) {
+            const at = std.mem.findScalar(Group, groups, .disks).?;
+            if (at > 0) y = l.placeAt(groups[0..at], at - 1).bottom() + @as(f32, if (l.over(.w520)) 10 else 0);
+            const rest: f32 = @floatFromInt(groups.len - at);
+            y = @max(y, l.side.bottom() - side_end - rest * l.place) + @as(f32, @floatFromInt(i - at)) * l.place;
+        } else for (groups[0..i], groups[1 .. i + 1]) |a, b| {
+            y += l.place + @as(f32, if (a != b) cut else 0);
+        }
+        return .{ .x = l.side.x + l.side_pad[1], .y = y, .w = l.side.w - 2 * l.side_pad[1], .h = l.place };
+    }
+
+    /// How tall the side pane's things are.
+    pub fn placesTall(l: *const Layout, groups: []const Group) f32 {
+        return l.placeAt(groups, groups.len - 1).bottom() + side_end - l.side.y;
+    }
+
+    /// The folder above (0) and the folders in it, in columns.
+    pub fn siblingAt(l: *const Layout, i: usize) Rect {
+        return .{ .x = l.side.x + side_inset, .y = l.side.y + l.headings.h + list_pad - l.row + @as(f32, @floatFromInt(i)) * l.row, .w = l.side.w - 2 * side_inset, .h = l.row };
+    }
+};
+
+pub const Group = enum { mine, folders, work, disks };
+
+/// From the pane's side to a row's.
+const side_inset = 7;
+/// Above the first row.
+const list_pad = 6;
+const grid_icon = 66;
+/// The line between two groups of places, and the room round it.
+const cut = 19;
+const side_end = 9;
+
+pub fn of(a: Ask) Layout {
+    const w = a.size[0];
+    const h = a.size[1];
+    const wide: Layout.Wide = if (w > 800) .full else if (w > 655) .w800 else if (w > 520) .w655 else if (w > 345) .w520 else .w345;
+    const at = struct {
+        /// The value at this width, of those in the order of `Wide`.
+        fn at(n: Layout.Wide, v: [5]f32) f32 {
+            return v[@backingInt(n)];
+        }
+    }.at;
+    const columns = a.panes == .columns;
+    const view: View = if (columns) .list else a.view;
+
+    const top = 34;
+    const foot = at(wide, .{ 36, 35, 35, 36, 36 });
+    const row = at(wide, .{ 40, 37, 37, 36, 36 });
+    const rail = at(wide, .{ 192, 161, 144, 120, 105 });
+    const small = wide == .w520 or wide == .w345;
+
+    // The bar, from both ends.
+    const button = 30;
+    const y = (top - button) / 2;
+    const pad = at(wide, .{ 12, 8, 8, 5, 5 });
+    const step = at(wide, .{ 8, 7, 7, 2, 2 });
+    var x = pad;
+    const back: Rect = .{ .x = x, .y = y, .w = button, .h = button };
+    x += button;
+    var forward: ?Rect = null;
+    var up: ?Rect = null;
+    if (!small) {
+        forward = back.offset(button, 0);
+        if (wide == .full or wide == .w800) up = back.offset(2 * button, 0);
+        // As wide as the pane under it, less the line.
+        x = rail - step - button;
+    }
+    const toggle: Rect = .{ .x = x, .y = y, .w = button, .h = button };
+    x += button + step;
+    if (!small) x += 1 + step;
+    var end = w - at(wide, .{ 10, 8, 8, 5, 5 }) - button;
+    const more: Rect = .{ .x = end, .y = y, .w = button, .h = button };
+    var tools_rule: ?f32 = null;
+    if (wide == .full or wide == .w800) {
+        tools_rule = end - 5;
+        end -= 9;
+    }
+    var new_folder: ?Rect = null;
+    if (a.makes and !small) {
+        end -= button;
+        new_folder = .{ .x = end, .y = y, .w = button, .h = button };
+    }
+    end -= button;
+
+    const floor = h - foot;
+    const note: Rect = .{ .y = floor - @as(f32, if (a.notes) foot else 0), .w = w, .h = if (a.notes) foot else 0 };
+    const mid: Rect = .fromCorners(0, top, w, @max(top, note.y));
+    const side_w = if (a.panes == .none or columns and small) 0 else @min(rail, w);
+    const info_w = if (columns) @round(w * at(wide, .{ 0.34, 0.32, 0.30, 0.40, 0.40 })) else 0;
+    const pane: Rect = .fromCorners(side_w, mid.y, @max(side_w, w - info_w), mid.bottom());
+    const heading = if (view == .grid) 0 else at(wide, .{ 35, 33, 33, 33, 33 });
+    const items: Rect = .fromCorners(pane.x, pane.y + heading, pane.right(), @max(pane.y + heading, pane.bottom()));
+
+    const grid_pad = at(wide, .{ 14, 14, 8, 8, 8 });
+    const room = items.w - 2 * grid_pad;
+    const across: usize = if (view == .list) 1 else switch (wide) {
+        .full, .w800 => @trunc(@max(1, (room + gap) / (125 + gap))),
+        .w655 => 3,
+        .w520, .w345 => 2,
+    };
+    return .{
+        .wide = wide,
+        .panes = a.panes,
+        .view = view,
+        .bar = .{ .w = w, .h = top },
+        .back = back,
+        .forward = forward,
+        .up = up,
+        .toggle = toggle,
+        .rule = if (small) null else rail,
+        .path = .{ .x = x, .y = y, .w = @max(0, end - step - x), .h = button },
+        .search = .{ .x = end, .y = y, .w = button, .h = button },
+        .new_folder = new_folder,
+        .tools_rule = tools_rule,
+        .more = more,
+        .side = .{ .y = mid.y, .w = side_w, .h = mid.h },
+        .pane = pane,
+        .headings = .{ .x = pane.x, .y = pane.y, .w = pane.w, .h = heading },
+        .items = items,
+        .info = .{ .x = pane.right(), .y = mid.y, .w = info_w, .h = mid.h },
+        .note = note,
+        .foot = .{ .y = floor, .w = w, .h = foot },
+        .foot_gap = if (small) 3 else 10,
+        .foot_pad = if (small) .{ 6, 6 } else .{ at(wide, .{ 18, 14, 11, 9, 9 }), 10 },
+        .row = row,
+        .edge = at(wide, .{ 18, 14, 11, 9, 9 }),
+        .place = at(wide, .{ 36, 34, 34, 34, 34 }),
+        .place_pad = at(wide, .{ 12, 9, 9, 6, 3 }),
+        .place_gap = at(wide, .{ 12, 10, 7, 7, 5 }),
+        .side_pad = if (wide == .full or wide == .w800) .{ 10, 8 } else .{ 8, 5 },
+        .size_w = if (columns) 0 else at(wide, .{ 104, 77, 82, 0, 0 }),
+        .when_w = if (columns) 0 else at(wide, .{ 174, 138, 0, 0, 0 }),
+        .column_gap = at(wide, .{ 18, 10, 6, 6, 6 }),
+        .icon = if (columns) at(wide, .{ 23, 23, 23, 19, 19 }) else at(wide, .{ 26, 24, 24, 21, 21 }),
+        .icon_gap = if (columns) at(wide, .{ 8, 8, 5, 5, 5 }) else at(wide, .{ 11, 9, 9, 6, 6 }),
+        .across = across,
+        .cell = .{ (room - gap * @as(f32, @floatFromInt(across - 1))) / @as(f32, @floatFromInt(across)), 119 },
+        .grid_pad = grid_pad,
+    };
+}
+
+const testing = std.testing;
+const expectEqual = testing.expectEqual;
+
+test "the design's boxes at 958 × 600" {
+    const l = of(.{ .size = .{ 958, 600 } });
+    try expectEqual(Rect{ .x = 0, .y = 34, .w = 192, .h = 530 }, l.side);
+    try expectEqual(Rect{ .x = 192, .y = 69, .w = 766, .h = 495 }, l.items);
+    // The line in the bar is right above the side pane's.
+    try expectEqual(192, l.rule.?);
+    try expectEqual(154, l.toggle.x);
+    try expectEqual(201, l.path.x);
+    const r = l.item(0);
+    try expectEqual(Rect{ .x = 199, .y = 75, .w = 752, .h = 40 }, r);
+    try expectEqual(210, l.iconIn(r).x);
+    try expectEqual(247, l.nameIn(r).x);
+    try expectEqual(937, l.whenEnd(r));
+    try expectEqual(745, l.sizeEnd(r));
+    // The grid's five across, as in ref/grid.png.
+    const g = of(.{ .size = .{ 958, 600 }, .view = .grid });
+    try expectEqual(5, g.across);
+    try testing.expectApproxEqAbs(144.4, g.cell[0], 0.01);
+    try expectEqual(34, g.items.y);
+}
+
+test "what gives way as the window narrows" {
+    for ([_]struct { f32, bool, bool, bool, usize }{ .{ 801, true, true, true, 4 }, .{ 800, true, true, true, 4 }, .{ 655, true, false, false, 3 }, .{ 520, false, false, false, 2 }, .{ 345, false, false, false, 2 } }) |c| {
+        const l = of(.{ .size = .{ c[0], 600 }, .view = .grid });
+        try expectEqual(c[1], l.forward != null);
+        try expectEqual(c[2], l.up != null);
+        try expectEqual(c[3], l.when_w > 0);
+        try expectEqual(c[4], l.across);
+        const cols = of(.{ .size = .{ c[0], 600 }, .panes = .columns });
+        try expectEqual(c[0] > 520, cols.side.w > 0);
+        try testing.expect(cols.info.w > 0 and cols.view == .list and cols.size_w == 0);
+    }
+}
+
+test "at every size the boxes stay in the window, in order, and apart" {
+    const sizes = [_][2]f32{ .{ 958, 600 }, .{ 800, 500 }, .{ 655, 460 }, .{ 520, 400 }, .{ 360, 300 }, .{ 345, 300 }, .{ 240, 200 }, .{ 1920.5, 1040.25 } };
+    for (sizes) |s| for (std.enums.values(Panes)) |panes| for (std.enums.values(View)) |view| for ([_]bool{ false, true }) |b| {
+        const l = of(.{ .size = s, .panes = panes, .view = view, .makes = b, .notes = b });
+        const row = [_]?Rect{ l.back, l.forward, l.up, l.toggle, l.path, l.search, l.new_folder, l.more };
+        var x: f32 = 0;
+        for (row) |maybe| if (maybe) |r| {
+            if (r.w == 0) continue; // no room for a path at 240
+            try testing.expect(r.x >= x and r.right() <= s[0]);
+            x = r.right();
+        };
+        try expectEqual(l.side.right(), l.pane.x);
+        try expectEqual(l.pane.right(), l.info.x);
+        try testing.expectApproxEqAbs(s[0], l.info.right(), 0.01);
+        try expectEqual(l.items.bottom(), l.note.y);
+        try expectEqual(l.note.bottom(), l.foot.y);
+        try testing.expectApproxEqAbs(s[1], l.foot.bottom(), 0.01);
+    };
+}
+
+test "an item is found where it is drawn, scrolled or not" {
+    for ([_]f32{ 958, 760, 600, 500, 330 }) |w| for (std.enums.values(View)) |view| for ([_]f32{ 0, 61.5 }) |scroll| {
+        const l = of(.{ .size = .{ w, 600 }, .view = view });
+        for (0..20) |i| {
+            const r = l.item(i).offset(0, -scroll);
+            const p: [2]f32 = .{ r.x + r.w / 2, r.y + r.h / 2 };
+            if (l.items.contains(p[0], p[1])) try expectEqual(i, l.itemAt(p, scroll, 20));
+            // Its icon and its name are in it.
+            for ([_]Rect{ l.iconIn(l.item(i)), l.nameIn(l.item(i)) }) |part| {
+                try testing.expect(part.x >= l.item(i).x and part.right() <= l.item(i).right() and part.w >= 0);
+                try testing.expect(part.y >= l.item(i).y and part.bottom() <= l.item(i).bottom());
+            }
+        }
+        try expectEqual(null, l.itemAt(.{ l.items.x + 40, l.items.y + 1 }, 0, 20));
+        // Between two plates there is always a gap.
+        const a = l.item(0);
+        const b = l.item(l.across);
+        const between = if (view == .grid) b.y - a.bottom() else (b.y + plate) - (a.bottom() - plate);
+        try testing.expect(between >= gap);
+    };
+}
+
+test "places: a line between groups, disks at the bottom, scrolled when short" {
+    const groups = [_]Group{ .mine, .mine, .mine, .folders, .folders, .folders, .folders, .folders, .folders, .work, .work, .disks };
+    const l = of(.{ .size = .{ 958, 600 } });
+    try expectEqual(44, l.placeAt(&groups, 0).y);
+    // ref/downloads.png: Desktop is 19 further down than a place without a line above it.
+    try expectEqual(44 + 3 * 36 + 19, l.placeAt(&groups, 3).y);
+    try expectEqual(564 - 9 - 36, l.placeAt(&groups, 11).y);
+    try expectEqual(530, l.placesTall(&groups));
+    const low = of(.{ .size = .{ 958, 300 } });
+    try testing.expect(low.placesTall(&groups) > low.side.h);
+    try expectEqual(low.placeAt(&groups, 10).bottom() + 10, low.placeAt(&groups, 11).y);
+    // The folder above stands beside the headings, the folders in it beside the rows.
+    const c = of(.{ .size = .{ 958, 600 }, .panes = .columns });
+    try expectEqual(c.item(0).y, c.siblingAt(1).y);
+}

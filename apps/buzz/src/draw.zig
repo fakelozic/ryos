@@ -1,184 +1,561 @@
-//! How the file manager looks, and what is where in the bar and the strip.
+//! How the file manager looks. The boxes come from layout.zig; every button in the window is in
+//! one list (`buttons`), which is drawn and clicked alike.
 
 const std = @import("std");
 const zui = @import("zui");
 const app_mod = @import("app.zig");
-const list = @import("list.zig");
 const fs = @import("fs.zig");
-const trash_mod = @import("trash.zig");
+const layout_mod = @import("layout.zig");
+const list = @import("list.zig");
 const look = @import("look.zig");
+const symbols = @import("symbols.zig");
+const trash_mod = @import("trash.zig");
 
 const App = app_mod.App;
+const Act = app_mod.Act;
 const Field = @import("field.zig").Field;
+const Layout = layout_mod.Layout;
+const Image = zui.draw.canvas.Image;
+const Symbol = symbols.Name;
 const draw = zui.draw;
 const text = zui.text;
+const Color = draw.Color;
+const Rect = draw.Rect;
 const ms = std.time.ns_per_ms;
-const pad = app_mod.pad;
-const bar_h = app_mod.bar_h;
-const row_h = app_mod.row_h;
 
-const name_style: text.Style = .{ .size = 14 };
-const small: text.Style = .{ .size = 12.5 };
-pub const menu_style: text.Style = .{ .size = 13.5 };
-pub const hint_style: text.Style = .{ .size = 12 };
+/// The faces, in the order they are loaded: the desktop's font at the design's weights, and its
+/// monospace one for sizes, paths and the insides of files.
+pub const roles = [_]text.desktop.Role{ .{ .weight = 430 }, .{ .weight = 450 }, .{ .weight = 490 }, .{ .weight = 560 }, .{ .kind = .mono } };
+const plain = 0;
+const nav = 1;
+const medium = 2;
+const strong = 3;
+const mono = 4;
+
+/// Boxes inside the window have plain round corners, as the design's.
+const round = draw.canvas.circle_exponent;
 
 fn width(app: *const App, style: text.Style, s: []const u8) f32 {
     return text.measure(app.fonts, style, s);
 }
 
-/// Writes `s` with its middle at `y`.
-fn write(app: *App, canvas: *draw.Canvas, style: text.Style, x: f32, y: f32, color: draw.Color, s: []const u8, room: ?f32) void {
-    _ = app.renderer.drawText(canvas, style, x, @round(y - app.fonts.get(style.face).lineHeight(style.size) / 2), color, s, room);
+/// What is needed to draw anywhere in the window.
+const Pen = struct {
+    app: *App,
+    canvas: *draw.Canvas,
+    c: *const look.Palette,
+    l: *const Layout,
+
+    /// Writes `s` with its middle at `y`; returns how wide it is.
+    fn write(p: Pen, style: text.Style, x: f32, y: f32, color: Color, s: []const u8, room: ?f32) f32 {
+        return p.app.renderer.drawText(p.canvas, style, x, y - p.app.fonts.get(style.face).lineHeight(style.size) / 2, color, s, room);
+    }
+    /// The same, ending at `right`.
+    fn writeEnd(p: Pen, style: text.Style, right: f32, y: f32, color: Color, s: []const u8) void {
+        _ = p.write(style, right - width(p.app, style, s), y, color, s, null);
+    }
+    fn fill(p: Pen, r: Rect, color: Color) void {
+        p.canvas.fillRect(r.snap(p.canvas.scale), color);
+    }
+    /// A line along one side of `r`, one logical pixel thick less what is over a whole one: at 1.5×
+    /// two lines would otherwise come out one pixel and two.
+    fn line(p: Pen, r: Rect, on: enum { left, right, top, bottom }, color: Color) void {
+        const thick: i32 = @trunc(@max(1, p.canvas.scale.factor()));
+        var d = r.snap(p.canvas.scale);
+        switch (on) {
+            .left => d.x1 = d.x0 + thick,
+            .right => d.x0 = d.x1 - thick,
+            .top => d.y1 = d.y0 + thick,
+            .bottom => d.y0 = d.y1 - thick,
+        }
+        p.canvas.fillRect(d, color);
+    }
+    fn plate(p: Pen, r: Rect, radius: f32, color: Color) void {
+        p.canvas.box(r, .{ .radius = radius, .exponent = round, .fill = color });
+    }
+    /// A symbol `size` wide with its middle in the middle of `r`.
+    fn symbol(p: Pen, n: Symbol, r: Rect, size: f32, color: Color) void {
+        symbols.stroke(p.canvas, n, .{ .x = r.x + (r.w - size) / 2, .y = r.y + (r.h - size) / 2, .w = size, .h = size }, color);
+    }
+    /// Keeps drawing inside `r`; returns what to put back.
+    fn clip(p: Pen, r: Rect) draw.DeviceRect {
+        const was = p.canvas.clip;
+        p.canvas.clip = p.canvas.bounds(r.snap(p.canvas.scale)).meet(was);
+        return was;
+    }
+    /// The box of `w` × `h` whole pixels at `x`, `y`, so that an image that size is copied, not
+    /// made again.
+    fn exact(p: Pen, x: f32, y: f32, w: u32, h: u32) Rect {
+        const s = p.canvas.scale;
+        const k = s.factor();
+        return .{ .x = s.snap(x) / k, .y = s.snap(y) / k, .w = @as(f32, @floatFromInt(w)) / k, .h = @as(f32, @floatFromInt(h)) / k };
+    }
+    fn px(p: Pen, logical: f32) u32 {
+        return @trunc(@max(1, @round(logical * p.canvas.scale.factor())));
+    }
+};
+
+// ── Buttons ──
+
+pub const Button = struct {
+    r: Rect,
+    act: Act,
+    /// How it is drawn: in the bar, in the path, a place, a folder beside this one, a heading, in
+    /// the bottom bar, a word there, or a picture in the preview.
+    how: enum { tool, crumb, place, beside, heading, small, word, accept, picture },
+    symbol: ?Symbol = null,
+    size: f32 = 16,
+    words: []const u8 = "",
+    /// Can't be used now.
+    off: bool = false,
+    /// Shown, switched on, sorted by, or the first of the answers.
+    on: bool = false,
+    /// Only what is in here shows.
+    in: ?Rect = null,
+};
+
+pub const Buttons = struct {
+    buf: [192]Button = undefined,
+    n: usize = 0,
+
+    fn add(b: *Buttons, button: Button) void {
+        if (b.n == b.buf.len) return;
+        b.buf[b.n] = button;
+        b.n += 1;
+    }
+    pub fn all(b: *const Buttons) []const Button {
+        return b.buf[0..b.n];
+    }
+};
+
+/// Every button of the window.
+pub fn buttons(app: *const App, l: *const Layout, out: *Buttons) void {
+    barButtons(app, l, out);
+    sideButtons(app, l, out);
+    if (l.headings.h > 0) for (std.enums.values(list.Sort.Key)) |k| if (headingAt(app, l, k)) |r| {
+        const s = app.sorted();
+        out.add(.{ .r = r, .act = .{ .sort = k }, .how = .heading, .words = heading(app, k), .on = s.key == k, .size = 14, .symbol = if (s.key != k) null else if ((k == .name) == !s.back) .up else .down });
+    };
+    if (tiles(app, l)) |t| for (t.items[0..t.n], t.at[0..t.n]) |i, r| out.add(.{ .r = r, .act = .{ .pick = i }, .how = .picture, .in = l.info });
+    footButtons(app, l, out);
+}
+
+/// The button at `p`; only the large preview's own while that is open.
+pub fn hit(app: *const App, p: [2]f32) ?Button {
+    const l = app.layout();
+    var b: Buttons = .{};
+    if (app.peek) b.add(closeButton(app)) else buttons(app, &l, &b);
+    for (b.all()) |x| if (x.r.contains(p[0], p[1]) and (if (x.in) |in| in.contains(p[0], p[1]) else true)) return x;
+    return null;
+}
+
+/// Where the button for `act` is, for tests.
+pub fn find(app: *const App, act: Act) ?Rect {
+    const l = app.layout();
+    var b: Buttons = .{};
+    if (app.peek) b.add(closeButton(app)) else buttons(app, &l, &b);
+    for (b.all()) |x| if (if (act == .go) x.act == .go and std.mem.eql(u8, x.act.go, act.go) else std.meta.eql(x.act, act)) return x.r;
+    return null;
+}
+
+fn paintButtons(p: Pen, all: []const Button) void {
+    const app = p.app;
+    for (all) |b| {
+        const was = p.clip(b.in orelse .{ .w = app.size[0], .h = app.size[1] });
+        defer p.canvas.clip = was;
+        const lit = !b.off and app.menu == null and app.hot != null and std.meta.eql(app.hot.?, b.r);
+        const open = if (app.menu) |m| std.meta.eql(m.from, b.r) else false;
+        paintButton(p, b, lit, open);
+    }
+}
+
+fn paintButton(p: Pen, b: Button, lit: bool, open: bool) void {
+    const c = p.c;
+    const over: ?Color = if (open) c.button else if (lit) c.hover else null;
+    const mid = b.r.y + b.r.h / 2;
+    const dim: f32 = if (b.off) 0.34 else 1;
+    switch (b.how) {
+        .tool => {
+            if (if (b.on) c.active else over) |fill| p.plate(b.r.inset(layout_mod.plate), 4, fill);
+            p.symbol(b.symbol.?, b.r, b.size, (if (b.on) c.gold else if (lit) c.ink else c.label).withAlpha(dim));
+        },
+        .crumb => {
+            if (over) |fill| p.plate(b.r.inset(layout_mod.plate), 4, fill);
+            if (b.symbol) |s| p.symbol(s, b.r, b.size, if (lit) c.ink else c.secondary) else _ = p.write(crumbStyle(p.l, b.on), b.r.x + crumbPad(p.l), mid, if (b.on or lit) c.ink else c.secondary, b.words, b.r.w - 2 * crumbPad(p.l) + 0.5);
+            // The arrow to the next one.
+            if (!b.on) p.symbol(.forward, .{ .x = b.r.right() + 1, .y = b.r.y, .w = 12, .h = b.r.h }, 12, c.faint.withAlpha(0.75));
+        },
+        .place => {
+            if (if (b.on) c.active else over) |fill| p.plate(rowPlate(b.r), 5, fill);
+            p.symbol(b.symbol.?, .{ .x = b.r.x + p.l.place_pad, .y = b.r.y, .w = b.size, .h = b.r.h }, b.size, if (b.on) c.gold else c.secondary);
+            const x = b.r.x + p.l.place_pad + b.size + p.l.place_gap;
+            _ = p.write(.{ .face = if (b.on) strong else nav, .size = navSize(p.l) }, x, mid, if (b.on or lit) c.ink else c.label, b.words, b.r.right() - p.l.place_pad - x);
+        },
+        .beside => {
+            const full = p.l.wide == .full;
+            const pad: f32 = if (full) 7 else 5;
+            const icon: f32 = if (full) 21 else 19;
+            const title = b.symbol != null;
+            if (if (b.on) c.active else over) |fill| p.plate(rowPlate(b.r), 5, fill);
+            const box: Rect = .{ .x = b.r.x + pad, .y = mid - icon / 2, .w = icon, .h = icon };
+            if (b.symbol) |s| p.symbol(s, box, icon, c.ink) else drawIcon(p, &.{ "folder", "inode-directory" }, box, 1);
+            const x = box.right() + @as(f32, if (full) 8 else 6);
+            var end = b.r.right() - pad;
+            if (!title and p.l.over(.w655)) {
+                end -= 13;
+                p.symbol(.forward, .{ .x = end, .y = b.r.y, .w = 13, .h = b.r.h }, 13, if (b.on) c.gold else c.secondary);
+                end -= 6;
+            }
+            _ = p.write(.{ .face = if (b.on or title) strong else plain, .size = if (full) 13.5 else 12.5 }, x, mid, if (b.on or title or lit) c.ink else c.label, b.words, end - x);
+        },
+        .heading => {
+            if (over) |fill| p.plate(b.r, 5, fill);
+            const w = p.write(.{ .face = medium, .size = 12 }, b.r.x + 5, mid, if (b.on or lit) c.label else c.secondary, b.words, null);
+            if (b.symbol) |s| p.symbol(s, .{ .x = b.r.x + 5 + w + 6, .y = b.r.y, .w = 14, .h = b.r.h }, 14, c.gold);
+        },
+        .small => {
+            if (if (b.on) c.button else over) |fill| p.plate(b.r, 5, fill);
+            const color = if (b.act == .paste) c.gold else if (b.on or lit) c.ink else c.label;
+            if (b.words.len == 0) return p.symbol(b.symbol.?, b.r, b.size, color);
+            const w = p.write(small, b.r.x + 6 + (if (b.how == .small and b.act == .sorting) b.size + 6 else 0), mid, color, b.words, b.r.w - 12 - b.size - 6);
+            p.symbol(b.symbol.?, .{ .x = b.r.x + 6 + (if (b.act == .sorting) 0 else w + 6), .y = b.r.y, .w = b.size, .h = b.r.h }, b.size, color);
+        },
+        .word => {
+            if (over) |fill| p.plate(b.r, 5, fill);
+            _ = p.write(.{ .face = strong, .size = 12 }, b.r.x + word_pad, mid, if (b.on) c.gold else if (lit) c.ink else c.label, b.words, null);
+        },
+        .accept => {
+            p.plate(b.r, 5, c.marked.withAlpha(if (b.off) 0.5 else 1));
+            if (lit) p.plate(b.r, 5, c.hover);
+            _ = p.write(.{ .face = strong, .size = 12 }, b.r.x + accept_pad, mid, c.ink.withAlpha(if (b.off) 0.45 else 1), b.words, null);
+        },
+        .picture => {
+            const i = &p.app.listing.items[b.act.pick];
+            var buf: [std.os.linux.PATH_MAX]u8 = undefined;
+            if (pathIn(p.app, &buf, i)) |path| if (p.app.extras.picture(i, path, p.px(@max(b.r.w, b.r.h) * 1.5))) |image| cover(p, image, b.r, 0) else p.fill(b.r, c.rail);
+            if (lit) p.fill(b.r, c.canvas.withAlpha(0.15));
+        },
+    }
+}
+
+/// What is painted of a row: a little less than what can be clicked.
+fn rowPlate(r: Rect) Rect {
+    return .{ .x = r.x, .y = r.y + layout_mod.plate, .w = r.w, .h = r.h - 2 * layout_mod.plate };
 }
 
 // ── The bar ──
 
-const Crumb = struct { words: []const u8, end: usize, x: f32 = 0, w: f32 = 0 };
-const gap = 15;
+pub const Crumb = struct { words: []const u8, end: usize };
+pub const max_crumbs = 24;
+const house = 26;
+const between = 14;
 
-/// The parts of the path that fit, the last ones first to stay.
-fn crumbs(app: *const App, buf: *[24]Crumb) []Crumb {
+fn navSize(l: *const Layout) f32 {
+    return switch (l.wide) {
+        .full => 13.5,
+        .w800, .w655 => 13,
+        .w520 => 12,
+        .w345 => 11.5,
+    };
+}
+fn crumbStyle(l: *const Layout, last: bool) text.Style {
+    return .{ .face = if (last) strong else nav, .size = navSize(l) };
+}
+/// From a crumb's edge to its word.
+fn crumbPad(l: *const Layout) f32 {
+    return if (l.over(.w520)) 7 else 5;
+}
+
+/// The folders on the way to this one, from home or from the disk it is on.
+pub fn trail(app: *const App, buf: *[max_crumbs]Crumb) []Crumb {
     const path = app.listing.path;
-    var n: usize = 0;
-    var from: usize = 0;
-    if (app.inTrash()) {
-        buf[0] = .{ .words = "Trash", .end = path.len };
-        n = 1;
-        from = path.len;
-    } else if (std.mem.startsWith(u8, path, app.home) and (path.len == app.home.len or path[app.home.len] == '/')) {
-        buf[0] = .{ .words = "Home", .end = app.home.len };
-        n = 1;
-        from = app.home.len + 1;
-    } else {
-        buf[0] = .{ .words = "Computer", .end = 1 };
-        n = 1;
-        from = 1;
+    var from: usize = 1;
+    buf[0] = .{ .words = "Local Disk", .end = 1 };
+    if (app.isVirtual()) {
+        buf[0] = .{ .words = if (app.place) |p| app.places[p].name else "Trash", .end = path.len };
+        return buf[0..1];
     }
+    if (fs.isIn(path, app.home)) {
+        buf[0] = .{ .words = "Home", .end = app.home.len };
+        from = app.home.len + 1;
+    } else for (app.places) |p| if (p.group == .disks and p.path.len > 1 and fs.isIn(path, p.path)) {
+        buf[0] = .{ .words = p.name, .end = p.path.len };
+        from = p.path.len + 1;
+    };
+    var n: usize = 1;
     while (from < path.len) {
         const end = std.mem.findScalarPos(u8, path, from, '/') orelse path.len;
+        // Deeper than there is room for in here: the first after the root goes.
         if (n == buf.len) {
-            std.mem.copyForwards(Crumb, buf[0 .. n - 1], buf[1..n]);
+            std.mem.copyForwards(Crumb, buf[1 .. n - 1], buf[2..n]);
             n -= 1;
         }
         buf[n] = .{ .words = path[from..end], .end = end };
         n += 1;
         from = end + 1;
     }
-    var sum: f32 = 0;
-    for (buf[0..n]) |*c| {
-        c.w = @min(width(app, name_style, c.words), 220);
-        sum += c.w + gap;
+    return buf[0..n];
+}
+
+fn barButtons(app: *const App, l: *const Layout, out: *Buttons) void {
+    out.add(.{ .r = l.back, .act = .back, .how = .tool, .symbol = .back, .off = app.behind.items.len == 0 });
+    if (l.forward) |r| out.add(.{ .r = r, .act = .forward, .how = .tool, .symbol = .forward, .off = app.ahead.items.len == 0 });
+    if (l.up) |r| out.add(.{ .r = r, .act = .up, .how = .tool, .symbol = .up, .off = fs.parentPath(app.listing.path) == null and !app.isVirtual() });
+    out.add(.{ .r = l.toggle, .act = .panes, .how = .tool, .symbol = .sidebar, .size = 17, .on = app.alone });
+    if (app.seeking()) {
+        const r = pathBox(app, l);
+        out.add(.{ .r = .{ .x = r.right() - 26, .y = r.y + 1, .w = 24, .h = 24 }, .act = .search, .how = .small, .symbol = .close, .size = 14 });
+    } else {
+        if (app.editing != .path) crumbs(app, l, out);
+        out.add(.{ .r = l.search, .act = .search, .how = .tool, .symbol = .search });
     }
-    const find_w: f32 = if (app.find.items.len > 0) @min(width(app, name_style, app.find.items) + 30, 160) else 0;
-    const room = app.size[0] - 40 - sortWidth(app) - 24 - find_w - newWidth(app);
+    if (l.new_folder) |r| out.add(.{ .r = r, .act = .folder, .how = .tool, .symbol = .new_folder });
+    out.add(.{ .r = l.more, .act = .more, .how = .tool, .symbol = .more });
+}
+
+/// The path or as much of it as fits: all; or its root, "…" for the folders left out, and the last
+/// ones; or a house for the root as well.
+fn crumbs(app: *const App, l: *const Layout, out: *Buttons) void {
+    var buf: [max_crumbs]Crumb = undefined;
+    const all = trail(app, &buf);
+    var w: [max_crumbs]f32 = undefined;
+    var sum: f32 = -between;
+    for (all, w[0..all.len], 1..) |c, *x, n| {
+        x.* = @min(220, width(app, crumbStyle(l, n == all.len), c.words) + 2 * crumbPad(l));
+        sum += x.* + between;
+    }
+    const room = l.path.w;
     var skip: usize = 0;
-    while (sum > room and skip + 1 < n) : (skip += 1) sum -= buf[skip].w + gap;
-    var x: f32 = 40;
-    for (buf[skip..n]) |*c| {
-        if (n - skip == 1) c.w = @min(c.w, @max(40, room));
-        c.x = x;
-        x += c.w + gap;
-    }
-    return buf[skip..n];
-}
-
-fn sortWord(app: *const App) []const u8 {
-    return switch (app.sort) {
-        .name => "A to Z",
-        .newest => "Newest",
-        .largest => "Largest",
+    var small_root = false;
+    if (sum > room and all.len > 1) for ([_]bool{ false, true }) |s| {
+        small_root = s;
+        const root = if (s) house else w[0];
+        skip = 0;
+        var rest = sum - w[0] + root;
+        // Folders after the root go into the "…" one by one.
+        while (rest > room and skip + 2 < all.len) {
+            skip += 1;
+            rest -= w[skip] + between;
+            if (skip == 1) rest += house + between;
+        }
+        if (rest <= room) break;
     };
-}
-fn sortWidth(app: *const App) f32 {
-    return width(app, small, sortWord(app));
+    var x = l.path.x;
+    for (all, w[0..all.len], 0..) |c, cw, i| {
+        if (i > 0 and i <= skip) {
+            if (i > 1) continue;
+            out.add(.{ .r = .{ .x = x, .y = l.path.y, .w = house, .h = l.path.h }, .act = .{ .fold = skip }, .how = .crumb, .symbol = .more, .size = 15 });
+            x += house + between;
+            continue;
+        }
+        const last = i + 1 == all.len;
+        const tiny = i == 0 and small_root and !last;
+        // The last one gives way when even that is too much.
+        const r: Rect = .{ .x = x, .y = l.path.y, .w = if (tiny) house else if (last) @max(0, @min(cw, l.path.right() - x)) else cw, .h = l.path.h };
+        out.add(.{ .r = r, .act = .{ .go = app.listing.path[0..c.end] }, .how = .crumb, .words = c.words, .on = last, .size = 15, .symbol = if (!tiny) null else if (std.mem.eql(u8, c.words, "Home")) .home else .disk });
+        x += r.w + between;
+    }
 }
 
-/// Saving somewhere often means a new folder first: a word for it, when there is room.
-const new_words = "New folder";
-fn newWidth(app: *const App) f32 {
-    const c = app.choosing orelse return 0;
-    if (c.kind == .open or c.kind == .many or app.size[0] < 420 or app.inTrash()) return 0;
-    return width(app, small, new_words) + 22;
+/// The box a path or a search is typed in.
+fn pathBox(app: *const App, l: *const Layout) Rect {
+    const end = if (app.seeking() and app.editing != .path) l.search.right() else l.path.right();
+    return .{ .x = l.path.x, .y = l.path.y + 2, .w = @max(0, end - l.path.x), .h = 26 };
 }
 
-pub const Hit = union(enum) { places, crumb: usize, sort, new_folder };
+fn bar(p: Pen) void {
+    const app = p.app;
+    const l = p.l;
+    p.fill(l.bar, p.c.bar);
+    p.line(l.bar, .bottom, p.c.line);
+    for ([_]?f32{ l.rule, l.tools_rule }) |maybe| if (maybe) |x| p.line(.{ .x = x, .y = 10, .w = 1, .h = 14 }, .left, p.c.line);
+    if (app.editing == .path or !app.seeking()) return;
+    const r = pathBox(app, l);
+    p.canvas.box(r, .{ .radius = 5, .exponent = round, .fill = p.c.canvas, .border = .{ .width = 1, .color = p.c.focus } });
+    const mid = r.y + r.h / 2;
+    p.symbol(.search, .{ .x = r.x + 8, .y = r.y, .w = 14, .h = r.h }, 14, p.c.secondary);
+    const style: text.Style = .{ .size = navSize(l) };
+    const x = r.x + 28;
+    const room = r.right() - 30 - x;
+    if (app.find.items.len == 0) {
+        var buf: [300]u8 = undefined;
+        var tb: [max_crumbs]Crumb = undefined;
+        const t = trail(app, &tb);
+        caret(p, x, mid);
+        _ = p.write(style, x + 2, mid, p.c.secondary.withAlpha(0.8), std.fmt.bufPrint(&buf, "Search in {s}", .{t[t.len - 1].words}) catch "Search", room);
+        return;
+    }
+    const was = p.clip(.{ .x = x - 1, .y = r.y, .w = room + 2, .h = r.h });
+    defer p.canvas.clip = was;
+    const w = width(app, style, app.find.items);
+    const left = x - @max(0, w + 2 - room);
+    _ = p.write(style, left, mid, p.c.ink, app.find.items, null);
+    caret(p, left + w + 1, mid);
+}
 
-pub fn barAt(app: *const App, p: [2]f32) ?Hit {
-    if (p[1] >= bar_h) return null;
-    if (p[0] < 34) return .places;
-    if (app.editing == .path) return null;
-    const sort_at = app.size[0] - pad - sortWidth(app) - 14;
-    if (p[0] >= sort_at) return .sort;
-    if (p[0] >= sort_at - newWidth(app)) return .new_folder;
-    var buf: [24]Crumb = undefined;
-    for (crumbs(app, &buf)) |c| if (p[0] >= c.x - gap / 2 and p[0] < c.x + c.w + gap / 2) return .{ .crumb = c.end };
+// ── Fields ──
+
+/// A field being typed in: its box, and where its words are.
+pub const FieldAt = struct { field: *Field, box: Rect, x: f32, w: f32, style: text.Style };
+
+/// The field `f` in `box`, its words `pad` from the sides.
+fn inBox(f: *Field, box: Rect, pad: f32, style: text.Style) FieldAt {
+    return .{ .field = f, .box = box, .x = box.x + pad, .w = box.w - 2 * pad, .style = style };
+}
+
+/// The name or the path being edited.
+fn editing(app: *App, l: *const Layout) ?FieldAt {
+    switch (app.editing) {
+        .no => return null,
+        .path => return inBox(&app.field, pathBox(app, l), 7, .{ .size = navSize(l) }),
+        .name => {
+            const r = l.item(app.cursor orelse return null).offset(0, -app.top());
+            const n = l.nameIn(r);
+            const style = nameStyle(l, false);
+            if (l.view == .grid) return inBox(&app.field, .{ .x = r.x + 3, .y = n.y - 4, .w = r.w - 6, .h = 25 }, 6, style);
+            return inBox(&app.field, .{ .x = n.x - 7, .y = r.y + 5, .w = n.w + 7, .h = r.h - 10 }, 7, style);
+        },
+    }
+}
+
+/// The name to save under.
+fn saveName(app: *App, l: *const Layout) ?FieldAt {
+    const c = if (app.choosing) |*c| c else return null;
+    if (c.kind != .save or app.showing() == .ask) return null;
+    var b: Buttons = .{};
+    footButtons(app, l, &b);
+    const x = l.foot_pad[1];
+    return inBox(&c.name, .{ .x = x, .y = l.foot.y + 5, .w = @max(40, b.buf[b.n - 1].r.x - l.foot_gap - x), .h = 26 }, 8, .{ .size = 13 });
+}
+
+/// The field at `p`.
+pub fn fieldAt(app: *App, p: [2]f32) ?FieldAt {
+    const l = app.layout();
+    for ([_]?FieldAt{ editing(app, &l), saveName(app, &l) }) |maybe| if (maybe) |f| if (f.box.contains(p[0], p[1])) return f;
     return null;
 }
 
-fn field(app: *App, canvas: *draw.Canvas, f: *const Field, on: bool, style: text.Style, x: f32, y: f32, w: f32) void {
-    const keep = canvas.clip;
-    defer canvas.clip = keep;
-    canvas.clip = canvas.bounds((draw.Rect{ .x = x - 1, .y = y - 14, .w = w + 2, .h = 28 }).cover(canvas.scale, 0));
-    const s = f.words.items;
-    const at = width(app, style, s[0..f.caret]);
-    const left = x - @max(0, at - w + 4);
-    const r = f.range();
+/// How far left the words are pushed so that the caret stays in the box.
+fn leftOf(app: *const App, f: FieldAt) f32 {
+    return f.x - @max(0, width(app, f.style, f.field.words.items[0..f.field.caret]) - f.w + 2);
+}
+
+/// Where in the words a click at `x` puts the caret.
+pub fn caretIn(app: *const App, f: FieldAt, x: f32) usize {
+    const s = f.field.words.items;
+    const left = leftOf(app, f);
+    var best: usize = 0;
+    var near = std.math.inf(f32);
+    var i: usize = 0;
+    while (true) {
+        const d = @abs(left + width(app, f.style, s[0..i]) - x);
+        if (d < near) {
+            near = d;
+            best = i;
+        }
+        if (i >= s.len) return best;
+        i += 1;
+        while (i < s.len and s[i] & 0xc0 == 0x80) i += 1;
+    }
+}
+
+fn field(p: Pen, f: FieldAt, on: bool) void {
+    p.canvas.box(f.box, .{ .radius = 5, .exponent = round, .fill = p.c.canvas, .border = .{ .width = 1, .color = if (on) p.c.focus else p.c.line } });
+    const was = p.clip(.{ .x = f.x - 1, .y = f.box.y, .w = f.w + 2, .h = f.box.h });
+    defer p.canvas.clip = was;
+    const s = f.field.words.items;
+    const mid = f.box.y + f.box.h / 2;
+    const left = leftOf(p.app, f);
+    const r = f.field.range();
     if (on and r[0] != r[1]) {
-        const a = left + width(app, style, s[0..r[0]]);
-        canvas.box(.{ .x = a, .y = y - 10, .w = left + width(app, style, s[0..r[1]]) - a, .h = 20 }, .{ .radius = 3, .fill = look.sun.withAlpha(0.28) });
+        const a = left + width(p.app, f.style, s[0..r[0]]);
+        p.plate(.{ .x = a, .y = mid - 9, .w = left + width(p.app, f.style, s[0..r[1]]) - a, .h = 18 }, 2, p.c.focus.withAlpha(0.32));
     }
-    write(app, canvas, style, left, y, look.paper, s, null);
-    if (on and r[0] == r[1]) caret(canvas, left + at + 0.5, y);
+    _ = p.write(f.style, left, mid, p.c.ink, s, null);
+    if (on and r[0] == r[1]) caret(p, left + width(p.app, f.style, s[0..f.field.caret]), mid);
 }
 
-fn caret(canvas: *draw.Canvas, x: f32, y: f32) void {
-    const k = canvas.scale.factor();
-    const x0: i32 = @trunc(@round(x * k));
-    canvas.fillRect(.{ .x0 = x0, .y0 = @trunc(@round((y - 9) * k)), .x1 = x0 + @as(i32, @trunc(@max(1, @round(1.5 * k)))), .y1 = @trunc(@round((y + 9) * k)) }, look.sun);
+fn caret(p: Pen, x: f32, y: f32) void {
+    p.fill(.{ .x = x, .y = y - 8, .w = 1, .h = 16 }, p.c.ink);
 }
 
-fn bar(app: *App, canvas: *draw.Canvas) void {
-    const y = bar_h / 2;
-    const over = if (app.menu == null) if (app.pointer) |p| barAt(app, p) else null else null;
-    // The circle, as in the taskbar: places.
-    const lit = over != null and over.? == .places;
-    canvas.box(.{ .x = 13, .y = y - 7, .w = 14, .h = 14 }, .{ .radius = 7, .exponent = draw.canvas.circle_exponent, .border = .{ .width = 2, .color = if (lit) look.sun else look.quiet } });
-    if (app.editing == .path) return field(app, canvas, &app.field, true, name_style, 40, y, app.size[0] - 40 - pad);
+// ── The side ──
 
-    var buf: [24]Crumb = undefined;
-    const all = crumbs(app, &buf);
-    for (all, 0..) |c, i| {
-        const last = i + 1 == all.len;
-        const on = over != null and over.? == .crumb and over.?.crumb == c.end;
-        write(app, canvas, name_style, c.x, y, if (on) look.sun else if (last) look.paper else look.quiet, c.words, c.w + 1);
-        if (!last) canvas.stroke(.{ .x = c.x + c.w + 4, .y = y - 5, .w = 6, .h = 12 }, .{ 6, 12 }, &.{ .{ 4.5, 1.5 }, .{ 1.5, 10.5 } }, &.{2}, false, 1.2, look.faint.withAlpha(0.8));
+fn sideButtons(app: *const App, l: *const Layout, out: *Buttons) void {
+    switch (l.panes) {
+        .none => {},
+        .places => {
+            var buf: [@import("places.zig").most]layout_mod.Group = undefined;
+            const groups = app.groups(&buf);
+            for (app.places, 0..) |place, i| out.add(.{ .r = l.placeAt(groups, i).offset(0, -app.side_top), .act = .{ .go = place.path }, .how = .place, .symbol = place.symbol, .size = if (l.over(.w345)) 17 else 14, .words = place.name, .on = app.place == i, .in = l.side });
+        },
+        .columns => {
+            if (l.side.w == 0) return;
+            const above = fs.parentPath(app.listing.path).?;
+            const root = std.mem.eql(u8, above, "/");
+            const title = if (std.mem.eql(u8, above, app.home)) "Home" else if (root) "Local Disk" else fs.baseName(above);
+            out.add(.{ .r = l.siblingAt(0).offset(0, -app.side_top), .act = .{ .beside = 0 }, .how = .beside, .symbol = .back, .words = title, .in = l.side });
+            for (app.beside.?.names, 1..) |name, i| {
+                const r = l.siblingAt(i).offset(0, -app.side_top);
+                if (r.bottom() < l.side.y) continue;
+                if (r.y > l.side.bottom()) break;
+                out.add(.{ .r = r, .act = .{ .beside = i }, .how = .beside, .words = name, .on = std.mem.eql(u8, name, fs.baseName(app.listing.path)), .in = l.side });
+            }
+        },
     }
-    if (app.find.items.len > 0) {
-        const c = all[all.len - 1];
-        const x = c.x + c.w + gap + 2;
-        const w = width(app, name_style, app.find.items);
-        write(app, canvas, name_style, x, y, look.sun, app.find.items, null);
-        caret(canvas, x + w + 1.5, y);
-    }
-    if (newWidth(app) > 0) write(app, canvas, small, app.size[0] - pad - 4 - sortWidth(app) - newWidth(app), y, if (over != null and over.? == .new_folder) look.sun else look.quiet, new_words, null);
-    write(app, canvas, small, app.size[0] - pad - 4 - sortWidth(app), y, if (over != null and over.? == .sort) look.sun else look.faint, sortWord(app), null);
 }
 
-// ── The rows ──
+fn side(p: Pen) void {
+    const l = p.l;
+    if (l.side.w == 0) return;
+    p.fill(l.side, p.c.rail);
+    p.line(l.side, .right, p.c.line);
+    if (l.panes != .places) return;
+    const was = p.clip(l.side);
+    defer p.canvas.clip = was;
+    for (p.app.places[0..p.app.places.len -| 1], 1..) |a, i| {
+        const b = p.app.places[i];
+        if (a.group == b.group or b.group == .disks) continue;
+        var buf: [@import("places.zig").most]layout_mod.Group = undefined;
+        const r = l.placeAt(p.app.groups(&buf), i).offset(0, -p.app.side_top);
+        p.line(.{ .x = r.x + 10, .y = r.y - 10, .w = r.w - 20, .h = 1 }, .top, p.c.line);
+    }
+}
 
-pub fn thumb(app: *const App) ?struct { y: f32, h: f32 } {
-    const room = app.floor() - bar_h;
-    const all = @as(f32, @floatFromInt(app.order.items.len)) * row_h + pad;
-    if (all <= room) return null;
-    const track = room - 6;
-    const h = @max(28, track * room / all);
-    const deep = @max(1, all - room);
-    return .{ .y = bar_h + 3 + (track - h) * @min(1, app.top() / deep), .h = h };
+// ── The files ──
+
+/// What the column is of. In the trash and in recent the age is another one.
+pub fn heading(app: *const App, k: list.Sort.Key) []const u8 {
+    return switch (k) {
+        .name => "Name",
+        .size => "Size",
+        .when => if (app.inTrash()) "Deleted" else if (std.mem.eql(u8, app.listing.path, list.recent_path)) "Used" else "Modified",
+    };
+}
+
+fn headingAt(app: *const App, l: *const Layout, k: list.Sort.Key) ?Rect {
+    const row = l.item(0);
+    const w = 10 + width(app, .{ .face = medium, .size = 12 }, heading(app, k)) + @as(f32, if (app.sorted().key == k) 20 else 0);
+    const x = switch (k) {
+        .name => l.headings.x + l.edge - 5,
+        .size => if (l.size_w > 0) l.sizeEnd(row) + 5 - w else return null,
+        .when => if (l.when_w > 0) l.whenEnd(row) + 5 - w else return null,
+    };
+    return .{ .x = x, .y = l.headings.y + (l.headings.h - 1 - 27) / 2, .w = w, .h = 27 };
+}
+
+fn nameStyle(l: *const Layout, folder: bool) text.Style {
+    const size: f32 = if (l.view == .grid) (if (l.over(.w655)) 13 else 12) else if (l.panes == .columns) (if (l.over(.w520)) 13.5 else 12) else switch (l.wide) {
+        .full => 14,
+        .w800, .w655 => 13.5,
+        .w520, .w345 => 12.5,
+    };
+    return .{ .face = if (folder) medium else plain, .size = size, .spacing = -0.1 };
 }
 
 fn iconOf(app: *App, i: *const list.Item, buf: *[256]u8) [4][]const u8 {
     if (i.folder) {
-        if (!app.inTrash()) for (app.places) |p| if (std.mem.startsWith(u8, p.path, app.listing.path) and std.mem.eql(u8, fs.baseName(p.path), i.name) and std.mem.eql(u8, fs.parentPath(p.path) orelse "", app.listing.path)) {
+        if (i.ref == null and i.full == null) for (app.places) |p| if (std.mem.eql(u8, fs.baseName(p.path), i.name) and std.mem.eql(u8, fs.parentPath(p.path) orelse "", app.listing.path)) {
             return .{ p.icon[0], "folder", "", "" };
         };
         return .{ "folder", "inode-directory", "", "" };
@@ -188,95 +565,170 @@ fn iconOf(app: *App, i: *const list.Item, buf: *[256]u8) [4][]const u8 {
     return .{ "text-x-generic", "", "", "" };
 }
 
-fn drawIcon(app: *App, canvas: *draw.Canvas, names: []const []const u8, x: f32, y: f32, alpha: f32) void {
-    const px: u32 = @trunc(@round(app_mod.icon_px * canvas.scale.factor()));
-    const r: draw.Rect = .{ .x = x, .y = y, .w = app_mod.icon_px, .h = app_mod.icon_px };
-    if (app.icons.get(names, px)) |image| return canvas.image(r, 0, 2, image, alpha);
+fn drawIcon(p: Pen, names: []const []const u8, r: Rect, alpha: f32) void {
+    const px = p.px(r.w);
+    if (p.app.icons.get(names, px)) |image| return p.canvas.image(p.exact(r.x, r.y, px, px), 0, round, image, alpha);
     // No theme: a plain sheet, or a folder.
     const folder = std.mem.startsWith(u8, names[0], "folder");
-    canvas.box(if (folder) .{ .x = x + 2, .y = y + 5, .w = 18, .h = 13 } else .{ .x = x + 5, .y = y + 3, .w = 12, .h = 16 }, .{ .radius = 2, .fill = (if (folder) look.sun else look.quiet).withAlpha(0.8 * alpha) });
+    p.symbol(if (folder) .folder else .documents, r, r.w, p.c.secondary.withAlpha(alpha));
 }
 
-fn rows(app: *App, canvas: *draw.Canvas, now: u64) void {
-    const keep = canvas.clip;
-    defer canvas.clip = keep;
-    canvas.clip = canvas.bounds((draw.Rect{ .x = 0, .y = bar_h, .w = app.size[0], .h = (if (app.strip() == .none) app.floor() else stripRect(app).y - 6) - bar_h }).cover(canvas.scale, 0));
+/// `i`'s path, in `buf`.
+fn pathIn(app: *const App, buf: *[std.os.linux.PATH_MAX]u8, i: *const list.Item) ?[:0]const u8 {
+    var fixed: std.heap.FixedBufferAllocator = .init(buf);
+    return app.pathOf(fixed.allocator(), i) catch null;
+}
+
+/// How large the pictures beside the names are asked for: enough for an ordinary photo to fill
+/// its box from edge to edge.
+fn smallPx(p: Pen) u32 {
+    return p.px(1.5 * if (p.l.view == .grid) @as(f32, 83) else p.l.icon);
+}
+
+/// Fills `r` with the middle of `image`.
+fn cover(p: Pen, image: Image, r: Rect, radius: f32) void {
+    const d = r.snap(p.canvas.scale);
+    const w: f32 = @floatFromInt(d.width());
+    const h: f32 = @floatFromInt(d.height());
+    const iw: f32 = @floatFromInt(image.width);
+    const ih: f32 = @floatFromInt(image.height);
+    const k = @max(w / iw, h / ih);
+    const cw: u32 = @trunc(@min(iw, @max(1, @round(w / k))));
+    const ch: u32 = @trunc(@min(ih, @max(1, @round(h / k))));
+    const stride = if (image.stride == 0) image.width else image.stride;
+    const from = (image.height - ch) / 2 * stride + (image.width - cw) / 2;
+    const middle: Image = .{ .pixels = image.pixels[from..], .width = cw, .height = ch, .stride = stride, .id = image.id };
+    const whole = p.app.scaled.get(middle, d.width(), d.height()) orelse middle;
+    // The corners are cut pixel by pixel; all else is copied, which is many times quicker.
+    const was = p.canvas.clip;
+    defer p.canvas.clip = was;
+    const cut: i32 = @trunc(@ceil(radius * p.canvas.scale.factor()));
+    const across = [_]i32{ d.x0, d.x0 + cut, d.x1 - cut, d.x1 };
+    const down = [_]i32{ d.y0, d.y0 + cut, d.y1 - cut, d.y1 };
+    for (0..3) |y| for (0..3) |x| {
+        p.canvas.clip = was.meet(.{ .x0 = across[x], .y0 = down[y], .x1 = across[x + 1], .y1 = down[y + 1] });
+        p.canvas.image(r, if (x == 1 or y == 1) 0 else radius, round, whole, 1);
+    };
+}
+
+/// The picture of `i`, or its icon, in the square `r`.
+fn face(p: Pen, i: *const list.Item, r: Rect, alpha: f32) void {
+    var path: [std.os.linux.PATH_MAX]u8 = undefined;
+    if (p.app.extras.pictured(i)) if (pathIn(p.app, &path, i)) |z| if (p.app.extras.picture(i, z, smallPx(p))) |image| {
+        const grid = p.l.view == .grid;
+        const box: Rect = if (grid) .{ .x = r.x + (r.w - 83) / 2, .y = r.y + 3, .w = 83, .h = 60 } else r;
+        const radius: f32 = if (grid) 4 else 3;
+        // Kept apart from a background of its own colour.
+        p.canvas.box(.{ .x = box.x - 1, .y = box.y - 1, .w = box.w + 2, .h = box.h + 2 }, .{ .radius = radius + 1, .exponent = round, .border = .{ .width = 1, .color = Color.hex(0x888888).withAlpha(0.133) } });
+        cover(p, image, box, radius);
+        if (alpha < 1) p.fill(box, p.c.canvas.withAlpha(1 - alpha));
+        return;
+    };
+    var buf: [256]u8 = undefined;
+    const names = iconOf(p.app, i, &buf);
+    drawIcon(p, &names, r, alpha);
+}
+
+fn items(p: Pen) void {
+    const app = p.app;
+    const l = p.l;
+    const c = p.c;
+    if (l.headings.h > 0) p.line(l.headings, .bottom, c.fine);
     const n = app.order.items.len;
-    if (n == 0) {
-        const s = if (app.listing.err) |e| fs.say(e) else if (app.find.items.len > 0) "Nothing by that name here" else if (app.inTrash()) "The trash is empty" else "Nothing here yet";
-        return write(app, canvas, name_style, (app.size[0] - width(app, name_style, s)) / 2, app.size[1] / 2, look.faint, s, null);
-    }
+    if (n == 0) return empty(p);
+    const was = p.clip(l.items);
+    defer p.canvas.clip = was;
     const top = app.top();
-    const tm = trash_mod.localTime(@intCast(zui.os.sys.wallNs() / std.time.ns_per_s));
-    const wide = app.size[0] > 460;
-    const sized = app.size[0] > 340;
-    const right = app.size[0] - pad - 6;
-    const date_w: f32 = if (wide) 78 else 0;
-    const size_w: f32 = if (sized) 66 else 0;
-    var r: usize = @trunc(top / row_h);
-    while (r < n) : (r += 1) {
-        var y = @round(bar_h + @as(f32, @floatFromInt(r)) * row_h - top);
-        if (y > app.size[1]) break;
-        const i = app.item(r);
-        // Rows open out from where the folder was clicked.
-        var k: f32 = 1;
-        const age = now -| app.enter.when;
-        if (age < 320 * ms) {
-            const far = @min(1, @abs(y + row_h / 2 - app.enter.y) / @max(app.size[1], 1));
-            const late = far * 130;
-            k = zui.ui.anim.easeOut(std.math.clamp((@as(f32, @floatFromInt(age)) / ms - late) / 150, 0, 1));
-            y += (app.enter.y - y) * 0.05 * (1 - k);
-        }
-        const prev = r > 0 and app.item(r - 1).picked;
-        const next = r + 1 < n and app.item(r + 1).picked;
+    const now = trash_mod.localTime(@intCast(zui.os.sys.wallNs() / std.time.ns_per_s));
+    var row = (l.lineAt(l.items.y, top) orelse 0) * l.across;
+    while (row < n) : (row += 1) {
+        const r = l.item(row).offset(0, -top);
+        if (r.y >= l.items.bottom()) break;
+        const i = app.item(row);
+        const pressed = if (app.held) |h| h.on == .folder and h.on.folder == row else false;
+        const plate = if (l.view == .grid) r else rowPlate(r);
         if (i.picked) {
-            // Picked rows in a row are one shape.
-            const plate: draw.Rect = .{ .x = 6, .y = y, .w = app.size[0] - 12, .h = row_h };
-            const c = canvas.clip;
-            canvas.clip = canvas.bounds(plate.cover(canvas.scale, 0).meet(c));
-            canvas.box(.{ .x = plate.x, .y = if (prev) y - 12 else y, .w = plate.w, .h = row_h + @as(f32, if (prev) 12 else 0) + @as(f32, if (next) 12 else 0) }, .{ .radius = 7, .fill = draw.Color.white.withAlpha(0.105 * k) });
-            canvas.clip = c;
-        } else if (app.hover == r and app.sweep == null) canvas.box(.{ .x = 6, .y = y, .w = app.size[0] - 12, .h = row_h }, .{ .radius = 7, .fill = draw.Color.white.withAlpha(0.05 * k) });
-        if (app.cursor == r and app.picked() > 1) canvas.fillRect((draw.Rect{ .x = 6, .y = y + 9, .w = 2, .h = 12 }).snap(canvas.scale), look.sun);
+            p.plate(plate, 5, c.marked);
+            if (l.view == .list) p.plate(.{ .x = plate.x, .y = plate.y + plate.h * 0.21, .w = 2, .h = plate.h * 0.58 }, 1, c.focus);
+        } else if (pressed) p.plate(plate, 5, c.button) else if (app.hover == row and app.sweep == null and app.menu == null) p.plate(plate, 5, c.hover);
 
         const dim: f32 = if (app.isCut(i)) 0.45 else if (i.name[0] == '.') 0.7 else 1;
-        var buf: [256]u8 = undefined;
-        const names = iconOf(app, i, &buf);
-        drawIcon(app, canvas, &names, 16, y + (row_h - app_mod.icon_px) / 2, k * dim);
-        const mid = y + row_h / 2;
-        const x: f32 = 46;
-        const room = right - date_w - size_w - x - 10;
-        if (app.editing == .name and app.cursor == r) {
-            canvas.box(.{ .x = x - 7, .y = y + 2, .w = room + 12, .h = row_h - 4 }, .{ .radius = 6, .fill = look.ink.withAlpha(0.75), .border = .{ .width = 1, .color = look.sun.withAlpha(0.55) } });
-            field(app, canvas, &app.field, true, name_style, x, mid, room);
-        } else {
-            write(app, canvas, name_style, x, mid, look.paper.withAlpha(k * dim), i.shown, room);
-            if (i.link) {
-                const w = @min(width(app, name_style, i.shown), room - 14);
-                canvas.stroke(.{ .x = x + w + 6, .y = mid - 4, .w = 8, .h = 8 }, .{ 8, 8 }, &.{ .{ 1, 7 }, .{ 7, 1 }, .{ 2.5, 1 }, .{ 7, 1 }, .{ 7, 5.5 } }, &.{ 2, 5 }, false, 1.2, look.faint.withAlpha(k));
-            }
+        face(p, i, l.iconIn(r), dim);
+        const mid = r.y + r.h / 2;
+        const name = l.nameIn(r);
+        const style = nameStyle(l, i.folder);
+        const typing = app.editing == .name and app.cursor == row;
+        if (l.view == .grid) {
+            if (!typing) under(p, style, name, c.ink.withAlpha(dim), i.shown);
+            continue;
         }
-        var b: [32]u8 = undefined;
-        if (sized and !i.folder) {
-            const s = list.size(&b, i.size);
-            write(app, canvas, small, right - date_w - width(app, small, s), mid, look.quiet.withAlpha(0.8 * k * dim), s, null);
+        if (!typing) {
+            const w = p.write(style, name.x, mid, c.ink.withAlpha(dim), i.shown, name.w - @as(f32, if (i.link) 16 else 0));
+            if (i.link) p.canvas.stroke(.{ .x = name.x + w + 6, .y = mid - 4, .w = 8, .h = 8 }, .{ 8, 8 }, &.{ .{ 1, 7 }, .{ 7, 1 }, .{ 2.5, 1 }, .{ 7, 1 }, .{ 7, 5.5 } }, &.{ 2, 5 }, false, 1.2, c.faint);
         }
-        if (wide and i.when > 0) {
-            const t = if (i.ref != null) utc(i.when) else trash_mod.localTime(i.when);
-            const s = list.date(&b, t, tm);
-            write(app, canvas, small, right - width(app, small, s), mid, look.faint.withAlpha(k * dim), s, null);
+        if (l.panes == .columns) {
+            if (i.folder) p.symbol(.forward, .{ .x = l.whenEnd(r) + l.chevron() - 14, .y = r.y, .w = 14, .h = r.h }, 14, c.secondary);
+            continue;
         }
+        var buf: [32]u8 = undefined;
+        const beside = (if (i.picked) c.label else c.secondary).withAlpha(dim);
+        if (l.size_w > 0) {
+            if (i.folder) p.writeEnd(words, l.sizeEnd(r), mid, if (i.picked) beside else c.faint.withAlpha(dim), contents(app, i, &buf)) else p.writeEnd(sizes, l.sizeEnd(r), mid, beside, list.size(&buf, i.size));
+        }
+        if (l.when_w > 0) p.writeEnd(words, l.whenEnd(r), mid, beside, age(i, now, &buf));
     }
-    if (app.sweep) |from| if (app.pointer) |p| {
+    if (app.sweep) |from| if (app.pointer) |at| {
         const y = from[1] - top;
-        const box = draw.Rect.fromCorners(@min(from[0], p[0]), @min(y, p[1]), @max(from[0], p[0]), @max(y, p[1]));
-        if (box.h > 4) canvas.box(box, .{ .radius = 3, .fill = look.sun.withAlpha(0.07), .border = .{ .width = 1, .color = look.sun.withAlpha(0.4) } });
+        const box: Rect = .fromCorners(@min(from[0], at[0]), @min(y, at[1]), @max(from[0], at[0]), @max(y, at[1]));
+        if (box.w > 4 or box.h > 4) p.canvas.box(box, .{ .radius = 3, .exponent = round, .fill = c.focus.withAlpha(0.08), .border = .{ .width = 1, .color = c.focus.withAlpha(0.5) } });
     };
-    if (thumb(app)) |t| {
-        const on = app.grab != null or if (app.pointer) |p| p[0] > app.size[0] - 14 else false;
+    if (app.barOf(l)) |t| {
+        const on = app.grab != null or if (app.pointer) |at| at[0] >= t.x and l.items.contains(at[0], at[1]) else false;
         const w: f32 = if (on) 5 else 3;
-        canvas.box(.{ .x = app.size[0] - 2 - w, .y = t.y, .w = w, .h = t.h }, .{ .radius = w / 2, .fill = draw.Color.white.withAlpha(if (on) 0.3 else 0.14) });
+        p.plate(.{ .x = t.right() - 2 - w, .y = t.y, .w = w, .h = t.h }, w / 2, c.secondary.withAlpha(if (on) 0.5 else 0.25));
     }
+}
+
+const words: text.Style = .{ .size = 12.5, .tabular = true };
+const sizes: text.Style = .{ .face = mono, .size = 12, .spacing = -0.25 };
+const small: text.Style = .{ .size = 12 };
+
+/// "3 items"; nothing while they aren't counted.
+fn contents(app: *const App, i: *const list.Item, buf: *[32]u8) []const u8 {
+    var path: [std.os.linux.PATH_MAX]u8 = undefined;
+    return many(buf, app.extras.count(pathIn(app, &path, i) orelse return "", i.mtime, app.hidden) orelse return "", "item");
+}
+
+/// "1 match", "3 items".
+fn many(buf: []u8, n: usize, one: []const u8) []const u8 {
+    const end = if (n == 1) "" else if (std.mem.endsWith(u8, one, "ch")) "es" else "s";
+    return std.fmt.bufPrint(buf, "{d} {s}{s}", .{ n, one, end }) catch "";
+}
+
+fn age(i: *const list.Item, now: trash_mod.Tm, buf: *[32]u8) []const u8 {
+    if (i.when <= 0) return "";
+    return list.date(buf, if (i.ref != null) utc(i.when) else trash_mod.localTime(i.when), now);
+}
+
+/// A name under its icon, in two lines at most.
+fn under(p: Pen, style: text.Style, r: Rect, color: Color, s: []const u8) void {
+    var line: [2][]const u8 = undefined;
+    const n = text.wrap(p.app.fonts, style, s, r.w, &line);
+    const high = style.size * 1.3;
+    for (line[0..n], 0..) |w, i| {
+        const x = r.x + @max(0, r.w - width(p.app, style, w)) / 2;
+        _ = p.write(style, x, r.y + high * (@as(f32, @floatFromInt(i)) + 0.5), color, w, r.w);
+    }
+}
+
+fn empty(p: Pen) void {
+    const app = p.app;
+    const s = if (app.listing.err) |e| fs.say(e) else if (app.find.items.len > 0) "No matches" else if (app.inTrash()) "Trash is empty" else "No items";
+    const r = p.l.items;
+    const y = r.y + (r.h - 57) / 2;
+    p.symbol(if (app.find.items.len > 0) .search else .folder, .{ .x = r.x, .y = y, .w = r.w, .h = 28 }, 28, p.c.secondary);
+    const w = @min(width(app, .{}, s), r.w - 20);
+    _ = p.write(.{}, r.x + (r.w - w) / 2, y + 47.5, p.c.secondary, s, r.w - 20);
 }
 
 /// The trash keeps local time as it was: read back as it stands.
@@ -288,266 +740,540 @@ fn utc(sec: i64) trash_mod.Tm {
     tm.year = @as(c_int, yd.year) - 1900;
     tm.mon = @as(c_int, @intCast(@backingInt(md.month))) - 1;
     tm.mday = @as(c_int, md.day_index) + 1;
-    tm.wday = @intCast(@mod(@divFloor(sec, 86400) + 4, 7));
     tm.hour = e.getDaySeconds().getHoursIntoDay();
     tm.min = e.getDaySeconds().getMinutesIntoHour();
     return tm;
 }
 
-// ── The strip ──
+// ── The preview ──
 
-fn stripRect(app: *const App) draw.Rect {
-    return .{ .x = 8, .y = app.floor() - app_mod.strip_h - 8, .w = app.size[0] - 16, .h = app_mod.strip_h };
-}
+const Tiles = struct { items: [3]u32, at: [3]Rect, n: usize };
 
-pub fn stripAt(app: *const App, p: [2]f32) bool {
-    return app.strip() != .none and stripRect(app).contains(p[0], p[1]);
-}
-
-const Word = struct { words: []const u8, act: app_mod.Act, x: f32 = 0, w: f32 = 0 };
-
-/// The words in the strip that can be clicked, from the right.
-fn stripWords(app: *const App, buf: *[4]Word) []Word {
-    var n: usize = 0;
-    switch (app.strip()) {
-        .ask => for (app.ask.?.answers, 0..) |a, i| {
-            buf[n] = .{ .words = a, .act = .{ .answer = @intCast(i) } };
-            n += 1;
-        },
-        .busy => {
-            buf[0] = .{ .words = "Stop", .act = .stop };
-            n = 1;
-        },
-        .note => if (app.note_undo) {
-            buf[0] = .{ .words = "Undo", .act = .undo };
-            n = 1;
-        },
-        else => {},
-    }
-    const r = stripRect(app);
-    var x = r.right() - 14;
-    var i = n;
-    while (i > 0) {
-        i -= 1;
-        buf[i].w = width(app, menu_style, buf[i].words);
-        x -= buf[i].w;
-        buf[i].x = x;
-        x -= 20;
-    }
-    return buf[0..n];
-}
-
-pub fn stripAct(app: *const App, p: [2]f32) ?app_mod.Act {
-    if (!stripAt(app, p)) return null;
-    var buf: [4]Word = undefined;
-    for (stripWords(app, &buf)) |w| if (p[0] >= w.x - 10 and p[0] < w.x + w.w + 10) return w.act;
-    return null;
-}
-
-fn strip(app: *App, canvas: *draw.Canvas) void {
-    const what = app.strip();
-    if (what == .none) return;
-    const r = stripRect(app);
-    canvas.box(r, .{ .radius = 8, .fill = look.solid, .border = .{ .width = 1, .color = draw.Color.white.withAlpha(0.08) } });
-    const mid = r.y + r.h / 2;
-    var buf: [4]Word = undefined;
-    const words = stripWords(app, &buf);
-    var end = r.right() - 14;
-    for (words, 0..) |w, i| {
-        const on = if (app.pointer) |p| if (stripAct(app, p)) |a| std.meta.eql(a, w.act) else false else false;
-        write(app, canvas, menu_style, w.x, mid, if (on) look.paper else if (i == 0) look.sun else look.quiet, w.words, null);
-        end = @min(end, w.x - 16);
-    }
-    var b: [200]u8 = undefined;
-    var size_buf: [32]u8 = undefined;
-    const s: []const u8 = switch (what) {
-        .ask => app.ask.?.words[0..app.ask.?.len],
-        .note => app.note[0..app.note_len],
-        .picked => blk: {
-            var sum: u64 = 0;
-            for (app.listing.items) |i| if (i.picked and !i.folder) {
-                sum += i.size;
-            };
-            break :blk (if (sum > 0) std.fmt.bufPrint(&b, "{d} things, {s}", .{ app.picked(), list.size(&size_buf, sum) }) else std.fmt.bufPrint(&b, "{d} things", .{app.picked()})) catch "";
-        },
-        .busy => blk: {
-            const now = app.worker.now() orelse break :blk "";
-            if (now.total > 0) progress(canvas, r, @min(1, @as(f32, @floatFromInt(now.done)) / @as(f32, @floatFromInt(now.total))));
-            const verb = switch (now.kind) {
-                .copy => "Copying",
-                .move => "Moving",
-                .discard => "Into the trash",
-                .erase => "Deleting",
-                .restore => "Putting back",
-                .undo => "Undoing",
-                else => "Working",
-            };
-            if ((now.kind == .copy or now.kind == .move) and now.total > 0) {
-                var two: [32]u8 = undefined;
-                break :blk std.fmt.bufPrint(&b, "{s}   {s} of {s}", .{ verb, list.size(&size_buf, @min(now.done, now.total)), list.size(&two, now.total) }) catch verb;
-            }
-            break :blk verb;
-        },
-        .none => unreachable,
+/// A folder with pictures in it shows two or three of them until something is picked.
+fn tiles(app: *const App, l: *const Layout) ?Tiles {
+    if (l.info.w == 0 or app.picked() > 0 or app.find.items.len > 0) return null;
+    var t: Tiles = .{ .items = undefined, .at = undefined, .n = 0 };
+    for (app.order.items) |o| if (app.extras.pictured(&app.listing.items[o])) {
+        t.items[t.n] = o;
+        t.n += 1;
+        if (t.n == 3) break;
     };
-    write(app, canvas, menu_style, r.x + 14, mid, look.paper, s, end - r.x - 14);
+    if (t.n < 2) return null;
+    const r = infoBox(l);
+    const y = r.y + title_h(l) + 5 - app.info_top;
+    if (t.n == 2) {
+        const w = (r.w - 3) / 2;
+        t.at = .{ .{ .x = r.x, .y = y, .w = w, .h = w }, .{ .x = r.x + w + 3, .y = y, .w = w, .h = w }, undefined };
+    } else {
+        // The first is as tall as the other two together.
+        const w = (r.w - 6) / 3;
+        t.at = .{ .{ .x = r.x, .y = y, .w = 2 * w + 3, .h = 2 * w + 3 }, .{ .x = r.right() - w, .y = y, .w = w, .h = w }, .{ .x = r.right() - w, .y = y + w + 3, .w = w, .h = w } };
+    }
+    return t;
 }
 
-/// How far it is, in sunlit pixels that thin out towards the front.
-fn progress(canvas: *draw.Canvas, r: draw.Rect, done: f32) void {
-    const k = canvas.scale.factor();
-    const cell: i32 = @trunc(@max(@round(2 * k), 1));
-    const bayer = [4][4]f32{ .{ 0, 8, 2, 10 }, .{ 12, 4, 14, 6 }, .{ 3, 11, 1, 9 }, .{ 15, 7, 13, 5 } };
-    const d = r.inset(1).snap(canvas.scale);
-    const wide: f32 = @floatFromInt(d.width());
-    const edge = wide * done;
-    const keep = canvas.clip;
-    defer canvas.clip = keep;
-    canvas.clip = canvas.bounds(d);
-    var iy: usize = 0;
-    var y = d.y0;
-    while (y < d.y1) : ({
-        y += cell;
-        iy += 1;
-    }) {
-        var ix: usize = 0;
-        var x = d.x0 + 4;
-        while (x < d.x1 - 4) : ({
-            x += cell;
-            ix += 1;
-        }) {
-            const at: f32 = @floatFromInt(x - d.x0);
-            if (at > edge) break;
-            const light = @min(1, (edge - at) / (60 * k)) * 0.62;
-            if (light <= (bayer[iy & 3][ix & 3] + 0.5) / 16) continue;
-            canvas.fillRect(.{ .x0 = x, .y0 = y, .x1 = x + cell, .y1 = @min(y + cell, d.y1) }, look.sun.withAlpha(0.2));
+/// The preview column without its line and its margins.
+fn infoBox(l: *const Layout) Rect {
+    const x: f32 = switch (l.wide) {
+        .full => 15,
+        .w800, .w655 => 12,
+        .w520, .w345 => 7,
+    };
+    return .{ .x = l.info.x + 1 + x, .y = l.info.y + 7, .w = @max(1, l.info.w - 1 - 2 * x), .h = l.info.h - 14 };
+}
+fn title_h(l: *const Layout) f32 {
+    return l.headings.h - 7;
+}
+
+/// The most the preview can be scrolled.
+pub fn infoDeepest(app: *App, l: *const Layout) f32 {
+    var none: [1]u32 = .{0};
+    var canvas: draw.Canvas = .init(&none, 1, 1, .argb8888, .one);
+    const p: Pen = .{ .app = app, .canvas = &canvas, .c = app.look.colors(), .l = l };
+    const r = infoBox(l);
+    return @max(0, detail(p, r, null) + 14 - l.info.h);
+}
+
+fn info(p: Pen) void {
+    const l = p.l;
+    if (l.info.w == 0) return;
+    p.line(l.info, .left, p.c.line);
+    const was = p.clip(.{ .x = l.info.x + 1, .y = l.info.y, .w = l.info.w - 1, .h = l.info.h });
+    defer p.canvas.clip = was;
+    var r = infoBox(l);
+    r.y -= p.app.info_top;
+    _ = detail(p, r, null);
+}
+
+/// The picture, the name and the facts of what is picked, or of the folder. `large`: in the large
+/// preview, with this much room for a picture. Returns how tall it all is.
+fn detail(p: Pen, r: Rect, large: ?[2]f32) f32 {
+    const app = p.app;
+    const l = p.l;
+    const c = p.c;
+    const one = app.looked();
+    const several = one == null and app.picked() > 0;
+    var y = r.y;
+    const title = if (large == null) title_h(l) else 28;
+    _ = p.write(.{ .face = strong, .size = 12 }, r.x, y + (title - 8) / 2, c.secondary, if (one != null or several) "Preview" else "Folder", r.w);
+    y += title + 5;
+    y += if (tiles(app, l)) |t| t.at[0].h else art(p, .{ .x = r.x, .y = y, .w = r.w }, one, large);
+
+    var name_buf: [32]u8 = undefined;
+    const path = app.listing.path;
+    const name = if (one) |i| i.shown else if (several) many(&name_buf, app.picked(), "item") else fs.baseName(path);
+    y += if (large == null) 15 else 16;
+    y += block(p, .{ .face = strong, .size = if (l.over(.w520)) 14 else 12.5 }, .{ .x = r.x, .y = y, .w = r.w }, 19, 4, c.ink, name, false);
+    y += if (large == null) 15 else 16;
+    p.line(.{ .x = r.x, .y = y, .w = r.w, .h = 1 }, .top, c.line);
+    y += 1 + 14;
+
+    const Fact = struct { []const u8, []const u8 };
+    var facts: [4]Fact = undefined;
+    var n: usize = 0;
+    var kind: [128]u8 = undefined;
+    var size: [32]u8 = undefined;
+    var when: [32]u8 = undefined;
+    const now = trash_mod.localTime(@intCast(zui.os.sys.wallNs() / std.time.ns_per_s));
+    if (!several) {
+        facts[n] = .{ "Kind", if (one) |i| app.extras.kind(&kind, i) else "Folder" };
+        n += 1;
+    }
+    facts[n] = if (one != null and !one.?.folder or several) .{ "Size", list.size(&size, sizeOf(app)) } else .{ "Contents", if (one) |i| contents(app, i, &size) else many(&size, app.order.items.len, "item") };
+    n += 1;
+    if (!several) {
+        facts[n] = .{ if (one != null) heading(app, .when) else "Modified", if (one) |i| age(i, now, &when) else list.date(&when, trash_mod.localTime(app.listing.mtime), now) };
+        n += 1;
+    }
+    var where: [std.os.linux.PATH_MAX]u8 = undefined;
+    const in = if (one) |i| (if (i.full) |f| fs.parentPath(f) else if (i.ref != null) fs.parentPath(i.from) else path) else if (several) path else fs.parentPath(path);
+    facts[n] = .{ "Where", tilde(app, &where, in orelse "/") };
+    n += 1;
+    // Side by side, or one under the other where it is narrow.
+    const stacked = large == null and !l.over(.w800);
+    for (facts[0..n]) |f| {
+        const style: text.Style = if (std.mem.eql(u8, f[0], "Where")) .{ .face = mono, .size = 11.5 } else small;
+        const w = p.write(small, r.x, y + 9, c.secondary, f[0], null);
+        if (stacked) {
+            y += 20;
+            y += block(p, style, .{ .x = r.x, .y = y, .w = r.w }, 18, 4, c.ink, f[1], false) + 9;
+        } else y += block(p, style, .{ .x = r.x + w + 10, .y = y, .w = r.w - w - 10 }, 18, 4, c.ink, f[1], true) + 10;
+    }
+    return y + 4 - r.y;
+}
+
+fn sizeOf(app: *const App) u64 {
+    var sum: u64 = 0;
+    for (app.listing.items) |i| if (i.picked and !i.folder) {
+        sum += i.size;
+    };
+    return sum;
+}
+
+/// `path` with ~ for home.
+fn tilde(app: *const App, buf: []u8, path: []const u8) []const u8 {
+    if (!fs.isIn(path, app.home)) return path;
+    return std.fmt.bufPrint(buf, "~{s}", .{path[app.home.len..]}) catch path;
+}
+
+/// Writes `s` in `r` over as many lines as it takes, up to `most`. Returns how tall that is.
+fn block(p: Pen, style: text.Style, r: Rect, high: f32, comptime most: usize, color: Color, s: []const u8, end: bool) f32 {
+    var line: [most][]const u8 = undefined;
+    const n = @max(1, text.wrap(p.app.fonts, style, s, r.w, &line));
+    if (s.len > 0) for (line[0..n], 0..) |w, i| {
+        const x = if (end) r.x + @max(0, r.w - width(p.app, style, w)) else r.x;
+        _ = p.write(style, x, r.y + high * (@as(f32, @floatFromInt(i)) + 0.5), color, w, r.w);
+    };
+    return high * @as(f32, @floatFromInt(n));
+}
+
+/// The picture of `one`, the beginning of its words, or its icon. Returns how tall it is.
+fn art(p: Pen, r: Rect, one: ?*list.Item, large: ?[2]f32) f32 {
+    const app = p.app;
+    const l = p.l;
+    const high: f32 = if (large == null) @round(r.w / 1.24) else if (l.wide == .full) 195 else if (l.over(.w520)) 153 else 145;
+    const icon: f32 = if (large != null) 102 else if (l.over(.w520)) @min(r.w, 100) else 62;
+    const box: Rect = .{ .x = r.x + (r.w - icon) / 2, .y = r.y + (high - icon) / 2, .w = icon, .h = icon };
+    const i = one orelse {
+        drawIcon(p, &.{ "folder", "inode-directory" }, box, 1);
+        return high;
+    };
+    if (fitted(p, i, large orelse .{ r.w, 235 })) |f| {
+        cover(p, f.image, p.exact(r.x + (r.w - f.w) / 2, r.y, p.px(f.w), p.px(f.h)), 0);
+        return f.h;
+    }
+    if (app.opening(i)) |s| {
+        const narrow = !l.over(.w520);
+        const pad: f32 = if (narrow) 7 else 12;
+        const style: text.Style = .{ .face = mono, .size = if (narrow) 11 else 12 };
+        const step: f32 = if (narrow) 16.5 else 18;
+        const h = @min(high, 196);
+        const sheet: Rect = .{ .x = r.x, .y = r.y + (high - h) / 2, .w = r.w, .h = h };
+        p.fill(sheet, p.c.rail);
+        const was = p.clip(sheet);
+        defer p.canvas.clip = was;
+        var y = sheet.y + pad;
+        var rest = std.mem.splitScalar(u8, s, '\n');
+        while (rest.next()) |line| {
+            if (y >= sheet.bottom()) break;
+            y += block(p, style, .{ .x = sheet.x + pad, .y = y, .w = sheet.w - 2 * pad }, step, 10, p.c.label, std.mem.trimEnd(u8, line, "\r"), false);
+        }
+        return high;
+    }
+    var buf: [256]u8 = undefined;
+    const names = iconOf(app, i, &buf);
+    drawIcon(p, &names, box, 1);
+    return high;
+}
+
+const Fitted = struct { image: Image, w: f32, h: f32 };
+
+/// The picture of `i` as large as it can be in `room`; a small one, an icon say, keeps its size.
+/// What there is may be smaller or larger than what is asked for: until the right one is made, and
+/// when the one for the list will do.
+fn fitted(p: Pen, i: *const list.Item, room: [2]f32) ?Fitted {
+    var buf: [std.os.linux.PATH_MAX]u8 = undefined;
+    const path = pathIn(p.app, &buf, i) orelse return null;
+    const first = p.app.extras.picture(i, path, smallPx(p)) orelse return null;
+    const k = p.canvas.scale.factor();
+    const w: f32 = @floatFromInt(first.width);
+    const h: f32 = @floatFromInt(first.height);
+    const grow = @min(room[0] * k / w, room[1] * k / h);
+    const long: u32 = @trunc(@max(1, @round(@max(w, h) * grow)));
+    const image = p.app.extras.picture(i, path, long) orelse first;
+    const side_px = @max(image.width, image.height);
+    const iw: f32 = @floatFromInt(image.width);
+    const ih: f32 = @floatFromInt(image.height);
+    if (side_px == long or side_px + 1 == long) return .{ .image = image, .w = iw / k, .h = ih / k };
+    if (side_px < 200 and side_px < long) {
+        // One of its pixels to one of the desktop's.
+        const own = @min(k, @as(f32, @floatFromInt(long)) / @as(f32, @floatFromInt(side_px)));
+        return .{ .image = image, .w = iw * own / k, .h = ih * own / k };
+    }
+    return .{ .image = image, .w = w * grow / k, .h = h * grow / k };
+}
+
+// ── The large preview ──
+
+const card_w = 348;
+
+/// Its box in the middle of the window: as large as the picture asks for.
+fn cardAt(app: *const App) Rect {
+    const room = [2]f32{ app.size[0] - 32, app.size[1] - 32 };
+    const s = app.card;
+    const w = @min(room[0], @max(@min(card_w, room[0]), s[0]));
+    const h = @min(room[1], s[1]);
+    return .{ .x = @round((app.size[0] - w) / 2), .y = @round((app.size[1] - h) / 2), .w = w, .h = h };
+}
+fn closeButton(app: *const App) Button {
+    const r = cardAt(app);
+    return .{ .r = .{ .x = r.right() - 38, .y = r.y + 8, .w = 28, .h = 28 }, .act = .close_peek, .how = .small, .symbol = .close };
+}
+
+fn peek(p: Pen) void {
+    const app = p.app;
+    const i = (if (app.peek) app.looked() else null) orelse return;
+    p.fill(.{ .w = app.size[0], .h = app.size[1] }, Color.hex(0x050609).withAlpha(0.35));
+    // What is written under a picture, and the margins.
+    const rest = 280;
+    const room = [2]f32{ app.size[0] - 32 - 36, @max(60, app.size[1] - 32 - rest) };
+    app.card = .{ if (fitted(p, i, room)) |f| f.w + 36 else card_w, 0 };
+    // Measured by drawing it where nothing shows.
+    const was = p.clip(.{});
+    app.card[1] = detail(p, .{ .w = cardAt(app).w - 36 }, room) + 28;
+    p.canvas.clip = was;
+    const r = cardAt(app);
+    p.canvas.shadow(r, 9, round, .{ .blur = 24, .dy = 8, .color = Color.black.withAlpha(0.2) });
+    p.canvas.box(r, .{ .radius = 9, .exponent = round, .fill = p.c.canvas, .border = .{ .width = 1, .color = p.c.line } });
+    const before = p.clip(r.inset(1));
+    defer p.canvas.clip = before;
+    _ = detail(p, .{ .x = r.x + 18, .y = r.y + 14, .w = r.w - 36, .h = r.h - 28 }, room);
+    paintButtons(p, &.{closeButton(app)});
+}
+
+// ── The bottom bar ──
+
+const word_pad = 7;
+const accept_pad = 14;
+
+/// Puts buttons side by side from the right.
+const FromRight = struct {
+    x: f32,
+    y: f32,
+    out: *Buttons,
+
+    fn add(f: *FromRight, w: f32, gap: f32, b: Button) void {
+        f.x -= w;
+        var mine = b;
+        mine.r = .{ .x = f.x, .y = f.y, .w = w, .h = 26 };
+        f.out.add(mine);
+        f.x -= gap;
+    }
+    fn word(f: *FromRight, app: *const App, gap: f32, s: []const u8, act: Act, on: bool) void {
+        f.add(@ceil(width(app, .{ .face = strong, .size = 12 }, s)) + 2 * word_pad, gap, .{ .r = undefined, .act = act, .how = .word, .words = s, .on = on });
+    }
+};
+
+fn footButtons(app: *const App, l: *const Layout, out: *Buttons) void {
+    const between_small = 4;
+    const what = app.showing();
+    var f: FromRight = .{ .x = l.foot.right() - l.foot_pad[1], .y = l.foot.y + 5, .out = out };
+    if (what == .ask) {
+        const answers = app.ask.?.answers;
+        var i = answers.len;
+        while (i > 0) {
+            i -= 1;
+            f.word(app, between_small, answers[i], .{ .answer = @intCast(i) }, i == 0);
+        }
+        return;
+    }
+    // In a chooser these stand in a line of their own.
+    var note = if (app.choosing == null) null else @as(?FromRight, .{ .x = f.x, .y = l.note.y + 5, .out = out });
+    const strip = if (note) |*n| n else &f;
+    if (app.choosing) |*c| {
+        if (what == .note and app.note_undo) strip.word(app, l.foot_gap, "Undo", .undo, true);
+        if (what == .busy) strip.word(app, l.foot_gap, "Stop", .stop, true);
+        f.add(@ceil(width(app, .{ .face = strong, .size = 12 }, c.accept)) + 2 * accept_pad, between_small, .{ .r = undefined, .act = .accept, .how = .accept, .words = c.accept, .off = !ready(app) });
+        f.word(app, l.foot_gap, "Cancel", .cancel, false);
+        if (!l.over(.w655)) return if (hasFilter(app)) filterButton(app, l, &f);
+    }
+    if (l.panes != .columns) {
+        f.add(28, between_small, .{ .r = undefined, .act = .{ .view = .grid }, .how = .small, .symbol = .grid, .on = l.view == .grid });
+        f.add(28, l.foot_gap, .{ .r = undefined, .act = .{ .view = .list }, .how = .small, .symbol = .list, .on = l.view == .list });
+        if (l.over(.w520)) f.x -= 1 + l.foot_gap; // the thin line
+    }
+    const word = if (l.view == .grid and l.over(.w520)) heading(app, app.sorted().key) else "";
+    f.add(if (word.len == 0) 28 else @ceil(width(app, small, word)) + 15 + 6 + 12, l.foot_gap, .{ .r = undefined, .act = .sorting, .how = .small, .symbol = .sort, .size = 15, .words = word });
+    if (app.choosing != null) return if (hasFilter(app)) filterButton(app, l, &f);
+
+    const Quick = struct { Act, Symbol };
+    var quick: [4]Quick = undefined;
+    var n: usize = 0;
+    if (app.picked() > 0 and app.inTrash()) {
+        quick[0] = .{ .restore, .restore };
+        n = 1;
+    } else if (app.picked() > 0) {
+        quick[0] = .{ .copy, .copy };
+        n = 1;
+        const one = app.looked();
+        if (one != null) {
+            quick[n] = .{ .rename, .edit };
+            n += 1;
+        }
+        // The desktop's own folders are not thrown away by one click.
+        if (one == null or !isPlace(app, one.?)) {
+            quick[n] = .{ .discard, .trash };
+            n += 1;
         }
     }
+    if (app.can_paste and !app.isVirtual()) {
+        quick[n] = .{ .paste, .paste };
+        n += 1;
+    }
+    while (n > 0) {
+        n -= 1;
+        f.add(28, if (n == 0) l.foot_gap else between_small, .{ .r = undefined, .act = quick[n][0], .how = .small, .symbol = quick[n][1] });
+    }
+    if (what == .note and app.note_undo) f.word(app, l.foot_gap, "Undo", .undo, true);
+    if (what == .busy) f.word(app, l.foot_gap, "Stop", .stop, true);
 }
 
-// ── The buttons, when an app asks for a file ──
+fn isPlace(app: *const App, i: *const list.Item) bool {
+    if (!i.folder or i.full != null) return false;
+    for (app.places) |p| if (std.mem.eql(u8, fs.baseName(p.path), i.name) and std.mem.eql(u8, fs.parentPath(p.path) orelse "", app.listing.path)) return true;
+    return false;
+}
 
-pub const Foot = enum { accept, cancel, filter, name };
-const FootAt = struct { accept: draw.Rect, cancel: draw.Rect, name: draw.Rect };
-
-fn footRects(app: *const App) FootAt {
+/// Whether what is chosen can be handed over.
+fn ready(app: *const App) bool {
     const c = &app.choosing.?;
-    const y = app.floor() + 8;
-    const h = app_mod.foot_h - 18;
-    const w = @round(width(app, menu_style, c.accept)) + 30;
-    const accept: draw.Rect = .{ .x = app.size[0] - 10 - w, .y = y, .w = w, .h = h };
-    const cw = @round(width(app, menu_style, "Cancel")) + 24;
-    const cancel: draw.Rect = .{ .x = accept.x - 4 - cw, .y = y, .w = cw, .h = h };
-    return .{ .accept = accept, .cancel = cancel, .name = .{ .x = 10, .y = y, .w = @max(40, cancel.x - 18), .h = h } };
-}
-
-pub fn footAt(app: *const App, p: [2]f32) ?Foot {
-    const c = &(app.choosing orelse return null);
-    if (p[1] < app.floor()) return null;
-    const r = footRects(app);
-    if (p[0] >= r.accept.x) return .accept;
-    if (p[0] >= r.cancel.x) return .cancel;
-    if (c.kind == .save) return if (p[0] < r.name.right()) .name else null;
-    return if (c.filter < c.filters.len and !(c.kind == .folder or c.kind == .folders) and p[0] < r.name.right()) .filter else null;
-}
-
-const name_pad = 10;
-
-/// Where in the name a click at `x` puts the caret.
-pub fn nameCaret(app: *const App, x: f32) usize {
-    const f = &app.choosing.?.name;
-    const s = f.words.items;
-    const r = footRects(app).name;
-    const left = r.x + name_pad - @max(0, width(app, name_style, s[0..f.caret]) - (r.w - 2 * name_pad) + 4);
-    var best: usize = 0;
-    var near: f32 = std.math.inf(f32);
-    var i: usize = 0;
-    while (true) {
-        const d = @abs(left + width(app, name_style, s[0..i]) - x);
-        if (d < near) {
-            near = d;
-            best = i;
-        }
-        if (i >= s.len) return best;
-        i += 1;
-        while (i < s.len and s[i] & 0xc0 == 0x80) i += 1;
-    }
-}
-
-fn foot(app: *App, canvas: *draw.Canvas) void {
-    const c = &(app.choosing orelse return);
-    const r = footRects(app);
-    const mid = r.accept.y + r.accept.h / 2;
-    canvas.fillRect((draw.Rect{ .x = 0, .y = app.floor(), .w = app.size[0], .h = 1 }).snap(canvas.scale), draw.Color.white.withAlpha(0.07));
-    const over = if (app.menu == null) if (app.pointer) |p| footAt(app, p) else null else null;
-    const ready = switch (c.kind) {
+    return switch (c.kind) {
         .save => std.mem.trim(u8, c.name.words.items, " ").len > 0,
-        .folder, .folders => true,
+        .folder, .folders => !app.isVirtual() or app.picked() > 0,
         else => app.picked() > 0,
     };
-    canvas.box(r.accept, .{ .radius = 7, .fill = look.sun.withAlpha(if (!ready) 0.06 else if (over == .accept) 0.3 else 0.18) });
-    write(app, canvas, menu_style, r.accept.x + 15, mid, look.sun.withAlpha(if (ready) 1 else 0.45), c.accept, null);
-    if (over == .cancel) canvas.box(r.cancel, .{ .radius = 7, .fill = draw.Color.white.withAlpha(0.06) });
-    write(app, canvas, menu_style, r.cancel.x + 12, mid, look.quiet, "Cancel", null);
-    if (c.kind == .save) {
-        canvas.box(r.name, .{ .radius = 7, .fill = look.ink.withAlpha(0.6), .border = .{ .width = 1, .color = if (c.typing) look.sun.withAlpha(0.5) else draw.Color.white.withAlpha(0.1) } });
-        field(app, canvas, &c.name, c.typing, name_style, r.name.x + name_pad, mid, r.name.w - 2 * name_pad);
-    } else if (c.kind == .folder or c.kind == .folders) {
-        const n = app.picked();
-        var buf: [64]u8 = undefined;
-        const s = if (n == 1) blk: {
-            for (app.listing.items) |i| if (i.picked) break :blk i.shown;
-            break :blk "";
-        } else if (n > 1) std.fmt.bufPrint(&buf, "{d} folders", .{n}) catch "" else "This folder";
-        write(app, canvas, menu_style, 16, mid, look.quiet, s, r.name.w - 10);
-    } else if (c.filter < c.filters.len) {
-        write(app, canvas, menu_style, 16, mid, if (over == .filter) look.sun else look.quiet, c.filters[c.filter].name, r.name.w - 10);
+}
+
+fn hasFilter(app: *const App) bool {
+    const c = &app.choosing.?;
+    return c.filter < c.filters.len and !c.wantsFolder() and c.kind != .save;
+}
+
+/// Which files are shown, at the left.
+fn filterButton(app: *const App, l: *const Layout, f: *FromRight) void {
+    const c = &app.choosing.?;
+    const name = c.filters[c.filter].name;
+    const x = l.foot_pad[1];
+    const w = @max(28, @min(@ceil(width(app, small, name)) + 12 + 6 + 14, f.x - x));
+    f.out.add(.{ .r = .{ .x = x, .y = f.y, .w = w, .h = 26 }, .act = .filters, .how = .small, .words = name, .symbol = .expand, .size = 12 });
+}
+
+fn foot(p: Pen) void {
+    const app = p.app;
+    const l = p.l;
+    p.fill(.{ .y = l.note.y, .w = l.foot.w, .h = l.note.h + l.foot.h }, p.c.bar);
+    p.line(.{ .y = l.note.y, .w = l.foot.w, .h = 1 }, .top, p.c.line);
+    if (l.note.h > 0) p.line(l.foot, .top, p.c.fine);
+    var b: Buttons = .{};
+    footButtons(app, l, &b);
+    for (b.all()) |x| if (x.act == .view and x.act.view == .list and l.over(.w520)) p.line(.{ .x = x.r.x - l.foot_gap - 1, .y = l.foot.y + 11, .w = 1, .h = 14 }, .left, p.c.line);
+
+    // The words, up to the first button of their line.
+    const what = app.showing();
+    const line = if (l.note.h > 0) l.note else l.foot;
+    var end = line.right() - l.foot_pad[1];
+    for (b.all()) |x| if (x.r.y == line.y + 5) {
+        end = @min(end, x.r.x - l.foot_gap);
+    };
+    const mid = line.y + (line.h + 1) / 2;
+    const x = l.foot_pad[0];
+    var buf: [400]u8 = undefined;
+    switch (what) {
+        .ask => _ = p.write(.{ .face = nav, .size = 12.5 }, x, mid, p.c.ink, app.ask.?.words[0..app.ask.?.len], end - x),
+        .note => _ = p.write(small, x, mid, p.c.label, app.note[0..app.note_len], end - x),
+        .busy => busy(p, line, mid, end),
+        .files => {},
     }
+    if (what != .files and app.choosing == null or what == .ask) return;
+    const at = l.foot.y + (l.foot.h + 1) / 2;
+    if (app.choosing) |*c| {
+        if (!c.wantsFolder()) return;
+        // The button takes what is picked, or this folder.
+        const s = if (app.looked()) |i| i.shown else if (app.picked() > 1) many(&buf, app.picked(), "folder") else "This folder";
+        var last = l.foot.right();
+        for (b.all()) |o| if (o.r.y > l.foot.y) {
+            last = @min(last, o.r.x - l.foot_gap);
+        };
+        _ = p.write(small, x, at, p.c.secondary, s, last - x);
+        return;
+    }
+    status(p, x, mid, end, &buf);
+}
+
+/// What is picked, or how much there is.
+fn status(p: Pen, x: f32, mid: f32, end: f32, buf: *[400]u8) void {
+    const app = p.app;
+    var size: [32]u8 = undefined;
+    var room: [2][32]u8 = undefined;
+    const first = if (app.looked()) |i| i.shown else if (app.picked() > 0) many(buf, app.picked(), "item") else many(buf, app.order.items.len, if (app.find.items.len > 0) "match" else "item");
+    var more: [100]u8 = undefined;
+    const second: []const u8 = if (app.looked()) |i| (if (i.folder) contents(app, i, &size) else list.size(&size, i.size)) else if (app.picked() > 0) (if (sizeOf(app) > 0) list.size(&size, sizeOf(app)) else "") else if (app.space) |s| std.fmt.bufPrint(&more, "{s} free of {s}", .{ list.size(&room[0], s.free), list.size(&room[1], s.total) }) catch "" else "";
+    const tail = if (second.len > 0) 21 + width(app, small, second) else 0;
+    const w = p.write(small, x, mid, p.c.secondary, first, @max(0, end - x - tail));
+    if (second.len == 0 or x + w + tail > end + 1) return;
+    p.plate(.{ .x = x + w + 9, .y = mid - 0.5, .w = 1.5, .h = 1.5 }, 0.75, p.c.faint);
+    _ = p.write(small, x + w + 21, mid, p.c.secondary, second, null);
+}
+
+/// How far a long job is: in words, and as a line along the top of the bar.
+fn busy(p: Pen, line: Rect, mid: f32, end: f32) void {
+    const now = p.app.worker.now() orelse return;
+    const done = @min(now.done, now.total);
+    if (now.total > 0) p.fill(.{ .y = line.y, .w = line.w * @as(f32, @floatCast(@as(f64, @floatFromInt(done)) / @as(f64, @floatFromInt(now.total)))), .h = 2 }, p.c.gold);
+    const verb = switch (now.kind) {
+        .copy => "Copying",
+        .move => "Moving",
+        .discard => "Moving to the trash",
+        .erase => "Deleting",
+        .restore => "Putting back",
+        .undo => "Undoing",
+        else => "Working",
+    };
+    const x = p.l.foot_pad[0];
+    const w = p.write(small, x, mid, p.c.label, verb, end - x);
+    if ((now.kind != .copy and now.kind != .move) or now.total == 0) return;
+    var a: [32]u8 = undefined;
+    var b: [32]u8 = undefined;
+    var buf: [80]u8 = undefined;
+    _ = p.write(.{ .size = 12, .tabular = true }, x + w + 12, mid, p.c.secondary, std.fmt.bufPrint(&buf, "{s} of {s}", .{ list.size(&a, done), list.size(&b, now.total) }) catch "", @max(0, end - x - w - 12));
 }
 
 // ── The menu ──
 
-fn menu(app: *App, canvas: *draw.Canvas, now: u64) void {
-    const m = &(app.menu orelse return);
-    const t = zui.ui.anim.easeOut(std.math.clamp(@as(f32, @floatFromInt(now -| m.when)) / (150 * ms), 0, 1));
-    // It grows out of the spot that was clicked.
-    const full: draw.Rect = .{ .x = m.at[0], .y = m.at[1], .w = m.size[0], .h = m.size[1] };
-    const fx = std.math.clamp(m.from[0], full.x, full.right());
-    const fy = std.math.clamp(m.from[1], full.y, full.bottom());
-    const s = 0.35 + 0.65 * t;
-    const r: draw.Rect = .{ .x = fx + (full.x - fx) * s, .y = fy + (full.y - fy) * s, .w = full.w * s, .h = full.h * s };
-    canvas.shadow(r, 9, draw.canvas.g2_exponent, .{ .blur = 22, .dy = 6, .color = draw.Color.black.withAlpha(0.35 * t) });
-    canvas.box(r, .{ .radius = 9, .fill = look.solid.withAlpha(0.97 * t), .border = .{ .width = 1, .color = draw.Color.white.withAlpha(0.09 * t) } });
-    const keep = canvas.clip;
-    defer canvas.clip = keep;
-    canvas.clip = canvas.bounds(r.cover(canvas.scale, 0));
-    var y = full.y + 5;
+const menu_row = 31;
+const menu_gap = 9;
+const menu_style: text.Style = .{ .size = 13 };
+const hint_style: text.Style = .{ .size = 11.5 };
+
+/// How large a menu with these lines is.
+pub fn menuSize(app: *const App, lines: []const app_mod.Line) [2]f32 {
+    var w: f32 = 194;
+    var h: f32 = 12;
+    for (lines) |l| {
+        const tail: f32 = if (l.hint.len > 0) 22 + width(app, hint_style, l.hint) else 0;
+        w = @max(w, 12 + 18 + 26 + width(app, menu_style, l.words) + tail + @as(f32, if (l.on != null) 26 else 0));
+        h += menu_row + @as(f32, if (l.gap) menu_gap else 0);
+    }
+    return .{ @ceil(w), h };
+}
+
+/// Where line `n` is.
+pub fn lineAt(m: *const app_mod.Menu, n: usize) Rect {
+    var y = m.box.y + 6 - m.scroll;
+    for (m.lines[0..n]) |l| y += menu_row + @as(f32, if (l.gap) menu_gap else 0);
+    if (m.lines[n].gap) y += menu_gap;
+    return .{ .x = m.box.x + 6, .y = y, .w = m.box.w - 12, .h = menu_row };
+}
+
+fn menu(p: Pen) void {
+    const app = p.app;
+    const m = if (app.menu) |*m| m else return;
+    const c = p.c;
+    const t = app.progress(m.when, 95 * ms);
+    const alpha = 0.4 + 0.6 * t;
+    // It grows out of what it was opened from.
+    const s = 0.977 + 0.023 * t;
+    const x = std.math.clamp(m.from.x + m.from.w / 2, m.box.x, m.box.right());
+    const y = if (m.box.y >= m.from.y) m.box.y else m.box.bottom();
+    const r: Rect = .{ .x = x + (m.box.x - x) * s, .y = y + (m.box.y - y) * s, .w = m.box.w * s, .h = m.box.h * s };
+    p.canvas.shadow(r, 8, round, .{ .blur = 18, .dy = 5, .color = c.shadow.withAlpha(c.shadow.a * alpha) });
+    p.canvas.box(r, .{ .radius = 8, .exponent = round, .fill = c.popup.withAlpha(alpha), .border = .{ .width = 1, .color = c.line.withAlpha(alpha) } });
+    const was = p.clip(r.inset(1));
+    defer p.canvas.clip = was;
     for (m.lines, 0..) |l, i| {
-        if (l.gap) {
-            canvas.fillRect((draw.Rect{ .x = full.x + 12, .y = y + 4, .w = full.w - 24, .h = 1 }).snap(canvas.scale), draw.Color.white.withAlpha(0.08 * t));
-            y += 9;
+        const b = lineAt(m, i);
+        if (l.gap) p.line(.{ .x = b.x + 6, .y = b.y - 5, .w = b.w - 12, .h = 1 }, .top, c.line.withAlpha(alpha));
+        if (m.hover == i) p.plate(rowPlate(b), 5, c.hover);
+        const mid = b.y + b.h / 2;
+        if (l.symbol) |n| p.symbol(n, .{ .x = b.x + 9, .y = b.y, .w = 16, .h = b.h }, 16, c.secondary.withAlpha(alpha));
+        var end = b.right() - 9;
+        if (l.on) |n| {
+            p.symbol(n, .{ .x = end - 14, .y = b.y, .w = 14, .h = b.h }, 14, c.gold.withAlpha(alpha));
+            end -= 22;
         }
-        const on = m.hover == i;
-        if (on) canvas.box(.{ .x = full.x + 5, .y = y, .w = full.w - 10, .h = app_mod.menu_row }, .{ .radius = 6, .fill = draw.Color.white.withAlpha(0.09) });
-        const mid = y + app_mod.menu_row / 2;
-        var x = full.x + 15;
-        if (l.icon.len > 0) {
-            drawIcon(app, canvas, l.icon, x - 3, mid - app_mod.icon_px / 2, t);
-            x += 28;
+        if (l.hint.len > 0) {
+            p.writeEnd(hint_style, end, mid, c.secondary.withAlpha(alpha), l.hint);
+            end -= width(app, hint_style, l.hint) + 12;
         }
-        const hint_w = if (l.hint.len > 0) width(app, hint_style, l.hint) else 0;
-        write(app, canvas, menu_style, x, mid, look.paper.withAlpha(t), l.words, full.right() - 14 - hint_w - x);
-        if (l.hint.len > 0) write(app, canvas, hint_style, full.right() - 15 - hint_w, mid, look.faint.withAlpha(t), l.hint, null);
-        if (l.on) canvas.fillRect((draw.Rect{ .x = full.right() - 20, .y = mid - 3, .w = 6, .h = 6 }).snap(canvas.scale), look.sun.withAlpha(t));
-        y += app_mod.menu_row;
+        const from = b.x + 9 + @as(f32, if (l.symbol != null) 26 else 0);
+        _ = p.write(menu_style, from, mid, c.ink.withAlpha(alpha), l.words, end - from);
     }
 }
 
-pub fn paint(app: *App, canvas: *draw.Canvas, now: u64) void {
-    canvas.clear(canvas.whole(), look.glass);
-    rows(app, canvas, now);
-    bar(app, canvas);
-    strip(app, canvas);
-    foot(app, canvas);
-    menu(app, canvas, now);
+pub fn paint(app: *App, canvas: *draw.Canvas) void {
+    const l = app.layout();
+    const p: Pen = .{ .app = app, .canvas = canvas, .c = app.look.colors(), .l = &l };
+    app.extras.begin();
+    defer app.extras.end();
+    defer app.scaled.end();
+    canvas.clear(canvas.whole(), p.c.canvas);
+    items(p);
+    side(p);
+    info(p);
+    // New panes come in out of the background.
+    const t = app.progress(app.swapped, 115 * ms);
+    bar(p);
+    foot(p);
+    var b: Buttons = .{};
+    buttons(app, &l, &b);
+    paintButtons(p, b.all());
+    if (editing(app, &l)) |f| {
+        const was = p.clip(if (app.editing == .name) l.items else l.bar);
+        defer canvas.clip = was;
+        field(p, f, true);
+    }
+    if (saveName(app, &l)) |f| field(p, f, app.choosing.?.typing);
+    if (t < 1) p.fill(.{ .y = l.bar.bottom(), .w = app.size[0], .h = l.note.y - l.bar.bottom() }, p.c.canvas.withAlpha(0.2 * (1 - t)));
+    menu(p);
+    peek(p);
 }

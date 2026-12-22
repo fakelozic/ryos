@@ -3,9 +3,12 @@
 const std = @import("std");
 const zui = @import("zui");
 const app_mod = @import("app.zig");
+const draw_mod = @import("draw.zig");
 const jobs = @import("jobs.zig");
 const list = @import("list.zig");
+const extras = @import("extras.zig");
 const fs = @import("fs.zig");
+const places = @import("places.zig");
 const trash_mod = @import("trash.zig");
 const Types = @import("types.zig").Types;
 const Icons = @import("icons.zig").Icons;
@@ -24,14 +27,18 @@ pub const Bench = struct {
     trash: trash_mod.Trash,
     trash_home: [:0]u8,
     worker: jobs.Worker,
+    /// What the app hears of pictures, counts and stars.
+    fake: extras.Fake,
+    arena: std.heap.ArenaAllocator,
     app: app_mod.App,
 
     pub fn init(b: *Bench, gpa: std.mem.Allocator, path: []const u8, icons: []const []const u8, home: []const u8) !void {
         b.gpa = gpa;
         b.io = .init_single_threaded;
         b.fonts = .{};
-        // zui's Inter: the same on every machine, whatever its desktop's fonts.
-        _ = try b.fonts.add(@embedFile("test_font"));
+        // zui's Inter: the same on every machine, whatever its desktop's fonts. The last stands in
+        // for a monospace one.
+        for ([_]f32{ 430, 450, 490, 560, 430 }) |w| _ = try b.fonts.addVariable(zui.ui.fonts.inter_variable, &.{.wght(w)});
         b.cache = try .init(gpa, .{});
         b.renderer = .{ .fonts = &b.fonts, .cache = &b.cache };
         b.types = .load(gpa, &.{"/usr/share"});
@@ -39,30 +46,79 @@ pub const Bench = struct {
         b.trash_home = try fs.joinPath(gpa, home, ".local/share/Trash");
         b.trash = .{ .gpa = gpa, .home = b.trash_home };
         b.worker = .{ .gpa = gpa, .trash = &b.trash, .wake = try zui.os.sys.eventFd(), .io = b.io.io() };
-        b.app = .{ .gpa = gpa, .fonts = &b.fonts, .renderer = &b.renderer, .icons = &b.icons, .types = &b.types, .trash = &b.trash, .worker = &b.worker, .home = home, .listing = .{ .arena = .init(gpa), .path = "" }, .now = 1 };
+        b.fake = .{};
+        b.arena = .init(gpa);
+        b.app = .{ .gpa = gpa, .fonts = &b.fonts, .renderer = &b.renderer, .icons = &b.icons, .scaled = .{ .gpa = gpa }, .types = &b.types, .trash = &b.trash, .worker = &b.worker, .extras = .{ .gpa = gpa, .fake = &b.fake }, .home = home, .listing = .{ .arena = .init(gpa), .path = "" }, .now = 1 };
+        b.app.places = try places.all(b.arena.allocator(), home, home, &.{});
         b.app.go(path, .new);
     }
     pub fn deinit(b: *Bench) void {
         b.worker.deinit();
         b.app.deinit();
         fs.close(b.worker.wake);
+        b.fake.deinit(b.gpa);
+        b.arena.deinit();
         b.icons.deinit();
         b.types.deinit();
         b.cache.deinit();
         b.gpa.free(b.trash_home);
     }
 
-    pub fn press(b: *Bench, button: u32, x: f32, y: f32) void {
-        _ = b.click(button, x, y);
+    pub fn press(b: *Bench, code: u32, x: f32, y: f32) void {
+        _ = b.click(code, x, y);
     }
-    pub fn click(b: *Bench, button: u32, x: f32, y: f32) app_mod.Want {
-        b.move(x, y);
-        var f: input.Frame = .{ .surface = 1, .x = x, .y = y, .button_count = 1 };
-        f.buttons_buf[0] = .{ .code = button, .pressed = true, .serial = 1 };
-        const w = b.app.mouse(&f, b.app.now);
-        f.buttons_buf[0].pressed = false;
-        _ = b.app.mouse(&f, b.app.now);
+    pub fn click(b: *Bench, code: u32, x: f32, y: f32) app_mod.Want {
+        const w = b.button(code, true, x, y);
+        _ = b.button(code, false, x, y);
         return w;
+    }
+    /// Presses a mouse button at a place, or lets it go there.
+    pub fn button(b: *Bench, code: u32, down: bool, x: f32, y: f32) app_mod.Want {
+        var f: input.Frame = .{ .surface = 1, .x = x, .y = y, .moved = true, .button_count = 1 };
+        f.buttons_buf[0] = .{ .code = code, .pressed = down, .serial = 1 };
+        return b.app.mouse(&f, b.app.now);
+    }
+    /// No button lies on another or outside the window.
+    pub fn apart(b: *const Bench) !void {
+        const l = b.app.layout();
+        var all: draw_mod.Buttons = .{};
+        draw_mod.buttons(&b.app, &l, &all);
+        const window: zui.draw.Rect = .{ .w = b.app.size[0], .h = b.app.size[1] };
+        for (all.all(), 0..) |x, i| {
+            const r = shown(x);
+            if (r.w <= 0 or r.h <= 0) continue;
+            const ok = r.x >= 0 and r.y >= 0 and r.right() <= window.w + 0.01 and r.bottom() <= window.h + 0.01;
+            for (all.all()[i + 1 ..]) |y| {
+                const o = shown(y);
+                if (@min(r.right(), o.right()) - @max(r.x, o.x) <= 0.01 or @min(r.bottom(), o.bottom()) - @max(r.y, o.y) <= 0.01) continue;
+                std.debug.print("at {any}: {t} {any} lies on {t} {any}\n", .{ b.app.size, x.act, r, y.act, o });
+                return error.TestUnexpectedResult;
+            }
+            if (!ok) std.debug.print("at {any}: {t} {any} is outside\n", .{ b.app.size, x.act, r });
+            try std.testing.expect(ok);
+        }
+    }
+    /// What can be seen of a button.
+    fn shown(b: draw_mod.Button) zui.draw.Rect {
+        const in = b.in orelse return b.r;
+        const x = @max(b.r.x, in.x);
+        const y = @max(b.r.y, in.y);
+        return .{ .x = x, .y = y, .w = @min(b.r.right(), in.right()) - x, .h = @min(b.r.bottom(), in.bottom()) - y };
+    }
+    /// The middle of item `row` as it is shown.
+    pub fn row(b: *const Bench, n: usize) [2]f32 {
+        const r = b.app.layout().item(n).offset(0, -b.app.top());
+        return .{ r.x + r.w / 2, r.y + r.h / 2 };
+    }
+    /// Clicks item `n`.
+    pub fn clickRow(b: *Bench, code: u32, n: usize) app_mod.Want {
+        const p = b.row(n);
+        return b.click(code, p[0], p[1]);
+    }
+    /// Clicks the button that does `act`.
+    pub fn clickOn(b: *Bench, act: app_mod.Act) app_mod.Want {
+        const r = draw_mod.find(&b.app, act) orelse std.debug.panic("no button for {any}", .{act});
+        return b.click(0x110, r.x + r.w / 2, r.y + r.h / 2);
     }
     pub fn move(b: *Bench, x: f32, y: f32) void {
         _ = b.app.mouse(&.{ .surface = 1, .x = x, .y = y, .moved = true }, b.app.now);

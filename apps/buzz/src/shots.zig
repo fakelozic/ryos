@@ -1,149 +1,275 @@
-//! Draws the file manager into shots.png, without a screen: `zig build shots`.
-//!
-//! `zig build shots -- --corners DIR FOLDER`: the window as it floats, its corners cut, listing
-//! FOLDER at 1×, 1.25× and 2×, as DIR/NAME@S.png (clear outside the corners): `list` as it opens,
-//! `picked` with four rows picked (the strip along the bottom), `save` as a save dialog (its foot).
+//! Draws the file manager without a screen: `zig build shots -- DIR [WORD]` writes every picture
+//! below whose name has WORD in it to DIR/NAME.png (default `zig-out/shots`). The window floats on
+//! a page as large as the design's pictures, so the two can be laid over each other. The files are
+//! made up, in `.zig-cache/shots`.
 
 const std = @import("std");
 const zui = @import("zui");
+const app_mod = @import("app.zig");
 const bench = @import("bench.zig");
-const zoom_mod = @import("zoom.zig");
+const fs = @import("fs.zig");
+const list = @import("list.zig");
+const places = @import("places.zig");
 const draw = zui.draw;
+const sys = zui.os.sys;
+const linux = std.os.linux;
+
+const State = enum { home, downloads, grid, menu, columns, folder, notes, picked, rename, rename_grid, hover, question, note, progress, search, nothing, path, bare, sorting, more, places, deep, trash, recent, disk, empty, failed, peek, peek_text, box, many, open, open_many, open_folder, open_folders, save };
+
+/// The state, its picture's name, whether it is dark, the scale in 120ths and the window's size.
+const Shot = struct { state: State, dark: bool = true, scale: u32 = 180, size: [2]u32 = .{ 958, 600 }, tag: []const u8 = "" };
+
+/// Name, size in kB (0: a folder), and minutes since it was written: the design's.
+const files = [_]struct { []const u8, u64, i64 }{
+    .{ "Downloads/Fonts", 0, 46 },
+    .{ "Downloads/Ryos assets", 0, 1810 },
+    .{ "Downloads/Wallpapers", 0, 5580 },
+    .{ "Downloads/Afterglow.jpg", 3200, 17 },
+    .{ "Downloads/Boarding pass.pdf", 248, 1578 },
+    .{ "Downloads/Field notes.md", 5, 155 },
+    .{ "Downloads/Inter-4.1.zip", 31200, 4970 },
+    .{ "Downloads/Night Drive.flac", 26700, 1765 },
+    .{ "Downloads/Orbit.svg", 18, 8000 },
+    .{ "Downloads/Screen recording.webm", 86400, 332 },
+    .{ "Downloads/Soft light.png", 1800, 3020 },
+    .{ "Downloads/zig-0.17.1.tar.xz", 53200, 15737 },
+    .{ "Downloads/Wallpapers/Dark", 0, 1822 },
+    .{ "Downloads/Wallpapers/Light", 0, 1911 },
+    .{ "Downloads/Wallpapers/Flight.png", 2700, 5580 },
+    .{ "Downloads/Wallpapers/Glass.jpg", 1360, 5581 },
+    .{ "Downloads/Wallpapers/Petals.jpg", 4200, 5582 },
+    .{ "Downloads/Wallpapers/Dark/A rather long name for a folder/and another/one", 0, 9 },
+    .{ "Desktop", 0, 300 },
+    .{ "Documents", 0, 400 },
+    .{ "Music", 0, 500 },
+    .{ "Pictures", 0, 600 },
+    .{ "Videos", 0, 700 },
+    .{ "Developer", 0, 800 },
+};
+const pictures = [_][]const u8{ "Afterglow.jpg", "Screen recording.webm", "Soft light.png", "Flight.png", "Glass.jpg", "Petals.jpg" };
+const counts = .{ .{ "Fonts", 3 }, .{ "Ryos assets", 2 }, .{ "Wallpapers", 5 }, .{ "Downloads", 12 }, .{ "Dark", 3 }, .{ "Light", 2 }, .{ "Desktop", 3 }, .{ "Documents", 4 }, .{ "Music", 1 }, .{ "Pictures", 3 }, .{ "Videos", 1 }, .{ "Developer", 2 } };
 
 pub fn main(init: std.process.Init) !void {
-    const gpa = init.gpa;
-    const args = try init.minimal.args.toSlice(init.arena.allocator());
-    if (args.len > 1 and std.mem.eql(u8, args[1], "--corners")) {
-        if (args.len != 4) {
-            std.debug.print("usage: zig build shots -- --corners DIR FOLDER\n", .{});
-            std.process.exit(2);
-        }
-        return corners(gpa, init.io, args[2], args[3]);
+    const a = init.arena.allocator();
+    const args = try init.minimal.args.toSlice(a);
+    const dir = if (args.len > 1) args[1] else "zig-out/shots";
+    const only = if (args.len > 2) args[2] else "";
+    try sys.makePath(dir, 0o755);
+    var here: [4096]u8 = undefined;
+    const home = try a.print("{s}/.zig-cache/shots/home", .{try sys.currentFolder(&here)});
+    try furnish(a, home);
+
+    var all: std.ArrayList(Shot) = .empty;
+    for ([_]bool{ true, false }) |dark| for ([_]State{ .home, .downloads, .grid, .menu, .columns }) |s| {
+        for ([_]u32{ 120, 150, 180, 240 }) |scale| try all.append(a, .{ .state = s, .dark = dark, .scale = scale });
+    };
+    for ([_][2]u32{ .{ 800, 560 }, .{ 655, 520 }, .{ 520, 480 }, .{ 360, 400 } }) |size| for ([_]State{ .downloads, .grid, .columns, .menu, .deep, .save }) |s| {
+        try all.append(a, .{ .state = s, .size = size, .tag = try a.print("-w{d}", .{size[0]}) });
+    };
+    for (std.enums.values(State)) |s| if (@backingInt(s) > @backingInt(State.columns)) for ([_]bool{ true, false }) |dark| {
+        const chooser = @backingInt(s) >= @backingInt(State.open);
+        try all.append(a, .{ .state = s, .dark = dark, .size = if (chooser) .{ 800, 560 } else .{ 958, 600 } });
+    };
+    for ([_]State{ .downloads, .columns }) |s| try all.append(a, .{ .state = s, .scale = 140 });
+    for (all.items) |s| {
+        const name = try a.print("{t}{s}-{s}@{d}", .{ s.state, s.tag, if (s.dark) "dark" else "light", s.scale });
+        if (std.mem.find(u8, name, only) == null) continue;
+        shoot(init, home, s, try a.print("{s}/{s}.png", .{ dir, name })) catch |err| std.debug.print("{s}: {t}\n", .{ name, err });
     }
-    const path = if (args.len > 1) args[1] else init.environ_map.get("HOME").?;
-    const w: usize = 660;
-    const h: usize = 420;
-    const wide = w * 2 + 16;
-    const tall = h * 5 + 64;
-    const all = try gpa.alloc(u32, wide * tall);
-    defer gpa.free(all);
-    for (all, 0..) |*p, i| p.* = if ((i % wide) * 5 > (i / wide) * 7) 0xff2a4a3a else 0xff16302a;
-    var chrome: zui.surface.Chrome = .{};
-    // The last two: the list at 150 % and at 67 % (Ctrl with + and -).
-    for (0..10) |n| {
-        const zoom: f32 = switch (n) {
-            8 => 1.5,
-            9 => 0.67,
-            else => 1,
-        };
-        var b: bench.Bench = undefined;
-        try b.init(gpa, path, &.{"/usr/share/icons"}, init.environ_map.get("HOME").?);
-        defer b.deinit();
-        b.app.size = .{ @as(f32, @floatFromInt(w)) / zoom, @as(f32, @floatFromInt(h)) / zoom };
-        b.app.now = 1 << 40;
-        switch (n) {
-            1 => {
-                b.move(200, 100);
-                b.press(0x110, 200, 100);
-                b.app.mods = .{ .shift = true };
-                b.press(0x110, 200, 190);
-                b.app.mods = .{};
-            },
-            2 => {
-                b.press(0x111, 260, 130);
-                _ = b.app.fileMenu(&.{ "Text Editor", "Image Viewer" }, .{ 260, 130 });
-                b.move(300, 160);
-            },
-            3 => b.press(0x110, 20, 20),
-            4 => b.write("do"),
-            5 => {
-                b.press(0x110, 200, 100);
-                b.key(.f2, false);
-                b.app.say("{s} is in the trash", .{"holiday.jpg"}, true);
-            },
-            6, 7 => {
-                var c: @import("app.zig").Choose = .{ .kind = if (n == 6) .save else .open, .accept = if (n == 6) "Save" else "Open", .typing = n == 6, .filters = &.{.{ .name = "Pictures", .kinds = &.{"image/*"} }} };
-                c.name.set(gpa, "19693.jpg", 5);
-                b.app.choosing = c;
-                b.app.go(b.app.listing.path, .same);
-            },
-            else => {},
-        }
-        const px = try gpa.alloc(u32, w * h);
-        defer gpa.free(px);
-        var canvas: draw.Canvas = .init(px, w, h, .argb8888, zoom_mod.scaled(.one, zoom));
-        b.app.paint(&canvas, b.app.now + 1000 * std.time.ns_per_ms);
-        // As the window shows it, with its corners cut.
-        chrome.cutCorners(px, w, h, .one, .{ w, h }, &.{draw.DeviceRect.whole(w, h)});
-        const ox = (n % 2) * (w + 16);
-        const oy = (n / 2) * (h + 16);
-        for (0..h) |y| for (0..w) |x| {
-            const c = px[y * w + x];
-            const o = &all[(oy + y) * wide + ox + x];
-            const left = 255 - (c >> 24);
-            var out: u32 = 0xff000000;
-            for ([_]u5{ 0, 8, 16 }) |sh| out |= (((c >> sh) & 255) + ((o.* >> sh) & 255) * left / 255) << sh;
-            o.* = out;
-        };
-    }
-    const rgba = try gpa.alloc(u8, all.len * 4);
-    defer gpa.free(rgba);
-    for (all, 0..) |c, i| rgba[i * 4 ..][0..4].* = .{ @truncate(c >> 16), @truncate(c >> 8), @truncate(c), 255 };
-    const png = try draw.png.encode(gpa, wide, tall, rgba);
-    defer gpa.free(png);
-    try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = "shots.png", .data = png });
 }
 
-/// `--corners DIR FOLDER`: see the top of the file.
-fn corners(gpa: std.mem.Allocator, io: std.Io, dir: []const u8, folder: []const u8) !void {
-    try std.Io.Dir.cwd().createDirPath(io, dir);
-    const size = [2]u32{ 660, 420 };
-    const scales = [_]struct { scale: draw.Scale, name: []const u8 }{
-        .{ .scale = .one, .name = "1x" },
-        .{ .scale = .{ .per120 = 150 }, .name = "1.25x" },
-        .{ .scale = .whole(2), .name = "2x" },
-    };
-    const names = [_][]const u8{ "list", "picked", "save" };
-    var chrome: zui.surface.Chrome = .{};
-    std.debug.print("window corner: radius {d}\n", .{chrome.radius});
-    for (names, 0..) |name, n| for (scales) |sc| {
-        var b: bench.Bench = undefined;
-        // FOLDER itself stands in for home, so the trash looked at is FOLDER/.local/share/Trash,
-        // never the real one.
-        try b.init(gpa, folder, &.{"/usr/share/icons"}, folder);
-        defer b.deinit();
-        b.app.size = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) };
-        b.app.now = 1 << 40;
-        switch (n) {
-            1 => {
-                b.move(200, 100);
-                b.press(0x110, 200, 100);
-                b.app.mods = .{ .shift = true };
-                b.press(0x110, 200, 190);
-                b.app.mods = .{};
-                b.move(330, 200);
-            },
-            2 => {
-                var c: @import("app.zig").Choose = .{ .kind = .save, .accept = "Save", .typing = true, .filters = &.{} };
-                c.name.set(gpa, "notes.txt", 5);
-                b.app.choosing = c;
-                b.app.go(b.app.listing.path, .same);
-            },
-            else => {},
+fn furnish(a: std.mem.Allocator, home: []const u8) !void {
+    const now: i64 = @intCast(sys.wallNs() / std.time.ns_per_s);
+    try sys.makePath(home, 0o755);
+    for ([_]bool{ false, true }) |folders| for (files) |f| {
+        const path = try a.printSentinel("{s}/{s}", .{ home, f[0] }, 0);
+        if (f[1] == 0) try sys.makePath(path, 0o755) else if (!folders) {
+            try sys.makePath(std.fs.path.dirnamePosix(path).?, 0o755);
+            const fd: linux.fd_t = @intCast(try fs.ok(linux.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true }, 0o644)));
+            defer fs.close(fd);
+            // As large as it says, without taking the room.
+            _ = try fs.ok(linux.ftruncate(fd, @intCast(f[1] * 1000)));
         }
-        const dev = sc.scale.bufferSize(size[0], size[1]);
-        const w: usize = dev[0];
-        const h: usize = dev[1];
-        const px = try gpa.alloc(u32, w * h);
-        defer gpa.free(px);
-        var canvas: draw.Canvas = .init(px, w, h, .argb8888, sc.scale);
-        b.app.paint(&canvas, b.app.now + 1000 * std.time.ns_per_ms);
-        chrome.cutCorners(px, w, h, sc.scale, size, &.{draw.DeviceRect.whole(w, h)});
-        const rgba = try draw.golden.toRgba(gpa, &canvas);
-        defer gpa.free(rgba);
-        const png = try draw.png.encode(gpa, @intCast(w), @intCast(h), rgba);
-        defer gpa.free(png);
-        var buf: [256]u8 = undefined;
-        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fmt.bufPrint(&buf, "{s}/{s}@{s}.png", .{ dir, name, sc.name }), .data = png });
+        const at = now - f[2] * 60;
+        _ = linux.utimensat(linux.AT.FDCWD, path, &.{ .{ .sec = at, .nsec = 0 }, .{ .sec = at, .nsec = 0 } }, 0);
     };
+}
+
+/// A picture of soft colours, `n` of the made-up ones.
+fn paintPicture(gpa: std.mem.Allocator, n: usize, long: u32) !draw.canvas.Image {
+    const w = if (n % 3 == 2) long * 2 / 3 else long;
+    const h = if (n % 3 == 0) long * 2 / 3 else long;
+    const px = try gpa.alloc(u32, w * h);
+    const from = [_][3]f32{ .{ 0.42, 0.30, 0.62 }, .{ 0.05, 0.10, 0.08 }, .{ 0.75, 0.66, 0.55 }, .{ 0.18, 0.40, 0.55 }, .{ 0.30, 0.30, 0.38 }, .{ 0.30, 0.55, 0.90 } };
+    for (0..h) |y| for (0..w) |x| {
+        const u = @as(f32, @floatFromInt(x)) / @as(f32, @floatFromInt(w));
+        const v = @as(f32, @floatFromInt(y)) / @as(f32, @floatFromInt(h));
+        const wave = 0.5 + 0.5 * @sin(9 * u + 5 * @cos(7 * v + 3 * u));
+        var c: u32 = 0xff;
+        for (from[n % from.len]) |k| c = c << 8 | @as(u32, @trunc(255 * std.math.clamp(k * (0.55 + 0.6 * wave) + 0.12 * v, 0, 1)));
+        px[y * w + x] = c;
+    };
+    return .{ .pixels = px, .width = w, .height = h };
+}
+
+fn shoot(init: std.process.Init, home: []const u8, s: Shot, path: []const u8) !void {
+    const gpa = init.gpa;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b: bench.Bench = undefined;
+    try b.init(gpa, home, &.{"/usr/share/icons"}, home);
+    defer b.deinit();
+    // Sizes and paths in the desktop's own monospace font; without one, in Inter.
+    b.fonts.count -= 1;
+    if (zui.text.desktop.load(&b.fonts, .of(init.minimal.environ), &.{.{ .kind = .mono }}, std.time.ns_per_s)) |_| {} else |_| {}
+    const app = &b.app;
+    app.now = 1 << 40;
+    app.look.dark = s.dark;
+    app.size = .{ @floatFromInt(s.size[0]), @floatFromInt(s.size[1]) };
+    for (pictures, 0..) |name, i| try b.fake.pictures.put(gpa, name, try paintPicture(a, i, 440));
+    inline for (counts) |c| try b.fake.counts.put(gpa, c[0], c[1]);
+    try b.fake.openings.put(gpa, "Field notes.md", "Field notes\n\nFriday, 18 December\n\nTake the early train to the coast. Bring a wide lens, spare batteries and the small tripod.");
+    try b.fake.kinds.put(gpa, "Flight.png", "PNG image");
+    b.fake.space = .{ .free = 184_000_000_000, .total = 512_000_000_000 };
+    try pose(&b, a, home, s.state);
+    app.now += std.time.ns_per_s; // whatever moved has come to rest
+
+    // The window floats on the design's page.
+    const scale: draw.Scale = .{ .per120 = s.scale };
+    const dev = scale.bufferSize(s.size[0], s.size[1]);
+    const px = try a.alloc(u32, dev[0] * dev[1]);
+    var canvas: draw.Canvas = .init(px, dev[0], dev[1], .argb8888, scale);
+    // Twice: the large preview takes its size from the first.
+    for (0..2) |_| app.paint(&canvas, app.now);
+    const chrome: zui.surface.Chrome = .{ .outline = app.look.colors().rim };
+    var cut = chrome;
+    cut.cutCorners(px, dev[0], dev[1], scale, s.size, &.{draw.DeviceRect.whole(dev[0], dev[1])});
+    const page = scale.bufferSize(s.size[0] + 102, s.size[1] + 80);
+    const ox: usize = scale.bufferSize(52, 18)[0];
+    const oy: usize = scale.bufferSize(52, 18)[1];
+    const back: u32 = if (s.dark) 0xff26272b else 0xffe5e6e8;
+    const rgba = try a.alloc(u8, page[0] * page[1] * 4);
+    for (0..page[1]) |y| for (0..page[0]) |x| {
+        const c = if (x >= ox and y >= oy and x - ox < dev[0] and y - oy < dev[1]) px[(y - oy) * dev[0] + x - ox] else 0;
+        for ([_]u5{ 16, 8, 0 }, 0..) |shift, i| rgba[(y * page[0] + x) * 4 + i] = @intCast(@min(255, ((c >> shift) & 255) + ((back >> shift) & 255) * (255 - (c >> 24)) / 255));
+        rgba[(y * page[0] + x) * 4 + 3] = 255;
+    };
+    try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = path, .data = try draw.png.encode(a, page[0], page[1], rgba) });
+}
+
+/// Brings the window into the state.
+fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !void {
+    const app = &b.app;
+    const downloads = try a.print("{s}/Downloads", .{home});
+    const wallpapers = try a.print("{s}/Wallpapers", .{downloads});
+    if (state != .home) app.go(switch (state) {
+        .grid, .rename_grid => home,
+        .columns, .folder => wallpapers,
+        .notes => try a.print("{s}/Fonts", .{downloads}),
+        .deep => try a.print("{s}/Dark/A rather long name for a folder/and another/one", .{wallpapers}),
+        .trash => list.trash_path,
+        .recent => list.recent_path,
+        .disk => "/",
+        .empty => try a.print("{s}/Fonts", .{downloads}),
+        else => downloads,
+    }, .new);
+    app.now += std.time.ns_per_s;
+    switch (state) {
+        .home, .downloads, .folder, .deep, .empty, .trash => {},
+        .grid => {
+            app.view = .grid;
+            app.pickName("Downloads");
+        },
+        .menu => {
+            app.pickName("Ryos assets");
+            app.fileMenu(&.{ "Text Editor", "Image Viewer" }, .{ @min(app.size[0] * 0.5, 368), 242 });
+        },
+        .columns => app.pickName("Flight.png"),
+        .notes => {
+            app.go(downloads, .new);
+            app.place = null; // as if it were no place, to have its preview
+            const above = try list.folders(a, home, false);
+            app.beside = .{ .arena = .init(b.gpa), .names = above };
+            app.pickName("Field notes.md");
+        },
+        .picked => {
+            for ([_]usize{ 3, 4, 5, 7 }) |r| app.item(r).picked = true;
+            app.cursor = 7;
+        },
+        .rename, .rename_grid => {
+            if (state == .rename_grid) app.view = .grid;
+            app.pickName(if (state == .rename) "Boarding pass.pdf" else "Documents");
+            b.key(.f2, false);
+        },
+        .hover => b.move(300, 150),
+        .question => app.ask = question("Boarding pass.pdf is already here", &.{ "Keep both", "Replace", "Cancel" }),
+        .note => {
+            app.can_paste = true;
+            app.pickName("Orbit.svg");
+            app.say("holiday.jpg is in the trash", .{}, true);
+        },
+        .progress => {
+            b.worker.busy = .copy;
+            b.worker.progress.done.store(620_000_000, .monotonic);
+            b.worker.progress.total.store(1_480_000_000, .monotonic);
+        },
+        .search => b.write("in"),
+        .nothing => b.write("winter"),
+        .path => b.key(.l, true),
+        .bare => {
+            _ = b.clickOn(.panes);
+            app.pointer = null;
+        },
+        .sorting, .more => _ = b.clickOn(if (state == .more) .more else .sorting),
+        .places => {
+            _ = b.clickOn(.panes);
+            _ = b.clickOn(.more);
+            b.key(.down, false);
+            b.key(.down, false);
+            b.key(.enter, false);
+        },
+        .recent => {
+            b.fake.recents = try a.dupe(list.Entry, &.{ .{ .path = try a.printSentinel("{s}/Afterglow.jpg", .{downloads}, 0), .when = @intCast(sys.wallNs() / std.time.ns_per_s - 600) }, .{ .path = try a.printSentinel("{s}/Glass.jpg", .{wallpapers}, 0), .when = @intCast(sys.wallNs() / std.time.ns_per_s - 90000) } });
+            app.reload();
+        },
+        .disk => {},
+        .failed => {
+            app.go("/", .new);
+            app.go("/root", .new);
+        },
+        .peek, .peek_text => {
+            app.pickName(if (state == .peek) "Afterglow.jpg" else "Field notes.md");
+            app.peek = true;
+        },
+        .box => {
+            app.size[1] = 900;
+            app.sweep = .{ 700, 560 };
+            b.move(240, 200);
+            _ = b.app.mouse(&.{ .surface = 1, .x = 250, .y = 330, .moved = true }, app.now);
+            app.size[1] = 600;
+        },
+        .many => app.go("/usr/bin", .new),
+        .open, .open_many, .open_folder, .open_folders, .save => {
+            var c: app_mod.Choose = .{ .kind = switch (state) {
+                .open => .open,
+                .open_many => .many,
+                .open_folder => .folder,
+                .open_folders => .folders,
+                else => .save,
+            }, .accept = if (state == .save) "Save" else "Open", .typing = state == .save, .filters = &.{ .{ .name = "All pictures", .kinds = &.{"image/*"} }, .{ .name = "Everything", .globs = &.{"*"} } } };
+            c.name.set(b.gpa, "Beach at dusk.jpg", 13);
+            app.choosing = c;
+            app.go(app.listing.path, .same);
+            if (state == .open_many) for ([_]usize{ 3, 4 }) |r| {
+                app.item(r).picked = true;
+            };
+        },
+    }
+}
+
+fn question(words: []const u8, answers: []const []const u8) app_mod.Ask {
+    var ask: app_mod.Ask = .{ .answers = answers, .about = .clash, .len = words.len };
+    @memcpy(ask.words[0..words.len], words);
+    return ask;
 }

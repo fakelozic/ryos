@@ -1,0 +1,134 @@
+//! `zig build speed -Doptimize=ReleaseSafe`: how long a redraw takes at 958×600, how long a folder
+//! of 10,000 files takes to open, and how much memory a folder of 200 photos needs.
+
+const std = @import("std");
+const zui = @import("zui");
+const bench = @import("bench.zig");
+const fs = @import("fs.zig");
+const View = @import("layout.zig").View;
+const draw = zui.draw;
+const sys = zui.os.sys;
+const linux = std.os.linux;
+
+const width = 958;
+const height = 600;
+
+/// The middle and the worst of `times`, in milliseconds.
+fn say(what: []const u8, times: []u64) void {
+    std.mem.sort(u64, times, {}, std.sort.asc(u64));
+    const ms: f64 = std.time.ns_per_ms;
+    std.debug.print("  {s:<44}{d:>7.2} ms, at most {d:>6.2}\n", .{ what, @as(f64, @floatFromInt(times[times.len / 2])) / ms, @as(f64, @floatFromInt(times[times.len - 1])) / ms });
+}
+
+/// Every photo in the folder has a picture of its own, its longest side `long`, as the real ones
+/// come: no two rows read the same memory.
+fn photos(a: std.mem.Allocator, b: *bench.Bench, long: u32) !void {
+    for (b.app.listing.items, 0..) |i, n| if (std.mem.endsWith(u8, i.name, ".jpg")) {
+        const px = try a.alloc(u32, long * (long * 2 / 3));
+        for (px, 0..) |*p, at| p.* = 0xff000000 | @as(u32, @truncate((at + n) *% 0x01030507)) >> 8;
+        try b.fake.pictures.put(b.gpa, i.name, .{ .pixels = px, .width = long, .height = long * 2 / 3 });
+    };
+}
+
+/// Draws it at both scales, a little further down each time, as when scrolling.
+fn redraws(gpa: std.mem.Allocator, b: *bench.Bench, what: []const u8) !void {
+    for ([_]u32{ 1, 2 }) |n| {
+        const px = try gpa.alloc(u32, width * n * height * n);
+        defer gpa.free(px);
+        var canvas: draw.Canvas = .init(px, width * n, height * n, .argb8888, .whole(n));
+        var pictures: std.heap.ArenaAllocator = .init(gpa);
+        defer pictures.deinit();
+        b.fake.pictures.clearAndFree(gpa);
+        try photos(pictures.allocator(), b, 8);
+        b.app.paint(&canvas, b.app.now);
+        // As large as the app asks for them.
+        b.fake.pictures.clearAndFree(gpa);
+        if (b.fake.largest > 0) try photos(pictures.allocator(), b, b.fake.largest);
+        // The first fill the caches.
+        for (0..10) |_| b.app.paint(&canvas, b.app.now);
+        var times: [60]u64 = undefined;
+        for (&times, 0..) |*t, i| {
+            b.app.target = @floatFromInt(i * 7);
+            b.app.scroll.jump(b.app.target);
+            const at = sys.monoNs();
+            b.app.paint(&canvas, b.app.now);
+            t.* = sys.monoNs() - at;
+        }
+        var buf: [64]u8 = undefined;
+        say(try std.fmt.bufPrint(&buf, "{s}, {d}x, {d} pictures", .{ what, n, b.fake.asked }), &times);
+    }
+    b.fake.pictures.clearAndFree(gpa);
+}
+
+fn fill(a: std.mem.Allocator, folder: []const u8, files: usize, endings: []const []const u8) !void {
+    try sys.makePath(folder, 0o755);
+    for (0..files) |i| {
+        const path = try a.printSentinel("{s}/file number {d}.{s}", .{ folder, i, endings[i % endings.len] }, 0);
+        if (fs.ok(linux.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true }, 0o644))) |fd| fs.close(@intCast(fd)) else |_| {}
+    }
+}
+
+/// How much of this program is in memory now, in megabytes.
+fn resident(a: std.mem.Allocator) !f64 {
+    const fd: i32 = @intCast(try fs.ok(linux.open("/proc/self/statm", .{}, 0)));
+    defer fs.close(fd);
+    const buf = try a.alloc(u8, 256);
+    var words = std.mem.tokenizeAny(u8, buf[0..try fs.ok(linux.read(fd, buf.ptr, buf.len))], " \n");
+    _ = words.next();
+    return @as(f64, @floatFromInt(try std.fmt.parseInt(u64, words.next().?, 10) * std.heap.pageSize())) / 1e6;
+}
+
+pub fn main(init: std.process.Init) !void {
+    const gpa = init.gpa;
+    const a = init.arena.allocator();
+    var here: [4096]u8 = undefined;
+    const home = try a.print("{s}/.zig-cache/speed", .{try sys.currentFolder(&here)});
+    const views = [_]struct { folder: []const u8, name: []const u8, view: View }{
+        .{ .folder = "Downloads", .name = "list", .view = .list },
+        .{ .folder = "Downloads", .name = "grid", .view = .grid },
+        .{ .folder = "Videos", .name = "photos, list", .view = .list },
+        .{ .folder = "Videos", .name = "photos, grid", .view = .grid },
+        .{ .folder = "many", .name = "columns", .view = .list },
+    };
+    const pictures = try a.print("{s}/Pictures", .{home});
+    try fill(a, pictures, 200, &.{"jpg"});
+    try fill(a, try a.print("{s}/Videos", .{home}), 1000, &.{"jpg"});
+    for ([_][]const u8{ "Downloads", "many" }) |f| try fill(a, try a.print("{s}/{s}", .{ home, f }), 10_000, &.{ "jpg", "txt", "pdf", "zig", "tar.gz", "jpg", "flac", "mkv" });
+
+    var b: bench.Bench = undefined;
+    try b.init(gpa, pictures, &.{"/usr/share/icons"}, home);
+    defer b.deinit();
+    b.app.size = .{ width, height };
+    b.app.now = 1 << 40;
+    b.app.view = .grid;
+    {
+        // The window's two buffers, and what it draws.
+        const px = try gpa.alloc(u32, 2 * width * height);
+        defer gpa.free(px);
+        var held: std.heap.ArenaAllocator = .init(gpa);
+        defer held.deinit();
+        try photos(held.allocator(), &b, 256);
+        for (0..2) |n| {
+            var canvas: draw.Canvas = .init(px[n * width * height ..][0 .. width * height], width, height, .argb8888, .whole(1));
+            b.app.paint(&canvas, b.app.now);
+        }
+        std.debug.print("  200 photos in a grid, 256 pixels each: {d:.1} MB in memory\n", .{try resident(a)});
+        b.fake.pictures.clearAndFree(gpa);
+    }
+    for (views) |v| {
+        const folder = try a.print("{s}/{s}", .{ home, v.folder });
+        var times: [15]u64 = undefined;
+        for (&times) |*t| {
+            const at = sys.monoNs();
+            b.app.go(folder, .new);
+            t.* = sys.monoNs() - at;
+        }
+        b.app.view = v.view;
+        b.app.now += std.time.ns_per_s;
+        var buf: [64]u8 = undefined;
+        say(try std.fmt.bufPrint(&buf, "{s}: open {d} files", .{ v.name, b.app.listing.items.len }), &times);
+        // A photo, so that the preview beside the columns has one to show.
+        _ = b.clickRow(0x110, 0);
+        try redraws(gpa, &b, v.name);
+    }
+}

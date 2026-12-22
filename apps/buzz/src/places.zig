@@ -1,0 +1,92 @@
+//! What the side pane lists: home and the folders in it the desktop has names for, the files used
+//! last and the starred ones, the trash, and the disks.
+
+const std = @import("std");
+const fs = @import("fs.zig");
+const list = @import("list.zig");
+const trash_mod = @import("trash.zig");
+const Group = @import("layout.zig").Group;
+const Symbol = @import("symbols.zig").Name;
+
+const linux = std.os.linux;
+
+pub const Place = struct {
+    name: []const u8,
+    path: []const u8,
+    symbol: Symbol,
+    group: Group,
+    /// The names of its icon where it is a folder among others.
+    icon: []const []const u8 = &.{},
+    /// Its disk and number there: the same folder by another path is the same place.
+    id: ?Id = null,
+};
+
+pub const Id = struct { dev: u64, ino: u64 };
+
+/// The most places there can be; more disks than this are left out.
+pub const most = 32;
+
+/// Which folder `path` really is; null when there is none.
+pub fn idOf(path: []const u8) ?Id {
+    var buf: [linux.PATH_MAX]u8 = undefined;
+    const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{path}, 0) catch return null;
+    const i = fs.infoAt(linux.AT.FDCWD, z, 0) catch return null;
+    return if (i.isDir()) .{ .dev = i.dev, .ino = i.ino } else null;
+}
+
+/// The place that is the folder `path`.
+pub fn find(places: []const Place, path: []const u8) ?usize {
+    for (places, 0..) |p, i| if (std.mem.eql(u8, p.path, path)) return i;
+    if (list.isVirtual(path)) return null;
+    const id = idOf(path) orelse return null;
+    for (places, 0..) |p, i| if (p.id) |o| if (std.meta.eql(o, id)) return i;
+    return null;
+}
+
+/// All of them, for the person whose home and config folder these are. `mounts` are the folders
+/// disks are mounted on.
+pub fn all(a: std.mem.Allocator, home: []const u8, config: []const u8, mounts: []const [:0]const u8) error{OutOfMemory}![]const Place {
+    var out: std.ArrayList(Place) = .empty;
+    try out.append(a, .{ .name = "Home", .path = home, .symbol = .home, .group = .mine, .icon = &.{ "user-home", "folder-home", "folder" }, .id = idOf(home) });
+    try out.append(a, .{ .name = "Recent", .path = list.recent_path, .symbol = .recent, .group = .mine });
+    try out.append(a, .{ .name = "Starred", .path = list.starred_path, .symbol = .star, .group = .mine });
+    const Known = struct { []const u8, []const u8, Symbol, []const []const u8 };
+    const known = [_]Known{
+        .{ "DESKTOP", "Desktop", .desktop, &.{ "user-desktop", "folder" } },
+        .{ "DOCUMENTS", "Documents", .documents, &.{ "folder-documents", "folder" } },
+        .{ "DOWNLOAD", "Downloads", .downloads, &.{ "folder-download", "folder" } },
+        .{ "PICTURES", "Pictures", .pictures, &.{ "folder-pictures", "folder" } },
+        .{ "MUSIC", "Music", .music, &.{ "folder-music", "folder" } },
+        .{ "VIDEOS", "Videos", .videos, &.{ "folder-videos", "folder" } },
+    };
+    const own = trash_mod.readWhole(a, try a.printSentinel("{s}/user-dirs.dirs", .{config}, 0)) orelse "";
+    for (known) |k| {
+        var path: []const u8 = try a.print("{s}/{s}", .{ home, k[1] });
+        var lines = std.mem.tokenizeScalar(u8, own, '\n');
+        while (lines.next()) |line| {
+            const rest = std.mem.cutPrefix(u8, line, try a.print("XDG_{s}_DIR=\"", .{k[0]})) orelse continue;
+            const value = std.mem.sliceTo(rest, '"');
+            if (std.mem.cutPrefix(u8, value, "$HOME")) |r| path = try a.print("{s}{s}", .{ home, r }) else if (value.len > 0 and value[0] == '/') path = value;
+        }
+        try add(a, &out, std.mem.trimEnd(u8, path, "/"), k[2], .folders, k[3]);
+    }
+    for ([_][]const u8{ "Developer", "developer", "Projects", "projects" }) |name| {
+        const n = out.items.len;
+        try add(a, &out, try a.print("{s}/{s}", .{ home, name }), .code, .work, &.{ "folder-development", "folder-code", "folder" });
+        if (out.items.len > n) {
+            out.items[n].name = "Developer";
+            break;
+        }
+    }
+    try out.append(a, .{ .name = "Trash", .path = list.trash_path, .symbol = .trash, .group = .work });
+    for (mounts) |m| if (out.items.len + 1 < most) for ([_][]const u8{ "/run/media/", "/media/", "/mnt/" }) |p| if (std.mem.startsWith(u8, m, p)) try add(a, &out, m, .disk, .disks, &.{"folder"});
+    try out.append(a, .{ .name = "Local Disk", .path = "/", .symbol = .disk, .group = .disks, .id = idOf("/") });
+    return out.items;
+}
+
+/// Adds the folder `path` if there is one that isn't a place already.
+fn add(a: std.mem.Allocator, out: *std.ArrayList(Place), path: []const u8, symbol: Symbol, group: Group, icon: []const []const u8) !void {
+    const id = idOf(path) orelse return;
+    for (out.items) |p| if (std.mem.eql(u8, p.path, path) or p.id != null and std.meta.eql(p.id.?, id)) return;
+    try out.append(a, .{ .name = fs.baseName(path), .path = path, .symbol = symbol, .group = group, .icon = icon, .id = id });
+}

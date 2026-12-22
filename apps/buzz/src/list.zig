@@ -1,4 +1,5 @@
-//! What is in a folder, or in the trash, ready to show: read, sorted, sifted.
+//! What is in a folder, in the trash or in a list of files from all over (recent, starred), ready
+//! to show: read, sorted, sifted.
 
 const std = @import("std");
 const fs = @import("fs.zig");
@@ -8,8 +9,15 @@ const Types = @import("types.zig").Types;
 const linux = std.os.linux;
 const cwd = linux.AT.FDCWD;
 
-/// The path that stands for the trash.
+/// The paths that stand for the trash, the files used last and the starred ones.
 pub const trash_path = "trash:";
+pub const recent_path = "recent:";
+pub const starred_path = "starred:";
+
+/// Whether `path` is one of those: nothing can be put in it.
+pub fn isVirtual(path: []const u8) bool {
+    return std.mem.endsWith(u8, path, ":") and path[0] != '/';
+}
 
 pub const Item = struct {
     /// Its real name, and that name as it can be written on screen.
@@ -17,24 +25,46 @@ pub const Item = struct {
     shown: []const u8,
     folder: bool,
     link: bool,
+    /// An ordinary file: one that can be looked into.
+    plain: bool,
     /// May be run.
     runs: bool,
     size: u64,
-    /// Seconds since 1970; in the trash, when it was thrown away (local time).
+    /// Seconds since 1970; in the trash, when it was thrown away (local time), and in recent, when
+    /// it was last used.
     when: i64,
+    /// When it was last written.
+    mtime: i64,
     kind: ?[]const u8,
     picked: bool = false,
     /// In the trash: which one, and where it was.
     ref: ?trash_mod.Ref = null,
     from: [:0]const u8 = "",
+    /// In recent and starred: where it really is.
+    full: ?[:0]const u8 = null,
+
+    /// Whether both are the same thing on the disk, in two readings of the same folder.
+    pub fn same(i: *const Item, o: *const Item) bool {
+        if (i.full) |f| return std.mem.eql(u8, f, o.full orelse return false);
+        if (!std.mem.eql(u8, i.name, o.name)) return false;
+        return i.ref == null or o.ref != null and std.mem.eql(u8, i.ref.?.name, o.ref.?.name);
+    }
 };
 
-pub const Sort = enum { name, newest, largest };
+/// By name from A, by size from the largest, by age from the newest; or `back`wards.
+pub const Sort = struct {
+    key: Key = .name,
+    back: bool = false,
+
+    pub const Key = enum { name, size, when };
+};
 
 pub const Listing = struct {
     arena: std.heap.ArenaAllocator,
     path: []const u8,
     items: []Item = &.{},
+    /// When something was last put in the folder or taken out.
+    mtime: i64 = 0,
     err: ?fs.Error = null,
 
     pub fn deinit(l: *Listing) void {
@@ -85,9 +115,11 @@ pub fn read(gpa: std.mem.Allocator, path: []const u8, types: *const Types, trash
                 .shown = try showable(a, name),
                 .folder = t.info.isDir(),
                 .link = t.info.is(linux.S.IFLNK),
+                .plain = t.info.is(linux.S.IFREG),
                 .runs = false,
                 .size = t.info.size,
                 .when = t.when,
+                .mtime = t.info.mtime.sec,
                 .kind = types.of(name),
                 .ref = try t.ref.dupe(a),
                 .from = try a.dupeSentinel(u8, t.path, 0),
@@ -100,6 +132,7 @@ pub fn read(gpa: std.mem.Allocator, path: []const u8, types: *const Types, trash
             return l;
         };
         defer fs.close(fd);
+        if (fs.infoAt(fd, "", linux.AT.EMPTY_PATH)) |i| l.mtime = i.mtime.sec else |_| {}
         var names: fs.Names = .{ .fd = fd };
         while (names.next() catch |err| {
             l.err = err;
@@ -107,24 +140,79 @@ pub fn read(gpa: std.mem.Allocator, path: []const u8, types: *const Types, trash
         }) |e| {
             // Copies under way.
             if (std.mem.startsWith(u8, e.name, ".buzz-") and std.mem.endsWith(u8, e.name, ".part")) continue;
-            const own = fs.info(fd, e.name) catch continue;
-            const link = own.is(linux.S.IFLNK);
-            const i = if (link) fs.infoAt(fd, e.name, 0) catch own else own;
-            const name = try a.dupeSentinel(u8, e.name, 0);
-            try items.append(a, .{
-                .name = name,
-                .shown = try showable(a, name),
-                .folder = i.isDir(),
-                .link = link,
-                .runs = i.is(linux.S.IFREG) and i.mode & 0o100 != 0,
-                .size = if (i.is(linux.S.IFREG)) i.size else 0,
-                .when = i.mtime.sec,
-                .kind = types.of(name),
-            });
+            try items.append(a, try item(a, types, fd, e.name) orelse continue);
         }
     }
     l.items = items.items;
     return l;
+}
+
+/// `name` in the folder `dir`; null when it has gone.
+fn item(a: std.mem.Allocator, types: *const Types, dir: linux.fd_t, name_in: [:0]const u8) !?Item {
+    const own = fs.info(dir, name_in) catch return null;
+    const link = own.is(linux.S.IFLNK);
+    const i = if (link) fs.infoAt(dir, name_in, 0) catch own else own;
+    const name = try a.dupeSentinel(u8, name_in, 0);
+    const plain = i.is(linux.S.IFREG);
+    return .{
+        .name = name,
+        .shown = try showable(a, name),
+        .folder = i.isDir(),
+        .link = link,
+        .plain = plain,
+        .runs = plain and i.mode & 0o100 != 0,
+        .size = if (plain) i.size else 0,
+        .when = i.mtime.sec,
+        .mtime = i.mtime.sec,
+        .kind = types.of(name),
+    };
+}
+
+/// One file of a list, and when it was last used if the list says.
+pub const Entry = struct { path: [:0]const u8, when: ?i64 = null };
+
+/// The files of `entries` that still exist, as the folder `path` (`recent_path`, `starred_path`).
+pub fn gather(gpa: std.mem.Allocator, path: []const u8, types: *const Types, entries: []const Entry) !Listing {
+    var l: Listing = .{ .arena = .init(gpa), .path = "" };
+    errdefer l.arena.deinit();
+    const a = l.arena.allocator();
+    l.path = try a.dupe(u8, path);
+    var items: std.ArrayList(Item) = .empty;
+    for (entries) |e| {
+        var i = try item(a, types, cwd, e.path) orelse continue;
+        i.full = try a.dupeSentinel(u8, e.path, 0);
+        i.name = i.full.?[i.full.?.len - fs.baseName(e.path).len ..];
+        i.shown = try showable(a, i.name);
+        i.kind = types.of(i.name);
+        i.when = e.when orelse i.when;
+        try items.append(a, i);
+    }
+    l.items = items.items;
+    return l;
+}
+
+/// The folders in `path`, in order: what stands beside the one being shown. Only a link is looked
+/// up on the disk, so a large folder costs little.
+pub fn folders(a: std.mem.Allocator, path: []const u8, hidden: bool) error{OutOfMemory}![]const [:0]const u8 {
+    var out: std.ArrayList([:0]const u8) = .empty;
+    const fd = fs.openDir(cwd, try a.dupeSentinel(u8, path, 0), true) catch return &.{};
+    defer fs.close(fd);
+    var names: fs.Names = .{ .fd = fd };
+    while (names.next() catch null) |e| {
+        if (!hidden and e.name[0] == '.') continue;
+        const folder = switch (e.type) {
+            linux.DT.DIR => true,
+            linux.DT.LNK, linux.DT.UNKNOWN => if (fs.infoAt(fd, e.name, 0)) |i| i.isDir() else |_| false,
+            else => false,
+        };
+        if (folder) try out.append(a, try a.dupeSentinel(u8, e.name, 0));
+    }
+    std.mem.sort([:0]const u8, out.items, {}, struct {
+        fn less(_: void, x: [:0]const u8, y: [:0]const u8) bool {
+            return before(x, y);
+        }
+    }.less);
+    return out.items;
 }
 
 /// Letters by their small form, so that ö and Ö are one (Latin, Greek and Cyrillic).
@@ -209,18 +297,21 @@ pub fn arrange(gpa: std.mem.Allocator, out: *std.ArrayList(u32), items: []const 
         find: []const u8,
         sort: Sort,
         fn less(by: @This(), x: u32, y: u32) bool {
-            const a = by.items[x];
-            const b = by.items[y];
+            const a = &by.items[x];
+            const b = &by.items[y];
             if (by.find.len > 0) {
                 const p = at(a.shown, by.find) == 0;
                 const q = at(b.shown, by.find) == 0;
                 if (p != q) return p;
             }
-            if (by.sort != .newest and a.folder != b.folder) return a.folder;
-            switch (by.sort) {
+            if (a.folder != b.folder) return a.folder;
+            return if (by.sort.back) by.first(b, a) else by.first(a, b);
+        }
+        fn first(by: @This(), a: *const Item, b: *const Item) bool {
+            switch (by.sort.key) {
                 .name => {},
-                .newest => if (a.when != b.when) return a.when > b.when,
-                .largest => if (a.size != b.size and !a.folder) return a.size > b.size,
+                .size => if (a.size != b.size and !a.folder) return a.size > b.size,
+                .when => if (a.when != b.when) return a.when > b.when,
             }
             // Without their endings first: "notes.txt" before "notes (2).txt".
             const x_stem = a.shown[0..if (a.folder) a.shown.len else fs.stemEnd(a.shown)];
@@ -232,20 +323,18 @@ pub fn arrange(gpa: std.mem.Allocator, out: *std.ArrayList(u32), items: []const 
     std.mem.sort(u32, out.items, By{ .items = items, .find = find, .sort = sort }, By.less);
 }
 
-/// "4.2 MB"
+/// "248 KB", "4.2 MB", "31.2 MB"
 pub fn size(buf: []u8, n: u64) []const u8 {
     const units = [_][]const u8{ "B", "KB", "MB", "GB", "TB", "PB" };
     if (n < 1000) return std.fmt.bufPrint(buf, "{d} B", .{n}) catch "";
     var v: f64 = @floatFromInt(n);
     var u: usize = 0;
     while (v >= 999.5 and u + 1 < units.len) : (u += 1) v /= 1000;
-    return (if (v < 9.95) std.fmt.bufPrint(buf, "{d:.1} {s}", .{ v, units[u] }) else std.fmt.bufPrint(buf, "{d:.0} {s}", .{ v, units[u] })) catch "";
+    return (if (v < 9.95 or u > 1) std.fmt.bufPrint(buf, "{d:.1} {s}", .{ v, units[u] }) else std.fmt.bufPrint(buf, "{d:.0} {s}", .{ v, units[u] })) catch "";
 }
 
 const months = [_][]const u8{ "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
-const weekdays = [_][]const u8{ "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
-
-/// "14:05" today, "Yesterday", "Monday", "3 Dec", "Dec 2024".
+/// "Today, 14:05", "Yesterday, 10:30", "3 Dec 2026".
 pub fn date(buf: []u8, t: trash_mod.Tm, now: trash_mod.Tm) []const u8 {
     const day = struct {
         fn of(x: trash_mod.Tm) i64 {
@@ -253,12 +342,8 @@ pub fn date(buf: []u8, t: trash_mod.Tm, now: trash_mod.Tm) []const u8 {
         }
     }.of;
     const ago = day(now) - day(t);
-    if (ago == 0) return std.fmt.bufPrint(buf, "{d:0>2}:{d:0>2}", .{ @as(u32, @intCast(t.hour)), @as(u32, @intCast(t.min)) }) catch "";
-    if (ago == 1) return "Yesterday";
-    if (ago > 1 and ago < 7) return weekdays[@intCast(@mod(t.wday, 7))];
-    const month = months[@intCast(@mod(t.mon, 12))];
-    if (ago > 0 and (t.year == now.year or ago < 180)) return std.fmt.bufPrint(buf, "{d} {s}", .{ @as(u32, @intCast(t.mday)), month }) catch "";
-    return std.fmt.bufPrint(buf, "{s} {d}", .{ month, t.year + 1900 }) catch "";
+    if (ago == 0 or ago == 1) return std.fmt.bufPrint(buf, "{s}, {d:0>2}:{d:0>2}", .{ if (ago == 0) "Today" else "Yesterday", @as(u32, @intCast(t.hour)), @as(u32, @intCast(t.min)) }) catch "";
+    return std.fmt.bufPrint(buf, "{d} {s} {d}", .{ @as(u32, @intCast(t.mday)), months[@intCast(@mod(t.mon, 12))], t.year + 1900 }) catch "";
 }
 
 const testing = std.testing;
@@ -272,9 +357,31 @@ test "order" {
 
 test "sizes and dates" {
     var b: [32]u8 = undefined;
-    for ([_]struct { u64, []const u8 }{ .{ 0, "0 B" }, .{ 999, "999 B" }, .{ 1000, "1.0 KB" }, .{ 999_999, "1.0 MB" }, .{ 4_200_000, "4.2 MB" }, .{ 73_400_000_000, "73 GB" } }) |c| try testing.expectEqualStrings(c[1], size(&b, c[0]));
+    for ([_]struct { u64, []const u8 }{ .{ 0, "0 B" }, .{ 999, "999 B" }, .{ 1000, "1.0 KB" }, .{ 999_999, "1.0 MB" }, .{ 4_200_000, "4.2 MB" }, .{ 73_400_000_000, "73.4 GB" } }) |c| try testing.expectEqualStrings(c[1], size(&b, c[0]));
     const now = std.mem.zeroInit(trash_mod.Tm, .{ .year = 126, .mon = 11, .mday = 13, .wday = 0, .hour = 9 });
     const T = struct { c_int, c_int, c_int, c_int, []const u8 };
-    for ([_]T{ .{ 126, 11, 13, 0, "00:00" }, .{ 126, 11, 12, 6, "Yesterday" }, .{ 126, 11, 8, 2, "Tuesday" }, .{ 126, 10, 3, 2, "3 Nov" }, .{ 125, 1, 1, 0, "Feb 2025" }, .{ 127, 0, 1, 0, "Jan 2027" } }) |c|
+    for ([_]T{ .{ 126, 11, 13, 0, "Today, 00:00" }, .{ 126, 11, 12, 6, "Yesterday, 00:00" }, .{ 126, 11, 8, 2, "8 Dec 2026" }, .{ 125, 1, 1, 0, "1 Feb 2025" }, .{ 127, 0, 1, 0, "1 Jan 2027" } }) |c|
         try testing.expectEqualStrings(c[4], date(&b, std.mem.zeroInit(trash_mod.Tm, .{ .year = c[0], .mon = c[1], .mday = c[2], .wday = c[3] }), now));
+}
+
+test "each way of sorting, and back; folders stay first" {
+    const T = struct {
+        fn thing(name: [:0]const u8, folder: bool, bytes: u64, when: i64) Item {
+            return .{ .name = name, .shown = name, .folder = folder, .link = false, .plain = !folder, .runs = false, .size = bytes, .when = when, .mtime = when, .kind = null };
+        }
+    };
+    const items = [_]Item{ T.thing("b", false, 5, 30), T.thing("a", false, 7, 10), T.thing("z", true, 0, 20), T.thing("c", false, 5, 20), T.thing("y", true, 0, 5) };
+    var out: std.ArrayList(u32) = .empty;
+    defer out.deinit(testing.allocator);
+    const Case = struct { Sort, []const u8 };
+    for ([_]Case{
+        .{ .{}, "yzabc" },               .{ .{ .back = true }, "zycba" },
+        .{ .{ .key = .size }, "yzabc" }, .{ .{ .key = .size, .back = true }, "zycba" },
+        .{ .{ .key = .when }, "zybca" }, .{ .{ .key = .when, .back = true }, "yzacb" },
+    }) |c| {
+        try arrange(testing.allocator, &out, &items, "", c[0], false);
+        var got: [5]u8 = undefined;
+        for (&got, out.items) |*g, o| g.* = items[o].name[0];
+        try testing.expectEqualStrings(c[1], &got);
+    }
 }

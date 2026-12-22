@@ -6,6 +6,8 @@ const zui = @import("zui");
 const Main = @import("main.zig").Main;
 const Room = @import("app_tests.zig").Room;
 const fs = @import("fs.zig");
+const list = @import("list.zig");
+const trash_mod = @import("trash.zig");
 
 const input = zui.input;
 const surface = zui.surface;
@@ -46,6 +48,9 @@ const Window = struct {
             .config = &.{},
             .exe = "",
             .look = .{},
+            .thumbs = undefined,
+            .counts = undefined,
+            .places = .init(gpa),
             .watch = @intCast(try fs.ok(linux.inotify_init1(linux.IN.NONBLOCK | linux.IN.CLOEXEC))),
         };
         try w.m.window.init(&w.display, .{ .size = .{ 660, 460 }, .surface = .{ .format = .argb8888 } });
@@ -59,6 +64,7 @@ const Window = struct {
         w.room.b.app = w.m.app;
         w.m.watched_path.deinit(gpa);
         w.m.window.deinit();
+        w.m.places.deinit();
         w.m.endPaste();
         w.m.clip.deinit();
         w.other.finish() catch {};
@@ -594,4 +600,70 @@ test "a window closed during a paste leaves nothing behind" {
         try testing.expect(w.loop.stopped and w.m.pasting != null);
     }
     try testing.expectEqual(fds, try openFds());
+}
+
+test "files can't be pasted into starred or recent, and aren't lost by trying" {
+    var w: Window = undefined;
+    try w.init();
+    defer w.deinit();
+    const app = &w.m.app;
+    app.pickName("photo 2.jpg");
+    try w.key(.x, true);
+    for ([_][]const u8{ list.starred_path, list.recent_path }) |path| {
+        app.go(path, .new);
+        try w.key(.v, true);
+        try w.settle();
+        try testing.expectEqualStrings("Files can't be pasted here", app.note[0..app.note_len]);
+        try testing.expect(app.cut != null and w.m.clip.has(.files) and app.can_paste);
+    }
+    try w.go("docs");
+    try w.key(.v, true);
+    try w.settle();
+    try w.has(&.{"docs/photo 2.jpg"}, &.{"photo 2.jpg"});
+}
+
+test "the view and the order are kept for the next window" {
+    var w: Window = undefined;
+    try w.init();
+    defer w.deinit();
+    const a = w.room.arena.allocator();
+    const path = try w.room.at("config/buzz/view");
+    w.m.kept_file = path;
+    try w.pass();
+    try w.has(&.{}, &.{"config"});
+    try w.key(.digit_2, true);
+    try w.pass();
+    try testing.expectEqualStrings("grid name\n", trash_mod.readWhole(a, path).?);
+    w.m.app.sort = .{ .key = .size, .back = true };
+    try w.pass();
+    try testing.expectEqualStrings("grid size back\n", trash_mod.readWhole(a, path).?);
+    // The trash's own order is not kept.
+    w.m.app.go(list.trash_path, .new);
+    try w.pass();
+    try testing.expectEqualStrings("grid size back\n", trash_mod.readWhole(a, path).?);
+}
+
+test "at rest the loop sleeps, whatever is shown" {
+    var w: Window = undefined;
+    try w.init();
+    defer w.deinit();
+    const app = &w.m.app;
+    for (0..5) |what| {
+        switch (what) {
+            0 => try w.key(.digit_2, true),
+            1 => try w.go("docs"),
+            2 => app.pickName("notes.txt"),
+            3 => app.peek = true,
+            else => app.fileMenu(&.{}, .{ 300, 200 }),
+        }
+        app.dirty = true;
+        // Whatever moves has come to rest after this.
+        _ = try w.passes(180 * ms);
+        for (0..3) |_| try w.pass();
+        try testing.expectEqual(null, w.loop.deadline);
+        const before = w.frames();
+        const n = try w.passes(100 * ms);
+        try testing.expect(n <= 2);
+        try testing.expectEqual(before, w.frames());
+    }
 }

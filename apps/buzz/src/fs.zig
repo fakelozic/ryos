@@ -228,6 +228,12 @@ pub fn parentPath(path: []const u8) ?[]const u8 {
     return if (i == 0) "/" else p[0..i];
 }
 
+/// Whether `path` is the folder `in`, or somewhere in it.
+pub fn isIn(path: []const u8, in: []const u8) bool {
+    const rest = std.mem.cutPrefix(u8, path, std.mem.trimEnd(u8, in, "/")) orelse return false;
+    return rest.len == 0 or rest[0] == '/';
+}
+
 pub fn joinPath(gpa: std.mem.Allocator, dir: []const u8, name: []const u8) error{OutOfMemory}![:0]u8 {
     return std.mem.concatWithSentinel(gpa, u8, &.{ dir, if (std.mem.endsWith(u8, dir, "/")) "" else "/", name }, 0);
 }
