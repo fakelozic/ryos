@@ -98,7 +98,8 @@ pub const Main = struct {
     /// The window edge under the pointer (`xdg_toplevel.ResizeEdge`), or 0.
     edge: u32 = 0,
     /// The window's round corners and its resizing edges.
-    chrome: surface.Chrome = .{},
+    /// No line round the window.
+    chrome: surface.Chrome = .{ .outline = null },
     /// How much bigger than 100 % everything is drawn (zoom.zig).
     zoom: f32 = 1,
     /// Where the zoom is kept, or null.
@@ -569,7 +570,6 @@ pub const Main = struct {
         if (m.looked) |i| if (loop.ready(i) != 0) {
             if (m.look.again()) {
                 m.app.look = m.look.now;
-                m.chrome.outline = m.look.now.colors().rim;
                 m.app.dirty = true;
             }
         };
@@ -777,7 +777,6 @@ pub fn main(init: std.process.Init.Minimal) !void {
     defer m.endPaste();
     m.app.now = sys.monoNs();
     m.app.look = m.look.now;
-    m.chrome.outline = m.look.now.colors().rim;
     m.findPlaces();
     if (sys.appFolder(env, "XDG_CONFIG_HOME", ".config", "buzz") catch null) |dir| {
         const path = try std.fs.path.joinZ(a, &.{ dir.slice(), "zoom" });

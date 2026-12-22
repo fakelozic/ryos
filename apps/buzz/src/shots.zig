@@ -155,7 +155,7 @@ fn shoot(init: std.process.Init, home: []const u8, s: Shot, path: []const u8) !v
     // Twice: the large preview takes its size from the first.
     for (0..2) |_| app.paint(&canvas, app.now);
     if (s.state == .symbols) sheet(&canvas, app.look.colors());
-    const chrome: zui.surface.Chrome = .{ .outline = app.look.colors().rim };
+    const chrome: zui.surface.Chrome = .{ .outline = null };
     var cut = chrome;
     cut.cutCorners(px, dev[0], dev[1], scale, s.size, &.{draw.DeviceRect.whole(dev[0], dev[1])});
     const page = scale.bufferSize(s.size[0] + 102, s.size[1] + 80);

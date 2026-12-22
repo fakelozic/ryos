@@ -37,8 +37,6 @@ pub const Palette = struct {
     focus: Color,
     popup: Color,
     shadow: Color,
-    /// The window's outer line.
-    rim: Color,
 };
 
 pub const dark: Palette = .{
@@ -60,7 +58,6 @@ pub const dark: Palette = .{
     .focus = .hex(0xbcc1fb),
     .popup = .hex(0x28292e),
     .shadow = alpha(0x050508, 0x52),
-    .rim = alpha(0xffffff, 0x0a),
 };
 
 pub const light: Palette = .{
@@ -82,7 +79,6 @@ pub const light: Palette = .{
     .focus = .hex(0x5359a0),
     .popup = .hex(0xffffff),
     .shadow = alpha(0x10101d, 0x24),
-    .rim = alpha(0x16161e, 0x0a),
 };
 
 fn alpha(rgb: u24, a: u8) Color {
