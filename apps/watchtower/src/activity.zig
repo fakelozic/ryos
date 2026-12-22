@@ -359,7 +359,7 @@ fn facts(ui: *Ui, app: *App, pal: *const Pal, W: f32, edge: f32, mid: f32) void 
             .{ "Clock", plain(app, "{d:.2} GHz", m.fact(.clock, t)) },
             .{ "Temperature", plain(app, "{d:.0} °C", m.fact(.heat, t)) },
             .{ "Cores", if (k.cores > 0) app.fmt("{d} · {d} threads", .{ k.cores, k.threads }) else null },
-            .{ "", null },
+            .{ "Power", plain(app, "{d:.0} W", m.fact(.cpu_watts, t)) },
         },
         .mem => .{
             .{ "Available", known(app, .mem, k.memory - m.total(.mem, t)) },

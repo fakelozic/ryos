@@ -123,6 +123,7 @@ fn sample(out: *read.Sample, mood: Mood, n: u64, without: ?u32) !void {
     out.fact(.swap).* = 0.2;
     out.fact(.vram).* = if (has_gpu) 2.1 else nan;
     out.fact(.gpu_heat).* = if (has_gpu) 46 else nan;
+    out.fact(.cpu_watts).* = nan;
     out.fact(.watts).* = if (has_gpu) 31 else nan;
     out.fact(.stall_cpu).* = 1.12;
     out.fact(.stall_mem).* = 0;
@@ -240,11 +241,16 @@ pub const scenes = [_]Scene{
     .{ .name = "inspect-refused", .run = inspectRefused },
     .{ .name = "inspect-refused-linux", .dark = false, .run = inspectRefusedLinux },
     .{ .name = "inspect-refused-some", .run = inspectRefusedSome },
+    .{ .name = "inspect-refused-files", .dark = false, .run = inspectRefusedFiles },
+    .{ .name = "inspect-refused-asking", .run = inspectAsking },
+    .{ .name = "inspect-refused-control", .run = inspectRefusedControl },
     .{ .name = "inspect-past", .run = inspectPast },
     .{ .name = "inspect-past-linux", .dark = false, .run = inspectPastLinux },
     .{ .name = "inspect-small", .size = view_mod.min_size, .run = inspectLinux },
     .{ .name = "inspect-1.25", .scale = .{ .per120 = 150 }, .run = inspectUnfolded },
     .{ .name = "inspect-2", .scale = .whole(2), .dark = false, .run = inspectPink },
+    .{ .name = "unlock", .run = unlock },
+    .{ .name = "unlock-light", .dark = false, .run = unlock },
     .{ .name = "disk", .run = disk },
     .{ .name = "network", .dark = false, .run = network },
     .{ .name = "no-graphics-card", .mood = .no_gpu, .run = graphics },
@@ -564,6 +570,20 @@ fn inspectRefusedLinux(p: *Play) !void {
     try inspectRefused(p);
     p.app.setTab(.linux);
 }
+fn inspectRefusedFiles(p: *Play) !void {
+    try inspectRefused(p);
+    p.app.setTab(.files);
+    p.h.move(p.sheet()[0] + 415, p.sheet()[1] + 169);
+}
+fn inspectAsking(p: *Play) !void {
+    try inspectRefused(p);
+    p.app.setTab(.sockets);
+    p.app.setRights(.asking);
+}
+fn inspectRefusedControl(p: *Play) !void {
+    p.teller.refused = .{ .count = 1, .of = 1, .other = true };
+    try open(p, "Films", .control);
+}
 fn inspectRefusedSome(p: *Play) !void {
     p.teller.refused = .{ .count = 2, .of = 7 };
     try open(p, "Web browser", .files);
@@ -579,6 +599,10 @@ fn inspectPastLinux(p: *Play) !void {
 fn inspectPink(p: *Play) !void {
     p.app.setWarm(.pink);
     try open(p, "Web browser", .sockets);
+}
+fn unlock(p: *Play) !void {
+    try p.click(p.width() - 100, @as(f32, @floatFromInt(p.h.size[1])) - 23);
+    away(p);
 }
 fn hour(p: *Play) !void {
     p.app.setRange(.hour);
@@ -886,6 +910,59 @@ test "closing asks first, a double click isn't an answer, and the desktop can't 
     try r.p.pick("Desktop");
     r.app.key(.delete);
     try testing.expectEqual(@as(?app_mod.Dialog, null), r.app.dialog);
+}
+
+test "the lock asks first, and says how it went" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 8, .run = unlock });
+    defer r.deinit();
+    try testing.expect(r.app.dialog.? == .unlock);
+    try testing.expect(!r.app.unlock_asked);
+    r.app.key(.enter);
+    try testing.expect(r.app.dialog == null and r.app.unlock_asked);
+    r.app.setRights(.asking);
+    r.app.setRights(.refused);
+    try testing.expectEqualStrings("Still locked: no password was given", r.app.note);
+    r.app.setRights(.on);
+    r.h.ui.refresh();
+    try r.p.frame();
+    // Nothing is left to press there.
+    try r.p.click(r.p.width() - 100, @as(f32, @floatFromInt(r.h.size[1])) - 23);
+    try testing.expect(r.app.dialog == null);
+}
+
+test "what is locked while inspecting has its own button, and the window stays" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 8, .run = inspectRefused });
+    defer r.deinit();
+    const c = r.p.sheet();
+    r.app.setTab(.files);
+    try r.p.second();
+    const button = [2]f32{ c[0] + 415, c[1] + 169 };
+    try r.p.click(button[0], button[1]);
+    try testing.expect(r.app.unlock_asked and r.app.dialog.? == .inspect);
+    // While the desktop asks, and once it is on, there is nothing to press.
+    for ([_]@TypeOf(r.app.rights){ .asking, .on, .missing }) |to| {
+        r.app.unlock_asked = false;
+        r.app.setRights(to);
+        r.h.ui.refresh();
+        try r.p.frame();
+        try r.p.click(button[0], button[1]);
+        try testing.expect(!r.app.unlock_asked);
+    }
+    // Refused: again.
+    r.app.setRights(.refused);
+    r.h.ui.refresh();
+    try r.p.frame();
+    try r.p.click(button[0], button[1]);
+    try testing.expect(r.app.unlock_asked);
+    // The password doesn't let anything be changed.
+    r.app.unlock_asked = false;
+    r.app.setTab(.control);
+    try r.p.second();
+    var y: f32 = 120;
+    while (y < 550) : (y += 12) try r.p.click(button[0], c[1] + y);
+    try testing.expect(!r.app.unlock_asked);
 }
 
 test "one that doesn't close is said to be open still" {

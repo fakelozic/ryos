@@ -60,12 +60,14 @@ pub const Fact = enum(u5) {
     vram,
     gpu_heat,
     watts,
+    /// The processor's; only `keeper.zig` can read it.
+    cpu_watts,
     /// Percent of the last ten seconds in which something waited for it.
     stall_cpu,
     stall_mem,
     stall_io,
 
-    pub const count = 16;
+    pub const count = 17;
 };
 pub const Facts = [Fact.count]f32;
 
@@ -292,7 +294,7 @@ pub const Model = struct {
             if (!i.alive) i.v = @splat(0);
             // Quick to rise, slow to settle: about the last four seconds.
             const fresh = i.seen - i.from < 2;
-            for (&i.calm, i.v) |*c, v| c.* = if (fresh) v else c.* + (v - c.*) * 0.3;
+            for (&i.calm, i.v) |*c, v| c.* = if (fresh or std.math.isNan(c.*)) v else c.* + (v - c.*) * 0.3;
         };
         try m.log();
         m.sweep();
@@ -321,7 +323,7 @@ pub const Model = struct {
             var out: [4 + 1 + 2 * Part.count]u8 = undefined;
             var n: usize = 5;
             for (&i.logged, i.v, 0..) |*was, v, p| {
-                const same = if (p == @backingInt(Part.mem)) @abs(was.* - v) <= was.* / 400 else was.* == @as(f32, half(v));
+                const same = if (p == @backingInt(Part.mem)) @abs(was.* - v) <= was.* / 400 else was.* == @as(f32, half(v)) or (std.math.isNan(was.*) and std.math.isNan(v));
                 if (if (whole) v == 0 else same) {
                     if (whole) was.* = 0;
                     continue;

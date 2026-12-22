@@ -142,8 +142,7 @@ pub const Look = struct {
         const nan = std.math.nan(f32);
         switch (p) {
             .gpu => if (!l.gpu) return nan,
-            .net, .down => if (!l.net or (i.foreign and i.app != null)) return nan,
-            .disk, .read => if (i.foreign and i.app != null) return nan,
+            .net, .down => if (!l.net) return nan,
             else => {},
         }
         return if (l.back) i.then[@backingInt(p)] else i.v[@backingInt(p)];
@@ -319,6 +318,7 @@ test "the search takes words and terms, all of which have to fit" {
 test "what can't be known has a dash" {
     var app: Item = .{ .id = 1, .name = "System services" };
     var p: Item = .{ .id = 2, .name = "daemon", .app = &app, .foreign = true };
+    for ([_]Part{ .disk, .read, .net, .down }) |x| p.v[@backingInt(x)] = std.math.nan(f32);
     var b: [64]u8 = undefined;
     const l: Look = .{ .gpu = false };
     for ([_]Column{ .gpu, .disk, .net, .read, .write, .up, .fds, .user }) |c| try testing.expectEqualStrings("—", l.cell(&p, c, 0, true, &b));

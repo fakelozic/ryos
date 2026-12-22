@@ -31,11 +31,23 @@ What your PC is doing, in one picture and one list. Alpha.
 | Escape | Close what is open, clear the search, go live, let go of the picked row |
 | Ctrl+Q, Ctrl+W | Close Watchtower |
 
+## What needs your password
+
+Linux keeps some numbers of other users' processes (root's too) from you: what they do with the disk and the network,
+their open files and connections, and some of their memory. It also hides how much power the processor uses. Until you
+unlock them they show a dash.
+
+Press **Some numbers are locked** at the bottom, or **Show with password** while inspecting. Your desktop asks for the
+password (with `pkexec`); Watchtower never sees it. It then starts itself a second time as a helper without a window.
+The helper gives up being root before it reads anything, and keeps only the two rights it needs to look into other
+processes. It only reads: nothing is changed or ended through it. It stops when you close Watchtower, and you are asked
+again next time.
+
 ## What it can't do
 
-- Read what other users' processes (root's too) do with the disk and the network: Linux keeps that from you. They
-  show a dash. The same goes for their open files, connections and some of their memory.
-- Give an app a higher priority than it has: Linux allows only admins to.
+- Give an app a higher priority than it has: Linux allows only admins to. A lower one stays until the app is started
+  again.
+- Slow an app down against other apps with its priority: Linux compares priorities only inside one app.
 - Count network use that isn't TCP for each app. What is left over goes to the one app it can belong to, or to
   "System services".
 - Each app's part of the graphics card on AMD, and anything of it on Intel. NVIDIA works.

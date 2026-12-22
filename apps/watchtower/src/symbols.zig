@@ -15,6 +15,7 @@ const outlines = .{
     .close = "m6 6 12 12M6 18 18 6",
     .arrow = "M12 4v16m-6-6 6 6 6-6",
     .up = "M12 20V4m-6 6 6-6 6 6",
+    .lock = "M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4M12 15v2",
     .check = "m4 12 5 5L20 6",
     .pause = "M8 5v14m8-14v14",
     .play = "m6 4 13 8-13 8Z",

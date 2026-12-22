@@ -465,6 +465,29 @@ pub fn icon(ui: *Ui, app: *App, pal: *const Pal, it: *const Item, x: f32, mid: f
     _ = put(ui, style(.strong, @round(size * 0.52)), app.hold(letter[0..first.len]), x + size / 2, mid, .middle, null, pal.txt);
 }
 
+/// The way to what only shows with a password. Gives back its left edge.
+fn lock(ui: *Ui, app: *App, pal: *const Pal, right: f32, mid: f32) f32 {
+    const st = style(.text, 12);
+    const say = switch (app.rights) {
+        .on, .missing => return right,
+        .asking => {
+            look.element(ui, "lock");
+            return right - put(ui, st, "Waiting for your password …", right, mid, .right, null, pal.sub);
+        },
+        .off, .refused => "Some numbers are locked",
+    };
+    const w = @ceil(look.wide(ui, st, say)) + 15 + 6 + 16;
+    const r: Rect = .{ .x = right - w + 8, .y = mid - 15, .w = w, .h = 30 };
+    const h = look.press(ui, pal, "lock", r, 6);
+    if (h.hit) {
+        app.show(.unlock);
+        ui.refresh();
+    }
+    look.symbol(ui, .lock, r.x + 8, mid, 15, if (h.over) pal.ink else pal.sub);
+    _ = put(ui, st, say, r.x + 29, mid, .left, null, if (h.over) pal.ink else pal.sub);
+    return r.x;
+}
+
 fn foot(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32, edge: f32) void {
     const m = &app.model;
     const y = H - foot_height;
@@ -473,9 +496,11 @@ fn foot(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32, edge: f32) void {
     look.hair(ui, 0, y, W, pal.hair);
     const st = style(.text, 12);
     const i = app.item() orelse {
+        const room = lock(ui, app, pal, W - edge, mid) - 16 - edge;
+        look.element(ui, "foot words");
         var b: [3][32]u8 = undefined;
         if (app.query.words.items.len > 0) {
-            _ = put(ui, st, app.hold(words.many(app.rows.items.len, "match", &b[0])), edge, mid, .left, W - 2 * edge, pal.sub);
+            _ = put(ui, st, app.hold(words.many(app.rows.items.len, "match", &b[0])), edge, mid, .left, room, pal.sub);
             return;
         }
         var apps: usize = 0;
@@ -487,7 +512,7 @@ fn foot(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32, edge: f32) void {
             procs += 1;
             threads += l.part(p, .threads);
         };
-        if (procs > 0) _ = put(ui, st, app.fmt("{s}  ·  {s}  ·  {s}", .{ words.many(apps, "app", &b[0]), words.many(procs, "process", &b[1]), words.many(@intFromFloat(threads), "thread", &b[2]) }), edge, mid, .left, W - 2 * edge, pal.sub);
+        if (procs > 0) _ = put(ui, st, app.fmt("{s}  ·  {s}  ·  {s}", .{ words.many(apps, "app", &b[0]), words.many(procs, "process", &b[1]), words.many(@intFromFloat(threads), "thread", &b[2]) }), edge, mid, .left, room, pal.sub);
         return;
     };
     const c: Rect = .{ .x = W - edge - 31 + 6, .y = mid - 15.5, .w = 31, .h = 31 };

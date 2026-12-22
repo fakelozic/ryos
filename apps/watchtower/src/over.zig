@@ -53,6 +53,7 @@ const Do = union(enum) {
     help,
     inspect,
     control,
+    unlock,
     end,
     force,
 };
@@ -99,6 +100,7 @@ fn menu(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
                 .{ .act = .{ .words = "Users", .do = .users, .symbol = .user } },
                 .{ .act = .{ .words = "Shortcuts and filters", .do = .help, .symbol = .keyboard } },
             }) |x| l.appendAssumeCapacity(x);
+            if (app.rights == .off or app.rights == .refused) l.appendAssumeCapacity(.{ .act = .{ .words = "Unlock all numbers", .do = .unlock, .symbol = .lock } });
             y = 50;
             right += 5;
         },
@@ -218,6 +220,7 @@ fn act(app: *App, d: Do, W: f32) void {
         .users => app.show(.users),
         .help => app.show(.help),
         .inspect, .control => app.inspectIt(app.picked orelse return, if (d == .control) .control else .overview),
+        .unlock => app.show(.unlock),
         .end => app.askTo(false),
         .force => app.askTo(true),
     }
@@ -235,8 +238,9 @@ fn dialog(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
         .users => 74 + 58 * @as(f32, @floatFromInt(@min(7, users(app, null)))),
         .help => 598,
         .inspect => inspect.height,
+        .unlock => 262,
     };
-    const w = @min(@as(f32, if (d == .end) 420 else 510), W - 24);
+    const w = @min(@as(f32, if (d == .end or d == .unlock) 420 else 510), W - 24);
     const h = @min(high, H - 24);
     const r: Rect = .{ .x = @round((W - w) / 2), .y = @round((H - h) * 0.42), .w = w, .h = h };
     const away = ui.handle("shade", .{ .x = 0, .y = 0, .w = W, .h = H });
@@ -269,6 +273,7 @@ fn dialog(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
         .users => "Users",
         .help => "Shortcuts and filters",
         .inspect => unreachable,
+        .unlock => "Unlock all numbers",
     };
     _ = put(ui, .{ .face = look.Face.title.id(), .size = 18, .spacing = -0.5 }, name, x, r.y + 30, .left, cr.x - x - 10, pal.ink);
     switch (d) {
@@ -279,6 +284,7 @@ fn dialog(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
         },
         .help => help(ui, app, pal, x, right, r.y + 66),
         .inspect => unreachable,
+        .unlock => unlock(ui, app, pal, r),
     }
 }
 
@@ -295,6 +301,26 @@ fn end(ui: *Ui, app: *App, pal: *const Pal, r: Rect, e: app_mod.End) void {
     var hit = false;
     var no = false;
     const left = look.button(ui, pal, "yes", if (e.force) "Force stop" else "End task", r.right() - 22, mid, 32, pal.bad, &hit);
+    _ = look.button(ui, pal, "no", "Cancel", left - 7, mid, 32, pal.txt, &no);
+    if (no) app.closeDialog() else if (hit and ui.time() -| app.dialog_at > 400 * std.time.ns_per_ms) app.yes();
+    if (no or hit) ui.refresh();
+}
+
+fn unlock(ui: *Ui, app: *App, pal: *const Pal, r: Rect) void {
+    const x = r.x + 22;
+    const st = style(.text, 13);
+    var y = r.y + 64;
+    y += look.wrapped(ui, st, "Linux shows some numbers only with your password:", x, y, r.w - 44, 19, 2, pal.sub) * 19 + 8;
+    for ([_][]const u8{ "What system processes do with the disk and network", "Which files and connections they have open", "How much power the processor uses" }) |w| {
+        look.circle(ui, x + 4, y, 2, pal.hot);
+        _ = put(ui, st, w, x + 15, y, .left, r.w - 59, pal.txt);
+        y += 23;
+    }
+    _ = look.wrapped(ui, st, "Watchtower can then only read, and only until you close it.", x, y + 8, r.w - 44, 19, 2, pal.sub);
+    const mid = r.bottom() - 38;
+    var hit = false;
+    var no = false;
+    const left = look.button(ui, pal, "yes", "Enter password", r.right() - 22, mid, 32, pal.txt, &hit);
     _ = look.button(ui, pal, "no", "Cancel", left - 7, mid, 32, pal.txt, &no);
     if (no) app.closeDialog() else if (hit and ui.time() -| app.dialog_at > 400 * std.time.ns_per_ms) app.yes();
     if (no or hit) ui.refresh();

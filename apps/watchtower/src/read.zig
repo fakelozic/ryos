@@ -10,6 +10,7 @@ const names = @import("names.zig");
 const Gpu = @import("gpu.zig").Gpu;
 const facts = @import("facts.zig");
 const net = @import("net.zig");
+const Keeper = @import("keeper.zig").Keeper;
 const model = @import("model.zig");
 const Part = model.Part;
 const Fact = model.Fact;
@@ -44,7 +45,7 @@ pub const Proc = struct {
     started: i64,
     state: model.State = .sleeping,
     nice: i8 = 0,
-    /// It is another user's: its disk and network use can't be read.
+    /// It is another user's: its disk and network use are NaN, unless `Keeper` reads them.
     foreign: bool = false,
     /// Only starts another in a box of its own (bubblewrap): asked to close, it wouldn't pass it on.
     wrapper: bool = false,
@@ -143,6 +144,13 @@ pub const Sampler = struct {
     me: u32,
     machine: Machine = .{},
     sockets: net.Sockets,
+    /// Reads other users' processes, once the person has given their password.
+    keeper: Keeper,
+    /// When it last answered, and the time before that.
+    told_at: u64 = 0,
+    told_secs: f32 = 0,
+    /// It answered this second.
+    fresh: bool = false,
     /// Read `Extra` too. The window sets it.
     extras: std.atomic.Value(bool) = .init(false),
     /// Who has UDP open, looked up again now and then.
@@ -180,6 +188,8 @@ pub const Sampler = struct {
         read: u64 = 0,
         wrote: u64 = 0,
         foreign: bool = false,
+        /// `Keeper` has told of it.
+        told: bool = false,
         /// The last look at its memory and disk use, and what that gave.
         looked: u64 = 0,
         mem: f32 = 0,
@@ -205,6 +215,7 @@ pub const Sampler = struct {
             .page = std.heap.pageSize(),
             .me = linux.getuid(),
             .sockets = .{ .gpa = gpa },
+            .keeper = .{ .gpa = gpa },
         };
         try s.known.appendSlice(gpa, &.{
             .{ .id = app_bit | 1, .name = "Desktop", .icon = "desktop", .kind = .desktop },
@@ -228,6 +239,7 @@ pub const Sampler = struct {
         s.users.deinit(s.gpa);
         s.talkers.deinit(s.gpa);
         s.sockets.deinit();
+        s.keeper.deinit();
         s.units.deinit(s.gpa);
         s.known.deinit(s.gpa);
         s.disks.deinit(s.gpa);
@@ -246,6 +258,8 @@ pub const Sampler = struct {
         const first = s.last_ns == 0;
         const secs: f32 = if (first) 1 else @max(0.05, @as(f32, @floatFromInt(now -| s.last_ns)) / std.time.ns_per_s);
         s.last_ns = now;
+        // It reads its part while this reads the rest.
+        s.keeper.ask();
         // Files here say how long they are only by ending.
         var buf: [32 << 10]u8 = undefined;
         if (first) {
@@ -301,6 +315,12 @@ pub const Sampler = struct {
             s.machine.vram = g.vram_all;
         }
 
+        s.fresh = try s.keeper.answer(80 * std.time.ns_per_ms);
+        if (s.fresh) {
+            s.told_secs = if (s.told_at == 0) 0 else @as(f32, @floatFromInt(now -| s.told_at)) / std.time.ns_per_s;
+            s.told_at = now;
+            out.fact(.cpu_watts).* = s.keeper.watts;
+        } else if (s.keeper.pid == 0) s.told_at = 0;
         try s.processes(out, a, &buf, first, secs);
         try s.internet(out, a, first, secs);
         try s.apps(out, a, &buf, first, secs);
@@ -343,6 +363,10 @@ pub const Sampler = struct {
         for (uses) |u| for (out.procs) |*p| if (p.pid == u.pid) {
             p.v[d] = rate(u.down, secs);
             p.v[n] = p.v[d] + rate(u.up, secs);
+            known[0] += p.v[d];
+            known[1] += p.v[n] - p.v[d];
+        };
+        for (out.procs) |p| if (p.foreign and !std.math.isNan(p.v[n])) {
             known[0] += p.v[d];
             known[1] += p.v[n] - p.v[d];
         };
@@ -594,6 +618,21 @@ pub const Sampler = struct {
             }
             p.looked = s.round;
         }
+        if (p.foreign) {
+            for ([_]Part{ .disk, .read, .net, .down }) |k| v[@backingInt(k)] = nan;
+            if (s.keeper.row(pid, st.start)) |r| {
+                extra.fds = r.fds;
+                if (p.told and s.fresh and s.told_secs > 0) {
+                    v[@backingInt(Part.read)] = rate(r.read -| p.read, s.told_secs);
+                    v[@backingInt(Part.disk)] = v[@backingInt(Part.read)] + rate(r.wrote -| p.wrote, s.told_secs);
+                    v[@backingInt(Part.down)] = rate(r.down, s.told_secs);
+                    v[@backingInt(Part.net)] = v[@backingInt(Part.down)] + rate(r.up, s.told_secs);
+                }
+                p.told = true;
+                p.read = r.read;
+                p.wrote = r.wrote;
+            } else p.told = false;
+        }
         v[@backingInt(Part.mem)] = p.mem;
         extra.rss = p.rss;
         if (s.extras.load(.monotonic)) s.more(pid, buf, p.foreign, &extra);
@@ -758,7 +797,7 @@ pub const Sampler = struct {
         for (out.procs) |p| {
             list[p.app].parts += 1;
             // What the units don't tell.
-            for ([_]Part{ .gpu, .net, .down, .threads }) |k| list[p.app].v[@backingInt(k)] += p.v[@backingInt(k)];
+            for ([_]Part{ .gpu, .net, .down, .threads }) |k| list[p.app].v[@backingInt(k)] += zero(p.v[@backingInt(k)]);
         }
         var gone: std.ArrayList([]const u8) = .empty;
         var it = s.units.iterator();
@@ -945,6 +984,9 @@ pub const Worker = struct {
     number: u64 = 0,
     ready: zui.os.sync.Bell,
     stop: zui.os.sync.Bell,
+    /// The keeper is wanted.
+    nudge: zui.os.sync.Bell,
+    env: ?sys.Environ = null,
     thread: ?std.Thread = null,
 
     pub fn init(gpa: std.mem.Allocator, options: Options) !Worker {
@@ -954,6 +996,7 @@ pub const Worker = struct {
             .back = .{ .arena = .init(gpa) },
             .ready = try .open(),
             .stop = try .open(),
+            .nudge = try .open(),
         };
     }
 
@@ -969,6 +1012,20 @@ pub const Worker = struct {
         w.back.arena.deinit();
         w.ready.close();
         w.stop.close();
+        w.nudge.close();
+    }
+
+    /// Asks for the person's password, through the desktop, to read what only root may.
+    pub fn unlock(w: *Worker) void {
+        w.sampler.keeper.wanted.store(true, .release);
+        w.nudge.ring();
+    }
+
+    fn open(w: *Worker) void {
+        if (!w.nudge.take()) return;
+        const env = w.env orelse return;
+        w.sampler.keeper.begin(env, @import("keeper.zig").command(w.sampler.kept.allocator()) catch return);
+        w.ready.ring();
     }
 
     fn run(w: *Worker) void {
@@ -978,9 +1035,18 @@ pub const Worker = struct {
         while (true) {
             const now = sys.monoNs();
             if (now < next) {
-                var fds = [_]linux.pollfd{.{ .fd = w.stop.fd, .events = linux.POLL.IN, .revents = 0 }};
+                const k = &w.sampler.keeper;
+                const waits = k.pid != 0 and !k.greeted;
+                var fds: [3]linux.pollfd = undefined;
+                for (&fds, [_]sys.fd_t{ w.stop.fd, w.nudge.fd, if (waits) k.line else -1 }) |*f, fd| f.* = .{ .fd = fd, .events = linux.POLL.IN, .revents = 0 };
                 sys.poll(&fds, next - now) catch {};
                 if (fds[0].revents != 0) return;
+                if (fds[1].revents != 0) w.open();
+                if (fds[2].revents != 0) {
+                    // The password was given, or not.
+                    k.ask();
+                    w.ready.ring();
+                }
                 continue;
             }
             w.sampler.take(&w.back, now) catch {};

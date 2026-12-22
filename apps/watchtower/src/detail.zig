@@ -6,6 +6,7 @@
 const std = @import("std");
 const zui = @import("zui");
 const facts = @import("facts.zig");
+const wire = @import("wire.zig");
 const sys = zui.os.sys;
 const linux = std.os.linux;
 const Allocator = std.mem.Allocator;
@@ -698,6 +699,96 @@ pub fn follow(old: *const Detail, new: *Detail, a: Allocator) error{OutOfMemory}
     }.before);
 }
 
+// ── the same with the administrator's rights ────────────────────────────────────────────────
+
+const Question = extern struct { part: u32, count: u32 };
+const most_pids = 64 << 10;
+/// Bytes.
+const most_answer = 32 << 20;
+
+/// Reads for a Watchtower that may not, until the other end of `fd` is closed: `keeper.zig`.
+pub fn serve(gpa: Allocator, fd: sys.fd_t, roots: facts.Roots) void {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    while (true) {
+        _ = arena.reset(.{ .retain_with_limit = 1 << 20 });
+        answer(arena.allocator(), fd, roots) catch return;
+    }
+}
+
+fn answer(a: Allocator, fd: sys.fd_t, roots: facts.Roots) !void {
+    var q: Question = undefined;
+    try whole(fd, std.mem.asBytes(&q), null);
+    if (q.count > most_pids or q.part > std.math.maxInt(u8)) return error.Rubbish;
+    const part = std.enums.fromInt(Part, q.part) orelse return error.Rubbish;
+    const pids = try a.alloc(u32, q.count);
+    try whole(fd, std.mem.sliceAsBytes(pids), null);
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendNTimes(a, 0, 4);
+    try wire.put(&out, a, try read(a, roots, pids, part));
+    std.mem.writeInt(u32, out.items[0..4], @intCast(out.items.len - 4), .little);
+    try sys.writeAll(fd, out.items);
+}
+
+/// Has the one at the other end of `fd` read, and waits for what it says.
+fn askOther(a: Allocator, fd: sys.fd_t, pids: []const u32, part: Part, stop: *const std.atomic.Value(bool)) !Detail {
+    if (pids.len > most_pids) return error.TooMany;
+    try send(fd, std.mem.asBytes(&Question{ .part = @backingInt(part), .count = @intCast(pids.len) }));
+    try send(fd, std.mem.sliceAsBytes(pids));
+    var len: [4]u8 = undefined;
+    try whole(fd, &len, stop);
+    const n = std.mem.readInt(u32, &len, .little);
+    if (n > most_answer) return error.Rubbish;
+    const got = try a.alloc(u8, n);
+    try whole(fd, got, stop);
+    var r: wire.Reader = .{ .left = got, .a = a };
+    const d = try r.get(Detail);
+    if (r.left.len != 0 or d.part != part) return error.Rubbish;
+    return d;
+}
+
+/// To a line whose other end has died a write would end Watchtower as well.
+fn send(fd: sys.fd_t, all: []const u8) !void {
+    var left = all;
+    while (left.len > 0) {
+        const n = sys.check(linux.sendto(fd, left.ptr, left.len, linux.MSG.NOSIGNAL, null, 0)) catch |e| switch (e) {
+            error.Interrupted => continue,
+            error.WouldBlock => {
+                var fds = [_]linux.pollfd{.{ .fd = fd, .events = linux.POLL.OUT, .revents = 0 }};
+                sys.poll(&fds, patience) catch {};
+                if (fds[0].revents == 0) return error.Silent;
+                continue;
+            },
+            else => return e,
+        };
+        left = left[n..];
+    }
+}
+
+/// Fills `to`. With `stop` it gives up when that is set, or when nothing comes for long.
+fn whole(fd: sys.fd_t, to: []u8, stop: ?*const std.atomic.Value(bool)) !void {
+    var have: usize = 0;
+    var last = sys.monoNs();
+    while (have < to.len) {
+        const n = sys.read(fd, to[have..]) catch |e| switch (e) {
+            error.Interrupted => continue,
+            error.WouldBlock => {
+                const s = stop orelse return e;
+                if (s.load(.acquire)) return error.Stopped;
+                if (sys.monoNs() - last > patience) return error.Silent;
+                var fds = [_]linux.pollfd{.{ .fd = fd, .events = linux.POLL.IN, .revents = 0 }};
+                sys.poll(&fds, 100 * std.time.ns_per_ms) catch {};
+                continue;
+            },
+            else => return e,
+        };
+        if (n == 0) return error.Ended;
+        have += n;
+        last = sys.monoNs();
+    }
+}
+const patience = 5 * std.time.ns_per_s;
+
 /// Who is looked at, and which part. `key` comes back with the answer.
 pub const Ask = struct { key: u64, pids: []const u32, part: Part };
 
@@ -731,6 +822,8 @@ pub const Worker = struct {
     asked: zui.os.sync.Bell,
     stop: std.atomic.Value(bool) = .init(false),
     thread: ?std.Thread = null,
+    /// A line to one that may read what Linux keeps from us, not yet taken by the thread.
+    given: std.atomic.Value(sys.fd_t) = .init(-1),
     /// Looks taken, for the tests.
     looks: std.atomic.Value(u32) = .init(0),
 
@@ -744,6 +837,8 @@ pub const Worker = struct {
         w.stop.store(true, .release);
         w.asked.ring();
         if (w.thread) |t| t.join();
+        const fd = w.given.load(.acquire);
+        if (fd >= 0) sys.close(fd);
         w.pids.deinit(w.gpa);
         w.done.arena.deinit();
         w.ready.close();
@@ -776,6 +871,13 @@ pub const Worker = struct {
         w.asked.ring();
     }
 
+    /// From now on `serve`, at the other end of `fd`, reads what is refused here. The line is ours.
+    pub fn give(w: *Worker, fd: sys.fd_t) void {
+        const old = w.given.swap(fd, .acq_rel);
+        if (old >= 0) sys.close(old);
+        w.asked.ring();
+    }
+
     /// Puts the newest answer into `to` and gives what was there back to be written over. False when
     /// there is none.
     pub fn take(w: *Worker, to: *Look) bool {
@@ -795,6 +897,8 @@ pub const Worker = struct {
         var key: u64 = 0;
         var part: Part = .overview;
         var next: ?u64 = null;
+        var other: sys.fd_t = -1;
+        defer if (other >= 0) sys.close(other);
         while (true) {
             const now = sys.monoNs();
             if (next == null or now < next.?) {
@@ -823,6 +927,18 @@ pub const Worker = struct {
             _ = mine.arena.reset(.retain_capacity);
             mine.key = key;
             mine.detail = if (got) |_| read(mine.arena.allocator(), w.roots, pids.items, part) catch .{ .part = part } else |_| .{ .part = part };
+            const new = w.given.swap(-1, .acq_rel);
+            if (new >= 0) {
+                if (other >= 0) sys.close(other);
+                other = new;
+            }
+            // What may be changed is about our own rights, not about its.
+            if (other >= 0 and part != .control and mine.detail.refused.any()) {
+                if (askOther(mine.arena.allocator(), other, pids.items, part, &w.stop)) |d| mine.detail = d else |_| {
+                    sys.close(other);
+                    other = -1;
+                }
+            }
             _ = w.looks.fetchAdd(1, .monotonic);
             w.mutex.lock();
             const still = key == w.key;
@@ -1186,4 +1302,118 @@ test "a real process, through the worker's thread, and nothing once nobody asks"
     const looks = w.looks.load(.monotonic);
     sys.sleepNs(1200 * std.time.ns_per_ms);
     try testing.expectEqual(looks, w.looks.load(.monotonic));
+}
+
+/// Both ends of a line, ours never waiting.
+fn testLine() ![2]sys.fd_t {
+    var ends: [2]sys.fd_t = undefined;
+    _ = try sys.check(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &ends));
+    _ = try sys.check(linux.fcntl(ends[1], linux.F.SETFL, @as(u32, @bitCast(linux.O{ .NONBLOCK = true }))));
+    return ends;
+}
+
+test "what is locked here is read by the other one, until that one is gone" {
+    const pid = try zui.os.spawn.spawn("/usr/bin/sleep", &.{ "sleep", "30" }, .{ .environ = .{ .block = &.{} } });
+    defer {
+        zui.os.spawn.kill(pid);
+        _ = zui.os.spawn.wait(pid) catch {};
+    }
+    // Here its files are locked; the other one sees the real ones.
+    var f: Fake = try .make("watchtower-detail-8");
+    defer f.deinit();
+    const a = f.arena.allocator();
+    const fd_dir = try a.print("proc/{d}/fd", .{pid});
+    try f.stat(@intCast(pid), "sleep", 1, 0, 0);
+    try f.link(try a.print("{s}/0", .{fd_dir}), "/dev/made-up");
+    try f.lock(fd_dir, true);
+    defer f.lock(fd_dir, false) catch {};
+
+    const theirs, const ours = try testLine();
+    const t = try std.Thread.spawn(.{}, struct {
+        fn run(fd: sys.fd_t) void {
+            serve(testing.allocator, fd, .{});
+            sys.close(fd);
+        }
+    }.run, .{theirs});
+    var w: Worker = try .init(testing.allocator, .{ .proc = try a.print("{s}/proc", .{f.root.slice()}) });
+    var stopped = false;
+    defer if (!stopped) w.deinit();
+    var mine: Look = .{ .arena = .init(testing.allocator) };
+    defer mine.arena.deinit();
+    const pids = [_]u32{@intCast(pid)};
+    try w.want(.{ .key = 1, .pids = &pids, .part = .files });
+    try w.ready.wait();
+    _ = w.ready.take();
+    try testing.expect(w.take(&mine));
+    try testing.expect(mine.detail.refused.all());
+
+    // At once, not when the next second is due.
+    const from = sys.monoNs();
+    w.give(ours);
+    try w.ready.wait();
+    _ = w.ready.take();
+    try testing.expect(sys.monoNs() - from < 500 * std.time.ns_per_ms);
+    try testing.expect(w.take(&mine));
+    try testing.expect(!mine.detail.refused.any());
+    try testing.expect(mine.detail.files.len + mine.detail.pipes + mine.detail.sockets > 0);
+
+    // The window closes: the other one ends with it.
+    stopped = true;
+    w.deinit();
+    t.join();
+}
+
+test "the other one ends, or says nonsense: it is locked again and the reading goes on" {
+    var f: Fake = try .make("watchtower-detail-9");
+    defer f.deinit();
+    const a = f.arena.allocator();
+    try f.stat(50, "x", 1, 0, 0);
+    try f.link("proc/50/fd/0", "/dev/made-up");
+    try f.lock("proc/50/fd", true);
+    defer f.lock("proc/50/fd", false) catch {};
+    var w: Worker = try .init(testing.allocator, .{ .proc = try a.print("{s}/proc", .{f.root.slice()}) });
+    defer w.deinit();
+    var mine: Look = .{ .arena = .init(testing.allocator) };
+    defer mine.arena.deinit();
+    for ([_][]const u8{ "", "\x03\x00\x00\x00abc", "\xff\xff\xff\xff" }, 1..) |says, key| {
+        const theirs, const ours = try testLine();
+        try sys.writeAll(theirs, says);
+        if (says.len == 0) sys.close(theirs);
+        defer if (says.len > 0) sys.close(theirs);
+        w.give(ours);
+        try w.want(.{ .key = key, .pids = &.{50}, .part = .files });
+        try w.ready.wait();
+        _ = w.ready.take();
+        try testing.expect(w.take(&mine));
+        try testing.expect(mine.detail.refused.all());
+    }
+}
+
+test "every part comes through the line as it was read" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const theirs, const ours = try testLine();
+    const t = try std.Thread.spawn(.{}, serve, .{ testing.allocator, theirs, facts.Roots{} });
+    defer {
+        sys.close(ours);
+        t.join();
+        sys.close(theirs);
+    }
+    const pids = [_]u32{@intCast(linux.getpid())};
+    var stop: std.atomic.Value(bool) = .init(false);
+    for (std.enums.values(Part)) |part| {
+        const here = try read(a, .{}, &pids, part);
+        const d = try askOther(a, ours, &pids, part, &stop);
+        try testing.expectEqual(part, d.part);
+        try testing.expectEqual(here.refused, d.refused);
+        try testing.expectEqualStrings(here.cmd, d.cmd);
+        try testing.expectEqualStrings(here.linux.group, d.linux.group);
+        try testing.expectEqual(here.nice, d.nice);
+        try testing.expectEqual(here.threads.len > 0, d.threads.len > 0);
+        try testing.expectEqual(here.files.len, d.files.len);
+    }
+    // Nobody waits for ever, nor when it is time to stop.
+    stop.store(true, .release);
+    try testing.expectError(error.Stopped, askOther(a, ours, &pids, .overview, &stop));
 }

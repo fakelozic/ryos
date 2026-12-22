@@ -11,6 +11,7 @@ const settings = @import("settings.zig");
 const read = @import("read.zig");
 const detail = @import("detail.zig");
 const stop = @import("stop.zig");
+const keeper = @import("keeper.zig");
 const words = @import("words.zig");
 const names = @import("names.zig");
 const dark_mod = @import("dark.zig");
@@ -239,6 +240,16 @@ const Main = struct {
             settings.save(m.env, m.app.settings);
         }
         m.worker.sampler.extras.store(m.app.wantsExtra(), .monotonic);
+        if (m.app.unlock_asked) {
+            m.app.unlock_asked = false;
+            m.worker.unlock();
+        }
+        const rights = m.worker.sampler.keeper.state.load(.acquire);
+        if (rights != m.app.rights) {
+            m.app.setRights(rights);
+            if (rights == .on) if (m.worker.sampler.keeper.takeNear()) |fd| m.closer.give(fd);
+            m.ui.refresh();
+        }
         if (m.app.move_asked) {
             m.app.move_asked = false;
             try m.window.move(m.seat.id, m.seat.lastSerial());
@@ -280,12 +291,13 @@ pub fn main(init: std.process.Init.Minimal) !void {
     while (args.next()) |a| if (std.mem.eql(u8, a, "--version")) {
         try sys.writeAll(1, "watchtower " ++ build_options.version ++ "\n");
         return;
-    };
+    } else if (std.mem.eql(u8, a, keeper.word)) std.process.exit(keeper.main(gpa, env));
 
     var names_arena: std.heap.ArenaAllocator = .init(gpa);
     defer names_arena.deinit();
     var worker: read.Worker = try .init(gpa, .{ .folders = try names.Folders.fromEnv(names_arena.allocator(), env), .home = env.folder("HOME") orelse "/" });
     defer worker.deinit();
+    worker.env = env;
     try worker.start();
 
     var closer: detail.Worker = try .init(gpa, .{});
@@ -365,6 +377,8 @@ test {
     _ = @import("gpu.zig");
     _ = @import("columns.zig");
     _ = @import("detail.zig");
+    _ = @import("wire.zig");
     _ = @import("symbols.zig");
     _ = settings;
+    _ = keeper;
 }

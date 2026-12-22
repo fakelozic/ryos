@@ -76,6 +76,7 @@ pub fn view(ui: *Ui, app: *App, pal: *const Pal, r: Rect, close: f32) void {
                 w.reveal = w.open;
             },
             .copy => |s| app.copy(s),
+            .unlock => app.unlock_asked = true,
             .nice => w.choosing = !w.choosing,
             .change => |c| app.ask(c),
             .end => |force| app.askFor(it, force),
@@ -156,25 +157,40 @@ fn bar(ui: *Ui, app: *App, pal: *const Pal, clip: Rect, tall: f32) void {
 /// What couldn't be read, in the one place that says so.
 fn kept(b: *Body, r: detail.Refused) void {
     if (!r.any()) return;
-    const say = if (!r.all())
-        b.app.fmt("Linux keeps {d} of its {d} processes from you.", .{ r.count, r.of })
+    const fixed = b.app.inspect.tab == .control;
+    const say = if (fixed)
+        (if (r.all()) "Another user’s process: only an admin can change it." else b.app.fmt("Only an admin can change {d} of its {d} processes.", .{ r.count, r.of }))
+    else if (!r.all())
+        b.app.fmt("{d} of its {d} processes are locked.", .{ r.count, r.of })
     else if (r.other)
-        "Another user’s process: Linux keeps this from you."
+        "Another user’s process: this is locked."
     else
-        "This process guards itself: Linux keeps this from you.";
+        "This process guards itself: this is locked.";
     b.y += 4;
-    if (b.shows(30)) {
+    const mid = b.y + 17;
+    var end = b.right;
+    if (!fixed) switch (b.app.rights) {
+        .off, .refused => end = b.key("inspect unlock", "Show with password", mid, .unlock) - 12,
+        .asking => if (b.shows(34)) {
+            b.element();
+            end -= put(b.ui, style(.text, 12.5), "Waiting for your password …", b.right, mid, .right, null, b.pal.sub) + 12;
+        },
+        .on, .missing => {},
+    };
+    if (b.shows(34)) {
         b.element();
-        look.symbol(b.ui, .info, b.x, b.y + 15, 15, b.pal.sub);
-        _ = put(b.ui, style(.text, 12.5), say, b.x + 23, b.y + 15, .left, b.right - b.x - 23, b.pal.txt);
+        look.symbol(b.ui, if (fixed) .info else .lock, b.x, mid, 15, b.pal.sub);
+        _ = put(b.ui, style(.text, 12.5), say, b.x + 23, mid, .left, end - b.x - 23, b.pal.txt);
     }
-    b.y += 34;
+    b.y += 38;
 }
 
 const Act = union(enum) {
     into: u64,
     fold,
     copy: []const u8,
+    /// Ask for the password.
+    unlock,
     nice,
     change: @FieldType(app_mod.Change, "what"),
     end: bool,
@@ -220,6 +236,21 @@ const Body = struct {
     }
     fn plate(b: *Body, t: Touch, r: Rect) void {
         if (t.over) look.box(b.ui, r, .{ .radius = 6, .fill = if (t.held) b.pal.track.withAlpha(0.55) else b.pal.fade });
+    }
+
+    /// A button at the right end, as far as it is in sight. Gives back its left edge.
+    fn key(b: *Body, id: []const u8, w: []const u8, mid: f32, does: Act) f32 {
+        const st = style(.medium, 12.5);
+        const wide = @ceil(look.wide(b.ui, st, w)) + 22;
+        const r: Rect = .{ .x = b.right - wide, .y = mid - 14, .w = wide, .h = 28 };
+        const t = b.touch(id, 0, r);
+        if (t.hit) b.act = does;
+        if (r.y < b.clip.bottom() and r.bottom() > b.clip.y) {
+            b.element();
+            look.box(b.ui, r, .{ .radius = 7, .fill = if (t.held) b.pal.track.withAlpha(0.55) else if (t.over) b.pal.fade else b.pal.track.withAlpha(0), .border = .{ .width = 1, .color = if (t.over) b.pal.track else b.pal.hair } });
+            _ = put(b.ui, st, w, r.x + wide / 2, mid, .middle, null, if (t.over) b.pal.ink else b.pal.txt);
+        }
+        return r.x;
     }
 
     /// Small words with a big one under each, three in a row.
@@ -686,7 +717,7 @@ const Body = struct {
         b.y = mid + 24;
         if (free) {
             if (b.d) |d| if (d.lowest > levels[0].nice) {
-                _ = put(b.ui, style(.text, 12), "Raising it needs admin rights.", b.right, b.y + 9, .right, null, pal.sub);
+                _ = put(b.ui, style(.text, 12), "You can lower it, but only an admin can raise it again.", b.right, b.y + 9, .right, null, pal.sub);
             };
         }
         if (!free) kept(b, refused);

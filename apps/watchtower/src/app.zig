@@ -13,6 +13,7 @@ const detail = @import("detail.zig");
 const stop = @import("stop.zig");
 const Field = @import("field.zig").Field;
 const Settings = @import("settings.zig").Settings;
+const Rights = @import("keeper.zig").State;
 const Icons = @import("icons.zig").Icons;
 
 const Rect = zui.draw.Rect;
@@ -95,6 +96,8 @@ pub const Dialog = union(enum) {
     pressure,
     users,
     help,
+    /// What the password is for.
+    unlock,
 };
 
 pub const Tab = enum {
@@ -242,6 +245,10 @@ pub const App = struct {
     note_buf: [160]u8 = undefined,
     note: []const u8 = "",
     note_until: u64 = 0,
+
+    /// How far the reading of what needs a password is, and that it was asked for.
+    rights: Rights = .off,
+    unlock_asked: bool = false,
 
     /// The desktop's look.
     dark: bool = true,
@@ -821,6 +828,11 @@ pub const App = struct {
 
     pub fn yes(app: *App) void {
         const d = app.dialog orelse return;
+        if (d == .unlock) {
+            app.closeDialog();
+            app.unlock_asked = true;
+            return;
+        }
         if (d != .end) return;
         app.show(null);
         const i = app.model.byId(d.end.id) orelse return;
@@ -836,6 +848,20 @@ pub const App = struct {
         w.print(f, args) catch {};
         app.note = w.buffered();
         app.note_until = app.model.now + secs;
+    }
+
+    /// The keeper is somewhere else now.
+    pub fn setRights(app: *App, to: Rights) void {
+        if (to == app.rights) return;
+        const was = app.rights;
+        app.rights = to;
+        switch (to) {
+            .on => app.say(4, "Unlocked until you close Watchtower", .{}),
+            .refused => app.say(5, "Still locked: no password was given", .{}),
+            .missing => app.say(6, "This PC has no way to ask for your password (pkexec)", .{}),
+            .off => if (was == .on) app.say(5, "Locked again: the helper has stopped", .{}),
+            .asking => {},
+        }
     }
 
     pub fn setWarm(app: *App, w: look.Warm) void {
@@ -873,7 +899,7 @@ pub const App = struct {
         if (app.dialog) |d| {
             if (d == .inspect) return app.inspectKey(k);
             if (k == .escape) app.closeDialog();
-            if (k == .enter) if (d == .end) app.yes() else app.closeDialog();
+            if (k == .enter) if (d == .end or d == .unlock) app.yes() else app.closeDialog();
             return;
         }
         if (app.menu != null) {
@@ -1050,7 +1076,7 @@ pub const App = struct {
             }
             s.all[k] = best;
             const v = one[@intCast(s.seconds[k] - from)];
-            s.one[k] = @min(v, best);
+            s.one[k] = if (std.math.isNan(v)) 0 else @min(v, best);
         }
         // From every second, not from what the steps show.
         var sum: f64 = 0;
