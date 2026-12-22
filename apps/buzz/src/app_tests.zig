@@ -30,15 +30,15 @@ pub const Room = struct {
         try r.b.init(gpa, r.home, &.{}, r.home);
         r.b.app.now = 1 << 40;
     }
-    fn file(r: *Room, name: []const u8, data: []const u8) !void {
+    pub fn file(r: *Room, name: []const u8, data: []const u8) !void {
         const fd: linux.fd_t = @intCast(try fs.ok(linux.openat(cwd, try r.at(name), .{ .ACCMODE = .WRONLY, .CREAT = true }, 0o644)));
         defer fs.close(fd);
         try zui.os.sys.writeAll(fd, data);
     }
-    fn at(r: *Room, name: []const u8) ![:0]const u8 {
+    pub fn at(r: *Room, name: []const u8) ![:0]const u8 {
         return r.arena.allocator().printSentinel("{s}/{s}", .{ r.home, name }, 0);
     }
-    fn has(r: *Room, name: []const u8) bool {
+    pub fn has(r: *Room, name: []const u8) bool {
         return fs.exists(cwd, r.at(name) catch return false);
     }
     pub fn deinit(r: *Room) void {
@@ -129,24 +129,24 @@ test "copy, cut, rename, new folder" {
     // Into a folder that has one by that name: a question, and Replace.
     const from = [_][:0]const u8{ try r.at("notes.txt"), try r.at("photo 2.jpg") };
     b.app.go(try r.at("docs"), .new);
-    b.app.bring(&from, false);
+    b.app.bring(b.app.listing.path, &from, false);
     try testing.expectEqualStrings("notes.txt is already here", b.app.ask.?.words[0..b.app.ask.?.len]);
     b.key(.escape, false);
     b.settle();
     try r.shows("deep|notes.txt");
-    b.app.bring(&from, false);
+    b.app.bring(b.app.listing.path, &from, false);
     b.key(.enter, false);
     b.settle();
     try r.shows("deep|notes.txt|[notes (2).txt]|[photo 2.jpg]");
     b.key(.z, true);
     b.settle();
     try r.shows("deep|notes.txt");
-    b.app.bring(&from, true);
+    b.app.bring(b.app.listing.path, &from, true);
     _ = b.app.key(&.{ .key = .enter, .state = .pressed }, b.app.now);
     b.settle();
     try testing.expect(!r.has("notes.txt") and r.has("docs/notes (2).txt"));
     // A copy beside the original.
-    b.app.bring(&.{try r.at("docs/photo 2.jpg")}, false);
+    b.app.bring(b.app.listing.path, &.{try r.at("docs/photo 2.jpg")}, false);
     b.settle();
     try testing.expect(r.has("docs/photo 2 (2).jpg"));
     // Rename: the ending stays unless it is meant.
@@ -231,7 +231,7 @@ test "keys and clicks at random" {
                     }
                 },
                 .cut => b.app.markCut(),
-                .paste => b.app.bring(&.{ try r.at("docs"), try r.at("notes.txt") }, rng.boolean()),
+                .paste => b.app.bring(b.app.listing.path, &.{ try r.at("docs"), try r.at("notes.txt") }, rng.boolean()),
                 else => {},
             }
             if (rng.uintLessThan(u8, 4) == 0) b.settle();
@@ -338,4 +338,39 @@ test "opening for another app" {
     _ = press(&r, .down);
     _ = b.click(0x110, b.app.size[0] - 25, b.app.size[1] - 24);
     try chosen(&r, "/docs");
+}
+
+test "the window's corner never cuts into the margin round the strip, the save dialog's foot or the places circle" {
+    const draw = zui.draw;
+    const chrome: zui.surface.Chrome = .{};
+    for ([_][2]f32{ .{ 660, 420 }, .{ 661, 421 }, .{ 900, 600 }, .{ 1280, 800 }, .{ 360, 240 } }) |size| {
+        const w = size[0];
+        const h = size[1];
+        // As `draw.zig` places them (`stripRect`, `footRects`, `bar`) and draws them (`strip`,
+        // `foot`, `bar`): at zui's G2 exponent the strip 8 px in, with corners of radius 8, and the
+        // save dialog's name field (bottom left) and button (bottom right) 10 px in, with radius
+        // 7; the places circle (top left), 14 px wide, 13 px in.
+        const strip: draw.Rect = .{ .x = 8, .y = h - app_mod.strip_h - 8, .w = w - 16, .h = app_mod.strip_h };
+        const foot_y = h - app_mod.foot_h + 8;
+        const foot_h = app_mod.foot_h - 18;
+        const g2 = draw.g2_exponent;
+        const parts = [_]struct { name: []const u8, rect: draw.Rect, radius: f32, exponent: f32 = g2, at: draw.corner.Corner }{
+            .{ .name = "strip", .rect = strip, .radius = 8, .at = .bottom_left },
+            .{ .name = "strip", .rect = strip, .radius = 8, .at = .bottom_right },
+            .{ .name = "name field", .rect = .{ .x = 10, .y = foot_y, .w = 120, .h = foot_h }, .radius = 7, .at = .bottom_left },
+            .{ .name = "button", .rect = .{ .x = w - 10 - 70, .y = foot_y, .w = 70, .h = foot_h }, .radius = 7, .at = .bottom_right },
+            .{ .name = "places circle", .rect = .{ .x = 13, .y = app_mod.bar_h / 2 - 7, .w = 14, .h = 14 }, .radius = 7, .exponent = draw.circle_exponent, .at = .top_left },
+        };
+        for ([_]draw.Scale{ .one, .{ .per120 = 150 }, .whole(2) }) |scale| {
+            const window = chrome.shapeAt(.{ @trunc(w), @trunc(h) }, scale);
+            for (parts) |p| {
+                const b = draw.corner.band(window, draw.canvas.Shape.init(p.rect.snap(scale), scale.px(p.radius), p.exponent), p.at);
+                // Along the sides the band is the content's inset. Round its corner the window's
+                // curve may leave more room, never less.
+                const ok = b.least >= @min(b.side_x, b.side_y) - 1e-3;
+                if (!ok) std.debug.print("{d}x{d} at {d}, {s} {t}: {any}\n", .{ w, h, scale.factor(), p.name, p.at, b });
+                try testing.expect(ok);
+            }
+        }
+    }
 }

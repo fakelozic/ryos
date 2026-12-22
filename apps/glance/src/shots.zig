@@ -7,8 +7,6 @@
 const std = @import("std");
 const zui = @import("zui");
 const glance = @import("main.zig");
-const chrome = @import("chrome.zig");
-const desktop_fonts = @import("desktop_fonts.zig");
 
 const draw = zui.draw;
 const text = zui.text;
@@ -20,7 +18,7 @@ pub fn main(init: std.process.Init) !void {
     const dir = if (args.len > 1) args[1] else "glance-shots";
     try std.Io.Dir.cwd().createDirPath(io, dir);
     var fonts: text.Fonts = .{};
-    try desktop_fonts.load(&fonts, .of(init.minimal.environ), &.{ .sans, .mono });
+    _ = try text.desktop.load(&fonts, .of(init.minimal.environ), &.{ .{}, .{ .kind = .mono } }, text.desktop.limit_ns);
     var cache: text.GlyphCache = try .init(gpa, .{});
     defer cache.deinit();
     var renderer: text.Renderer = .{ .fonts = &fonts, .cache = &cache };
@@ -37,6 +35,7 @@ pub fn main(init: std.process.Init) !void {
         .{ .name = "caption", .caption = "harbour.jpg" },
         .{ .name = "caption-wide", .caption = "the harbour at dusk, from the old lighthouse steps.jpg" },
     };
+    var chrome: zui.surface.Chrome = .{};
     std.debug.print("window corner: radius {d}, exponent {d:.4}\n", .{ chrome.radius, chrome.exponent });
     for (shots) |shot| for (scales) |sc| {
         const dev = sc.scale.bufferSize(size[0], size[1]);

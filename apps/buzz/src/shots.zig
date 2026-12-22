@@ -7,7 +7,6 @@
 const std = @import("std");
 const zui = @import("zui");
 const bench = @import("bench.zig");
-const chrome = @import("chrome.zig");
 const zoom_mod = @import("zoom.zig");
 const draw = zui.draw;
 
@@ -29,6 +28,7 @@ pub fn main(init: std.process.Init) !void {
     const all = try gpa.alloc(u32, wide * tall);
     defer gpa.free(all);
     for (all, 0..) |*p, i| p.* = if ((i % wide) * 5 > (i / wide) * 7) 0xff2a4a3a else 0xff16302a;
+    var chrome: zui.surface.Chrome = .{};
     // The last two: the list at 150 % and at 67 % (Ctrl with + and -).
     for (0..10) |n| {
         const zoom: f32 = switch (n) {
@@ -104,6 +104,7 @@ fn corners(gpa: std.mem.Allocator, io: std.Io, dir: []const u8, folder: []const 
         .{ .scale = .whole(2), .name = "2x" },
     };
     const names = [_][]const u8{ "list", "picked", "save" };
+    var chrome: zui.surface.Chrome = .{};
     std.debug.print("window corner: radius {d}\n", .{chrome.radius});
     for (names, 0..) |name, n| for (scales) |sc| {
         var b: bench.Bench = undefined;

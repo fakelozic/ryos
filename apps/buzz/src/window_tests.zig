@@ -1,4 +1,5 @@
-//! buzz's window against a scripted compositor: what wakes it while nobody can see it.
+//! buzz's window against a scripted compositor: what wakes it while nobody can see it, and pasting
+//! from another app that is slow, stops or goes away.
 
 const std = @import("std");
 const zui = @import("zui");
@@ -6,6 +7,7 @@ const Main = @import("main.zig").Main;
 const Room = @import("app_tests.zig").Room;
 const fs = @import("fs.zig");
 
+const input = zui.input;
 const surface = zui.surface;
 const sys = zui.os.sys;
 const linux = std.os.linux;
@@ -18,6 +20,8 @@ const ms = std.time.ns_per_ms;
 const Window = struct {
     room: Room,
     comp: Compositor = .{},
+    /// A second compositor, for the clipboard alone: the one that shows windows has none.
+    other: input.testing.Harness = .{},
     display: surface.Display = undefined,
     seat: zui.input.Seat = undefined,
     m: Main = undefined,
@@ -29,13 +33,14 @@ const Window = struct {
         const b = &w.room.b;
         try w.display.initConn(try w.comp.start());
         try w.seat.init(&w.display.conn, &w.display.globals, .{ .xkb = false });
+        try w.other.start(.{ .xkb = false });
         w.m = .{
             .gpa = gpa,
             .env = .of(testing.environ),
             .app = b.app,
             .display = &w.display,
             .seat = &w.seat,
-            .clip = try .init(gpa, &w.display.conn, &w.display.globals, w.seat.id),
+            .clip = try .init(gpa, &w.other.conn, &w.other.globals, w.other.seat.id),
             .types = &b.types,
             .data = &.{},
             .config = &.{},
@@ -54,12 +59,93 @@ const Window = struct {
         w.room.b.app = w.m.app;
         w.m.watched_path.deinit(gpa);
         w.m.window.deinit();
+        w.m.endPaste();
         w.m.clip.deinit();
+        w.other.finish() catch {};
         w.seat.deinit();
         w.display.deinit();
         w.comp.join() catch {};
         fs.close(w.m.watch);
         w.room.deinit();
+    }
+
+    // ── Another app's clipboard ──
+
+    /// What the compositor has to say of the clipboard, to buzz as its window would hear it.
+    fn hear(w: *Window) !void {
+        for (0..2) |_| {
+            try w.other.comp.sync(&w.other.conn);
+            while (try w.other.conn.next()) |msg| try w.m.hearClip(msg);
+        }
+    }
+    /// Another app copies something, in these forms.
+    fn offer(w: *Window, mimes: []const []const u8) !void {
+        try w.other.send(input.testing.Compositor.offerSelection, .{mimes});
+        try w.hear();
+    }
+    fn key(w: *Window, k: input.Key, ctrl: bool) !void {
+        try w.m.take(.{ .key = .{ .key = k, .state = .pressed, .mods = .{ .ctrl = ctrl } } });
+    }
+    /// The end the other app writes into, which has been asked for `mime`.
+    fn asked(w: *Window, mime: []const u8) !sys.fd_t {
+        try w.hear();
+        const fd = w.other.comp.takeAsked() orelse return error.NothingAsked;
+        try testing.expectEqualStrings(mime, w.other.comp.askedMime());
+        return fd;
+    }
+    /// The other app has been asked for `mime`, and gives `data`, whole.
+    fn give(w: *Window, mime: []const u8, data: []const u8) !void {
+        const fd = try w.asked(mime);
+        try sys.writeAll(fd, data);
+        sys.close(fd);
+        try w.pass();
+    }
+    /// The other app has been asked for `mime`, and does nothing until buzz gives up.
+    fn ignore(w: *Window, mime: []const u8) !void {
+        const fd = try w.asked(mime);
+        defer sys.close(fd);
+        const until = w.m.pasting.?.reading.?.until;
+        try w.m.carryOn(until - 1);
+        try testing.expectEqual(until, w.m.pasting.?.reading.?.until);
+        try w.m.carryOn(until);
+    }
+    /// Nothing is under way or waited for any more, and nothing more was asked of the other app.
+    fn over(w: *Window) !void {
+        try testing.expect(w.m.pasting == null);
+        try w.hear();
+        try testing.expectEqual(null, w.other.comp.takeAsked());
+        try w.pass();
+        try testing.expectEqual(null, w.m.paste_slot);
+    }
+    /// Waits for the thread that copies and moves.
+    fn settle(w: *Window) !void {
+        const worker = &w.room.b.worker;
+        for (0..20_000) |_| {
+            worker.mutex.lockUncancelable(worker.io);
+            const busy = worker.busy != null or worker.queue.items.len > 0;
+            worker.mutex.unlock(worker.io);
+            if (!busy) break;
+            sys.sleepNs(ms / 4);
+        } else return error.Slow;
+        w.m.app.finished();
+    }
+    fn go(w: *Window, folder: []const u8) !void {
+        w.m.app.go(try w.room.at(folder), .new);
+        try w.pass();
+    }
+    /// The address of a file in the room.
+    fn address(w: *Window, name: []const u8) ![]const u8 {
+        return w.room.arena.allocator().print("file://{s}/{s}", .{ w.room.home, name });
+    }
+    fn has(w: *Window, names: []const []const u8, not: []const []const u8) !void {
+        for (names) |n| if (!w.room.has(n)) {
+            std.debug.print("{s} isn't there\n", .{n});
+            return error.Missing;
+        };
+        for (not) |n| if (w.room.has(n)) {
+            std.debug.print("{s} is there\n", .{n});
+            return error.NotGone;
+        };
     }
 
     /// One pass of the loop with everything the compositor has to say, without the sleep after it:
@@ -191,4 +277,321 @@ test "a note that ends in sight goes by itself" {
     try testing.expectEqual(0, w.m.app.note_len);
     try testing.expectEqual(bare, w.picture());
     try testing.expectEqual(@as(?u64, null), w.loop.deadline);
+}
+
+// ── Pasting ──
+
+const gnome = "x-special/gnome-copied-files";
+const uri_list = "text/uri-list";
+const kde_cut = "application/x-kde-cutselection";
+const plain = "text/plain";
+
+fn openFds() !usize {
+    var d = try std.Io.Dir.openDirAbsolute(testing.io, "/proc/self/fd", .{ .iterate = true });
+    defer d.close(testing.io);
+    var it = d.iterate();
+    var n: usize = 0;
+    while (try it.next(testing.io)) |_| n += 1;
+    return n;
+}
+
+test "a slow app holds up no frame, and its pipe wakes the loop" {
+    var w: Window = undefined;
+    try w.init();
+    defer w.deinit();
+    try w.go("docs");
+    const fds = try openFds();
+    try w.offer(&.{uri_list});
+    const start = sys.monoNs();
+    try w.key(.v, true);
+    const fd = try w.asked(uri_list);
+    // It says nothing, then half of an address: every pass still draws, and the loop would sleep
+    // until it is given up at the latest.
+    const line = try w.address("photo 2.jpg\r\n");
+    for (0..10) |i| {
+        if (i == 5) try sys.writeAll(fd, line[0..20]);
+        const before = w.frames();
+        w.m.app.dirty = true;
+        try w.pass();
+        try testing.expectEqual(before + 1, w.frames());
+        try testing.expect(w.loop.deadline.? <= w.m.pasting.?.reading.?.until);
+    }
+    try testing.expect(sys.monoNs() - start < input.clipboard.patience_ns / 2);
+    try testing.expect(!w.room.has("docs/photo 2.jpg"));
+    // The rest comes while the loop sleeps, and then the end of it.
+    for ([_]bool{ false, true }) |end| {
+        if (end) sys.close(fd) else try sys.writeAll(fd, line[20..]);
+        w.loop.wakeAt(sys.monoNs() + 1000 * ms);
+        try w.loop.wait();
+        try testing.expect(w.loop.ready(w.m.paste_slot.?) != 0);
+        try w.pass();
+    }
+    try w.settle();
+    try w.has(&.{ "docs/photo 2.jpg", "photo 2.jpg" }, &.{});
+    try w.over();
+    try testing.expectEqual(fds, try openFds());
+}
+
+test "files land in the folder that was open when they were pasted" {
+    var w: Window = undefined;
+    try w.init();
+    defer w.deinit();
+    try w.go("docs");
+    try w.offer(&.{ uri_list, plain });
+    try w.key(.v, true);
+    try w.go("music");
+    try w.give(uri_list, try w.address("photo 2.jpg\r\n"));
+    try w.settle();
+    try w.has(&.{"docs/photo 2.jpg"}, &.{"music/photo 2.jpg"});
+    try testing.expectEqual(0, w.m.app.order.items.len);
+    try w.over();
+
+    // One with that name is there: the question says where, and the answer counts there too.
+    try w.go("docs");
+    try w.key(.v, true);
+    try w.go("music");
+    try w.give(uri_list, try w.address("photo 2.jpg\r\n"));
+    const ask = w.m.app.ask.?;
+    try testing.expectEqualStrings("photo 2.jpg is already in docs", ask.words[0..ask.len]);
+    try w.key(.enter, false);
+    try w.settle();
+    try w.has(&.{"docs/photo 2 (2).jpg"}, &.{"music/photo 2 (2).jpg"});
+}
+
+test "files cut in Dolphin are moved, copied ones copied" {
+    // The mark, and whether they move. None: it is asked for and never comes.
+    for ([_]struct { ?[]const u8, bool }{ .{ "1", true }, .{ "0", false }, .{ "", false }, .{ null, false } }) |c| {
+        var w: Window = undefined;
+        try w.init();
+        defer w.deinit();
+        try w.go("docs");
+        try w.offer(&.{ uri_list, kde_cut, plain });
+        try w.key(.v, true);
+        try w.give(uri_list, try w.address("photo 2.jpg\r\n"));
+        // Nothing happens until it is known which.
+        try testing.expect(w.room.b.worker.now() == null and w.m.pasting != null);
+        if (c[0]) |mark| try w.give(kde_cut, mark) else try w.ignore(kde_cut);
+        try w.settle();
+        try w.has(&.{"docs/photo 2.jpg"}, &.{});
+        try testing.expectEqual(!c[1], w.room.has("photo 2.jpg"));
+        try w.over();
+    }
+}
+
+test "GNOME's word says whether files are moved" {
+    for ([_]bool{ true, false }) |cut| {
+        var w: Window = undefined;
+        try w.init();
+        defer w.deinit();
+        try w.go("docs");
+        try w.offer(&.{ gnome, uri_list, plain });
+        try w.key(.v, true);
+        const a = w.room.arena.allocator();
+        try w.give(gnome, try a.print("{s}\n{s}\n{s}", .{ if (cut) "cut" else "copy", try w.address("photo 2.jpg"), try w.address("photo 10.jpg") }));
+        try w.settle();
+        try w.has(&.{ "docs/photo 2.jpg", "docs/photo 10.jpg" }, &.{});
+        try testing.expectEqual(!cut, w.room.has("photo 2.jpg"));
+        try testing.expectEqual(!cut, w.room.has("photo 10.jpg"));
+        try w.over();
+    }
+}
+
+test "an app that closes early or never answers is asked for the next kind, then left" {
+    var w: Window = undefined;
+    try w.init();
+    defer w.deinit();
+    const fds = try openFds();
+    try w.offer(&.{ gnome, uri_list, plain });
+    // Closed with nothing said, then an answer.
+    try w.go("docs");
+    try w.key(.v, true);
+    try w.give(gnome, "");
+    try w.give(uri_list, try w.address("photo 2.jpg\r\n"));
+    try w.settle();
+    try w.has(&.{"docs/photo 2.jpg"}, &.{});
+    try w.over();
+    // Half an address, then silence: a part is no use.
+    try w.key(.v, true);
+    const fd = try w.asked(gnome);
+    try sys.writeAll(fd, "cut\nfile:///");
+    try w.pass();
+    try w.m.carryOn(w.m.pasting.?.reading.?.until);
+    sys.close(fd);
+    // And nothing at all.
+    try w.ignore(uri_list);
+    try w.ignore(plain);
+    try testing.expect(w.room.b.worker.now() == null and w.m.app.ask == null);
+    try w.over();
+    try testing.expectEqual(fds, try openFds());
+}
+
+test "a second paste takes the place of the first" {
+    var w: Window = undefined;
+    try w.init();
+    defer w.deinit();
+    const fds = try openFds();
+    try w.offer(&.{uri_list});
+    try w.go("docs");
+    try w.key(.v, true);
+    const first = try w.asked(uri_list);
+    try w.pass();
+    try w.go("music");
+    try w.key(.v, true);
+    const second = try w.asked(uri_list);
+    try w.pass();
+    // Nobody reads the first any more.
+    if (sys.write(first, "x")) |_| return error.StillRead else |_| {}
+    sys.close(first);
+    try sys.writeAll(second, try w.address("photo 2.jpg\r\n"));
+    sys.close(second);
+    try w.pass();
+    try w.settle();
+    try w.has(&.{"music/photo 2.jpg"}, &.{"docs/photo 2.jpg"});
+    try w.over();
+    try testing.expectEqual(fds, try openFds());
+}
+
+test "text goes into the field it was asked for, or nowhere" {
+    var w: Window = undefined;
+    try w.init();
+    defer w.deinit();
+    const app = &w.m.app;
+    try w.offer(&.{ uri_list, plain });
+    app.pickName("notes.txt");
+    try w.key(.f2, false);
+    // Only text is asked for while a name is typed. It takes the place of what is marked.
+    try w.key(.v, true);
+    try w.give(plain, "words\n");
+    try testing.expectEqualStrings("words.txt", app.field.words.items);
+    try w.over();
+    // An app that dies leaves the field as it is.
+    try w.key(.a, true);
+    try w.key(.v, true);
+    try w.give(plain, "");
+    try testing.expectEqualStrings("words.txt", app.field.words.items);
+    // Closed before it comes, and closed with another opened.
+    for ([_]bool{ false, true }) |again| {
+        try w.key(.v, true);
+        try w.key(.escape, false);
+        if (again) try w.key(.f2, false);
+        try w.give(plain, "late");
+        try testing.expectEqual(0, app.find.items.len);
+        if (again) try testing.expectEqualStrings("notes.txt", app.field.words.items) else try w.key(.f2, false);
+    }
+    try w.key(.escape, false);
+    // With no field open, text is looked for in the folder it was pasted in.
+    try w.offer(&.{plain});
+    try w.key(.v, true);
+    try w.go("docs");
+    try w.give(plain, "notes");
+    try testing.expectEqual(0, app.find.items.len);
+    try w.key(.v, true);
+    try w.give(plain, "notes");
+    try testing.expectEqualStrings("notes", app.find.items);
+    try w.over();
+}
+
+test "what buzz cut is moved at once, and only once; other apps see that it was cut" {
+    var w: Window = undefined;
+    try w.init();
+    defer w.deinit();
+    const app = &w.m.app;
+    app.pickName("photo 2.jpg");
+    try w.key(.x, true);
+    try w.hear();
+    var ends: [2]sys.fd_t = undefined;
+    _ = try sys.check(linux.pipe2(&ends, .{ .CLOEXEC = true }));
+    defer sys.close(ends[0]);
+    try w.other.send(input.testing.Compositor.askSource, .{ kde_cut, ends[1] });
+    try w.hear();
+    var buf: [8]u8 = undefined;
+    try testing.expectEqualStrings("1", buf[0..try sys.read(ends[0], &buf)]);
+    try w.go("docs");
+    try w.key(.v, true);
+    try w.over();
+    try w.settle();
+    try w.has(&.{"docs/photo 2.jpg"}, &.{"photo 2.jpg"});
+    try testing.expect(app.cut == null and !w.m.clip.has(.files));
+    // Copied, it stays.
+    app.pickName("notes.txt");
+    try w.key(.c, true);
+    try w.go("music");
+    for (0..2) |_| {
+        try w.key(.v, true);
+        try w.settle();
+        if (app.ask != null) try w.key(.escape, false);
+    }
+    try w.has(&.{ "docs/notes.txt", "music/notes.txt" }, &.{});
+    try testing.expect(w.m.clip.has(.files));
+}
+
+test "a clipboard that changes during a paste is not mixed into it" {
+    var w: Window = undefined;
+    try w.init();
+    defer w.deinit();
+    const app = &w.m.app;
+    // Copied files on the way, then another app cuts something: its mark says nothing of them.
+    try w.go("docs");
+    try w.offer(&.{ uri_list, kde_cut });
+    try w.key(.v, true);
+    var fd = try w.asked(uri_list);
+    try w.offer(&.{ uri_list, kde_cut });
+    try sys.writeAll(fd, try w.address("photo 2.jpg\r\n"));
+    sys.close(fd);
+    try w.pass();
+    try w.over();
+    try w.settle();
+    try w.has(&.{ "docs/photo 2.jpg", "photo 2.jpg" }, &.{});
+    // Cut files on the way, then buzz cuts something: that is still cut when they are here.
+    try w.offer(&.{gnome});
+    try w.key(.v, true);
+    fd = try w.asked(gnome);
+    app.pickName("notes.txt");
+    try w.key(.x, true);
+    try sys.writeAll(fd, try w.room.arena.allocator().print("cut\n{s}", .{try w.address("photo 10.jpg")}));
+    sys.close(fd);
+    try w.pass();
+    try w.settle();
+    try w.has(&.{ "docs/photo 10.jpg", "docs/notes.txt" }, &.{"photo 10.jpg"});
+    try testing.expect(app.cut != null and w.m.clip.has(.files));
+}
+
+test "a question on the screen is answered before pasted files bring theirs" {
+    var w: Window = undefined;
+    try w.init();
+    defer w.deinit();
+    const app = &w.m.app;
+    try w.offer(&.{uri_list});
+    try w.go("docs");
+    try w.key(.v, true);
+    app.ask = .{ .answers = &.{ "Delete", "Cancel" }, .about = .erase };
+    try w.give(uri_list, try w.address("notes.txt\r\n"));
+    // The folder's rows have come in: nothing to wake for but the answer.
+    app.awake_until = 0;
+    for (0..4) |_| try w.pass();
+    try testing.expect(app.ask.?.about == .erase);
+    try testing.expect(w.loop.deadline == null and w.m.paste_slot == null);
+    try w.key(.escape, false);
+    try w.pass();
+    const ask = app.ask.?;
+    try testing.expectEqualStrings("notes.txt is already here", ask.words[0..ask.len]);
+    try w.over();
+}
+
+test "a window closed during a paste leaves nothing behind" {
+    const fds = try openFds();
+    {
+        var w: Window = undefined;
+        try w.init();
+        defer w.deinit();
+        try w.offer(&.{ uri_list, kde_cut });
+        try w.key(.v, true);
+        try w.give(uri_list, try w.address("photo 2.jpg\r\n"));
+        const fd = try w.asked(kde_cut);
+        defer sys.close(fd);
+        w.m.closing = true;
+        try w.m.update(&w.loop);
+        try testing.expect(w.loop.stopped and w.m.pasting != null);
+    }
+    try testing.expectEqual(fds, try openFds());
 }

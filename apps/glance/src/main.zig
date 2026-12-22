@@ -8,8 +8,6 @@ const files_mod = @import("files.zig");
 const loader_mod = @import("loader.zig");
 const paint = @import("paint.zig");
 const view_mod = @import("view.zig");
-const chrome = @import("chrome.zig");
-const desktop_fonts = @import("desktop_fonts.zig");
 
 const draw = zui.draw;
 const text = zui.text;
@@ -51,8 +49,10 @@ pub const App = struct {
     closing: bool = false,
     /// The window edge under the pointer (`xdg_toplevel.ResizeEdge`), or 0.
     edge: u32 = 0,
-    /// What the blur behind the window was last cut to.
-    blurred: chrome.Shown = .{},
+    /// The window's round corners, its blur and its resizing edges.
+    chrome: surface.Chrome = .{},
+    /// Lookups of the desktop's fonts that were too slow to wait for, still running.
+    late: text.desktop.Late = .{},
 
     // The picture.
     /// The one on the screen, and the one asked for.
@@ -80,10 +80,8 @@ pub const App = struct {
     base_is: enum { stale, rough, sharp } = .stale,
     old: []u32 = &.{},
     fade: Anim = .at(1),
-    /// Whether the picture was last drawn over the whole window, opaque (`drawBase`), and what
-    /// the opaque region was last sent for.
+    /// Whether the picture was last drawn over the whole window, opaque (`drawBase`).
     solid: bool = false,
-    opaque_shown: chrome.Shown = .{},
 
     // What lies over it.
     caption: Anim = .at(0),
@@ -155,7 +153,7 @@ pub const App = struct {
     fn point(app: *App, f: *const input.Frame) !void {
         const now = sys.monoNs();
         if (f.left != 0) app.edge = 0;
-        if (f.surface != 0) app.edge = chrome.edgeAt(&app.window, f.x, f.y);
+        if (f.surface != 0) app.edge = app.chrome.edgeAt(&app.window, f.x, f.y);
         if (app.edge != 0 and f.pressed(input.pointer.button.left)) {
             app.press = null;
             return app.window.resize(app.seat.id, app.seat.last_press_serial, app.edge);
@@ -452,7 +450,7 @@ pub const App = struct {
     fn cursor(app: *App, at: u64) !void {
         if (app.pointer == null) return;
         const rests = app.window.states.fullscreen and at >= app.pointer_rests;
-        const shape: input.Shape = chrome.cursor(app.edge) orelse if (rests) .hidden else if (app.roams()) (if (app.press != null) .grabbing else .grab) else .default;
+        const shape: input.Shape = input.Shape.forEdge(app.edge) orelse if (rests) .hidden else if (app.roams()) (if (app.press != null) .grabbing else .grab) else .default;
         _ = try app.seat.setCursor(shape);
     }
 
@@ -461,6 +459,7 @@ pub const App = struct {
     pub fn update(app: *App, loop: *surface.Loop) !void {
         if (app.closing) return loop.stop();
         const at = sys.monoNs();
+        _ = app.late.reap();
         _ = app.window.surface.check(at);
         while (app.seat.repeat(at)) |event| try app.take(event);
         if (app.loader.done.take()) {}
@@ -498,8 +497,8 @@ pub const App = struct {
 
         // The corners come or go: everything again, cut to the new shape. The opaque region
         // follows the size, the states and the scale too.
-        if (try chrome.blur(&app.window, &app.blurred)) app.window.surface.damageAll();
-        try chrome.markOpaque(&app.window, &app.opaque_shown, app.solid);
+        if (try app.chrome.blur(&app.window)) app.window.surface.damageAll();
+        try app.chrome.markOpaque(&app.window, app.solid);
         const s = &app.window.surface;
         if (app.zoom.moving(at)) app.base_is = .stale;
         if (app.zoom.moving(at) or app.fade.moving(at)) s.damageAll();
@@ -559,7 +558,7 @@ pub const App = struct {
             app.drawCaption(&canvas, at);
         }
         canvas.clip = canvas.whole();
-        chrome.finish(&app.window, frame.pixels, frame.width, frame.height, frame.scale, frame.redraw.items());
+        app.chrome.finish(&app.window, frame.pixels, frame.width, frame.height, frame.scale, frame.redraw.items());
     }
 
     fn drawBase(app: *App, at: u64) !void {
@@ -577,9 +576,9 @@ pub const App = struct {
             app.drawTrouble();
         }
         // Nothing behind a window that can't be seen through needs drawing or blurring: all of
-        // it, but for the corners cut while it floats (`chrome.markOpaque`).
+        // it, but for the corners cut while it floats (`Chrome.markOpaque`).
         app.solid = (covered or full) and !app.fade.moving(at);
-        try chrome.markOpaque(&app.window, &app.opaque_shown, app.solid);
+        try app.chrome.markOpaque(&app.window, app.solid);
     }
 
     fn drawTrouble(app: *App) void {
@@ -659,14 +658,14 @@ pub fn captionRect(size: [2]f32, width: f32) draw.Rect {
 
 /// The room between a floating window's edge and its caption, round the caption's bottom-left
 /// corner, in device pixels: along the two sides, the least anywhere round the corner (each
-/// point's nearest distance to the window's edge, `chrome.clearance`), and at 45°.
+/// point's nearest distance to the window's edge, `draw.corner.clearance`), and at 45°.
 pub const CaptionGap = struct { side_x: f64, side_y: f64, least: f64, diagonal: f64 };
 
 /// `CaptionGap` in a window of logical `size` at `scale`, for the plate drawn as a path (`path`:
 /// its points placed as `Canvas.path` places them, not snapped) or as a box (snapped, as
 /// `Canvas.box` snaps it).
 pub fn captionGap(size: [2]u32, scale: draw.Scale, path: bool) CaptionGap {
-    const window = chrome.shapeAt(size, scale);
+    const window = (surface.Chrome{}).shapeAt(size, scale);
     const left: f64 = window.cx - window.hw;
     const bottom: f64 = window.cy + window.hh;
     const r = captionRect(.{ @floatFromInt(size[0]), @floatFromInt(size[1]) }, 200);
@@ -683,7 +682,7 @@ pub fn captionGap(size: [2]u32, scale: draw.Scale, path: bool) CaptionGap {
         const n = plate(&points, r.w, r.h, caption_radius, 8);
         // Straight between its points: inside the window, which is convex, a straight line is
         // nearest the edge at one of its ends.
-        for (points[0..n]) |p| least = @min(least, chrome.clearance(window, ox + p[0] * sx - left, bottom - (oy + p[1] * sy)));
+        for (points[0..n]) |p| least = @min(least, draw.corner.clearance(window, ox + p[0] * sx - left, bottom - (oy + p[1] * sy)));
         // Its round corners' points lie on this curve; the one at 45° is one of them.
         inner = .{ .cx = ox + r.w * sx / 2, .cy = oy + r.h * sy / 2, .hw = r.w * sx / 2, .hh = r.h * sy / 2, .r = caption_radius * 1.35 * s, .e = 2.9 };
     } else {
@@ -699,10 +698,10 @@ pub fn captionGap(size: [2]u32, scale: draw.Scale, path: bool) CaptionGap {
             const t = std.math.pi / 2.0 * @as(f64, @floatFromInt(i)) / steps;
             const u = su + ir - ir * std.math.pow(f64, @max(@cos(t), 0), 2 / ie);
             const v = sv + ir - ir * std.math.pow(f64, @max(@sin(t), 0), 2 / ie);
-            least = @min(least, chrome.clearance(window, u, v));
+            least = @min(least, draw.corner.clearance(window, u, v));
         }
     }
-    const b = chrome.band(window, inner, .bottom_left);
+    const b = draw.corner.band(window, inner, .bottom_left);
     return .{ .side_x = b.side_x, .side_y = b.side_y, .least = least, .diagonal = b.diagonal };
 }
 
@@ -828,7 +827,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var first: ?decode.Error!Loaded = if (paths.len > 0) Loaded.open(paths[files.first], decode.max_pixels) else null;
 
     var fonts: text.Fonts = .{};
-    try desktop_fonts.load(&fonts, env, &.{ .sans, .mono });
+    const loaded = try text.desktop.load(&fonts, env, &.{ .{}, .{ .kind = .mono } }, text.desktop.limit_ns);
     var cache: text.GlyphCache = try .init(gpa, .{});
     var renderer: text.Renderer = .{ .fonts = &fonts, .cache = &cache };
 
@@ -842,7 +841,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     defer seat.deinit();
     var loader: loader_mod.Loader = try .init(paths);
 
-    var app: App = .{ .display = &display, .seat = &seat, .renderer = &renderer, .fonts = &fonts, .files = &files, .loader = &loader };
+    var app: App = .{ .display = &display, .seat = &seat, .renderer = &renderer, .fonts = &fonts, .files = &files, .loader = &loader, .late = loaded.late };
     app.shown = files.first;
     app.want = files.first;
     if (first) |*f| {
@@ -853,7 +852,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .app_id = "glance",
         .size = windowFor(&display, if (app.pic) |*p| p else null),
         .min_size = .{ 120, 90 },
-        .decorations = chrome.decorations,
+        .decorations = .client,
         .surface = .{ .format = .argb8888 },
     });
     defer app.window.deinit();
@@ -872,9 +871,28 @@ test "the caption's plate is whole" {
     }
 }
 
+test "the window's corner comes no nearer the caption than the sides do, and leaves it more at 45°" {
+    // Float error only: f32 coordinates of a few thousand device px are good to about 2e-4.
+    const tolerance = 1e-3;
+    for ([_][2]u32{ .{ 640, 427 }, .{ 641, 427 }, .{ 240, 120 }, .{ 1280, 853 }, .{ 900, 1201 } }) |size| {
+        for ([_]draw.Scale{ .one, .{ .per120 = 150 }, .{ .per120 = 180 }, .whole(2) }) |scale| {
+            // As `captionPlate` draws it: a path while it is under 508 device px wide, a box
+            // past that. Both everywhere, as a window can be any size.
+            for ([_]bool{ true, false }) |path| {
+                const g = captionGap(size, scale, path);
+                // Along the sides the band is the caption's inset. Round its corner it may be
+                // wider, never narrower, and at 45° it is at least as wide as either side's.
+                const near = g.least - @min(g.side_x, g.side_y);
+                const diagonal = g.diagonal - @max(g.side_x, g.side_y);
+                const ok = near >= -tolerance and diagonal >= -tolerance;
+                if (!ok) std.debug.print("{d}x{d} at {d}, caption {s}: sides {d:.3}, {d:.3}; nearest {d:.4} ({d:.4}), at 45° {d:.4} ({d:.4})\n", .{ size[0], size[1], scale.factor(), if (path) "path" else "box", g.side_x, g.side_y, g.least, near, g.diagonal, diagonal });
+                try std.testing.expect(ok);
+            }
+        }
+    }
+}
+
 test {
-    _ = chrome;
-    _ = desktop_fonts;
     _ = decode;
     _ = files_mod;
     _ = loader_mod;

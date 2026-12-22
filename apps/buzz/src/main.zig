@@ -5,7 +5,6 @@ const zui = @import("zui");
 const app_mod = @import("app.zig");
 const apps_mod = @import("apps.zig");
 const ask = @import("ask.zig");
-const clip_mod = @import("clip.zig");
 const portal = @import("portal.zig");
 const fs = @import("fs.zig");
 const icons_mod = @import("icons.zig");
@@ -21,8 +20,6 @@ const surface = zui.surface;
 const input = zui.input;
 const sys = zui.os.sys;
 const linux = std.os.linux;
-const chrome = @import("chrome.zig");
-const desktop_fonts = @import("desktop_fonts.zig");
 const zoom_mod = @import("zoom.zig");
 const cwd = linux.AT.FDCWD;
 const ms = std.time.ns_per_ms;
@@ -32,13 +29,35 @@ pub const std_options: std.Options = .{ .signal_stack_size = 1 << 17 };
 
 const watched = linux.IN.CREATE | linux.IN.DELETE | linux.IN.MOVED_FROM | linux.IN.MOVED_TO | linux.IN.CLOSE_WRITE | linux.IN.ATTRIB | linux.IN.DELETE_SELF | linux.IN.MOVE_SELF | linux.IN.ONLYDIR;
 
+/// A paste under way. Another app may take its time over it, so it comes in over several passes of
+/// the loop while the window goes on.
+const Paste = struct {
+    /// The folder that was open when it was asked for: files land there.
+    to: []const u8,
+    /// Where text was to go then.
+    spot: app_mod.Spot,
+    /// What is asked for now, and what has come of it.
+    kind: input.clipboard.Kind = .files,
+    reading: ?input.clipboard.Reading = null,
+    /// `reading` has it all, or nothing where it failed.
+    whole: bool = false,
+    /// The file addresses, while KDE's mark beside them is read.
+    uris: ?input.clipboard.Reading = null,
+    /// The clipboard has changed since: nothing more is asked of it, as that would mix one app's
+    /// files with another's, and what is on it now stays.
+    changed: bool = false,
+};
+
 pub const Main = struct {
     gpa: std.mem.Allocator,
     env: sys.Environ,
     app: app_mod.App,
     display: *surface.Display,
     seat: *input.Seat,
-    clip: clip_mod.Clip,
+    clip: input.Clipboard,
+    pasting: ?Paste = null,
+    /// The loop's slot for the paste's pipe.
+    paste_slot: ?usize = null,
     types: *const Types,
     data: []const []const u8,
     config: []const []const u8,
@@ -59,8 +78,8 @@ pub const Main = struct {
     looked: ?usize = null,
     /// The window edge under the pointer (`xdg_toplevel.ResizeEdge`), or 0.
     edge: u32 = 0,
-    /// What the blur behind the window was last cut to.
-    shown: chrome.Shown = .{},
+    /// The window's round corners, its blur and its resizing edges.
+    chrome: surface.Chrome = .{},
     /// How much bigger than 100 % everything is drawn (zoom.zig).
     zoom: f32 = 1,
     /// Where the zoom is kept, or null.
@@ -72,11 +91,17 @@ pub const Main = struct {
             .close => m.closing = true,
             else => {},
         };
-        if (try m.clip.handle(msg)) |_| {}
+        try m.hearClip(msg);
         if (try m.seat.handle(msg)) |event| try m.take(event);
     }
 
-    fn take(m: *Main, event: input.Event) !void {
+    pub fn hearClip(m: *Main, msg: zui.wl.Message) !void {
+        const was = m.clip.selection;
+        try m.clip.handle(msg);
+        if (m.clip.selection != was) m.clipChanged();
+    }
+
+    pub fn take(m: *Main, event: input.Event) !void {
         const now = sys.monoNs();
         switch (event) {
             .key => |*e| {
@@ -86,7 +111,7 @@ pub const Main = struct {
             .modifiers => |mods| m.app.mods = mods,
             .pointer => |*f| {
                 if (f.left != 0) m.edge = 0;
-                if (f.surface != 0) m.edge = chrome.edgeAt(&m.window, f.x, f.y);
+                if (f.surface != 0) m.edge = m.chrome.edgeAt(&m.window, f.x, f.y);
                 if (m.edge != 0 and f.pressed(input.pointer.button.left)) {
                     return m.window.resize(m.seat.id, m.seat.lastSerial(), m.edge);
                 }
@@ -99,7 +124,7 @@ pub const Main = struct {
                     g.scroll = .{};
                 }
                 try m.want(m.app.mouse(&g, now));
-                _ = try m.seat.setCursor(chrome.cursor(m.edge) orelse m.app.shape());
+                _ = try m.seat.setCursor(input.Shape.forEdge(m.edge) orelse m.app.shape());
             },
             else => {},
         }
@@ -137,16 +162,18 @@ pub const Main = struct {
                     try gnome.writer.print("\n{s}", .{u});
                     try uris.writer.print("{s}\r\n", .{u});
                 }
-                m.clip.copy(.{ gnome.written(), uris.written(), try std.mem.join(a, "\n", @ptrCast(paths)) }, m.seat.lastSerial()) catch return;
+                m.clip.copy(.{ .files = gnome.written(), .uris = uris.written(), .text = try std.mem.join(a, "\n", @ptrCast(paths)), .cut = w == .cut }, m.seat.lastSerial()) catch return;
+                m.clipChanged();
                 if (w == .cut) m.app.markCut() else m.app.dropCut();
             },
             .copy_path => {
                 const paths = try m.app.pickedPaths(a);
                 const s = if (paths.len > 0) try std.mem.join(a, "\n", @ptrCast(paths)) else m.app.listing.path;
-                m.clip.copy(.{ null, null, s }, m.seat.lastSerial()) catch return;
+                m.clip.copy(.{ .text = s }, m.seat.lastSerial()) catch return;
+                m.clipChanged();
                 m.app.say("Path copied", .{}, false);
             },
-            .paste => try m.paste(a),
+            .paste => try m.paste(),
             .choose => {
                 var out: std.Io.Writer.Allocating = .init(a);
                 const paths = try m.app.chosen(a);
@@ -170,29 +197,139 @@ pub const Main = struct {
         }
     }
 
-    fn paste(m: *Main, a: std.mem.Allocator) !void {
-        if (m.app.editing == .no) for ([_]clip_mod.Kind{ .files, .uris }) |kind| {
-            const s = (m.clip.read(.clipboard, kind, 4 << 20) catch null) orelse continue;
-            defer m.gpa.free(s);
-            var paths: std.ArrayList([:0]const u8) = .empty;
-            var cut = false;
-            var lines = std.mem.tokenizeAny(u8, s, "\r\n");
-            while (lines.next()) |line| {
-                if (std.mem.eql(u8, line, "cut")) cut = true;
-                if (try apps_mod.fromUri(a, line)) |p| try paths.append(a, p);
+    // ── Pasting ──
+
+    /// Asks for what is on the clipboard: files, then file addresses, then text; only text while a
+    /// name is being edited. A paste still under way is dropped.
+    fn paste(m: *Main) !void {
+        m.endPaste();
+        m.pasting = .{ .to = try m.gpa.dupe(u8, m.app.listing.path), .spot = m.app.spot() };
+        try m.askFor(if (m.app.editing == .no) .files else .text);
+    }
+
+    /// Asks for `first`, or the next kind there is. Our own comes at once.
+    fn askFor(m: *Main, first: ?input.clipboard.Kind) !void {
+        const p = &m.pasting.?;
+        var next = first;
+        while (next) |kind| : (next = after(kind)) {
+            if (p.changed) break;
+            switch (m.clip.paste(kind, if (kind == .text) 1 << 16 else 4 << 20) catch .none) {
+                .none => {},
+                .now => |s| {
+                    defer m.gpa.free(s);
+                    if (try m.land(kind, s, false)) break;
+                },
+                .reading => |r| {
+                    p.kind = kind;
+                    p.reading = r;
+                    p.whole = false;
+                    return;
+                },
             }
-            if (paths.items.len == 0) continue;
-            m.app.bring(paths.items, cut);
-            // Cut files can be pasted once.
-            if (cut) {
-                m.app.dropCut();
-                m.clip.clear(m.seat.lastSerial()) catch {};
-            }
-            return;
+        }
+        m.endPaste();
+    }
+
+    fn after(kind: input.clipboard.Kind) ?input.clipboard.Kind {
+        return switch (kind) {
+            .files => .uris,
+            .uris => .text,
+            .text, .kde_cut => null,
         };
-        const s = (m.clip.read(.clipboard, .text, 1 << 16) catch null) orelse return;
-        defer m.gpa.free(s);
-        m.app.pasteText(s);
+    }
+
+    /// Takes what has come of the paste under way, without waiting for more.
+    pub fn carryOn(m: *Main, now: u64) !void {
+        if (m.pasting == null) return;
+        const p = &m.pasting.?;
+        const r = &p.reading.?;
+        if (!p.whole) p.whole = r.step(now) catch whole: {
+            // The other app is too slow, or gone: a part of it is no use.
+            r.got.clearRetainingCapacity();
+            break :whole true;
+        };
+        // A question on the screen is answered first: files may bring one of their own, and text
+        // would change what is picked under it.
+        if (!p.whole or m.app.ask != null) return;
+        const got = r.got.items;
+        switch (p.kind) {
+            .files, .text => if (try m.land(p.kind, got, false)) return m.endPaste(),
+            .uris => {
+                // KDE says beside the addresses whether they were cut.
+                if (got.len > 0 and !p.changed) switch (m.clip.paste(.kde_cut, 64) catch .none) {
+                    .none => {},
+                    .now => |s| m.gpa.free(s),
+                    .reading => |mark| {
+                        p.uris = r.*;
+                        p.reading = mark;
+                        p.kind = .kde_cut;
+                        p.whole = false;
+                        return;
+                    },
+                };
+                if (try m.land(.uris, got, false)) return m.endPaste();
+            },
+            // Without the mark they are copied: a move must have been asked for.
+            .kde_cut => {
+                if (try m.land(.uris, p.uris.?.got.items, std.mem.startsWith(u8, got, "1"))) return m.endPaste();
+                p.kind = .uris;
+            },
+        }
+        r.deinit();
+        p.reading = null;
+        try m.askFor(after(p.kind));
+    }
+
+    /// Puts what was pasted where it was asked for. `cut`: KDE says so. False when `s` has nothing
+    /// of its kind in it.
+    fn land(m: *Main, kind: input.clipboard.Kind, s: []const u8, cut: bool) !bool {
+        const p = &m.pasting.?;
+        const app = &m.app;
+        if (s.len == 0) return false;
+        if (kind == .text) {
+            // The field may be closed by now, or the folder to search left.
+            const there = std.meta.eql(p.spot, app.spot()) and (p.spot.what != .find or std.mem.eql(u8, p.to, app.listing.path));
+            if (there) app.pasteText(s);
+            return true;
+        }
+        var arena: std.heap.ArenaAllocator = .init(m.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var paths: std.ArrayList([:0]const u8) = .empty;
+        var lines = std.mem.tokenizeAny(u8, s, "\r\n");
+        // GNOME's first line is "cut" or "copy".
+        const move = cut or kind == .files and std.mem.eql(u8, lines.peek() orelse "", "cut");
+        while (lines.next()) |line| if (try apps_mod.fromUri(a, line)) |path| try paths.append(a, path);
+        if (paths.items.len == 0) return false;
+        app.bring(p.to, paths.items, move);
+        // Cut files can be pasted once.
+        if (move and !p.changed) {
+            app.dropCut();
+            m.clip.clear(m.seat.lastSerial()) catch {};
+        }
+        return true;
+    }
+
+    fn clipChanged(m: *Main) void {
+        if (m.pasting) |*p| p.changed = true;
+    }
+
+    pub fn endPaste(m: *Main) void {
+        if (m.pasting) |*p| {
+            for ([_]*?input.clipboard.Reading{ &p.reading, &p.uris }) |r| if (r.*) |*x| x.deinit();
+            m.gpa.free(p.to);
+        }
+        m.pasting = null;
+    }
+
+    /// Has the loop wait for the pipe the paste comes through now, if any.
+    fn watchPaste(m: *Main, loop: *surface.Loop) !void {
+        if (m.paste_slot) |i| loop.remove(i);
+        m.paste_slot = null;
+        if (m.pasting) |*p| if (!p.whole) {
+            m.paste_slot = try loop.add(p.reading.?.fd, linux.POLL.IN);
+            loop.wakeAt(p.reading.?.until);
+        };
     }
 
     // ── Opening ──
@@ -339,8 +476,10 @@ pub const Main = struct {
         }
         _ = m.window.surface.check(at);
         while (m.seat.repeat(at)) |event| try m.take(event);
+        m.clip.step(at);
+        try m.carryOn(at);
         m.follow();
-        if (try chrome.blur(&m.window, &m.shown)) m.app.dirty = true;
+        if (try m.chrome.blur(&m.window)) m.app.dirty = true;
         const size = m.window.size();
         const now_size = [2]f32{ @as(f32, @floatFromInt(size[0])) / m.zoom, @as(f32, @floatFromInt(size[1])) / m.zoom };
         if (!std.meta.eql(now_size, m.app.size)) {
@@ -362,13 +501,15 @@ pub const Main = struct {
             canvas.scale = zoom_mod.scaled(frame.scale, m.zoom);
             m.app.paint(&canvas, at);
             // It painted every pixel, so every corner is cut, not only the damaged ones.
-            chrome.finish(&m.window, frame.pixels, frame.width, frame.height, frame.scale, &.{zui.draw.DeviceRect.whole(frame.width, frame.height)});
+            m.chrome.finish(&m.window, frame.pixels, frame.width, frame.height, frame.scale, &.{zui.draw.DeviceRect.whole(frame.width, frame.height)});
             try m.window.present(&frame);
             // What moved gets one more frame, to land exactly where it is going.
             if (m.app.moving(at)) s.damageAll();
         };
         loop.wakeAt(m.seat.deadline());
         loop.wakeAt(s.deadline());
+        loop.wakeAt(m.clip.deadline());
+        try m.watchPaste(loop);
     }
 };
 
@@ -463,7 +604,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     }
 
     var fonts: text.Fonts = .{};
-    try desktop_fonts.load(&fonts, env, &.{.sans});
+    // A lookup too slow to wait for is collected with the programs we start (`Main.update`).
+    _ = try text.desktop.load(&fonts, env, &.{.{}}, text.desktop.limit_ns);
     var cache: text.GlyphCache = try .init(gpa, .{});
     var renderer: text.Renderer = .{ .fonts = &fonts, .cache = &cache };
     var types: Types = .load(gpa, data);
@@ -510,6 +652,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     };
     defer m.clip.deinit();
     defer m.app.deinit();
+    defer m.endPaste();
     m.app.now = sys.monoNs();
     if (sys.appFolder(env, "XDG_CONFIG_HOME", ".config", "buzz") catch null) |dir| {
         const path = try std.fs.path.joinZ(a, &.{ dir.slice(), "zoom" });
@@ -534,20 +677,19 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .app_id = "buzz",
         .size = .{ 660, 460 },
         .min_size = .{ 260, 200 },
-        .decorations = chrome.decorations,
+        .decorations = .client,
         .surface = .{ .format = .argb8888 },
     });
     defer m.window.deinit();
     var loop: surface.Loop = .init(&display.conn);
     m.bell = try loop.add(worker.wake, linux.POLL.IN);
     m.news = try loop.add(m.watch, linux.POLL.IN);
+    _ = try loop.add(m.clip.fd, linux.POLL.IN);
     if (m.look.fd >= 0) m.looked = try loop.add(m.look.fd, linux.POLL.IN);
     try loop.run(&m);
 }
 
 test {
-    _ = chrome;
-    _ = desktop_fonts;
     _ = zoom_mod;
     _ = @import("file_tests.zig");
     _ = @import("app_tests.zig");
@@ -556,7 +698,6 @@ test {
     _ = ask;
     _ = portal;
     _ = apps_mod;
-    _ = clip_mod;
     _ = icon_theme;
     _ = list;
     _ = look;

@@ -99,6 +99,10 @@ pub const Choose = struct {
     }
 };
 
+/// Where pasted text goes: a field being edited (the `opened`th), the name to save under, or the
+/// search. Text that another app is slow to send goes only where it was asked for.
+pub const Spot = struct { what: enum { field, name, find }, opened: u32 = 0 };
+
 pub const Place = struct { name: []const u8, path: []const u8, icon: []const []const u8 };
 
 const Kept = struct { r: jobs.Result };
@@ -132,6 +136,8 @@ pub const App = struct {
     choosing: ?Choose = null,
     field: Field = .{},
     editing: enum { no, name, path } = .no,
+    /// How many times `field` has been closed, which tells one editing from the next.
+    closed: u32 = 0,
     menu: ?Menu = null,
     ask: ?Ask = null,
     /// What the question is about: files to bring here, once their names are settled.
@@ -581,9 +587,7 @@ pub const App = struct {
             return .nothing;
         }
         var ask: Ask = .{ .answers = &.{ "Replace", "Cancel" }, .about = .over };
-        var short = name[0..@min(name.len, 60)];
-        while (short.len > 0 and !std.unicode.utf8ValidateSlice(short)) short = short[0 .. short.len - 1];
-        const s = std.fmt.bufPrint(&ask.words, "{s} is already here", .{short}) catch return .nothing;
+        const s = std.fmt.bufPrint(&ask.words, "{s} is already here", .{short(name)}) catch return .nothing;
         ask.len = s.len;
         app.ask = ask;
         app.dirty = true;
@@ -599,9 +603,9 @@ pub const App = struct {
         return if (paths.len == 0 and c.wantsFolder()) here else paths;
     }
 
-    /// Brings files here, from the clipboard.
-    pub fn bring(app: *App, paths: jobs.Paths, move: bool) void {
-        if (paths.len == 0 or app.inTrash()) return;
+    /// Brings files from the clipboard into the folder `into`, the one shown when it was asked for.
+    pub fn bring(app: *App, into: []const u8, paths: jobs.Paths, move: bool) void {
+        if (paths.len == 0 or std.mem.eql(u8, into, list.trash_path)) return;
         app.dropPending();
         var arena: std.heap.ArenaAllocator = .init(app.gpa);
         const a = arena.allocator();
@@ -610,22 +614,24 @@ pub const App = struct {
         const from = a.alloc([:0]const u8, paths.len) catch return arena.deinit();
         for (from, paths) |*o, p| {
             o.* = a.dupeSentinel(u8, p, 0) catch return arena.deinit();
-            const here = std.mem.eql(u8, fs.parentPath(p) orelse "", app.listing.path);
-            const there = fs.joinPath(a, app.listing.path, fs.baseName(p)) catch return arena.deinit();
+            const here = std.mem.eql(u8, fs.parentPath(p) orelse "", into);
+            const there = fs.joinPath(a, into, fs.baseName(p)) catch return arena.deinit();
             if (!here and fs.exists(linux.AT.FDCWD, there)) {
                 clashes += 1;
                 one = fs.baseName(p);
             }
         }
-        const to = a.dupeSentinel(u8, app.listing.path, 0) catch return arena.deinit();
+        const to = a.dupeSentinel(u8, into, 0) catch return arena.deinit();
         if (clashes == 0) {
             app.do(if (move) .{ .move = .{ .from = from, .to = to } } else .{ .copy = .{ .from = from, .to = to } });
             return arena.deinit();
         }
         var ask: Ask = .{ .answers = &.{ "Keep both", "Replace", "Cancel" }, .about = .clash };
-        var short = one[0..@min(one.len, 60)];
-        while (short.len > 0 and !std.unicode.utf8ValidateSlice(short)) short = short[0 .. short.len - 1];
-        const s = (if (clashes == 1) std.fmt.bufPrint(&ask.words, "{s} is already here", .{short}) else std.fmt.bufPrint(&ask.words, "{d} of these are already here", .{clashes})) catch return arena.deinit();
+        // "here" only while that is the folder they see.
+        const seen = std.mem.eql(u8, into, app.listing.path);
+        const in = if (seen) "" else "in ";
+        const where = if (seen) "here" else short(fs.baseName(into));
+        const s = (if (clashes == 1) std.fmt.bufPrint(&ask.words, "{s} is already {s}{s}", .{ short(one), in, where }) else std.fmt.bufPrint(&ask.words, "{d} of these are already {s}{s}", .{ clashes, in, where })) catch return arena.deinit();
         ask.len = s.len;
         app.ask = ask;
         app.pending = .{ .arena = arena, .from = from, .to = to, .move = move };
@@ -765,7 +771,9 @@ pub const App = struct {
     }
 
     fn stopEditing(app: *App) void {
-        if (app.editing != .no) app.dirty = true;
+        if (app.editing == .no) return;
+        app.dirty = true;
+        app.closed +%= 1;
         app.editing = .no;
     }
 
@@ -793,10 +801,20 @@ pub const App = struct {
         }
     }
 
+    /// Where `pasteText` would put it now.
+    pub fn spot(app: *const App) Spot {
+        if (app.editing != .no) return .{ .what = .field, .opened = app.closed };
+        return .{ .what = if (app.choosing != null and app.choosing.?.typing) .name else .find };
+    }
+
     /// Text from the clipboard.
     pub fn pasteText(app: *App, s: []const u8) void {
         const one = std.mem.sliceTo(std.mem.trim(u8, s, " \r\n\t"), '\n');
-        if (app.editing != .no) app.field.put(app.gpa, one) else if (app.choosing != null and app.choosing.?.typing) app.choosing.?.name.put(app.gpa, one) else if (one.len > 0 and one.len < 200 and std.unicode.utf8ValidateSlice(one)) app.seek(one);
+        switch (app.spot().what) {
+            .field => app.field.put(app.gpa, one),
+            .name => app.choosing.?.name.put(app.gpa, one),
+            .find => if (one.len > 0 and one.len < 200 and std.unicode.utf8ValidateSlice(one)) app.seek(one),
+        }
         app.dirty = true;
     }
 
@@ -1221,6 +1239,13 @@ pub const App = struct {
         draw_mod.paint(app, canvas, now);
     }
 };
+
+/// As much of a file's name as fits in a question.
+fn short(name: []const u8) []const u8 {
+    var s = name[0..@min(name.len, 60)];
+    while (s.len > 0 and !std.unicode.utf8ValidateSlice(s)) s = s[0 .. s.len - 1];
+    return s;
+}
 
 /// Whether `name` is what `glob` says ("*.jp[e]g"), capitals or not.
 fn globs(glob: []const u8, name: []const u8) bool {
