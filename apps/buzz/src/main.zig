@@ -3,12 +3,14 @@
 
 const std = @import("std");
 const zui = @import("zui");
+const about = @import("about.zig");
 const app_mod = @import("app.zig");
 const apps_mod = @import("apps.zig");
 const ask = @import("ask.zig");
 const portal = @import("portal.zig");
 const details = @import("details.zig");
 const drag_mod = @import("drag.zig");
+const facts = @import("facts.zig");
 const draw_mod = @import("draw.zig");
 const recent = @import("recent.zig");
 const Share = @import("share.zig").Share;
@@ -442,6 +444,7 @@ pub const Main = struct {
             .open => try m.open(a, null),
             .open_with => try m.open(a, m.app.choice),
             .window => _ = apps_mod.start(a, m.env, &.{ m.exe, try a.dupeSentinel(u8, m.app.listing.path, 0) }, false, null),
+            .details => m.details(a) catch m.app.say("Details didn't open", .{}, false),
             .terminal => if (!apps_mod.start(a, m.env, &.{}, true, try a.dupeSentinel(u8, m.app.base(), 0))) m.app.say("There is no terminal here I know", .{}, false),
             .menu => {
                 var found: [most_openers]*const apps_mod.App = undefined;
@@ -451,6 +454,17 @@ pub const Main = struct {
                 m.app.fileMenu(names[0..able.len], m.app.pointer orelse return);
             },
         }
+    }
+
+    /// Opens a window that tells everything of what is picked, or of the folder.
+    fn details(m: *Main, a: std.mem.Allocator) !void {
+        var paths = try m.app.pickedPaths(a);
+        if (paths.len == 0) paths = &.{try a.dupeSentinel(u8, m.app.listing.path, 0)};
+        const names = try sys.sharedMemory("buzz-details", 0);
+        defer sys.close(names);
+        for (paths) |p| try sys.writeAll(names, p[0 .. p.len + 1]);
+        _ = try sys.check(linux.lseek(names, 0, linux.SEEK.SET));
+        _ = try zui.os.spawn.spawn(m.exe, &.{ m.exe, about_argument }, .{ .environ = m.env, .stdin = names, .own_session = true, .own_group = true, .remove = &.{ "XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID" } });
     }
 
     // ── Pasting ──
@@ -602,15 +616,7 @@ pub const Main = struct {
         if (i.kind) |k| return k;
         // No ending to go by: a look inside.
         _ = m;
-        var buf: [1024]u8 = undefined;
-        const fd: linux.fd_t = @intCast(fs.ok(linux.open(path, .{ .CLOEXEC = true, .NONBLOCK = true }, 0)) catch return "application/octet-stream");
-        defer fs.close(fd);
-        const n = fs.ok(linux.read(fd, &buf, buf.len)) catch return "application/octet-stream";
-        if (std.mem.startsWith(u8, buf[0..n], "\x7fELF")) return "application/x-executable";
-        if (std.mem.startsWith(u8, buf[0..n], "\x89PNG")) return "image/png";
-        if (std.mem.startsWith(u8, buf[0..n], "\xff\xd8\xff")) return "image/jpeg";
-        if (std.mem.startsWith(u8, buf[0..n], "%PDF")) return "application/pdf";
-        return if (std.mem.findScalar(u8, buf[0..n], 0) == null) "text/plain" else "application/octet-stream";
+        return facts.sniffed(path);
     }
 
     fn knownApps(m: *Main) *const apps_mod.Apps {
@@ -900,6 +906,9 @@ fn themeName(a: std.mem.Allocator, env: sys.Environ, config: []const u8, bases: 
     return icon_theme.defaultTheme(bases);
 }
 
+/// Buzz started with this and paths shows what there is to know of them (about.zig).
+const about_argument = "--details";
+
 /// The most programs that are offered for a file.
 const most_openers = 8;
 
@@ -925,7 +934,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var start: []const u8 = home;
     var pick: ?[]const u8 = null;
     var asked: ?ask.Request = null;
-    if (first) |f| {
+    const shows = if (first) |f| std.mem.eql(u8, f, about_argument) else false;
+    if (first) |f| if (!shows) {
         if (std.mem.eql(u8, f, "--portal")) return portal.serve(gpa, env, try a.dupeSentinel(u8, exe_buf[0..exe_len], 0));
         if (std.mem.eql(u8, f, "--choose")) asked = try ask.read(a, trash_mod.readWhole(a, "/proc/self/fd/0") orelse "");
         // --pick shows a folder in the one it is in, as it does a file.
@@ -942,17 +952,45 @@ pub fn main(init: std.process.Init.Minimal) !void {
                 }
             } else |_| {}
         }
-    }
+    };
 
     var fonts: text.Fonts = .{};
     // A lookup too slow to wait for is collected with the programs we start (`Main.update`).
-    _ = try text.desktop.load(&fonts, env, &draw_mod.roles, text.desktop.limit_ns);
+    _ = try text.desktop.load(&fonts, env, if (shows) &about.roles else &draw_mod.roles, text.desktop.limit_ns);
     var cache: text.GlyphCache = try .init(gpa, .{});
     var renderer: text.Renderer = .{ .fonts = &fonts, .cache = &cache };
     var types: Types = .load(gpa, data);
     const bases: icon_theme.Bases = try .fromEnv(a, home, env.folder("XDG_DATA_HOME"), env.get("XDG_DATA_DIRS"));
     const icon_cache = if (sys.appFolder(env, "XDG_CACHE_HOME", ".cache", "buzz") catch null) |p| try a.dupeSentinel(u8, p.slice(), 0) else null;
     var icons: icons_mod.Icons = .init(gpa, bases, themeName(a, env, config[0], bases), icon_cache);
+    if (shows) {
+        var paths: std.ArrayList([:0]const u8) = .empty;
+        while (args.next()) |x| try paths.append(a, x);
+        // Buzz itself hands them over like this: there may be thousands.
+        if (paths.items.len == 0) {
+            var names = std.mem.tokenizeScalar(u8, trash_mod.readWhole(a, "/proc/self/fd/0") orelse "", 0);
+            while (names.next()) |x| try paths.append(a, try a.dupeSentinel(u8, x, 0));
+        }
+        var buf: [4096]u8 = undefined;
+        for (paths.items) |*x| x.* = try a.dupeSentinel(u8, try std.fs.path.resolvePosix(a, &.{ sys.currentFolder(&buf) catch "/", (try apps_mod.fromUri(a, x.*)) orelse x.* }), 0);
+        if (paths.items.len == 0) return error.NothingToShow;
+        var thumbs: Thumbs = try .init(gpa, env);
+        const zoom = if (sys.appFolder(env, "XDG_CONFIG_HOME", ".config", "buzz") catch null) |dir| trash_mod.readWhole(a, try std.fs.path.joinZ(a, &.{ dir.slice(), "zoom" })) else null;
+        return about.run(.{
+            .gpa = gpa,
+            .env = env,
+            .home = home,
+            .data = data,
+            .config = config,
+            .types = &types,
+            .icons = &icons,
+            .fonts = &fonts,
+            .renderer = &renderer,
+            .thumbs = &thumbs,
+            .places = try places_mod.all(a, home, config[0], &.{}),
+            .zoom = if (zoom) |z| zoom_mod.parse(z) orelse 1 else 1,
+        }, paths.items);
+    }
     const trash: trash_mod.Trash = .{ .gpa = gpa, .home = try a.printSentinel("{s}/Trash", .{data[0]}, 0) };
     var threaded: std.Io.Threaded = .init_single_threaded;
     var worker: jobs.Worker = .{ .gpa = gpa, .trash = &trash, .wake = try sys.eventFd(), .io = threaded.io() };
@@ -1069,6 +1107,11 @@ test {
     _ = list;
     _ = look;
     _ = @import("kept.zig");
+    _ = @import("exif.zig");
+    _ = facts;
+    _ = @import("rights.zig");
+    _ = @import("modes.zig");
+    _ = @import("about_tests.zig");
     _ = @import("layout.zig");
     _ = @import("symbols.zig");
     _ = @import("scaled.zig");

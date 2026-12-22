@@ -631,9 +631,8 @@ fn smallPx(p: Pen) u32 {
     return 1024;
 }
 
-/// Fills `r` with the middle of `image`.
-fn cover(p: Pen, image: Image, r: Rect, radius: f32) void {
-    const d = r.snap(p.canvas.scale);
+/// The middle of `image`, as much as fills `d`, at that size.
+pub fn filling(scaled: *@import("scaled.zig").Scaled, image: Image, d: draw.DeviceRect) Image {
     const w: f32 = @floatFromInt(d.width());
     const h: f32 = @floatFromInt(d.height());
     const iw: f32 = @floatFromInt(image.width);
@@ -644,7 +643,13 @@ fn cover(p: Pen, image: Image, r: Rect, radius: f32) void {
     const stride = if (image.stride == 0) image.width else image.stride;
     const from = (image.height - ch) / 2 * stride + (image.width - cw) / 2;
     const middle: Image = .{ .pixels = image.pixels[from..], .width = cw, .height = ch, .stride = stride, .id = image.id };
-    const whole = p.app.scaled.get(middle, d.width(), d.height()) orelse middle;
+    return scaled.get(middle, d.width(), d.height()) orelse middle;
+}
+
+/// Fills `r` with the middle of `image`.
+fn cover(p: Pen, image: Image, r: Rect, radius: f32) void {
+    const d = r.snap(p.canvas.scale);
+    const whole = filling(&p.app.scaled, image, d);
     // The corners are cut pixel by pixel; all else is copied, which is many times quicker.
     const was = p.canvas.clip;
     defer p.canvas.clip = was;

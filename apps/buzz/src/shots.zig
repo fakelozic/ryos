@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const zui = @import("zui");
+const about_tests = @import("about_tests.zig");
 const app_mod = @import("app.zig");
 const bench = @import("bench.zig");
 const fs = @import("fs.zig");
@@ -17,6 +18,9 @@ const sys = zui.os.sys;
 const linux = std.os.linux;
 
 const State = enum { home, downloads, grid, menu, columns, folder, notes, picked, rename, rename_grid, hover, question, note, progress, search, nothing, path, bare, sorting, more, places, deep, trash, recent, disk, empty, failed, peek, peek_text, box, many, preview, preview_grid, small_icons, large_icons, small_rows, large_rows, large_columns, narrow_preview, wide_preview, wide_columns, drag_list, drag_grid, drag_place, drag_copy, drag_path, drag_beside, drag_none, drag_in, drag_in_grid, tip_copy, tip_folder, tip_back, tip_size, symbols, open_with, open, open_many, open_folder, open_folders, save };
+
+/// The Details window: what it shows, at which tab, and what is open in it.
+const About = enum { photo, photo_metadata, folder, link, broken, broken_permissions, video, script, script_permissions, script_menu, folder_permissions, folder_changed, system, system_permissions, system_linux, many, many_permissions, link_permissions, script_linux, script_sum, hover };
 
 /// The state, its picture's name, whether it is dark, the scale in 120ths and the window's size.
 const Shot = struct { state: State, dark: bool = true, scale: u32 = 180, size: [2]u32 = .{ 958, 600 }, tag: []const u8 = "" };
@@ -60,6 +64,7 @@ pub fn main(init: std.process.Init) !void {
     var here: [4096]u8 = undefined;
     const home = try a.print("{s}/.zig-cache/shots/home", .{try sys.currentFolder(&here)});
     try furnish(a, home);
+    try furnishMore(a, home);
 
     var all: std.ArrayList(Shot) = .empty;
     for ([_]bool{ true, false }) |dark| for ([_]State{ .home, .downloads, .grid, .menu, .columns }) |s| {
@@ -83,6 +88,11 @@ pub fn main(init: std.process.Init) !void {
         for ([_]bool{ true, false }) |dark| for ([_]u32{ 120, 150, 240 }) |scale| try all.append(a, .{ .state = s, .dark = dark, .scale = scale });
     }
     for ([_]bool{ true, false }) |dark| for ([_]u32{ 120, 150, 240 }) |scale| try all.append(a, .{ .state = .symbols, .dark = dark, .scale = scale });
+    for (std.enums.values(About)) |s| for ([_]bool{ true, false }) |dark| for ([_]u32{ 120, 180 }) |scale| {
+        const name = try a.print("details-{t}-{s}@{d}", .{ s, if (dark) "dark" else "light", scale });
+        if (std.mem.find(u8, name, only) == null) continue;
+        tell(init, home, s, dark, scale, try a.print("{s}/{s}.png", .{ dir, name })) catch |err| std.debug.print("{s}: {t}\n", .{ name, err });
+    };
     for (all.items) |s| {
         const name = try a.print("{t}{s}-{s}@{d}", .{ s.state, s.tag, if (s.dark) "dark" else "light", s.scale });
         if (std.mem.find(u8, name, only) == null) continue;
@@ -105,6 +115,31 @@ fn furnish(a: std.mem.Allocator, home: []const u8) !void {
         const at = now - f[2] * 60;
         _ = linux.utimensat(linux.AT.FDCWD, path, &.{ .{ .sec = at, .nsec = 0 }, .{ .sec = at, .nsec = 0 } }, 0);
     };
+}
+
+/// The files whose details are shown.
+fn furnishMore(a: std.mem.Allocator, home: []const u8) !void {
+    const exif = @import("exif.zig");
+    var buf: [512]u8 = undefined;
+    const Made = struct { []const u8, []const u8, u16 };
+    var script: std.Io.Writer.Allocating = .init(a);
+    try script.writer.writeAll("#!/bin/sh\n");
+    for (0..94) |i| try script.writer.print("echo line {d}\n", .{i});
+    for ([_]Made{
+        .{ "Pictures/2560x1600.jpg", exif.sample(&buf, .big), 0o644 },
+        .{ "Developer/check.sh", script.written(), 0o755 },
+        .{ "Developer/real/tool", "\x7fELF\x02\x01\x01", 0o755 },
+        .{ "Videos/A film with quite a long name, so that it takes up two lines (part one).mkv", "film", 0o644 },
+    }) |f| {
+        const path = try a.printSentinel("{s}/{s}", .{ home, f[0] }, 0);
+        try sys.makePath(std.fs.path.dirnamePosix(path).?, 0o755);
+        const fd: linux.fd_t = @intCast(try fs.ok(linux.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644)));
+        defer fs.close(fd);
+        try sys.writeAll(fd, f[1]);
+        _ = try fs.ok(linux.fchmod(fd, f[2]));
+    }
+    _ = linux.symlinkat("real/tool", linux.AT.FDCWD, try a.printSentinel("{s}/Developer/tool", .{home}, 0));
+    _ = linux.symlinkat("/home/someone/.local/share/some-agent/versions/2026.01.02-abcdef0/some-agent", linux.AT.FDCWD, try a.printSentinel("{s}/Developer/agent", .{home}, 0));
 }
 
 /// A picture of soft colours, `n` of the made-up ones.
@@ -169,6 +204,83 @@ fn shoot(init: std.process.Init, home: []const u8, s: Shot, path: []const u8) !v
         rgba[(y * page[0] + x) * 4 + 3] = 255;
     };
     try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = path, .data = try draw.png.encode(a, page[0], page[1], rgba) });
+}
+
+fn tell(init: std.process.Init, home: []const u8, what: About, dark: bool, per120: u32, path: []const u8) !void {
+    const gpa = init.gpa;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var r: about_tests.Room = undefined;
+    try r.init(gpa, home, .of(init.minimal.environ), &.{"/usr/share/icons"});
+    defer r.deinit();
+    r.fonts.count -= 1;
+    if (zui.text.desktop.load(&r.fonts, .of(init.minimal.environ), &.{.{ .kind = .mono }}, std.time.ns_per_s)) |_| {} else |_| {}
+    const v = &r.v;
+    v.look.dark = dark;
+    const at = struct {
+        fn at(b: std.mem.Allocator, h: []const u8, rel: []const u8) ![:0]const u8 {
+            return b.printSentinel("{s}/{s}", .{ h, rel }, 0);
+        }
+    }.at;
+    const script = try at(a, home, "Developer/check.sh");
+    const paths: []const [:0]const u8 = switch (what) {
+        .photo, .photo_metadata => &.{try at(a, home, "Pictures/2560x1600.jpg")},
+        .folder, .folder_permissions, .folder_changed => &.{try at(a, home, "Downloads")},
+        .link, .link_permissions => &.{try at(a, home, "Developer/tool")},
+        .broken, .broken_permissions => &.{try at(a, home, "Developer/agent")},
+        .video => &.{try at(a, home, "Videos/A film with quite a long name, so that it takes up two lines (part one).mkv")},
+        .script, .script_permissions, .script_menu, .script_linux, .script_sum, .hover => &.{script},
+        .system, .system_permissions, .system_linux => &.{"/usr/bin/ls"},
+        .many, .many_permissions => &.{ try at(a, home, "Downloads/Afterglow.jpg"), try at(a, home, "Downloads/Soft light.png"), script },
+    };
+    if (what == .photo or what == .photo_metadata) v.picture = try paintPicture(a, 0, 1200);
+    try v.show(paths);
+    r.settle();
+    r.paint();
+    switch (what) {
+        .photo_metadata => r.press(.meta),
+        .broken_permissions, .script_permissions, .system_permissions, .many_permissions, .link_permissions => r.press(.{ .tab = 1 }),
+        .script_menu, .hover => {
+            r.press(.{ .tab = 1 });
+            r.paint();
+            if (what == .script_menu) r.press(.{ .choice = 1 }) else r.over(.{ .who = 1 });
+        },
+        .folder_permissions, .folder_changed => {
+            r.press(.{ .tab = 1 });
+            if (what == .folder_changed) {
+                r.paint();
+                r.press(.{ .choice = 2 });
+                r.paint();
+                r.press(.{ .set = 0 });
+                r.paint();
+                _ = try fs.ok(linux.fchmodat(linux.AT.FDCWD, paths[0], 0o755));
+            }
+        },
+        .system_linux, .script_linux, .script_sum => {
+            r.press(.{ .tab = 2 });
+            r.paint();
+            if (what == .script_sum) r.press(.sum);
+            r.settle();
+            r.paint();
+            r.over(.{ .line = if (what == .script_linux) 8 else 1 });
+        },
+        else => {},
+    }
+    r.paint();
+    v.now += std.time.ns_per_s;
+    const size = v.size();
+    const scale: draw.Scale = .{ .per120 = per120 };
+    const dev = scale.bufferSize(size[0], size[1]);
+    const px = try a.alloc(u32, dev[0] * dev[1]);
+    var canvas: draw.Canvas = .init(px, dev[0], dev[1], .argb8888, scale);
+    for (0..2) |_| v.paint(&canvas, v.now + std.time.ns_per_s);
+    const rgba = try a.alloc(u8, dev[0] * dev[1] * 4);
+    for (px, 0..) |c, i| {
+        for ([_]u5{ 16, 8, 0 }, 0..) |shift, j| rgba[i * 4 + j] = @truncate(c >> shift);
+        rgba[i * 4 + 3] = 255;
+    }
+    try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = path, .data = try draw.png.encode(a, dev[0], dev[1], rgba) });
 }
 
 /// Every symbol as it is used: 14, 16 and 20 pixels wide, and once large.

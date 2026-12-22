@@ -389,7 +389,7 @@ pub fn mounts(gpa: std.mem.Allocator) error{OutOfMemory}![][:0]u8 {
 }
 
 /// The kernel writes a space in a path as \040.
-fn octal(gpa: std.mem.Allocator, s: []const u8) error{OutOfMemory}![:0]u8 {
+pub fn octal(gpa: std.mem.Allocator, s: []const u8) error{OutOfMemory}![:0]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
     var i: usize = 0;

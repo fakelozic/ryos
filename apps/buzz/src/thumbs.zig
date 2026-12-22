@@ -165,6 +165,13 @@ pub const Thumbs = struct {
         return if (known.whole[0] == 0) null else known.whole;
     }
 
+    /// Whether it is known that there is no picture of it.
+    pub fn hopeless(t: *const Thumbs, path: [:0]const u8, mtime: i64, size: u64) bool {
+        const known = t.files.get(fileKey(path, mtime, size)) orelse return false;
+        for (known.made.items) |m| if (m.image != null or m.bytes > 0) return false;
+        return known.made.items.len > 0;
+    }
+
     fn use(t: *Thumbs, m: *Made) ?Image {
         if (m.used != t.frame) t.drawn += m.bytes;
         m.used = t.frame;

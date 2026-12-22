@@ -1411,3 +1411,44 @@ test "every button that is only a symbol says what it does, near it and inside t
     };
     try expectEqual(7, same);
 }
+
+test "details are offered for files and folders, not in the trash or to an app that asks for a file" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    const enter: zui.input.KeyEvent = .{ .key = .enter, .state = .pressed, .mods = .{ .alt = true } };
+    // With something picked, and for the folder itself.
+    for ([_]bool{ true, false }) |picked| {
+        for (b.app.listing.items) |*i| i.picked = picked;
+        b.app.fileMenu(&.{}, .{ 300, 200 });
+        try expect(has(b, "Details"));
+        try expectEqual(.details, try choose(b, "Details"));
+        try expectEqual(.details, b.app.key(&enter, b.app.now));
+    }
+    b.app.choosing = .{ .kind = .open, .accept = "Open" };
+    b.app.fileMenu(&.{}, .{ 300, 200 });
+    try expect(!has(b, "Details"));
+    b.app.closeMenu();
+    try expectEqual(.nothing, b.app.key(&enter, b.app.now));
+    b.app.choosing = null;
+    // A list of files from everywhere is no folder.
+    for ([_][]const u8{ list.trash_path, list.recent_path }) |p| {
+        b.app.go(p, .new);
+        try expectEqual(.nothing, b.app.key(&enter, b.app.now));
+    }
+    // Nor for what is in the trash, picked or not.
+    b.app.go(r.home, .new);
+    b.app.pickName("notes.txt");
+    b.key(.delete, false);
+    b.settle();
+    b.app.go(list.trash_path, .new);
+    try expectEqual(1, b.app.listing.items.len);
+    for ([_]bool{ false, true }) |picked| {
+        b.app.listing.items[0].picked = picked;
+        b.app.fileMenu(&.{}, .{ 300, 200 });
+        try expect(!has(b, "Details"));
+        b.app.closeMenu();
+        try expectEqual(.nothing, b.app.key(&enter, b.app.now));
+    }
+}

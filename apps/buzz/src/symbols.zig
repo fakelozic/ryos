@@ -52,6 +52,11 @@ const outlines = .{
     .terminal = frame ++ "M6.75 9l3 3-3 3M12.75 15.75h4.5",
     .window = frame ++ "M2.25 8.25h19.5",
     .copy_path = sheets ++ "M12.6 17l3.3-5.5",
+    .info = "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11.2v5.4M12 7.6l.01.01",
+    .person = "M16 7.5a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21q0-7 8-7q8 0 8 7",
+    .people = "M12.5 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0M2 20q0-6.5 7-6.5q7 0 7 6.5M16 4.8a3.5 3.5 0 0 1 0 6.4M18.5 14.4q3.5 1.4 3.5 5.6",
+    .globe = "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M3 12h18M12 3q-8 9 0 18 8-9 0-18",
+    .link = "M7 17L17.25 6.75M8.25 6.75h9v9",
     .outside = "M13.5 3.75h6.75v6.75M20.25 3.75l-9 9M18.75 14.25V18a2.25 2.25 0 0 1-2.25 2.25H6a2.25 2.25 0 0 1-2.25-2.25V7.5a2.25 2.25 0 0 1 2.25-2.25h3.75",
 };
 
@@ -99,12 +104,23 @@ const table = made: {
 /// Draws symbol `n` in the square `box`, from the nearest whole pixel on.
 pub fn stroke(canvas: *draw.Canvas, n: Name, box: draw.Rect, color: draw.Color) void {
     const o = table.getPtrConst(n);
-    const width: f32 = if (n == .more) 3.6 else 1.75;
+    const width: f32 = switch (n) {
+        .more => 3.6,
+        .link => 3.2,
+        else => 1.75,
+    };
     const s = canvas.scale;
     const r: draw.Rect = .{ .x = s.snap(box.x) / s.factor(), .y = s.snap(box.y) / s.factor(), .w = box.w, .h = box.h };
     var points = o.points;
     sharpen(points[0..o.count], o.straight[0..o.count], width, r.w * s.factor() / field);
     canvas.stroke(r, .{ field, field }, points[0..o.count], o.ends[0..o.strokes], false, width * r.w / field, color);
+}
+
+/// The arrow of something that opens: down at 0, up at 1, and on its way between them.
+pub fn chevron(canvas: *draw.Canvas, box: draw.Rect, up: f32, color: draw.Color) void {
+    const by = 3.5 * (1 - 2 * up);
+    const points = [_][2]f32{ .{ 5, 12.5 - by }, .{ 12, 12.5 + by }, .{ 19, 12.5 - by } };
+    canvas.stroke(box, .{ field, field }, &points, &.{3}, false, 1.75 * box.w / field, color);
 }
 
 /// Moves straight lines `width` thick to the nearest whole pixels, of which there are `k` to one of

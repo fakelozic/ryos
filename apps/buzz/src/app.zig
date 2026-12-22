@@ -35,7 +35,7 @@ const edge_px = 8;
 
 /// What the window has to do after an event. `menu`: look up what can open the files picked, then
 /// `fileMenu` at the pointer.
-pub const Want = enum { nothing, close, copy, cut, paste, open, open_with, terminal, window, copy_path, menu, choose, drag, maximize };
+pub const Want = enum { nothing, close, copy, cut, paste, open, open_with, terminal, window, details, copy_path, menu, choose, drag, maximize };
 
 /// What a click on a menu line or a button does.
 pub const Act = union(enum) {
@@ -45,6 +45,8 @@ pub const Act = union(enum) {
     openers,
     terminal,
     window,
+    /// A window with everything there is to know of what is picked, or of the folder.
+    details,
     cut,
     copy,
     paste,
@@ -847,6 +849,7 @@ pub const App = struct {
             },
             .terminal => return .terminal,
             .window => return .window,
+            .details => return if (app.told()) .details else .nothing,
             .cut => return if (app.picked() > 0 and !app.inTrash()) .cut else .nothing,
             .copy => return if (app.picked() > 0 and !app.inTrash()) .copy else .nothing,
             .paste => return .paste,
@@ -1449,6 +1452,7 @@ pub const App = struct {
                 .right => app.travel(&app.ahead, &app.behind),
                 .up => app.up(),
                 .down => return app.open(),
+                .enter, .kp_enter => return if (held) .nothing else app.act(.details),
                 else => {},
             }
             return .nothing;
@@ -1524,6 +1528,7 @@ pub const App = struct {
             .rename => .{ .words = "Rename", .hint = "F2" },
             .discard => .{ .words = "Move to Trash", .hint = "Del" },
             .restore => .{ .words = "Put back" },
+            .details => .{ .words = "Details", .hint = "Alt Enter" },
             .folder => .{ .words = "New folder", .hint = "Ctrl Shift N" },
             .back => .{ .words = "Back", .hint = "Alt Left" },
             .forward => .{ .words = "Forward", .hint = "Alt Right" },
@@ -1690,6 +1695,15 @@ pub const App = struct {
         if (n == 1) try l.append(a, app.line(.rename, .edit));
         try l.append(a, app.line(.discard, .trash));
         l.items[l.items.len - 1].gap = true;
+        if (app.told()) {
+            try l.append(a, app.line(.details, .info));
+            l.items[l.items.len - 1].gap = true;
+        }
+    }
+
+    /// Whether there is a file or folder here to give the details of.
+    fn told(app: *const App) bool {
+        return app.choosing == null and !app.inTrash() and (app.picked() > 0 or !app.isVirtual());
     }
 
     fn folderLines(app: *App, a: std.mem.Allocator, l: *std.ArrayList(Line)) !void {
@@ -1703,6 +1717,10 @@ pub const App = struct {
             const gap = l.items.len > from;
             if (!app.isVirtual()) try l.append(a, .{ .words = "Open a terminal here", .act = .terminal, .symbol = .terminal, .gap = gap });
             try l.append(a, .{ .words = "New window", .act = .window, .symbol = .window, .hint = "Ctrl N" });
+        }
+        if (app.told() and app.picked() == 0) {
+            try l.append(a, app.line(.details, .info));
+            l.items[l.items.len - 1].gap = true;
         }
         if (from < l.items.len) l.items[from].gap = from > 0;
     }
