@@ -1871,3 +1871,33 @@ test "startup: what runs, its memory, and the last boot" {
     try testing.expect(r.app.wheel(300, 600, 0, 120));
     try testing.expectEqual(@as(f32, 120), r.app.scrolls.getPtr(.startup).at);
 }
+
+test "paste: into the search of either page, and copied or cut from it" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 3, .mood = .served });
+    defer r.deinit();
+    const app = &r.app;
+    // Nobody types: it goes nowhere.
+    app.paste("films");
+    try testing.expectEqualStrings("", app.query.words.items);
+    app.key(.find);
+    app.paste("films\n");
+    try testing.expectEqualStrings("films", app.query.words.items);
+    try testing.expectEqualStrings("Films", r.first());
+    try testing.expectEqual(@as(usize, 1), app.rows.items.len);
+    app.copyPicked(false);
+    try testing.expect(!app.clip_asked);
+    app.query.mark = 1;
+    app.copyPicked(false);
+    try testing.expectEqualStrings("ilms", app.clip.items);
+    try testing.expect(app.clip_asked);
+    app.copyPicked(true);
+    try testing.expectEqualStrings("f", app.query.words.items);
+    try testing.expect(app.rows.items.len > 1);
+    try goTo(&r.p, .services);
+    app.key(.find);
+    app.paste("remote\nlogin");
+    try testing.expectEqualStrings("remote login", app.filter.words.items);
+    try testing.expectEqualStrings("f", app.query.words.items);
+    try testing.expectEqual(@as(usize, 1), app.services.rows.items.len);
+}

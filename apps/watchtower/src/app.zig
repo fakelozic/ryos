@@ -917,6 +917,23 @@ pub const App = struct {
         }
     }
 
+    /// Puts what is on the clipboard into the search. Nowhere, when nobody types there any more.
+    pub fn paste(app: *App, s: []const u8) void {
+        if (!app.typing) return;
+        app.field().paste(app.gpa, s);
+        app.queryChanged();
+    }
+    /// Copies what is picked in the search, and takes it out with `cut`.
+    pub fn copyPicked(app: *App, cut: bool) void {
+        const f = app.field();
+        const r = f.range();
+        if (r[0] == r[1]) return;
+        app.copy(f.words.items[r[0]..r[1]]);
+        if (!cut) return;
+        f.put(app.gpa, "");
+        app.queryChanged();
+    }
+
     pub fn copy(app: *App, s: []const u8) void {
         app.clip.clearRetainingCapacity();
         app.clip.appendSlice(app.gpa, s) catch return;

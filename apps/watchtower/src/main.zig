@@ -58,6 +58,9 @@ const Main = struct {
     folders: *const autostart.Folders,
     clipboard: input.Clipboard,
     clipboard_slot: usize = 0,
+    /// Pasted from another app, which may take its time.
+    pasted: ?input.clipboard.Reading = null,
+    paste_slot: ?usize = null,
     dark: dark_mod.Watch,
     dark_slot: ?usize = null,
     late_fonts: text.desktop.Late = .{},
@@ -130,6 +133,10 @@ const Main = struct {
         }
         const free = app.menu == null and app.dialog == null;
         if (app.typing and free) {
+            if (k.mods.ctrl and !held) {
+                if (k.isKey(.v)) return m.paste();
+                if (k.isKey(.c) or k.isKey(.x)) return app.copyPicked(k.isKey(.x));
+            }
             const f = app.field();
             const was = std.hash.Wyhash.hash(0, f.words.items);
             if (f.key(m.gpa, k)) {
@@ -169,6 +176,41 @@ const Main = struct {
             },
         };
         app.key(what);
+    }
+
+    /// The most bytes looked at; the search takes only the first of them.
+    const most_pasted = 1 << 20;
+
+    fn paste(m: *Main) void {
+        m.dropPaste();
+        switch (m.clipboard.paste(.text, most_pasted) catch .none) {
+            .none => {},
+            .now => |s| {
+                defer m.gpa.free(s);
+                m.app.paste(s);
+            },
+            .reading => |r| m.pasted = r,
+        }
+    }
+    fn dropPaste(m: *Main) void {
+        if (m.pasted) |*r| r.deinit();
+        m.pasted = null;
+    }
+    /// Takes what has come of it, and has the loop wait for the rest.
+    fn pasting(m: *Main, loop: *surface.Loop, now: u64) !void {
+        if (m.paste_slot) |i| loop.remove(i);
+        m.paste_slot = null;
+        const r = if (m.pasted) |*r| r else return;
+        // The search was left: nobody waits for it.
+        if (m.app.typing) if (r.step(now)) |whole| {
+            if (!whole) {
+                m.paste_slot = try loop.add(r.fd, std.os.linux.POLL.IN);
+                return loop.wakeAt(r.until);
+            }
+            m.app.paste(r.got.items);
+            m.ui.refresh();
+        } else |_| {};
+        m.dropPaste();
     }
 
     /// Ends what the person asked to be ended.
@@ -233,6 +275,7 @@ const Main = struct {
         if (loop.ready(m.clipboard_slot) != 0) m.clipboard.step(now);
         if (m.late_fonts.count > 0) _ = m.late_fonts.reap();
         while (m.seat.repeat(now)) |event| try m.take(event);
+        try m.pasting(loop, now);
         _ = m.window.surface.check(now);
         const s = &m.window.surface;
         const scale = s.wanted();
@@ -379,6 +422,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     };
     defer m.ui.deinit();
     defer m.clipboard.deinit();
+    defer m.dropPaste();
     defer m.fresh.arena.deinit();
     defer m.dark.deinit();
     app.dark = m.dark.dark;
@@ -419,6 +463,7 @@ test {
     _ = @import("detail.zig");
     _ = @import("inspect.zig");
     _ = @import("wire.zig");
+    _ = @import("field.zig");
     _ = @import("symbols.zig");
     _ = settings;
     _ = keeper;
