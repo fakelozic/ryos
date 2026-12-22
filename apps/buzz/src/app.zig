@@ -2068,7 +2068,7 @@ pub const App = struct {
 
     /// Takes what is picked, or the item at `row` alone when that isn't, along with the pointer.
     fn take(app: *App, row: usize) void {
-        if (app.choosing != null or app.ask != null or app.editing != .no or app.peek) return;
+        if (!app.free()) return;
         if (!app.item(row).picked) app.pickAlone(row);
         var arena: std.heap.ArenaAllocator = .init(app.gpa);
         const drag = app.gather(arena.allocator(), row) catch return arena.deinit();
@@ -2080,26 +2080,73 @@ pub const App = struct {
         app.animate(drag_mod.fade_ns);
         app.point();
     }
+    /// Files from another window or app are over this one: `paths` are what they are. False: there is
+    /// nothing to be done with them, or this is no moment for it.
+    pub fn welcome(app: *App, paths: jobs.Paths, now: u64) bool {
+        if (app.drag != null or !app.free()) return false;
+        app.now = now;
+        var arena: std.heap.ArenaAllocator = .init(app.gpa);
+        const drag = app.gatherGuests(arena.allocator(), paths) catch {
+            arena.deinit();
+            return false;
+        };
+        app.letGo();
+        app.closeMenu();
+        app.drag = drag;
+        app.drag.?.arena = arena;
+        app.hush();
+        return true;
+    }
+    /// Whether files can be brought by the pointer now: no question or name waits for an answer.
+    pub fn free(app: *const App) bool {
+        return app.choosing == null and app.ask == null and app.editing == .no and !app.peek;
+    }
+    fn gatherGuests(app: *const App, a: std.mem.Allocator, paths: jobs.Paths) !drag_mod.Drag {
+        var things: std.ArrayList(drag_mod.Thing) = .empty;
+        var d: drag_mod.Drag = .{ .arena = undefined, .things = &.{}, .row = null, .size = app.size, .since = app.now, .carrier = .desktop, .sure = false };
+        var in: Folder = .{};
+        for (paths) |path| {
+            const info = fs.infoAt(linux.AT.FDCWD, path, linux.AT.SYMLINK_NOFOLLOW) catch continue;
+            const folder = info.isDir() or if (fs.infoAt(linux.AT.FDCWD, path, 0)) |i| i.isDir() else |_| false;
+            const mine = try a.dupeSentinel(u8, path, 0);
+            if (try in.enter(a, mine)) d.stuck = true;
+            try things.append(a, .{ .path = mine, .real = try fs.joinPath(a, in.real, fs.baseName(mine)), .folder = folder });
+            if (folder and app.placeIn(mine)) d.place = try a.dupe(u8, fs.baseName(mine));
+        }
+        if (things.items.len == 0) return error.NotFound;
+        d.things = things.items;
+        return d;
+    }
+    /// The folder things are in, looked at once: most often they are all in one.
+    const Folder = struct {
+        path: []const u8 = "",
+        real: []const u8 = "",
+
+        /// Goes to the folder `path` is in. True when that is another one, and can't be written to.
+        fn enter(f: *Folder, a: std.mem.Allocator, path: []const u8) !bool {
+            const parent = fs.parentPath(path) orelse return error.NotFound;
+            if (std.mem.eql(u8, f.path, parent)) return false;
+            f.path = parent;
+            f.real = drag_mod.realPath(a, parent) orelse parent;
+            return !drag_mod.writable(try a.dupeSentinel(u8, parent, 0));
+        }
+    };
+    /// Whether one of the places is at `path` or in it.
+    fn placeIn(app: *const App, path: []const u8) bool {
+        for (app.places) |p| if (fs.isIn(p.path, path)) return true;
+        return false;
+    }
     fn gather(app: *const App, a: std.mem.Allocator, row: usize) !drag_mod.Drag {
         var things: std.ArrayList(drag_mod.Thing) = .empty;
         var d: drag_mod.Drag = .{ .arena = undefined, .things = &.{}, .row = row, .size = app.size, .since = app.now, .trashed = app.inTrash() };
-        // Most often they are all in one folder: that is looked at once.
-        var in: []const u8 = "";
-        var real: []const u8 = "";
+        var in: Folder = .{};
         for (app.order.items) |o| {
             const i = &app.listing.items[o];
             if (!i.picked) continue;
             const path = try app.pathOf(a, i);
-            const parent = fs.parentPath(path) orelse return error.NotFound;
-            if (!std.mem.eql(u8, in, parent)) {
-                in = parent;
-                real = drag_mod.realPath(a, parent) orelse parent;
-                if (!d.trashed and !drag_mod.writable(try a.dupeSentinel(u8, parent, 0))) d.stuck = true;
-            }
-            try things.append(a, .{ .path = path, .real = try fs.joinPath(a, real, fs.baseName(path)), .folder = i.folder, .ref = if (i.ref) |r| try r.dupe(a) else null, .name = try a.dupe(u8, if (i.from.len > 0) fs.baseName(i.from) else i.name) });
-            if (i.folder) for (app.places) |p| if (fs.isIn(p.path, path)) {
-                d.place = try a.dupe(u8, i.shown);
-            };
+            if (try in.enter(a, path) and !d.trashed) d.stuck = true;
+            try things.append(a, .{ .path = path, .real = try fs.joinPath(a, in.real, fs.baseName(path)), .folder = i.folder, .ref = if (i.ref) |r| try r.dupe(a) else null, .name = try a.dupe(u8, if (i.from.len > 0) fs.baseName(i.from) else i.name) });
+            if (i.folder and app.placeIn(path)) d.place = try a.dupe(u8, i.shown);
         }
         if (things.items.len == 0) return error.NotFound;
         d.things = things.items;
@@ -2127,7 +2174,7 @@ pub const App = struct {
         };
         if (f.scroll.any()) app.wheel(f);
         app.point();
-        if (f.released(b.left)) app.drop();
+        if (f.released(b.left)) _ = app.drop();
         return true;
     }
 
@@ -2161,15 +2208,16 @@ pub const App = struct {
         };
     }
     /// It was let go over the window: `took`, where the window takes it. If not, or when it was
-    /// given up, nothing is done, and a folder that can't take it says why.
-    pub fn carriedIn(app: *App, took: bool, now: u64) void {
+    /// given up, nothing is done, and a folder that can't take it says why. True: something was
+    /// begun.
+    pub fn carriedIn(app: *App, took: bool, now: u64) bool {
         app.now = now;
-        const d = &(app.drag orelse return);
+        const d = &(app.drag orelse return false);
         if (!took) if (d.over) |*o| if (o.lit != null) {
             d.over = null;
         };
-        app.drop();
-        app.catchUp();
+        defer app.catchUp();
+        return app.drop();
     }
 
     /// Finds the folder under what is dragged.
@@ -2189,11 +2237,8 @@ pub const App = struct {
             if (d.edge == null or d.edge.?.which != e.which) d.edge = .{ .which = e.which, .since = app.now, .last = app.now + drag_mod.wait_ns };
         } else d.edge = null;
         // While the list moves by, no folder in it is meant.
-        if (app.pulling(app.now) or app.scroll.moving(app.now)) {
-            d.over = null;
-            return;
-        }
-        if (draw_mod.hit(app, p)) |b| switch (b.act) {
+        const still = !app.pulling(app.now) and !app.scroll.moving(app.now);
+        if (still) if (draw_mod.hit(app, p)) |b| switch (b.act) {
             .go => |path| return d.set(path, .{ .button = b.r }),
             .beside => |n| if (fs.parentPath(app.listing.path)) |above| {
                 var buf: [linux.PATH_MAX]u8 = undefined;
@@ -2206,6 +2251,8 @@ pub const App = struct {
             var fixed: std.heap.FixedBufferAllocator = .init(&buf);
             if (app.pathOf(fixed.allocator(), app.item(row))) |path| return d.set(path, .{ .row = row }) else |_| {}
         };
+        // What comes from elsewhere can be let go anywhere in the list, for the folder shown.
+        if (d.row == null and l.items.contains(p[0], p[1])) return d.set(app.listing.path, .shown);
         d.over = null;
     }
 
@@ -2247,11 +2294,11 @@ pub const App = struct {
         app.point();
     }
 
-    /// The button came up: what was last drawn is done, or nothing.
-    fn drop(app: *App) void {
+    /// The button came up: what was last drawn is done, or nothing. True: something was begun.
+    fn drop(app: *App) bool {
         defer app.letGo();
         const d = &app.drag.?;
-        const o = &(d.over orelse return);
+        const o = &(d.over orelse return false);
         const kind = o.lit orelse {
             if (d.answer(app.mods.ctrl)) |a| if (a == .no) switch (a.no) {
                 .shut => app.say("Nothing can be put into {s}", .{app.called(o.path())}, false),
@@ -2259,22 +2306,26 @@ pub const App = struct {
                 .inside => app.say("A folder can't go into itself", .{}, false),
                 .here, .itself => {},
             };
-            return;
+            return false;
         };
-        if (app.now -| o.seen < drag_mod.seen_ns) return;
-        if (!d.still()) return app.say("{s} has changed, so nothing was moved", .{app.called(o.path())}, false);
-        const paths = d.paths() catch return;
-        if (paths.len == 0) return;
+        if (app.now -| o.seen < drag_mod.seen_ns) return false;
+        if (!d.still()) {
+            app.say("{s} has changed, so nothing was moved", .{app.called(o.path())}, false);
+            return false;
+        }
+        const paths = d.paths() catch return false;
+        if (paths.len == 0) return false;
         switch (kind) {
             .move, .copy => app.bring(o.path(), paths, kind == .move),
             .trash => app.do(.{ .discard = paths }),
             .restore => {
                 const a = d.arena.allocator();
                 var backs: std.ArrayList(jobs.Job.Back) = .empty;
-                for (d.things) |*t| backs.append(a, .{ .ref = t.ref orelse return, .path = fs.joinPath(a, o.path(), t.name) catch return }) catch return;
+                for (d.things) |*t| backs.append(a, .{ .ref = t.ref orelse return false, .path = fs.joinPath(a, o.path(), t.name) catch return false }) catch return false;
                 app.do(.{ .restore = backs.items });
             },
         }
+        return true;
     }
 
     /// Scrolls what is under the pointer.

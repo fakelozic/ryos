@@ -74,7 +74,7 @@ const Pen = struct {
     }
     /// Where what is dragged would go.
     fn target(p: Pen, r: Rect, radius: f32) void {
-        p.canvas.box(r, .{ .radius = radius, .exponent = round, .fill = p.c.active, .border = .{ .width = 1.5, .color = p.c.gold.withAlpha(0.75) } });
+        p.canvas.box(r, .{ .radius = radius, .exponent = round, .fill = p.c.active, .border = .{ .width = 1, .color = p.c.gold.withAlpha(0.75) } });
     }
     fn plate(p: Pen, r: Rect, radius: f32, color: Color) void {
         p.canvas.box(r, .{ .radius = radius, .exponent = round, .fill = color });
@@ -687,7 +687,7 @@ fn items(p: Pen) void {
     const top = app.top();
     const now = trash_mod.localTime(@intCast(zui.os.sys.wallNs() / std.time.ns_per_s));
     // What is dragged away looks as cut files do; what is copied stays as it is.
-    const away = if (app.drag) |*d| !d.copies(app.mods.ctrl) else false;
+    const away = if (app.drag) |*d| d.row != null and !d.copies(app.mods.ctrl) else false;
     const into: ?usize = if (taker(app)) |at| (if (at == .row) at.row else null) else null;
     var row = (l.lineAt(l.items.y, top) orelse 0) * l.across;
     while (row < n) : (row += 1) {
@@ -1212,7 +1212,8 @@ fn foot(p: Pen) void {
 /// What is picked, or how much there is.
 fn status(p: Pen, x: f32, mid: f32, end: f32, buf: *[400]u8) void {
     const app = p.app;
-    if (app.drag) |*d| return dragged(p, d, x, mid, end, buf);
+    // What another window brings is of interest once it can be let go here.
+    if (app.drag) |*d| if (d.row != null or taker(app) != null) return dragged(p, d, x, mid, end, buf);
     var size: [32]u8 = undefined;
     var room: [2][32]u8 = undefined;
     const first = if (app.looked()) |i| i.shown else if (app.picked() > 0) many(buf, app.picked(), "item") else many(buf, app.order.items.len, if (app.find.items.len > 0) "match" else "item");
@@ -1229,7 +1230,7 @@ fn status(p: Pen, x: f32, mid: f32, end: f32, buf: *[400]u8) void {
 /// the name gives way, not the folder.
 fn dragged(p: Pen, d: *const drag_mod.Drag, x: f32, mid: f32, end: f32, buf: *[400]u8) void {
     const app = p.app;
-    const what = if (d.things.len == 1) app.item(d.row).shown else many(buf[0..40], d.things.len, "item");
+    const what = if (d.things.len == 1) (if (d.row) |row| app.item(row).shown else fs.baseName(d.things[0].path)) else many(buf[0..40], d.things.len, "item");
     // Other apps never move what is in the trash.
     const copy = d.copies(app.mods.ctrl) or d.trashed and d.carrier == .desktop and app.pointer == null;
     const a = d.answer(app.mods.ctrl);
@@ -1388,7 +1389,7 @@ pub const held_px = 14 + carried_px + 18;
 fn held(p: Pen, d: *const drag_mod.Drag, at: [2]f32, alpha: f32) [2]f32 {
     const app = p.app;
     const c = p.c;
-    const i = app.item(d.row);
+    const i = app.item(d.row.?);
     const side_: f32 = carried_px;
     const box: Rect = .{ .x = at[0], .y = at[1], .w = side_, .h = side_ };
     const several = d.things.len > 1;
@@ -1476,6 +1477,8 @@ pub fn paint(app: *App, canvas: *draw.Canvas) void {
     defer app.scaled.end();
     canvas.clear(canvas.whole(), p.c.canvas);
     items(p);
+    // Let go anywhere in it, for the folder shown.
+    if (taker(app)) |at| if (at == .shown) canvas.box(l.items.inset(2), .{ .radius = 9, .exponent = round, .border = .{ .width = 1, .color = p.c.gold.withAlpha(0.75) } });
     side(p);
     info(p);
     // New panes come in out of the background.

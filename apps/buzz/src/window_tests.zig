@@ -1007,3 +1007,316 @@ test "drag: refused, given up, never taken, and not said to be over" {
     try w.settle();
     try w.has(&.{"notes.txt"}, &.{"music/notes.txt"});
 }
+
+// ── Files that another window drags over this one ──
+
+const Act = p.wl_data_device_manager.DndAction;
+const both = Act.copy | Act.move;
+
+/// Where nothing is but the list itself: under its last line.
+fn room(w: *Window) [2]i32 {
+    const l = w.m.app.layout();
+    return .{ @trunc((l.items.x + l.items.w / 2) * w.m.zoom), @trunc((l.items.bottom() - 60) * w.m.zoom) };
+}
+/// Another window drags `lines` (file addresses) to `at`, and has said what they are.
+fn guest(w: *Window, at: [2]i32, lines: []const u8, allows: u32) !void {
+    try desk(w, Desk.dragIn, .{ w.m.window.surface.id, at[0], at[1], &[_][]const u8{ uri_list, plain }, allows });
+    try w.give(uri_list, lines);
+    try w.hear();
+    _ = try w.passes(120 * ms);
+}
+/// The line round the list, where it is lit.
+fn rimOf(w: *Window) u32 {
+    const r = w.m.app.layout().items.inset(2).snap(@import("zoom.zig").scaled(.one, w.m.zoom));
+    return w.comp.pixel(w.m.window.surface.id, @intCast(@divTrunc(r.x0 + r.x1, 2)), @intCast(r.y1 - 1)).?;
+}
+fn guestTo(w: *Window, at: [2]i32) !void {
+    try desk(w, Desk.dragEvent, .{p.wl_data_device.Event{ .motion = .{ .time = 1, .x = .fromInt(at[0]), .y = .fromInt(at[1]) } }});
+    try w.hear();
+    _ = try w.passes(120 * ms);
+}
+fn guestLit(w: *Window, want: ?@import("drag.zig").Kind) !void {
+    const d = if (w.m.app.drag) |*d| d else return error.NothingDragged;
+    try testing.expectEqual(want, if (d.over) |*o| o.lit else null);
+}
+/// They are let go. The other window hears `state`.
+fn guestDrop(w: *Window, state: @TypeOf(@as(Desk, undefined).incoming.state)) !void {
+    try desk(w, Desk.dragInLetGo, .{});
+    try testing.expect(w.m.app.drag == null and w.m.guest == null);
+    try w.hear();
+    try testing.expectEqual(state, w.other.comp.incoming.state);
+    try testing.expectEqual(0, w.other.comp.problem_count);
+    try w.settle();
+    try w.pass();
+    try testing.expectEqual(null, w.m.guest_slot);
+}
+fn tellsUs(w: *Window, want: []const u8) !void {
+    try testing.expectEqualStrings(want, w.m.app.note[0..w.m.app.note_len]);
+}
+
+test "drag in: anywhere in the list is the folder shown; Ctrl copies; it comes back" {
+    var w: Window = undefined;
+    try w.init();
+    defer w.deinit();
+    const app = &w.m.app;
+    const in = &w.other.comp.incoming;
+    try w.room.file("music/song.txt", "la");
+    for ([_]f32{ 1, 1.5 }) |zoom| {
+        w.m.zoom = zoom;
+        try w.go("music");
+        app.pickName("song.txt");
+        app.note_len = 0;
+        _ = try w.passes(300 * ms);
+        const bare = w.picture();
+        try guest(&w, room(&w), try w.address("notes.txt\r\n"), both);
+        try testing.expect(in.accepted and in.prefers == Act.move);
+        try guestLit(&w, .move);
+        try testing.expect(app.drag.?.over.?.at == .shown);
+        const lit = w.picture();
+        const rim = rimOf(&w);
+        try testing.expect(lit != bare);
+        // Lying still it draws nothing and wakes nothing.
+        const before = w.frames();
+        try testing.expect(try w.passes(200 * ms) <= 2);
+        try testing.expectEqual(before, w.frames());
+        // On the bottom bar there is nothing to be let go into.
+        try guestTo(&w, .{ room(&w)[0], @as(i32, @trunc(app.size[1] * zoom)) - 12 });
+        try guestLit(&w, null);
+        try testing.expectEqual(bare, w.picture());
+        try testing.expect(rim != rimOf(&w));
+        // It leaves, and all is as it was.
+        try desk(&w, Desk.dragEvent, .{p.wl_data_device.Event{ .leave = .{} }});
+        try testing.expect(app.drag == null and app.pointer == null);
+        for (0..3) |_| try w.pass();
+        try testing.expectEqual(bare, w.picture());
+        // In again, and let go.
+        try guest(&w, room(&w), try w.address("notes.txt\r\n"), both);
+        try testing.expectEqual(lit, w.picture());
+        try guestDrop(&w, .finished);
+        try w.has(&.{"music/notes.txt"}, &.{"notes.txt"});
+        try testing.expectEqual(1, app.picked());
+        try w.key(.z, true);
+        app.mods = .{};
+        try w.settle();
+        try w.has(&.{"notes.txt"}, &.{"music/notes.txt"});
+        // The keys are the desktop's to read: the other window has the keyboard.
+        try guest(&w, room(&w), try w.address("notes.txt\r\n"), both);
+        try desk(&w, Desk.dragInKeys, .{Act.copy});
+        _ = try w.passes(120 * ms);
+        try guestLit(&w, .copy);
+        try guestDrop(&w, .finished);
+        try w.has(&.{ "notes.txt", "music/notes.txt" }, &.{});
+        try w.key(.z, true);
+        app.mods = .{};
+        try w.settle();
+        try w.has(&.{"notes.txt"}, &.{"music/notes.txt"});
+    }
+}
+
+test "drag in: a folder in the list, one that has it already, and several files" {
+    var w: Window = undefined;
+    try w.init();
+    defer w.deinit();
+    const app = &w.m.app;
+    // They are in the folder shown already: nothing to do there, and no sign that says no.
+    try guest(&w, room(&w), try w.address("notes.txt\r\n"), both);
+    try guestLit(&w, null);
+    try testing.expect(w.other.comp.incoming.accepted);
+    try guestDrop(&w, .cancelled);
+    try testing.expectEqual(0, app.note_len);
+    try testing.expectEqual(null, app.ask);
+    try w.has(&.{"notes.txt"}, &.{});
+    // Over a file it is the folder shown, over a folder that one.
+    try guest(&w, over(&w, "notes.txt"), try w.address("photo%202.jpg\r\n"), both);
+    try testing.expect(app.drag.?.over.?.at == .shown);
+    try guestTo(&w, over(&w, "music"));
+    try testing.expect(app.drag.?.over.?.at == .row);
+    try guestLit(&w, .move);
+    try guestDrop(&w, .finished);
+    try w.has(&.{"music/photo 2.jpg"}, &.{"photo 2.jpg"});
+    try tellsUs(&w, "Moved photo 2.jpg to music");
+    // A folder never goes into itself.
+    try guest(&w, over(&w, "music"), try w.address("music\r\n"), both);
+    try guestLit(&w, null);
+    try guestDrop(&w, .cancelled);
+    try w.go("docs/deep");
+    try guest(&w, room(&w), try w.address("docs\r\n"), both);
+    try guestLit(&w, null);
+    try testing.expect(!w.other.comp.incoming.accepted);
+    try guestDrop(&w, .cancelled);
+    // Two, a comment as the format has them, one that is gone, and an address on the web.
+    const lines = try w.room.arena.allocator().print("# two\r\n{s}\r\n{s}\r\n{s}\r\nhttps://x/y\r\n", .{ try w.address("notes.txt"), try w.address("gone.txt"), try w.address("photo%2010.jpg") });
+    try guest(&w, room(&w), lines, both);
+    try testing.expectEqual(2, app.drag.?.things.len);
+    try guestDrop(&w, .finished);
+    try w.has(&.{ "docs/deep/notes.txt", "docs/deep/photo 10.jpg" }, &.{ "notes.txt", "photo 10.jpg" });
+    try testing.expectEqual(2, app.picked());
+}
+
+test "drag in: a name that is taken is asked about" {
+    var w: Window = undefined;
+    try w.init();
+    defer w.deinit();
+    const app = &w.m.app;
+    try w.go("docs");
+    try guest(&w, room(&w), try w.address("notes.txt\r\n"), both);
+    try guestDrop(&w, .finished);
+    try testing.expectEqualStrings("notes.txt is already here", app.ask.?.words[0..app.ask.?.len]);
+    try w.has(&.{ "notes.txt", "docs/notes.txt" }, &.{});
+    // Until it is answered nothing more comes in.
+    try desk(&w, Desk.dragIn, .{ w.m.window.surface.id, 400, 300, &[_][]const u8{uri_list}, both });
+    try testing.expectEqual(null, w.other.comp.takeAsked());
+    try testing.expect(!w.other.comp.incoming.accepted);
+    try desk(&w, Desk.dragInLetGo, .{});
+    try testing.expect(w.m.guest == null and app.ask != null);
+}
+
+test "drag in: what may only be copied, the trash, and a folder that can't be written to" {
+    var w: Window = undefined;
+    try w.init();
+    defer w.deinit();
+    const app = &w.m.app;
+    try w.go("music");
+    // The other app keeps its own.
+    try guest(&w, room(&w), try w.address("notes.txt\r\n"), Act.copy);
+    try guestLit(&w, .copy);
+    try guestDrop(&w, .finished);
+    try w.has(&.{ "notes.txt", "music/notes.txt" }, &.{});
+    // The trash takes only what may be moved.
+    app.go(list.trash_path, .new);
+    try w.pass();
+    try guest(&w, room(&w), try w.address("notes.txt\r\n"), Act.copy);
+    try guestLit(&w, null);
+    try guestDrop(&w, .cancelled);
+    try w.has(&.{"notes.txt"}, &.{});
+    try guest(&w, room(&w), try w.address("notes.txt\r\n"), both);
+    try guestLit(&w, .trash);
+    try guestDrop(&w, .finished);
+    try w.has(&.{}, &.{"notes.txt"});
+    try tellsUs(&w, "notes.txt is in the trash");
+    try w.key(.z, true);
+    app.mods = .{};
+    try w.settle();
+    try w.has(&.{"notes.txt"}, &.{});
+    if (linux.getuid() == 0) return;
+    // Out of a folder that can't be written to there is only a copy; into one there is nothing.
+    const docs = try w.room.at("docs");
+    _ = try fs.ok(linux.fchmodat(linux.AT.FDCWD, docs, 0o555));
+    defer _ = linux.fchmodat(linux.AT.FDCWD, docs, 0o755);
+    try w.go("music/..");
+    try w.go("");
+    try guest(&w, over(&w, "docs"), try w.address("photo%202.jpg\r\n"), both);
+    try guestLit(&w, null);
+    try testing.expect(!w.other.comp.incoming.accepted);
+    try guestDrop(&w, .cancelled);
+    try guest(&w, room(&w), try w.address("docs/deep\r\n"), both);
+    try guestLit(&w, .copy);
+    try guestDrop(&w, .finished);
+    try w.has(&.{ "deep", "docs/deep" }, &.{});
+}
+
+test "drag in: nothing comes of what isn't files, is let go too soon, or is refused here" {
+    var w: Window = undefined;
+    try w.init();
+    defer w.deinit();
+    const app = &w.m.app;
+    const id = w.m.window.surface.id;
+    const comp = &w.other.comp;
+    try w.go("music");
+    const at = room(&w);
+    // Text alone isn't asked for.
+    try desk(&w, Desk.dragIn, .{ id, at[0], at[1], &[_][]const u8{plain}, both });
+    try testing.expectEqual(null, comp.takeAsked());
+    try guestDrop(&w, .cancelled);
+    // Pages of the web, files that are gone, nothing at all.
+    for ([_][]const u8{ "https://x/y\r\n", "file:///no/such/file\r\n", "" }) |lines| {
+        try guest(&w, at, lines, both);
+        try testing.expect(app.drag == null and !comp.incoming.accepted);
+        try guestTo(&w, .{ at[0] + 5, at[1] });
+        try testing.expectEqual(null, comp.takeAsked());
+        try guestDrop(&w, .cancelled);
+    }
+    // Let go before they are known, and what is said afterwards goes nowhere.
+    try desk(&w, Desk.dragIn, .{ id, at[0], at[1], &[_][]const u8{uri_list}, both });
+    try w.hear();
+    const late = comp.takeAsked().?;
+    try w.pass();
+    try testing.expect(w.m.guest_slot != null);
+    try guestDrop(&w, .cancelled);
+    sys.close(late);
+    // A name is typed while they are on their way.
+    try desk(&w, Desk.dragIn, .{ id, at[0], at[1], &[_][]const u8{uri_list}, both });
+    app.editing = .path;
+    try w.give(uri_list, try w.address("notes.txt\r\n"));
+    app.editing = .no;
+    try testing.expect(app.drag == null and w.m.guest != null);
+    try guestDrop(&w, .cancelled);
+    // Known, and let go before they were seen lit.
+    try desk(&w, Desk.dragIn, .{ id, at[0], at[1], &[_][]const u8{uri_list}, both });
+    try w.give(uri_list, try w.address("notes.txt\r\n"));
+    try w.hear();
+    try w.pass();
+    try testing.expect(comp.incoming.accepted);
+    try guestDrop(&w, .cancelled);
+    try w.has(&.{"notes.txt"}, &.{"music/notes.txt"});
+    // The other app stops half way: a part is no use, and the loop doesn't wait for ever.
+    try desk(&w, Desk.dragIn, .{ id, at[0], at[1], &[_][]const u8{uri_list}, both });
+    try w.hear();
+    const slow = comp.takeAsked().?;
+    defer sys.close(slow);
+    try sys.writeAll(slow, try w.address("notes.txt\r\n"));
+    try w.pass();
+    const until = w.m.guest.?.reading.?.until;
+    try testing.expect(w.loop.deadline != null and w.loop.deadline.? <= until);
+    try w.m.hearGuest(until);
+    try testing.expect(app.drag == null and w.m.guest.?.reading == null);
+    try guestDrop(&w, .cancelled);
+    // A list that is no folder takes nothing, but the places beside it do.
+    app.go(list.recent_path, .new);
+    try w.pass();
+    try guest(&w, at, try w.address("notes.txt\r\n"), both);
+    try testing.expect(app.drag != null and !comp.incoming.accepted);
+    try guestDrop(&w, .cancelled);
+    // Esc, where the desktop leaves it to us: not taken up again while it is here.
+    try w.go("music");
+    try guest(&w, at, try w.address("notes.txt\r\n"), both);
+    try guestLit(&w, .move);
+    try w.key(.escape, false);
+    try guestTo(&w, .{ at[0] + 5, at[1] });
+    try testing.expect(app.drag == null and !comp.incoming.accepted);
+    try guestDrop(&w, .cancelled);
+    // A name is being typed.
+    try guest(&w, at, try w.address("notes.txt\r\n"), both);
+    try desk(&w, Desk.dragEvent, .{p.wl_data_device.Event{ .leave = .{} }});
+    app.editing = .path;
+    try desk(&w, Desk.dragIn, .{ id, at[0], at[1], &[_][]const u8{uri_list}, both });
+    try testing.expectEqual(null, comp.takeAsked());
+    app.editing = .no;
+    try guestDrop(&w, .cancelled);
+    try w.has(&.{"notes.txt"}, &.{"music/notes.txt"});
+}
+
+test "drag: what another window moves out of a list leaves it" {
+    var w: Window = undefined;
+    try w.init();
+    defer w.deinit();
+    const app = &w.m.app;
+    w.room.b.fake.recents = &.{.{ .path = try w.room.at("docs/notes.txt"), .when = 1_700_000_000 }};
+    app.go(list.recent_path, .new);
+    try w.pass();
+    try takeHold(&w, "notes.txt");
+    try taken(&w);
+    try desk(&w, Desk.dragSource, .{p.wl_data_source.Event{ .dnd_drop_performed = .{} }});
+    // Everything else that was to be looked at has been.
+    _ = try w.passes(200 * ms);
+    try testing.expect(app.rowNamed("notes.txt") != null and !app.late and w.m.look_at == 0);
+    _ = try fs.ok(linux.renameat(linux.AT.FDCWD, try w.room.at("docs/notes.txt"), linux.AT.FDCWD, try w.room.at("music/notes.txt")));
+    _ = try w.passes(300 * ms);
+    try testing.expectEqual(null, app.rowNamed("notes.txt"));
+    // Undone there, they are back.
+    _ = try fs.ok(linux.renameat(linux.AT.FDCWD, try w.room.at("music/notes.txt"), linux.AT.FDCWD, try w.room.at("docs/notes.txt")));
+    _ = try w.passes(300 * ms);
+    try testing.expect(app.rowNamed("notes.txt") != null);
+    try w.go("docs");
+    for (w.m.watching_from) |x| try testing.expectEqual(-1, x);
+}

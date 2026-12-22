@@ -60,6 +60,14 @@ const Paste = struct {
     changed: bool = false,
 };
 
+/// Files that another window or app drags over this one.
+const Guest = struct {
+    /// Which they are, on its way. The app has them in `App.drag` once it is all there.
+    reading: ?input.clipboard.Reading = null,
+    /// Where they are meanwhile.
+    at: [2]f32,
+};
+
 pub const Main = struct {
     gpa: std.mem.Allocator,
     env: sys.Environ,
@@ -83,12 +91,19 @@ pub const Main = struct {
     press: u32 = 0,
     /// The picture the desktop carries with the pointer.
     held: ?surface.Surface = null,
+    /// What another window or app drags over this one, until it leaves or is let go.
+    guest: ?Guest = null,
+    /// The loop's slot for the pipe that says which files those are.
+    guest_slot: ?usize = null,
     /// Hands files to apps in a sandbox. Null in tests: it talks to the person's own bus.
     share: ?Share = null,
     /// inotify, what it watches, and when to look after it said something.
     watch: linux.fd_t,
     watching: i32 = -1,
     watching_above: i32 = -1,
+    /// The folders that files dragged out of a list (Recent, Starred) are in: another window may
+    /// move them, and then they leave the list, or bring them back.
+    watching_from: [8]i32 = @splat(-1),
     watched_path: std.ArrayList(u8) = .empty,
     look_at: u64 = 0,
     /// Disks came or went: the places are to be found again.
@@ -133,6 +148,7 @@ pub const Main = struct {
         try m.clip.handle(msg);
         if (m.clip.selection != was) m.clipChanged();
         if (m.clip.takeDrag()) |e| try m.carried(e);
+        if (m.clip.takeIncoming()) |e| try m.visited(e);
     }
 
     // ── Dragging, into other apps too ──
@@ -181,6 +197,7 @@ pub const Main = struct {
         const side: u32 = @ceil(draw_mod.held_px * m.zoom);
         h.configure(side, side);
         m.held = h;
+        if (m.app.isVirtual() and !d.trashed) m.watchFrom(d.things);
         try m.drawHeld();
     }
 
@@ -206,10 +223,87 @@ pub const Main = struct {
                 app.drag.?.copy = x == .copy;
                 app.dirty = true;
             },
-            .dropped => app.carriedIn(true, now),
-            .ended => app.carriedIn(false, now),
+            .dropped => _ = app.carriedIn(true, now),
+            .ended => _ = app.carriedIn(false, now),
         }
         try m.clip.acceptDrag(app.takes());
+    }
+
+    /// What another window or app does with the files it drags over this one.
+    fn visited(m: *Main, e: input.clipboard.Incoming) !void {
+        const app = &m.app;
+        const now = sys.monoNs();
+        switch (e) {
+            .over => |o| {
+                const at: [2]f32 = .{ @floatCast(o.x / m.zoom), @floatCast(o.y / m.zoom) };
+                if (m.guest) |*g| g.at = at else m.guest = .{ .at = at, .reading = if (app.free()) m.clip.readIncoming(.uris, 4 << 20) catch null else null };
+                if (m.bringing() != null) app.carriedTo(at, now);
+            },
+            .action => |x| if (m.bringing()) |d| {
+                d.sure = x != .none;
+                if (d.sure) d.copy = x == .copy;
+                app.dirty = true;
+            },
+            .out => m.endGuest(),
+            .dropped => {
+                const begun = m.bringing() != null and app.carriedIn(true, now);
+                m.endGuest();
+                return m.clip.finishIncoming(begun);
+            },
+        }
+        try m.greet();
+    }
+    /// What is dragged here from elsewhere, once it is known.
+    fn bringing(m: *Main) ?*drag_mod.Drag {
+        if (m.guest == null) return null;
+        return if (m.app.drag) |*d| (if (d.row == null) d else null) else null;
+    }
+    fn greet(m: *Main) !void {
+        if (m.guest != null) try m.clip.acceptIncoming(if (m.bringing()) |d| d.takes() else null);
+    }
+
+    /// Takes what has come of the files' addresses, without waiting for more.
+    pub fn hearGuest(m: *Main, now: u64) !void {
+        const g = if (m.guest) |*g| g else return;
+        const r = if (g.reading) |*r| r else return m.greet();
+        // One that is too slow, or gone, or brings no files is turned down until it leaves.
+        const whole = r.step(now) catch whole: {
+            r.got.clearRetainingCapacity();
+            break :whole true;
+        };
+        if (!whole) return;
+        defer {
+            r.deinit();
+            g.reading = null;
+        }
+        var arena: std.heap.ArenaAllocator = .init(m.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var paths: std.ArrayList([:0]const u8) = .empty;
+        var lines = std.mem.tokenizeAny(u8, r.got.items, "\r\n");
+        while (lines.next()) |line| if (try apps_mod.fromUri(a, line)) |path| try paths.append(a, path);
+        if (!m.app.welcome(paths.items, now)) return;
+        m.app.carriedTo(g.at, now);
+        try m.greet();
+    }
+    pub fn endGuest(m: *Main) void {
+        const g = if (m.guest) |*g| g else return;
+        if (g.reading) |*r| r.deinit();
+        if (m.bringing() != null) {
+            m.app.pointer = null;
+            m.app.letGo();
+            m.app.catchUp();
+        }
+        m.guest = null;
+    }
+    /// Has the loop wait for that pipe, if any.
+    fn watchGuest(m: *Main, loop: *surface.Loop) !void {
+        if (m.guest_slot) |i| loop.remove(i);
+        m.guest_slot = null;
+        if (m.guest) |*g| if (g.reading) |*r| {
+            m.guest_slot = try loop.add(r.fd, linux.POLL.IN);
+            loop.wakeAt(r.until);
+        };
     }
 
     /// The pointer's own events while files are dragged. True: they say nothing about the files.
@@ -606,6 +700,7 @@ pub const Main = struct {
         for ([_]i32{ m.watching, m.watching_above }) |w| if (w >= 0) {
             _ = linux.inotify_rm_watch(m.watch, w);
         };
+        m.leaveFrom();
         m.watching = -1;
         m.watching_above = -1;
         const path = m.app.listing.path;
@@ -624,6 +719,29 @@ pub const Main = struct {
         const title = m.gpa.dupeSentinel(u8, name, 0) catch return;
         defer m.gpa.free(title);
         if (m.title == null) m.window.setTitle(title) catch {};
+    }
+
+    fn watchFrom(m: *Main, things: []const drag_mod.Thing) void {
+        m.leaveFrom();
+        var n: usize = 0;
+        var last: []const u8 = "";
+        for (things) |*t| {
+            const in = fs.parentPath(t.path) orelse continue;
+            if (std.mem.eql(u8, in, last)) continue;
+            last = in;
+            const w = m.watchFolder(in, linux.IN.MOVED_FROM | linux.IN.DELETE | linux.IN.MOVED_TO | linux.IN.ONLYDIR | linux.IN.MASK_ADD);
+            // The list's own file may be in that folder: it is watched already, and stays so.
+            if (w < 0 or w == m.watching) continue;
+            m.watching_from[n] = w;
+            n += 1;
+            if (n == m.watching_from.len) return;
+        }
+    }
+    fn leaveFrom(m: *Main) void {
+        for (&m.watching_from) |*w| {
+            if (w.* >= 0) _ = linux.inotify_rm_watch(m.watch, w.*);
+            w.* = -1;
+        }
     }
 
     fn watchFolder(m: *Main, path: []const u8, mask: u32) i32 {
@@ -710,6 +828,7 @@ pub const Main = struct {
         while (m.seat.repeat(at)) |event| try m.take(event);
         m.clip.step(at);
         try m.carryOn(at);
+        try m.hearGuest(at);
         m.follow();
         try m.chrome.markOpaque(&m.window, true);
         const kept: Kept = .{ .view = m.app.view, .sort = m.app.sort, .art = m.app.art, .row_art = m.app.row_art, .preview = m.app.previews, .info = m.app.wide };
@@ -754,6 +873,7 @@ pub const Main = struct {
         loop.wakeAt(s.deadline());
         loop.wakeAt(m.clip.deadline());
         try m.watchPaste(loop);
+        try m.watchGuest(loop);
     }
 };
 
@@ -887,6 +1007,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     defer m.clip.deinit();
     defer m.app.deinit();
     defer m.endPaste();
+    defer m.endGuest();
     m.app.now = sys.monoNs();
     m.app.look = m.look.now;
     m.findPlaces();

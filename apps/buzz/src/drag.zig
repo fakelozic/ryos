@@ -62,7 +62,7 @@ pub const Thing = struct {
 pub const Over = struct {
     buf: [linux.PATH_MAX]u8 = undefined,
     len: usize = 0,
-    /// Its row, or its button.
+    /// Its row, or its button; or it is the folder shown, for what comes from another window.
     at: At,
     /// Which folder it is on the disk, to see that it still is when the button comes up.
     id: [2]u64 = .{ 0, 0 },
@@ -74,7 +74,7 @@ pub const Over = struct {
     /// Since when.
     seen: u64 = 0,
 
-    pub const At = union(enum) { row: usize, button: Rect };
+    pub const At = union(enum) { row: usize, button: Rect, shown };
 
     pub fn path(o: *const Over) []const u8 {
         return o.buf[0..o.len];
@@ -99,8 +99,9 @@ pub const Edge = enum { list_up, list_down, side_up, side_down };
 pub const Drag = struct {
     arena: std.heap.ArenaAllocator,
     things: []const Thing,
-    /// The row that was pressed: its picture goes along.
-    row: usize,
+    /// The row that was pressed: its picture goes along. Null: another window or app brings them,
+    /// and nothing of theirs is in the list.
+    row: ?usize,
     /// How large the window was.
     size: [2]f32,
     since: u64,
@@ -114,6 +115,8 @@ pub const Drag = struct {
     carrier: Carrier = .new,
     /// What the desktop makes of the keys held, while it has the pointer.
     copy: bool = false,
+    /// It also knows what the app they come from allows. Until it has said so, nothing is lit.
+    sure: bool = true,
     /// The end of a list that the pointer is at, and since when.
     edge: ?struct { which: Edge, since: u64, last: u64 } = null,
 
@@ -128,12 +131,29 @@ pub const Drag = struct {
 
     /// What the folder under the pointer would do; null: there is none.
     pub fn answer(d: *const Drag, ctrl: bool) ?Answer {
+        const a = d.would(ctrl) orelse return null;
+        return if (a == .yes and !d.sure) null else a;
+    }
+    fn would(d: *const Drag, ctrl: bool) ?Answer {
         const o = &(d.over orelse return null);
         if (o.no) |n| return .{ .no = n };
         if (o.trash) return if (d.place != null) .{ .no = .place } else if (d.stuck) .{ .no = .shut } else .{ .yes = .trash };
         if (d.trashed) return .{ .yes = .restore };
         if (d.copies(ctrl)) return .{ .yes = .copy };
         return if (d.place != null) .{ .no = .place } else .{ .yes = .move };
+    }
+
+    /// How the folder under the pointer takes what another window or app brings; null: it doesn't.
+    pub fn takes(d: *const Drag) ?zui.input.clipboard.Take {
+        const all: zui.input.clipboard.Take = .{ .kind = .uris, .move = !d.stuck };
+        return switch (d.would(false) orelse return null) {
+            .yes => |k| if (k == .trash) .{ .kind = .uris, .copy = false, .move = true } else all,
+            // Nothing comes of these, but letting go says why, or there is no need to.
+            .no => |n| switch (n) {
+                .here, .itself, .place => all,
+                .shut, .inside => null,
+            },
+        };
     }
 
     /// The folder `path` is under the pointer, at `at`; asks the disk about it only when it wasn't.

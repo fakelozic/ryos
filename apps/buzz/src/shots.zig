@@ -16,7 +16,7 @@ const draw = zui.draw;
 const sys = zui.os.sys;
 const linux = std.os.linux;
 
-const State = enum { home, downloads, grid, menu, columns, folder, notes, picked, rename, rename_grid, hover, question, note, progress, search, nothing, path, bare, sorting, more, places, deep, trash, recent, disk, empty, failed, peek, peek_text, box, many, preview, preview_grid, small_icons, large_icons, small_rows, large_rows, large_columns, narrow_preview, wide_preview, wide_columns, drag_list, drag_grid, drag_place, drag_copy, drag_path, drag_beside, drag_none, tip_copy, tip_folder, tip_back, tip_size, symbols, open_with, open, open_many, open_folder, open_folders, save };
+const State = enum { home, downloads, grid, menu, columns, folder, notes, picked, rename, rename_grid, hover, question, note, progress, search, nothing, path, bare, sorting, more, places, deep, trash, recent, disk, empty, failed, peek, peek_text, box, many, preview, preview_grid, small_icons, large_icons, small_rows, large_rows, large_columns, narrow_preview, wide_preview, wide_columns, drag_list, drag_grid, drag_place, drag_copy, drag_path, drag_beside, drag_none, drag_in, drag_in_grid, tip_copy, tip_folder, tip_back, tip_size, symbols, open_with, open, open_many, open_folder, open_folders, save };
 
 /// The state, its picture's name, whether it is dark, the scale in 120ths and the window's size.
 const Shot = struct { state: State, dark: bool = true, scale: u32 = 180, size: [2]u32 = .{ 958, 600 }, tag: []const u8 = "" };
@@ -78,7 +78,7 @@ pub fn main(init: std.process.Init) !void {
         for ([_][2]u32{ .{ 800, 560 }, .{ 655, 520 }, .{ 520, 480 }, .{ 360, 400 } }) |size| try all.append(a, .{ .state = s, .size = size, .tag = try a.print("-w{d}", .{size[0]}) });
         for ([_]u32{ 120, 240 }) |scale| try all.append(a, .{ .state = s, .scale = scale });
     }
-    for ([_]State{ .drag_list, .drag_grid, .drag_place, .drag_copy }) |s| {
+    for ([_]State{ .drag_list, .drag_grid, .drag_place, .drag_copy, .drag_in }) |s| {
         try all.append(a, .{ .state = s, .size = .{ 360, 400 }, .tag = "-w360" });
         for ([_]bool{ true, false }) |dark| for ([_]u32{ 120, 150, 240 }) |scale| try all.append(a, .{ .state = s, .dark = dark, .scale = scale });
     }
@@ -244,6 +244,15 @@ fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !
             b.move(r.x + r.w / 2, r.y + r.h / 2);
         },
         .symbols => {},
+        // From another window.
+        .drag_in, .drag_in_grid => {
+            if (state == .drag_in_grid) app.view = .grid;
+            app.pickName("Soft light.png");
+            std.debug.assert(app.welcome(&.{try a.printSentinel("{s}/Glass.jpg", .{wallpapers}, 0)}, app.now));
+            app.drag.?.sure = true;
+            const l = app.layout();
+            app.carriedTo(.{ l.items.x + l.items.w / 2, l.items.bottom() - 40 }, app.now);
+        },
         .drag_list, .drag_grid, .drag_place, .drag_copy, .drag_path, .drag_beside, .drag_none => {
             if (state == .drag_grid) {
                 app.view = .grid;
