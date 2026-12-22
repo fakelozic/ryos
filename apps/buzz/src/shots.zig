@@ -16,7 +16,7 @@ const draw = zui.draw;
 const sys = zui.os.sys;
 const linux = std.os.linux;
 
-const State = enum { home, downloads, grid, menu, columns, folder, notes, picked, rename, rename_grid, hover, question, note, progress, search, nothing, path, bare, sorting, more, places, deep, trash, recent, disk, empty, failed, peek, peek_text, box, many, preview, preview_grid, small_icons, large_icons, small_rows, large_rows, large_columns, narrow_preview, wide_preview, wide_columns, tip_copy, tip_folder, tip_back, tip_size, symbols, open_with, open, open_many, open_folder, open_folders, save };
+const State = enum { home, downloads, grid, menu, columns, folder, notes, picked, rename, rename_grid, hover, question, note, progress, search, nothing, path, bare, sorting, more, places, deep, trash, recent, disk, empty, failed, peek, peek_text, box, many, preview, preview_grid, small_icons, large_icons, small_rows, large_rows, large_columns, narrow_preview, wide_preview, wide_columns, drag_list, drag_grid, drag_place, drag_copy, drag_path, drag_beside, drag_none, tip_copy, tip_folder, tip_back, tip_size, symbols, open_with, open, open_many, open_folder, open_folders, save };
 
 /// The state, its picture's name, whether it is dark, the scale in 120ths and the window's size.
 const Shot = struct { state: State, dark: bool = true, scale: u32 = 180, size: [2]u32 = .{ 958, 600 }, tag: []const u8 = "" };
@@ -77,6 +77,10 @@ pub fn main(init: std.process.Init) !void {
     for ([_]State{ .small_rows, .large_rows, .large_columns, .narrow_preview, .wide_preview, .wide_columns, .tip_copy, .tip_folder, .tip_back }) |s| {
         for ([_][2]u32{ .{ 800, 560 }, .{ 655, 520 }, .{ 520, 480 }, .{ 360, 400 } }) |size| try all.append(a, .{ .state = s, .size = size, .tag = try a.print("-w{d}", .{size[0]}) });
         for ([_]u32{ 120, 240 }) |scale| try all.append(a, .{ .state = s, .scale = scale });
+    }
+    for ([_]State{ .drag_list, .drag_grid, .drag_place, .drag_copy }) |s| {
+        try all.append(a, .{ .state = s, .size = .{ 360, 400 }, .tag = "-w360" });
+        for ([_]bool{ true, false }) |dark| for ([_]u32{ 120, 150, 240 }) |scale| try all.append(a, .{ .state = s, .dark = dark, .scale = scale });
     }
     for ([_]bool{ true, false }) |dark| for ([_]u32{ 120, 150, 240 }) |scale| try all.append(a, .{ .state = .symbols, .dark = dark, .scale = scale });
     for (all.items) |s| {
@@ -188,7 +192,7 @@ fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !
     const wallpapers = try a.print("{s}/Wallpapers", .{downloads});
     if (state != .home) app.go(switch (state) {
         .grid, .rename_grid, .small_icons => home,
-        .columns, .folder, .large_columns, .wide_columns => wallpapers,
+        .columns, .folder, .large_columns, .wide_columns, .drag_beside => wallpapers,
         .notes => try a.print("{s}/Fonts", .{downloads}),
         .deep => try a.print("{s}/Dark/A rather long name for a folder/and another/one", .{wallpapers}),
         .trash => list.trash_path,
@@ -240,6 +244,32 @@ fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !
             b.move(r.x + r.w / 2, r.y + r.h / 2);
         },
         .symbols => {},
+        .drag_list, .drag_grid, .drag_place, .drag_copy, .drag_path, .drag_beside, .drag_none => {
+            if (state == .drag_grid) {
+                app.view = .grid;
+                app.go(downloads, .new);
+            }
+            if (state == .drag_copy) for ([_][]const u8{ "Boarding pass.pdf", "Field notes.md", "Soft light.png" }) |n| {
+                app.item(app.rowNamed(n).?).picked = true;
+            };
+            const from = app.rowNamed(if (state == .drag_beside) "Glass.jpg" else if (state == .drag_none) "Orbit.svg" else if (app.size[0] < 400) "Afterglow.jpg" else "Soft light.png").?;
+            app.cursor = from;
+            const p = b.row(from);
+            const f: [2]f32 = .{ p[0] - @as(f32, if (app.view == .grid or app.size[0] < 400) 0 else 120), p[1] };
+            _ = b.button(0x110, true, f[0], f[1]);
+            const r = switch (state) {
+                .drag_place => draw_mod.find(app, .{ .go = try a.print("{s}/Pictures", .{home}) }) orelse draw_mod.find(app, .{ .go = home }).?,
+                .drag_path => draw_mod.find(app, .{ .go = home }).?,
+                .drag_beside => draw_mod.find(app, .{ .beside = 1 }).?,
+                .drag_none => app.layout().item(5),
+                else => app.layout().item(app.rowNamed(if (state == .drag_grid) "Ryos assets" else "Wallpapers").?),
+            };
+            const at: [2]f32 = .{ r.x + r.w * @as(f32, if (state == .drag_grid) 0.55 else if (state == .drag_place or state == .drag_beside) 0.45 else 0.3), r.y + r.h * 0.55 };
+            app.now += std.time.ns_per_s;
+            b.move((f[0] + at[0]) / 2, (f[1] + at[1]) / 2);
+            b.move(at[0], at[1]);
+            app.mods = .{ .ctrl = state == .drag_copy };
+        },
         .open_with => {
             app.pickName("Afterglow.jpg");
             app.fileMenu(&.{ "Glance", "Gwenview", "Krita", "Firefox" }, .{ 330, 200 });

@@ -82,6 +82,8 @@ pub const Main = struct {
     watching_above: i32 = -1,
     watched_path: std.ArrayList(u8) = .empty,
     look_at: u64 = 0,
+    /// Disks came or went: the places are to be found again.
+    other_disks: bool = false,
     bell: usize = 0,
     news: usize = 0,
     look: look.Watch,
@@ -123,15 +125,24 @@ pub const Main = struct {
 
     pub fn take(m: *Main, event: input.Event) !void {
         const now = sys.monoNs();
+        const dragged = m.app.drag != null;
         switch (event) {
             .key => |*e| {
-                if (zoom_mod.keyAsks(e)) |asked| return m.setZoom(zoom_mod.next(m.zoom, asked));
+                // Files being dragged know only Esc.
+                if (m.app.drag == null) if (zoom_mod.keyAsks(e)) |asked| return m.setZoom(zoom_mod.next(m.zoom, asked));
                 try m.want(m.app.key(e, now));
             },
-            .modifiers => |mods| m.app.mods = mods,
+            .modifiers => |mods| {
+                m.app.mods = mods;
+                // With Ctrl what is dragged is copied.
+                if (m.app.drag != null) m.app.dirty = true;
+            },
+            // Without the keys Esc and Ctrl can't be heard.
+            .focus => |x| if (!x.in) m.app.letGo(),
+            .devices => |d| if (d.cancelled) m.app.letGo(),
             .pointer => |*f| {
                 if (f.left != 0) m.edge = 0;
-                if (f.surface != 0) m.edge = m.chrome.edgeAt(&m.window, f.x, f.y);
+                if (f.surface != 0) m.edge = if (m.app.holding()) 0 else m.chrome.edgeAt(&m.window, f.x, f.y);
                 if (m.edge != 0 and f.pressed(input.pointer.button.left)) {
                     return m.window.resize(m.seat.id, m.seat.lastSerial(), m.edge);
                 }
@@ -139,15 +150,18 @@ pub const Main = struct {
                 g.x /= m.zoom;
                 g.y /= m.zoom;
                 // Ctrl with the wheel zooms, as in Chromium: up is bigger.
-                if (m.app.mods.ctrl and g.scroll.steps120[1] != 0) {
+                if (m.app.drag == null and m.app.mods.ctrl and g.scroll.steps120[1] != 0) {
                     m.setZoom(zoom_mod.next(m.zoom, if (g.scroll.steps120[1] < 0) .in else .out));
                     g.scroll = .{};
                 }
                 try m.want(m.app.mouse(&g, now));
                 _ = try m.seat.setCursor(input.Shape.forEdge(m.edge) orelse m.app.shape());
+                return;
             },
-            else => {},
+            else => return,
         }
+        // Keys change the cursor only while files are dragged, or were until now.
+        if (m.app.drag != null or dragged) _ = try m.seat.setCursor(m.app.shape());
     }
 
     fn setZoom(m: *Main, zoom: f32) void {
@@ -291,7 +305,7 @@ pub const Main = struct {
         };
         // A question on the screen is answered first: files may bring one of their own, and text
         // would change what is picked under it.
-        if (!p.whole or m.app.ask != null) return;
+        if (!p.whole or m.app.ask != null or m.app.holding()) return;
         const got = r.got.items;
         switch (p.kind) {
             .files, .text => if (try m.land(p.kind, got, false)) return m.endPaste(),
@@ -565,7 +579,14 @@ pub const Main = struct {
         if (m.arrivals[1]) |i| if (loop.ready(i) != 0 and m.counts.take()) {
             m.app.dirty = true;
         };
-        if (m.mounts) |i| if (loop.ready(i) != 0) m.findPlaces();
+        if (m.mounts) |i| if (loop.ready(i) != 0) {
+            m.other_disks = true;
+        };
+        // They move the places about, which must not happen under what is held.
+        if (m.other_disks and !m.app.holding()) {
+            m.other_disks = false;
+            m.findPlaces();
+        }
         if (loop.ready(m.news) != 0) {
             // A copy writing many files: a few looks a second are enough.
             if (m.heard() and m.look_at == 0) m.look_at = at + 120 * ms;
@@ -576,6 +597,7 @@ pub const Main = struct {
                 m.app.reload();
             } else loop.wakeAt(m.look_at);
         }
+        m.app.catchUp();
         _ = m.window.surface.check(at);
         while (m.seat.repeat(at)) |event| try m.take(event);
         m.clip.step(at);
@@ -604,6 +626,7 @@ pub const Main = struct {
         }
         if (m.app.dirty or m.app.moving(at)) s.damageAll();
         m.app.dirty = false;
+        const dragged = m.app.drag != null;
         if (m.window.wantsFrame()) if (try m.window.begin()) |frame| {
             var canvas = frame.canvas();
             canvas.scale = zoom_mod.scaled(frame.scale, m.zoom);
@@ -613,6 +636,8 @@ pub const Main = struct {
             try m.window.present(&frame);
             // What moved gets one more frame, to land exactly where it is going.
             if (m.app.moving(at)) s.damageAll();
+            // A drag may have begun or ended just now, or the list moved under one that lies still.
+            if (dragged or m.app.drag != null) _ = try m.seat.setCursor(m.app.shape());
         };
         loop.wakeAt(m.seat.deadline());
         loop.wakeAt(s.deadline());
@@ -798,6 +823,7 @@ test {
     _ = @import("file_tests.zig");
     _ = @import("app_tests.zig");
     _ = @import("view_tests.zig");
+    _ = @import("drag_tests.zig");
     _ = @import("preview_tests.zig");
     _ = @import("window_tests.zig");
     _ = @import("data_tests.zig");

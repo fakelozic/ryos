@@ -17,6 +17,7 @@ const Field = @import("field.zig").Field;
 const Space = @import("extras.zig").Space;
 const Symbol = @import("symbols.zig").Name;
 const draw_mod = @import("draw.zig");
+const drag_mod = @import("drag.zig");
 
 const linux = std.os.linux;
 const text = zui.text;
@@ -181,6 +182,16 @@ pub const Spot = struct { what: enum { field, name, find }, opened: u32 = 0 };
 
 const Kept = struct { r: jobs.Result };
 
+/// An item with the button down on it, and what happens when that comes up there and nothing was
+/// dragged: the folder opens; the file is picked alone and its preview comes; with Ctrl, the item
+/// is no longer picked; or it is only scrolled into view.
+pub const Pressed = struct {
+    row: usize,
+    then: enum { open, look, unpick, show },
+    /// The pointer has been off the item: letting go does nothing, also back on it.
+    strayed: bool = false,
+};
+
 pub const App = struct {
     gpa: std.mem.Allocator,
     fonts: *const text.Fonts,
@@ -274,8 +285,12 @@ pub const App = struct {
     down: bool = false,
     mods: input.Mods = .{},
     last_click: struct { row: usize = 0, when: u64 = 0, at: [2]f32 = .{ 0, 0 } } = .{},
-    /// The left button is down here: on a folder, which opens when it comes up, or on the bar.
-    held: ?struct { on: union(enum) { folder: usize, bar }, at: [2]f32 } = null,
+    /// The left button is down here: on an item, or on the bar.
+    held: ?struct { on: union(enum) { item: Pressed, bar }, at: [2]f32, when: u64 = 0 } = null,
+    /// Files being dragged. While there are any the list stands still (`holding`).
+    drag: ?drag_mod.Drag = null,
+    /// The folder is to be read again once nothing is held.
+    late: bool = false,
     /// The last click that went to another folder or pressed the bar, and where: one right after it
     /// is the second half of a double click.
     went: ?struct { at: [2]f32, when: u64, bar: bool = false } = null,
@@ -297,6 +312,7 @@ pub const App = struct {
 
     pub fn deinit(app: *App) void {
         app.closeMenu();
+        app.forget();
         app.dropPending();
         app.dropCut();
         app.dropComing();
@@ -328,7 +344,7 @@ pub const App = struct {
         return zui.ui.anim.easeOut(std.math.clamp(@as(f32, @floatFromInt(app.now -| from)) / @as(f32, @floatFromInt(long)), 0, 1));
     }
     pub fn moving(app: *const App, now: u64) bool {
-        return now < app.awake_until or app.scroll.moving(now);
+        return now < app.awake_until or app.scroll.moving(now) or app.pulling(now);
     }
     /// When the window should look again though nothing happened.
     pub fn wake(app: *App, now: u64) ?u64 {
@@ -338,6 +354,8 @@ pub const App = struct {
             if (app.menu) |*m| (if (m.beside) |b| (if (b.left > 0) b.left + linger_ns else null) else null) else null,
             if (app.note_len > 0) app.note_until else null,
             if (app.tip.out) null else app.tip.from,
+            app.due(),
+            if (app.drag) |*d| (if (d.edge) |e| (if (now < e.since + drag_mod.wait_ns) e.since + drag_mod.wait_ns else null) else null) else null,
         }) |at| if (at) |t| {
             first = @max(now, @min(t, first orelse t));
         };
@@ -500,6 +518,12 @@ pub const App = struct {
     }
 
     pub fn reload(app: *App) void {
+        // What is held must stay under the hand.
+        if (app.holding()) {
+            app.late = true;
+            return;
+        }
+        app.late = false;
         const path = app.gpa.dupe(u8, app.listing.path) catch return;
         defer app.gpa.free(path);
         if (app.editing == .name) return;
@@ -526,6 +550,8 @@ pub const App = struct {
     }
 
     fn arrange(app: *App) void {
+        // Rows are about to be others: nothing is held any more.
+        app.forget();
         const at: ?u32 = if (app.cursor) |c| if (c < app.order.items.len) app.order.items[c] else null else null;
         list.arrange(app.gpa, &app.order, app.listing.items, app.find.items, app.sorted(), app.hidden) catch {};
         if (app.choosing) |*c| if (c.kind != .save) {
@@ -637,12 +663,16 @@ pub const App = struct {
     }
 
     fn pickOnly(app: *App, row: usize) void {
+        app.pickAlone(row);
+        app.show(row);
+    }
+    /// The same, where nothing may move yet: the button is still down.
+    fn pickAlone(app: *App, row: usize) void {
         app.pickNone();
         app.item(row).picked = true;
         app.info_top = 0;
         app.cursor = row;
         app.anchor = row;
-        app.show(row);
     }
 
     /// Where an item stands in the window, to bring it back there when everything around it moves.
@@ -730,14 +760,16 @@ pub const App = struct {
             app.item(r).picked = true;
         };
         app.cursor = row;
-        app.show(row);
     }
 
     fn step(app: *App, to: isize, more: bool) void {
         const n: isize = @intCast(app.order.items.len);
         if (n == 0) return;
         const r: usize = @intCast(std.math.clamp(to, 0, n - 1));
-        if (more and app.cursor != null and !app.oneOnly()) app.pickTo(r) else {
+        if (more and app.cursor != null and !app.oneOnly()) {
+            app.pickTo(r);
+            app.show(r);
+        } else {
             app.bringPreview(r);
             app.pickOnly(r);
         }
@@ -795,7 +827,7 @@ pub const App = struct {
         app.dirty = true;
     }
 
-    fn do(app: *App, job: jobs.Job) void {
+    pub fn do(app: *App, job: jobs.Job) void {
         app.worker.add(job) catch app.say("The computer ran out of memory", .{}, false);
         app.dirty = true;
     }
@@ -1069,7 +1101,7 @@ pub const App = struct {
         // "here" only while that is the folder they see.
         const seen = std.mem.eql(u8, into, app.listing.path);
         const in = if (seen) "" else "in ";
-        const where = if (seen) "here" else short(fs.baseName(into));
+        const where = if (seen) "here" else app.called(into);
         const s = (if (clashes == 1) std.fmt.bufPrint(&ask.words, "{s} is already {s}{s}", .{ short(one), in, where }) else std.fmt.bufPrint(&ask.words, "{d} of these are already {s}{s}", .{ clashes, in, where })) catch return arena.deinit();
         ask.len = s.len;
         app.ask = ask;
@@ -1123,7 +1155,14 @@ pub const App = struct {
         to.append(app.gpa, .{ .r = r }) catch mine.deinit();
     }
 
+    /// What the folder `path` is called on the screen.
+    pub fn called(app: *const App, path: []const u8) []const u8 {
+        for (app.places) |p| if (std.mem.eql(u8, p.path, path)) return p.name;
+        return short(fs.baseName(path));
+    }
+
     fn tell(app: *App, r: *const jobs.Result) void {
+        var name: [brief_most]u8 = undefined;
         if (r.trouble.count > 0) {
             const what = switch (r.kind) {
                 .copy => "copy",
@@ -1135,13 +1174,25 @@ pub const App = struct {
                 .folder => "make",
                 .undo => "undo",
             };
-            if (r.trouble.count == 1) return app.say("Couldn't {s} {s}: {s}", .{ what, r.trouble.name(), fs.say(r.trouble.err) }, r.steps.len > 0);
-            return app.say("Couldn't {s} {s} and {d} more: {s}", .{ what, r.trouble.name(), r.trouble.count - 1, fs.say(r.trouble.err) }, r.steps.len > 0);
+            if (r.trouble.count == 1) return app.say("Couldn't {s} {s}: {s}", .{ what, brief(&name, r.trouble.name()), fs.say(r.trouble.err) }, r.steps.len > 0);
+            return app.say("Couldn't {s} {s} and {d} more: {s}", .{ what, brief(&name, r.trouble.name()), r.trouble.count - 1, fs.say(r.trouble.err) }, r.steps.len > 0);
         }
         if (r.stopped) return app.say("Stopped", .{}, r.steps.len > 0);
+        // The folder they are all in now.
+        const into: ?[]const u8 = for (r.places, 0..) |p, n| {
+            const in = fs.parentPath(p) orelse break null;
+            if (!std.mem.eql(u8, in, fs.parentPath(r.places[0]).?)) break null;
+            if (n + 1 == r.places.len) break in;
+        } else null;
         switch (r.kind) {
-            .discard => if (r.worked == 1) app.say("{s} is in the trash", .{r.name}, true) else app.say("{d} things are in the trash", .{r.worked}, true),
-            .restore => if (r.worked == 1) app.say("{s} is back where it was", .{r.name}, true) else app.say("{d} things are back where they were", .{r.worked}, true),
+            .discard => if (r.worked == 1) app.say("{s} is in the trash", .{brief(&name, r.name)}, true) else app.say("{d} things are in the trash", .{r.worked}, true),
+            // To where they were, or where they were dragged to.
+            .restore => if (r.worked == 1) app.say("{s} is back in {s}", .{ brief(&name, r.name), app.called(into orelse return) }, true) else if (into) |in| app.say("{d} things are back in {s}", .{ r.worked, app.called(in) }, true) else app.say("{d} things are back where they were", .{r.worked}, true),
+            // Only what went somewhere they don't see needs a word.
+            .copy, .move => if (into) |in| if (!std.mem.eql(u8, in, app.listing.path)) {
+                const verb = if (r.kind == .copy) "Copied" else "Moved";
+                if (r.worked == 1) app.say("{s} {s} to {s}", .{ verb, brief(&name, r.name), app.called(in) }, r.steps.len > 0) else app.say("{s} {d} things to {s}", .{ verb, r.worked, app.called(in) }, r.steps.len > 0);
+            },
             .undo => app.say("{s}", .{@as([]const u8, if (r.again) "Done again" else "Undone")}, false),
             else => {},
         }
@@ -1283,6 +1334,13 @@ pub const App = struct {
     pub fn key(app: *App, e: *const input.KeyEvent, now: u64) Want {
         app.now = now;
         app.mods = e.mods;
+        defer app.catchUp();
+        if (app.drag != null) {
+            // Ctrl may have changed what letting go does.
+            app.dirty = true;
+            if (e.down() and e.key == .escape) app.letGo();
+            return .nothing;
+        }
         if (!e.down()) return .nothing;
         app.hush();
         const held = e.state == .repeated;
@@ -1733,6 +1791,8 @@ pub const App = struct {
     pub const Showing = enum { ask, busy, note, files };
     pub fn showing(app: *const App) Showing {
         if (app.ask != null) return .ask;
+        // What is dragged, and where to.
+        if (app.drag != null) return .files;
         if (app.worker.now()) |n| if (app.now -| n.since > 250 * ms) return .busy;
         if (app.note_len > 0 and app.note_until > app.now) return .note;
         return .files;
@@ -1742,6 +1802,7 @@ pub const App = struct {
 
     /// Finds what is under the pointer.
     fn point(app: *App) void {
+        if (app.drag != null) return app.aim();
         const p = app.pointer;
         var row: ?usize = null;
         var hot: ?Rect = null;
@@ -1761,6 +1822,11 @@ pub const App = struct {
 
     pub fn shape(app: *App) input.Shape {
         if (app.edging != null) return .col_resize;
+        // Our own sign says whether they are copied: the pointer would bring a second one.
+        if (app.drag) |*d| return if (d.answer(app.mods.ctrl)) |a| switch (a) {
+            .yes => .grabbing,
+            .no => |n| if (n == .here or n == .itself) .grabbing else .no_drop,
+        } else .grabbing;
         const p = app.pointer orelse return .default;
         const l = app.layout();
         if (app.menu == null and !app.down and app.onEdge(&l, p)) return .col_resize;
@@ -1772,12 +1838,13 @@ pub const App = struct {
         const b = input.pointer.button;
         if (f.left != 0) app.pointer = null;
         if (f.surface != 0) app.pointer = .{ f.x, f.y };
+        defer app.catchUp();
+        if (app.drag != null) if (app.dragOn(f)) return .nothing;
         if (f.scroll.any()) app.wheel(f);
         app.point();
         app.rests(f);
         if (f.pressed(b.side) or f.pressed(b.back)) app.travel(&app.behind, &app.ahead);
         if (f.pressed(b.extra) or f.pressed(b.forward)) app.travel(&app.ahead, &app.behind);
-        const p = app.pointer orelse return .nothing;
         if (f.released(b.left) or f.cancelled) {
             if (app.sweep != null or app.held != null) app.dirty = true;
             app.sweep = null;
@@ -1787,18 +1854,25 @@ pub const App = struct {
             app.edging = null;
             const held = app.held;
             app.held = null;
-            // A folder opens when the button comes up on it.
-            if (held) |h| if (h.on == .folder and !f.cancelled and app.hover == h.on.folder and opens(app.item(h.on.folder))) {
-                app.went = .{ .at = p, .when = now };
-                app.enter(app.item(h.on.folder));
+            if (held) |h| if (h.on == .item and !h.on.item.strayed and !f.cancelled and app.hover == h.on.item.row) {
+                app.clicked(h.on.item, app.pointer.?);
                 return .nothing;
             };
         }
-        if (app.held) |h| if (@max(@abs(p[0] - h.at[0]), @abs(p[1] - h.at[1])) > still_px) {
-            app.held = null;
-            app.dirty = true;
-            if (h.on == .bar) return .drag;
-        };
+        const p = app.pointer orelse return .nothing;
+        if (app.held) |*h| {
+            if (h.on == .bar) {
+                if (@max(@abs(p[0] - h.at[0]), @abs(p[1] - h.at[1])) > still_px) {
+                    app.held = null;
+                    app.dirty = true;
+                    return .drag;
+                }
+            } else if (app.due()) |t| {
+                if (app.hover != h.on.item.row) h.on.item.strayed = true;
+                if (now >= t) app.begin();
+                if (app.drag != null) return .nothing;
+            }
+        }
         if (app.sliding) |r| {
             app.slide(r, p[0]);
             return .nothing;
@@ -1907,22 +1981,259 @@ pub const App = struct {
         const twice = app.last_click.row == row and now -| app.last_click.when < twice_ns;
         app.last_click = .{ .row = row, .when = if (twice) 0 else now, .at = p };
         const alone = app.oneOnly();
+        const i = app.item(row);
+        // Nothing opens, comes or moves while the button is down: this may become a drag, and the
+        // folder it is for must stay where they see it.
+        var pressed: Pressed = .{ .row = row, .then = .show };
         if (app.mods.shift and !alone) app.pickTo(row) else if (app.mods.ctrl and !alone) {
-            app.item(row).picked = !app.item(row).picked;
-            app.cursor = row;
-            app.anchor = row;
-        } else {
-            if (opens(app.item(row))) {
-                app.held = .{ .on = .{ .folder = row }, .at = p };
-                return .nothing;
+            if (i.picked) pressed.then = .unpick else {
+                i.picked = true;
+                app.cursor = row;
+                app.anchor = row;
             }
+        } else if (opens(i)) {
+            pressed.then = .open;
+        } else {
             if (twice) return app.open();
-            app.bringPreview(row);
-            app.pickOnly(row);
+            pressed.then = .look;
+            // One of several: all of them may be about to be dragged.
+            if (!i.picked or app.picked() == 1) app.pickAlone(row);
             // Saving over a file, or under nearly its name.
-            if (app.choosing) |*c| if (c.kind == .save and !app.item(row).folder) c.name.set(app.gpa, app.item(row).shown, fs.stemEnd(app.item(row).shown));
+            if (app.choosing) |*c| if (c.kind == .save and !app.item(row).folder) c.name.set(app.gpa, i.shown, fs.stemEnd(i.shown));
         }
+        app.held = .{ .on = .{ .item = pressed }, .at = p, .when = now };
         return .nothing;
+    }
+
+    /// The button came up on the item it went down on, and nothing was dragged.
+    fn clicked(app: *App, on: Pressed, p: [2]f32) void {
+        app.dirty = true;
+        switch (on.then) {
+            .open => if (opens(app.item(on.row))) {
+                app.went = .{ .at = p, .when = app.now };
+                return app.enter(app.item(on.row));
+            },
+            .look => {
+                app.bringPreview(on.row);
+                app.pickAlone(on.row);
+            },
+            .unpick => {
+                app.item(on.row).picked = false;
+                app.cursor = on.row;
+                app.anchor = on.row;
+            },
+            .show => {},
+        }
+        app.show(on.row);
+    }
+
+    // ── Dragging ──
+
+    /// Whether the button is down on an item, or files are being dragged.
+    pub fn holding(app: *const App) bool {
+        return app.drag != null or if (app.held) |h| h.on == .item else false;
+    }
+    /// Lets go of it all: nothing is opened, moved or copied.
+    pub fn letGo(app: *App) void {
+        if (!app.holding()) return;
+        app.forget();
+        app.point();
+    }
+    fn forget(app: *App) void {
+        if (!app.holding()) return;
+        if (app.drag) |*d| d.deinit();
+        app.drag = null;
+        app.held = null;
+        app.dirty = true;
+    }
+    /// Reads the folder again if that had to wait.
+    pub fn catchUp(app: *App) void {
+        if (app.late and !app.holding()) app.reload();
+    }
+
+    /// When the press on an item becomes a drag, now that the pointer is far enough from there; null:
+    /// it isn't. The hand may lie still by then, so `wake` asks for that moment.
+    fn due(app: *const App) ?u64 {
+        const h = app.held orelse return null;
+        const p = app.pointer orelse return null;
+        if (h.on != .item or @max(@abs(p[0] - h.at[0]), @abs(p[1] - h.at[1])) <= drag_mod.least_px) return null;
+        return h.when + drag_mod.least_ns;
+    }
+    fn begin(app: *App) void {
+        const row = app.held.?.on.item.row;
+        app.held = null;
+        app.dirty = true;
+        app.take(row);
+    }
+
+    /// Takes what is picked, or the item at `row` alone when that isn't, along with the pointer.
+    fn take(app: *App, row: usize) void {
+        if (app.choosing != null or app.ask != null or app.editing != .no or app.peek) return;
+        if (!app.item(row).picked) app.pickAlone(row);
+        var arena: std.heap.ArenaAllocator = .init(app.gpa);
+        const drag = app.gather(arena.allocator(), row) catch return arena.deinit();
+        app.drag = drag;
+        app.drag.?.arena = arena;
+        app.last_click.when = 0;
+        app.went = null;
+        app.hush();
+        app.animate(drag_mod.fade_ns);
+        app.point();
+    }
+    fn gather(app: *const App, a: std.mem.Allocator, row: usize) !drag_mod.Drag {
+        var things: std.ArrayList(drag_mod.Thing) = .empty;
+        var d: drag_mod.Drag = .{ .arena = undefined, .things = &.{}, .row = row, .size = app.size, .since = app.now, .trashed = app.inTrash() };
+        // Most often they are all in one folder: that is looked at once.
+        var in: []const u8 = "";
+        var real: []const u8 = "";
+        for (app.order.items) |o| {
+            const i = &app.listing.items[o];
+            if (!i.picked) continue;
+            const path = try app.pathOf(a, i);
+            const parent = fs.parentPath(path) orelse return error.NotFound;
+            if (!std.mem.eql(u8, in, parent)) {
+                in = parent;
+                real = drag_mod.realPath(a, parent) orelse parent;
+                if (!d.trashed and !drag_mod.writable(try a.dupeSentinel(u8, parent, 0))) d.stuck = true;
+            }
+            try things.append(a, .{ .path = path, .real = try fs.joinPath(a, real, fs.baseName(path)), .folder = i.folder, .ref = if (i.ref) |r| try r.dupe(a) else null, .name = try a.dupe(u8, if (i.from.len > 0) fs.baseName(i.from) else i.name) });
+            if (i.folder) for (app.places) |p| if (fs.isIn(p.path, path)) {
+                d.place = try a.dupe(u8, i.shown);
+            };
+        }
+        if (things.items.len == 0) return error.NotFound;
+        d.things = things.items;
+        return d;
+    }
+
+    /// The pointer did something while files are dragged. False: it is no longer about them.
+    fn dragOn(app: *App, f: *const input.Frame) bool {
+        const b = input.pointer.button;
+        app.dirty = true;
+        if (f.released(b.left) or f.cancelled or f.left != 0) app.down = false;
+        // A release that never came: this press is one of its own.
+        if (f.pressed(b.left)) {
+            app.letGo();
+            return false;
+        }
+        if (f.cancelled or f.left != 0) {
+            app.letGo();
+            return true;
+        }
+        // Any other button is a change of mind.
+        for (f.buttons()) |x| if (x.pressed) {
+            app.letGo();
+            return true;
+        };
+        if (f.scroll.any()) app.wheel(f);
+        app.point();
+        if (f.released(b.left)) app.drop();
+        return true;
+    }
+
+    /// Finds the folder under what is dragged.
+    fn aim(app: *App) void {
+        const d = &app.drag.?;
+        app.hover = null;
+        app.hot = null;
+        app.bare = false;
+        const p = app.pointer orelse {
+            d.over = null;
+            d.edge = null;
+            return;
+        };
+        const l = app.layout();
+        const now_ = app.pull(&l, p);
+        if (now_) |e| {
+            if (d.edge == null or d.edge.?.which != e.which) d.edge = .{ .which = e.which, .since = app.now, .last = app.now + drag_mod.wait_ns };
+        } else d.edge = null;
+        // While the list moves by, no folder in it is meant.
+        if (app.pulling(app.now) or app.scroll.moving(app.now)) {
+            d.over = null;
+            return;
+        }
+        if (draw_mod.hit(app, p)) |b| switch (b.act) {
+            .go => |path| return d.set(path, .{ .button = b.r }),
+            .beside => |n| if (fs.parentPath(app.listing.path)) |above| {
+                var buf: [linux.PATH_MAX]u8 = undefined;
+                const path = if (n == 0) above else std.fmt.bufPrint(&buf, "{s}/{s}", .{ if (above.len == 1) "" else above, app.beside.?.names[n - 1] }) catch above;
+                return d.set(path, .{ .button = b.r });
+            },
+            else => {},
+        } else if (app.rowAt(p)) |row| if (opens(app.item(row))) {
+            var buf: [2 * linux.PATH_MAX]u8 = undefined;
+            var fixed: std.heap.FixedBufferAllocator = .init(&buf);
+            if (app.pathOf(fixed.allocator(), app.item(row))) |path| return d.set(path, .{ .row = row }) else |_| {}
+        };
+        d.over = null;
+    }
+
+    const Pull = struct { which: drag_mod.Edge, speed: f32 };
+    /// Which list the pointer at `p` makes scroll, and how quickly; null: none, or it is at its end.
+    fn pull(app: *const App, l: *const layout_mod.Layout, p: [2]f32) ?Pull {
+        if (p[0] < 0 or p[0] >= app.size[0] or p[1] < l.bar.bottom() or p[1] >= app.size[1]) return null;
+        const side = l.side.contains(p[0], l.side.y);
+        if (!side and (p[0] < l.items.x or p[0] >= l.items.right())) return null;
+        const r = if (side) l.side else l.items;
+        const at = if (side) app.side_top else app.target;
+        const up_ = r.y + drag_mod.zone_px - p[1];
+        const down_ = p[1] - (r.bottom() - drag_mod.zone_px);
+        if (up_ > 0) return if (at <= 0) null else .{ .which = if (side) .side_up else .list_up, .speed = -drag_mod.speed(up_) };
+        if (down_ > 0) return if (at >= if (side) app.sideDeepest(l) else app.deepest()) null else .{ .which = if (side) .side_down else .list_down, .speed = drag_mod.speed(down_) };
+        return null;
+    }
+    /// Whether a list is scrolling because files are held at its end.
+    fn pulling(app: *const App, now: u64) bool {
+        const d = &(app.drag orelse return false);
+        return if (d.edge) |e| now >= e.since + drag_mod.wait_ns else false;
+    }
+    /// Before every picture: begins a drag whose time has come, or scrolls and finds what is under
+    /// the files now.
+    fn carry(app: *App) void {
+        if (app.due()) |t| if (app.now >= t) app.begin();
+        const d = &(app.drag orelse return);
+        if (!std.meta.eql(d.size, app.size)) return app.letGo();
+        if (app.pulling(app.now)) {
+            const e = &d.edge.?;
+            const l = app.layout();
+            if (app.pointer) |p| if (app.pull(&l, p)) |x| {
+                // However long the last picture took.
+                const by = x.speed * @as(f32, @floatFromInt(@min(app.now -| e.last, 50 * ms))) / std.time.ns_per_s;
+                e.last = app.now;
+                if (e.which == .list_up or e.which == .list_down) app.scrollTo(app.target + by, false) else app.side_top = std.math.clamp(app.side_top + by, 0, app.sideDeepest(&l));
+            };
+        }
+        app.point();
+    }
+
+    /// The button came up: what was last drawn is done, or nothing.
+    fn drop(app: *App) void {
+        defer app.letGo();
+        const d = &app.drag.?;
+        const o = &(d.over orelse return);
+        const kind = o.lit orelse {
+            if (d.answer(app.mods.ctrl)) |a| if (a == .no) switch (a.no) {
+                .shut => app.say("Nothing can be put into {s}", .{app.called(o.path())}, false),
+                .place => app.say("{s} is one of the places, so it stays. Ctrl copies it", .{short(d.place.?)}, false),
+                .inside => app.say("A folder can't go into itself", .{}, false),
+                .here, .itself => {},
+            };
+            return;
+        };
+        if (app.now -| o.seen < drag_mod.seen_ns) return;
+        if (!d.still()) return app.say("{s} has changed, so nothing was moved", .{app.called(o.path())}, false);
+        const paths = d.paths() catch return;
+        if (paths.len == 0) return;
+        switch (kind) {
+            .move, .copy => app.bring(o.path(), paths, kind == .move),
+            .trash => app.do(.{ .discard = paths }),
+            .restore => {
+                const a = d.arena.allocator();
+                var backs: std.ArrayList(jobs.Job.Back) = .empty;
+                for (d.things) |*t| backs.append(a, .{ .ref = t.ref orelse return, .path = fs.joinPath(a, o.path(), t.name) catch return }) catch return;
+                app.do(.{ .restore = backs.items });
+            },
+        }
     }
 
     /// Scrolls what is under the pointer.
@@ -1978,7 +2289,14 @@ pub const App = struct {
         if (app.target > app.deepest()) app.scrollTo(app.target, false);
         const l = app.layout();
         app.side_top = @min(app.side_top, app.sideDeepest(&l));
+        app.carry();
         draw_mod.paint(app, canvas);
+        // They have seen it now: letting go may do it.
+        if (app.drag) |*d| if (d.over) |*o| {
+            const lit = if (d.answer(app.mods.ctrl)) |a| (if (a == .yes) a.yes else null) else null;
+            if (lit != o.lit) o.seen = now;
+            o.lit = lit;
+        };
     }
 };
 
@@ -1987,6 +2305,17 @@ fn short(name: []const u8) []const u8 {
     var s = name[0..@min(name.len, 60)];
     while (s.len > 0 and !std.unicode.utf8ValidateSlice(s)) s = s[0 .. s.len - 1];
     return s;
+}
+
+const brief_most = 80;
+/// `name` for a message: a long one without its middle, so that what comes after it is still read.
+pub fn brief(buf: *[brief_most]u8, name: []const u8) []const u8 {
+    if (name.len <= 40) return name;
+    var a: usize = 24;
+    while (a > 0 and name[a] & 0xc0 == 0x80) a -= 1;
+    var b: usize = name.len - 12;
+    while (b < name.len and name[b] & 0xc0 == 0x80) b += 1;
+    return std.fmt.bufPrint(buf, "{s}…{s}", .{ name[0..a], name[b..] }) catch name[0..a];
 }
 
 /// Whether `name` is what `glob` says ("*.jp[e]g"), capitals or not.

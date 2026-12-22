@@ -5,6 +5,7 @@ const std = @import("std");
 const zui = @import("zui");
 const app_mod = @import("app.zig");
 const fs = @import("fs.zig");
+const drag_mod = @import("drag.zig");
 const layout_mod = @import("layout.zig");
 const list = @import("list.zig");
 const look = @import("look.zig");
@@ -70,6 +71,10 @@ const Pen = struct {
             .bottom => d.y0 = d.y1 - thick,
         }
         p.canvas.fillRect(d, color);
+    }
+    /// Where what is dragged would go.
+    fn target(p: Pen, r: Rect, radius: f32) void {
+        p.canvas.box(r, .{ .radius = radius, .exponent = round, .fill = p.c.active, .border = .{ .width = 1.5, .color = p.c.gold.withAlpha(0.75) } });
     }
     fn plate(p: Pen, r: Rect, radius: f32, color: Color) void {
         p.canvas.box(r, .{ .radius = radius, .exponent = round, .fill = color });
@@ -181,13 +186,21 @@ fn paintButtons(p: Pen, all: []const Button) void {
     for (all) |b| {
         const was = p.clip(b.in orelse .{ .w = app.size[0], .h = app.size[1] });
         defer p.canvas.clip = was;
-        const lit = !b.off and app.menu == null and app.hot != null and std.meta.eql(app.hot.?, b.r);
+        const into = if (taker(app)) |at| at == .button and std.meta.eql(at.button, b.r) else false;
+        const lit = into or !b.off and app.menu == null and app.hot != null and std.meta.eql(app.hot.?, b.r);
         const open = if (app.menu) |m| std.meta.eql(m.from, b.r) else false;
-        paintButton(p, b, lit, open);
+        paintButton(p, b, lit, open, into);
     }
 }
 
-fn paintButton(p: Pen, b: Button, lit: bool, open: bool) void {
+/// The folder under what is dragged, if it can take it.
+fn taker(app: *const App) ?drag_mod.Over.At {
+    const d = &(app.drag orelse return null);
+    const a = d.answer(app.mods.ctrl) orelse return null;
+    return if (a == .yes) d.over.?.at else null;
+}
+
+fn paintButton(p: Pen, b: Button, lit: bool, open: bool, into: bool) void {
     const c = p.c;
     const over: ?Color = if (open) c.button else if (lit) c.hover else null;
     const mid = b.r.y + b.r.h / 2;
@@ -198,14 +211,14 @@ fn paintButton(p: Pen, b: Button, lit: bool, open: bool) void {
             p.symbol(b.symbol.?, b.r, b.size, (if (b.on) c.gold else if (lit) c.ink else c.label).withAlpha(dim));
         },
         .crumb => {
-            if (over) |fill| p.plate(b.r.inset(layout_mod.plate), 4, fill);
+            if (into) p.target(b.r.inset(layout_mod.plate), 4) else if (over) |fill| p.plate(b.r.inset(layout_mod.plate), 4, fill);
             if (b.symbol) |s| p.symbol(s, b.r, b.size, if (lit) c.ink else c.secondary) else _ = p.write(crumbStyle(p.l, b.on), b.r.x + crumbPad(p.l), mid, if (b.on or lit) c.ink else c.secondary, b.words, b.r.w - 2 * crumbPad(p.l) + 0.5);
             // The arrow to the next one.
             if (!b.on) p.symbol(.forward, .{ .x = b.r.right() + 1, .y = b.r.y, .w = 12, .h = b.r.h }, 12, c.faint.withAlpha(0.75));
         },
         .place => {
-            if (if (b.on) c.active else over) |fill| p.plate(rowPlate(b.r), 5, fill);
-            p.symbol(b.symbol.?, .{ .x = b.r.x + p.l.place_pad, .y = b.r.y, .w = b.size, .h = b.r.h }, b.size, if (b.on) c.gold else c.secondary);
+            if (into) p.target(rowPlate(b.r), 5) else if (if (b.on) c.active else over) |fill| p.plate(rowPlate(b.r), 5, fill);
+            p.symbol(b.symbol.?, .{ .x = b.r.x + p.l.place_pad, .y = b.r.y, .w = b.size, .h = b.r.h }, b.size, if (b.on or into) c.gold else c.secondary);
             const x = b.r.x + p.l.place_pad + b.size + p.l.place_gap;
             _ = p.write(.{ .face = if (b.on) strong else nav, .size = navSize(p.l) }, x, mid, if (b.on or lit) c.ink else c.label, b.words, b.r.right() - p.l.place_pad - x);
         },
@@ -214,7 +227,7 @@ fn paintButton(p: Pen, b: Button, lit: bool, open: bool) void {
             const pad: f32 = if (full) 7 else 5;
             const icon: f32 = if (full) 21 else 19;
             const title = b.symbol != null;
-            if (if (b.on) c.active else over) |fill| p.plate(rowPlate(b.r), 5, fill);
+            if (into) p.target(rowPlate(b.r), 5) else if (if (b.on) c.active else over) |fill| p.plate(rowPlate(b.r), 5, fill);
             const box: Rect = .{ .x = b.r.x + pad, .y = mid - icon / 2, .w = icon, .h = icon };
             if (b.symbol) |s| p.symbol(s, box, icon, c.ink) else drawIcon(p, &.{ "folder", "inode-directory" }, box, 1);
             const x = box.right() + @as(f32, if (full) 8 else 6);
@@ -673,19 +686,22 @@ fn items(p: Pen) void {
     defer p.canvas.clip = was;
     const top = app.top();
     const now = trash_mod.localTime(@intCast(zui.os.sys.wallNs() / std.time.ns_per_s));
+    // What is dragged away looks as cut files do; what is copied stays as it is.
+    const away = if (app.drag) |*d| !d.copies(app.mods.ctrl) else false;
+    const into: ?usize = if (taker(app)) |at| (if (at == .row) at.row else null) else null;
     var row = (l.lineAt(l.items.y, top) orelse 0) * l.across;
     while (row < n) : (row += 1) {
         const r = l.item(row).offset(0, -top);
         if (r.y >= l.items.bottom()) break;
         const i = app.item(row);
-        const pressed = if (app.held) |h| h.on == .folder and h.on.folder == row else false;
+        const pressed = if (app.held) |h| h.on == .item and h.on.item.row == row and h.on.item.then == .open else false;
         const plate = if (l.view == .grid) r else rowPlate(r);
-        if (i.picked) {
+        if (into == row) p.target(plate, 5) else if (i.picked) {
             p.plate(plate, 5, c.marked);
             if (l.view == .list) p.plate(.{ .x = plate.x, .y = plate.y + plate.h * 0.21, .w = 2, .h = plate.h * 0.58 }, 1, c.focus);
         } else if (pressed) p.plate(plate, 5, c.button) else if (app.hover == row and app.sweep == null and app.menu == null) p.plate(plate, 5, c.hover);
 
-        const dim: f32 = if (app.isCut(i)) 0.45 else if (i.name[0] == '.') 0.7 else 1;
+        const dim: f32 = if (away and i.picked or app.isCut(i)) 0.45 else if (i.name[0] == '.') 0.7 else 1;
         face(p, i, l.iconIn(r), dim);
         const mid = r.y + r.h / 2;
         const name = l.nameIn(r);
@@ -1196,6 +1212,7 @@ fn foot(p: Pen) void {
 /// What is picked, or how much there is.
 fn status(p: Pen, x: f32, mid: f32, end: f32, buf: *[400]u8) void {
     const app = p.app;
+    if (app.drag) |*d| return dragged(p, d, x, mid, end, buf);
     var size: [32]u8 = undefined;
     var room: [2][32]u8 = undefined;
     const first = if (app.looked()) |i| i.shown else if (app.picked() > 0) many(buf, app.picked(), "item") else many(buf, app.order.items.len, if (app.find.items.len > 0) "match" else "item");
@@ -1206,6 +1223,29 @@ fn status(p: Pen, x: f32, mid: f32, end: f32, buf: *[400]u8) void {
     if (second.len == 0 or x + w + tail > end + 1) return;
     p.plate(.{ .x = x + w + 9, .y = mid - 0.5, .w = 1.5, .h = 1.5 }, 0.75, p.c.faint);
     _ = p.write(small, x + w + 21, mid, p.c.secondary, second, null);
+}
+
+/// What letting go would do: "Move Orbit.svg to Pictures". Where there isn't room for all of it,
+/// the name gives way, not the folder.
+fn dragged(p: Pen, d: *const drag_mod.Drag, x: f32, mid: f32, end: f32, buf: *[400]u8) void {
+    const app = p.app;
+    const what = if (d.things.len == 1) app.item(d.row).shown else many(buf[0..40], d.things.len, "item");
+    const copy = d.copies(app.mods.ctrl);
+    const a = d.answer(app.mods.ctrl);
+    const where: []const u8 = if (a != null and a.? == .yes) std.fmt.bufPrint(buf[40..], " to {s}", .{app.called(d.over.?.path())}) catch "" else "";
+    const verb = if (copy) "Copy " else "Move ";
+    const color = if (where.len > 0) p.c.ink else p.c.secondary;
+    var at = x + p.write(small, x, mid, color, verb, null);
+    const tail = width(app, small, where);
+    at += p.write(small, at, mid, color, what, @max(0, end - at - tail));
+    if (where.len > 0) {
+        _ = p.write(small, at, mid, color, where, @max(0, end - at));
+        return;
+    }
+    const hint = "Ctrl copies";
+    if (copy or d.trashed or at + 21 + width(app, small, hint) > end) return;
+    p.plate(.{ .x = at + 9, .y = mid - 0.5, .w = 1.5, .h = 1.5 }, 0.75, p.c.faint);
+    _ = p.write(small, at + 21, mid, p.c.secondary, hint, null);
 }
 
 /// How far a long job is: in words, and as a line along the top of the bar.
@@ -1310,6 +1350,72 @@ fn panel(p: Pen, lines: []const app_mod.Line, box: Rect, from_: Rect, when: u64,
     }
 }
 
+/// What is dragged, beside the pointer: the picture of the one that was taken hold of, a sheet
+/// behind it when there are more, and how many. A plus when they would be copied.
+fn carried(p: Pen) void {
+    const app = p.app;
+    const c = p.c;
+    const d = &(app.drag orelse return);
+    const at = app.pointer orelse return;
+    // Outside the window there is nothing to be seen of it.
+    if (!(Rect{ .w = app.size[0], .h = app.size[1] }).contains(at[0], at[1])) return;
+    const alpha = app.progress(d.since, drag_mod.fade_ns);
+    const i = app.item(d.row);
+    const side_: f32 = carried_px;
+    const x = @round(@min(at[0] + 14, app.size[0] - side_ - 14));
+    const y = @round(@min(at[1] + 14, app.size[1] - side_ - 10));
+    const box: Rect = .{ .x = x, .y = y, .w = side_, .h = side_ };
+    const several = d.things.len > 1;
+    var top = box;
+    const image = image: {
+        var path: [std.os.linux.PATH_MAX]u8 = undefined;
+        if (!app.extras.pictured(i)) break :image null;
+        break :image app.extras.picture(i, pathIn(app, &path, i) orelse break :image null, smallPx(p));
+    };
+    if (image) |m| {
+        // All of it, as large as the square allows.
+        const iw: f32 = @floatFromInt(m.width);
+        const ih: f32 = @floatFromInt(m.height);
+        const k = side_ / @max(iw, ih);
+        const w = @max(12, @round(iw * k));
+        const h = @max(12, @round(ih * k));
+        top = .{ .x = box.x, .y = box.y, .w = w, .h = h };
+        if (several) p.canvas.box(top.offset(4, 4), .{ .radius = 4, .exponent = round, .fill = c.popup.withAlpha(alpha), .border = .{ .width = 1, .color = c.edge.withAlpha(alpha) } });
+        p.canvas.shadow(top, 4, round, .{ .blur = 12, .dy = 3, .color = c.shadow.withAlpha(c.shadow.a * 0.7 * alpha) });
+        const s = top.snap(p.canvas.scale);
+        p.canvas.image(top, 4, round, app.scaled.get(m, s.width(), s.height()) orelse m, 0.92 * alpha);
+    } else {
+        var buf: [256]u8 = undefined;
+        const names = iconOf(app, i, &buf);
+        if (several) drawIcon(p, &names, box.offset(5, 5), 0.45 * alpha);
+        drawIcon(p, &names, box, 0.92 * alpha);
+    }
+    // Icons are narrower than their square.
+    const right_ = if (image != null) top.right() - 8 else top.right() - 13;
+    if (several) {
+        var buf: [20]u8 = undefined;
+        const style: text.Style = .{ .face = strong, .size = 11.5, .tabular = true };
+        const s = std.fmt.bufPrint(&buf, "{d}", .{d.things.len}) catch return;
+        const w = width(app, style, s);
+        const b = @max(18, @ceil(w + 11));
+        const pill = badge(p, .{ .x = right_, .y = top.y - 8, .w = b, .h = 18 }, alpha);
+        _ = p.write(style, pill.x + (pill.w - w) / 2, pill.y + pill.h / 2, c.canvas.withAlpha(alpha), s, null);
+    }
+    if (d.copies(app.mods.ctrl) and !(d.over != null and d.over.?.trash)) {
+        const pill = badge(p, .{ .x = right_, .y = top.bottom() - 10, .w = 18, .h = 18 }, alpha);
+        for ([_]Rect{ .{ .x = pill.x + 5, .y = pill.y + 8, .w = 8, .h = 2 }, .{ .x = pill.x + 8, .y = pill.y + 5, .w = 2, .h = 8 } }) |bar_| p.plate(bar_, 0, c.canvas.withAlpha(alpha));
+    }
+}
+/// A round sign on what is dragged, kept inside the window.
+fn badge(p: Pen, at: Rect, alpha: f32) Rect {
+    var r = at;
+    r.x = @min(r.x, p.app.size[0] - r.w - 3);
+    p.canvas.box(r.inset(-1.5), .{ .radius = 10.5, .exponent = round, .fill = p.c.canvas.withAlpha(alpha) });
+    p.canvas.box(r, .{ .radius = 9, .exponent = round, .fill = p.c.focus.withAlpha(alpha) });
+    return r;
+}
+const carried_px = 48;
+
 /// The words beside a button: under one in the bar, above one at the bottom.
 fn tip(p: Pen, all: []const Button) void {
     const app = p.app;
@@ -1364,6 +1470,7 @@ pub fn paint(app: *App, canvas: *draw.Canvas) void {
     if (saveName(app, &l)) |f| field(p, f, app.choosing.?.typing);
     if (t < 1) p.fill(.{ .y = l.bar.bottom(), .w = app.size[0], .h = l.note.y - l.bar.bottom() }, p.c.canvas.withAlpha(0.2 * (1 - t)));
     tip(p, b.all());
+    carried(p);
     menu(p);
     peek(p);
 }

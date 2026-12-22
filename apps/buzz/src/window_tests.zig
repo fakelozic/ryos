@@ -736,3 +736,96 @@ test "at rest the loop sleeps, whatever is shown" {
         try testing.expectEqual(before, w.frames());
     }
 }
+
+test "drag: the window's keys, wheel, focus and pastes, while files are dragged" {
+    var w: Window = undefined;
+    try w.init();
+    defer w.deinit();
+    const app = &w.m.app;
+    const id = w.m.window.surface.id;
+    const row = struct {
+        fn row(a: *@import("app.zig").App, name: []const u8) [2]f32 {
+            const r = a.layout().item(a.rowNamed(name).?).offset(0, -a.top());
+            return .{ r.x + 100, r.y + r.h / 2 };
+        }
+    }.row;
+    const from = row(app, "notes.txt");
+    const to = row(app, "music");
+    const Frame = input.Frame;
+    var press: Frame = .{ .surface = id, .x = from[0], .y = from[1], .button_count = 1 };
+    press.buttons_buf[0] = .{ .code = 0x110, .pressed = true, .serial = 1 };
+    var release: Frame = .{ .surface = id, .x = to[0], .y = to[1], .button_count = 1 };
+    release.buttons_buf[0] = .{ .code = 0x110, .pressed = false, .serial = 2 };
+    for (0..2) |n| {
+        try w.m.take(.{ .pointer = press });
+        // The second time it is thrown there: the drag begins with the hand lying still.
+        if (n == 0) sys.sleepNs(130 * ms);
+        try w.m.take(.{ .pointer = .{ .surface = id, .x = to[0], .y = to[1], .moved = true } });
+        try testing.expectEqual(n == 0, app.drag != null);
+        _ = try w.passes(300 * ms);
+        try testing.expectEqual(.move, app.drag.?.over.?.lit);
+        try testing.expectEqual(.grabbing, w.m.seat.cursor);
+        // Lying still it draws nothing and wakes nothing.
+        const still = w.picture();
+        const before = w.frames();
+        try testing.expect(try w.passes(200 * ms) <= 2);
+        try testing.expectEqual(before, w.frames());
+        // Ctrl alone, without the pointer moving.
+        try w.m.take(.{ .modifiers = .{ .ctrl = true } });
+        for (0..3) |_| try w.pass();
+        try testing.expectEqual(.copy, app.drag.?.over.?.lit);
+        try testing.expect(w.picture() != still);
+        // The wheel scrolls and the keys do nothing: neither zooms.
+        var wheel: Frame = .{ .surface = id, .x = to[0], .y = to[1] };
+        wheel.scroll.steps120[1] = -120;
+        try w.m.take(.{ .pointer = wheel });
+        try w.key(.equal, true);
+        try testing.expectEqual(1, w.m.zoom);
+        try testing.expect(app.drag != null);
+        // At the window's own edge nothing is said of resizing it.
+        try w.m.take(.{ .pointer = .{ .surface = id, .x = 1, .y = 200, .moved = true } });
+        try testing.expectEqual(0, w.m.edge);
+        try w.m.take(.{ .pointer = .{ .surface = id, .x = to[0], .y = to[1], .moved = true } });
+        try w.m.take(.{ .modifiers = .{} });
+        _ = try w.passes(150 * ms);
+        if (n == 0) {
+            try w.m.take(.{ .focus = .{ .surface = id, .in = false, .serial = 3 } });
+            try testing.expectEqual(null, app.drag);
+        }
+        try w.m.take(.{ .pointer = release });
+        try w.settle();
+        if (n == 0) try w.has(&.{"notes.txt"}, &.{"music/notes.txt"}) else try w.has(&.{"music/notes.txt"}, &.{"notes.txt"});
+        _ = try w.passes(500 * ms);
+    }
+}
+
+test "drag: files that arrive from the clipboard wait until nothing is held" {
+    var w: Window = undefined;
+    try w.init();
+    defer w.deinit();
+    const app = &w.m.app;
+    const id = w.m.window.surface.id;
+    try w.offer(&.{ uri_list, plain });
+    try w.key(.v, true);
+    app.mods = .{};
+    const r = app.layout().item(app.rowNamed("photo 2.jpg").?);
+    var f: input.Frame = .{ .surface = id, .x = r.x + 60, .y = r.y + 9, .button_count = 1 };
+    f.buttons_buf[0] = .{ .code = 0x110, .pressed = true, .serial = 1 };
+    try w.m.take(.{ .pointer = f });
+    sys.sleepNs(130 * ms);
+    try w.m.take(.{ .pointer = .{ .surface = id, .x = r.x + 100, .y = r.y + 9, .moved = true } });
+    try testing.expect(app.drag != null);
+    try w.give(uri_list, try w.address("docs/notes.txt\r\n"));
+    try testing.expectEqual(null, app.ask);
+    try testing.expect(app.drag != null and w.m.pasting != null);
+    // Disks come and go too: the places stay where they are until then.
+    const was = app.places.ptr;
+    w.m.other_disks = true;
+    try w.pass();
+    try testing.expectEqual(was, app.places.ptr);
+    w.m.other_disks = false;
+    app.letGo();
+    try w.pass();
+    try testing.expect(app.ask != null);
+    try testing.expectEqual(null, w.m.pasting);
+}

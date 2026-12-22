@@ -33,7 +33,7 @@ fn photos(a: std.mem.Allocator, b: *bench.Bench, long: u32) !void {
 
 /// Draws it at both scales, a little further down each time, as when scrolling, or with the preview
 /// a little wider, as when its edge is dragged.
-fn redraws(gpa: std.mem.Allocator, b: *bench.Bench, what: []const u8, moves: enum { files, edge }) !void {
+fn redraws(gpa: std.mem.Allocator, b: *bench.Bench, what: []const u8, moves: enum { files, edge, drag }) !void {
     for ([_]u32{ 1, 2 }) |n| {
         const px = try gpa.alloc(u32, width * n * height * n);
         defer gpa.free(px);
@@ -49,12 +49,20 @@ fn redraws(gpa: std.mem.Allocator, b: *bench.Bench, what: []const u8, moves: enu
         // The first fill the caches.
         for (0..10) |_| b.app.paint(&canvas, b.app.now);
         var times: [60]u64 = undefined;
+        var started: u64 = 0;
         for (&times, 0..) |*t, i| {
-            if (moves == .edge) b.app.wide = @floatFromInt(200 + i * 5) else {
+            if (moves == .edge) b.app.wide = @floatFromInt(200 + i * 5) else if (moves == .drag) {
+                // From one row to the next, each of them another folder to ask the disk about.
+                const l = b.app.layout();
+                const at = b.row(i % 10);
+                b.app.now += 16 * std.time.ns_per_ms;
+                started = sys.monoNs();
+                b.move(@min(at[0], l.items.right() - 80), at[1]);
+            } else {
                 b.app.target = @floatFromInt(i * 7);
                 b.app.scroll.jump(b.app.target);
             }
-            const at = sys.monoNs();
+            const at = if (moves == .drag) started else sys.monoNs();
             b.app.paint(&canvas, b.app.now);
             t.* = sys.monoNs() - at;
         }
@@ -140,4 +148,33 @@ pub fn main(init: std.process.Init) !void {
     }
     b.app.edging = .{ .off = 0, .was = null };
     try redraws(gpa, &b, "photos, preview's edge dragged", .edge);
+    b.app.edging = null;
+    // 500 files of 10,000 taken along, over one folder after another.
+    b.app.wide = null;
+    b.app.row_art = layout.usual_row;
+    const downloads = try a.print("{s}/Downloads", .{home});
+    for (0..30) |n| try sys.makePath(try a.print("{s}/folder {d}", .{ downloads, n }), 0o755);
+    // Taken away again, or the next run would measure another folder.
+    defer for (0..30) |n| {
+        const path = a.printSentinel("{s}/folder {d}", .{ downloads, n }, 0) catch break;
+        _ = std.os.linux.rmdir(path);
+    };
+    for ([_]View{ .list, .grid }) |view| {
+        b.app.view = view;
+        b.app.go(downloads, .new);
+        for (100..600) |n| b.app.item(n).picked = true;
+        b.app.target = b.app.layout().item(100).y - 200;
+        b.app.scroll.jump(b.app.target);
+        b.app.now += std.time.ns_per_s;
+        const p = b.row(100);
+        _ = b.button(0x110, true, p[0], p[1]);
+        b.app.now += std.time.ns_per_s;
+        const at = sys.monoNs();
+        b.move(p[0] + 9, p[1]);
+        std.debug.print("  {d} files taken hold of in {d:.2} ms\n", .{ b.app.drag.?.things.len, @as(f64, @floatFromInt(sys.monoNs() - at)) / std.time.ns_per_ms });
+        b.app.target = 0;
+        b.app.scroll.jump(0);
+        try redraws(gpa, &b, if (view == .list) "list, 500 files dragged" else "grid, 500 files dragged", .drag);
+        b.app.letGo();
+    }
 }
