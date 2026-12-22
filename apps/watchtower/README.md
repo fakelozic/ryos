@@ -8,6 +8,9 @@ What your PC is doing, in one picture and one list. Alpha.
 - **Five numbers:** processor, memory, graphics, disk, network. Pick one for its graph and to sort the list by it.
 - **The list:** apps with all their processes inside, every process by itself, or as a tree. Choose from 22 columns.
 - **Search** finds names, commands and users, and numbers too: `cpu>5`, `mem>1 firefox`, `user:root`.
+- **Inspect** (double click, or Enter) shows one app or process from close by: its command line, processes and
+  threads, open files, connections, and what Linux counts of it. Its **Control** tab suspends it, resumes it, or gives it
+  another priority. A click on a path, an address or the command line copies it.
 - **End task** asks an app to close, **Force stop** (right click) ends it at once. Both ask you first. The desktop
   can't be ended from here.
 - **Resource pressure** shows how often work had to wait for the processor, the memory or a disk.
@@ -21,16 +24,18 @@ What your PC is doing, in one picture and one list. Alpha.
 | Space | Pause, or go live |
 | Left, Right | Step through time; with a row picked, fold or unfold it |
 | Up, Down, Page Up, Page Down, Home, End | Move through the list |
+| Enter | Inspect the picked row; there, Left and Right go to another tab |
 | Delete | End the picked task (asks first) |
 | L | Light or dark |
 | ? | All of this, in the app |
-| Escape | Clear the search, go live, let go of the picked row |
+| Escape | Close what is open, clear the search, go live, let go of the picked row |
 | Ctrl+Q, Ctrl+W | Close Watchtower |
 
 ## What it can't do
 
 - Read what other users' processes (root's too) do with the disk and the network: Linux keeps that from you. They
-  show a dash.
+  show a dash. The same goes for their open files, connections and some of their memory.
+- Give an app a higher priority than it has: Linux allows only admins to.
 - Count network use that isn't TCP for each app. What is left over goes to the one app it can belong to, or to
   "System services".
 - Each app's part of the graphics card on AMD, and anything of it on Intel. NVIDIA works.

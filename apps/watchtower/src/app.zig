@@ -9,6 +9,8 @@ const read = @import("read.zig");
 const glow = @import("glow.zig");
 const columns = @import("columns.zig");
 const look = @import("look.zig");
+const detail = @import("detail.zig");
+const stop = @import("stop.zig");
 const Field = @import("field.zig").Field;
 const Settings = @import("settings.zig").Settings;
 const Icons = @import("icons.zig").Icons;
@@ -88,10 +90,61 @@ pub const Menu = union(enum) {
 };
 pub const Dialog = union(enum) {
     end: End,
+    /// All about one: `App.inspect`.
+    inspect,
     pressure,
     users,
     help,
 };
+
+pub const Tab = enum {
+    overview,
+    files,
+    sockets,
+    linux,
+    control,
+
+    pub fn title(t: Tab) []const u8 {
+        return switch (t) {
+            .overview => "Overview",
+            .files => "Files",
+            .sockets => "Sockets",
+            .linux => "Linux",
+            .control => "Control",
+        };
+    }
+};
+
+/// The window about one app or process.
+pub const Inspect = struct {
+    /// Whom it shows; 0 while it is closed.
+    id: u64 = 0,
+    /// The app it was gone into from, and how far that one was scrolled.
+    from: ?u64 = null,
+    from_scroll: f32 = 0,
+    tab: Tab = .overview,
+    /// The processes or the threads show.
+    open: bool = false,
+    /// They were unfolded just now: bring them into sight.
+    reveal: bool = false,
+    scroll: f32 = 0,
+    scroll_most: f32 = 0,
+    body: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
+    /// The choice of a priority is open.
+    choosing: bool = false,
+    /// An app's processes, in the order they had when it was opened; new ones come last.
+    order: std.ArrayList(u64) = .empty,
+    /// What was read of it.
+    look: detail.Look,
+
+    /// What the answers are for.
+    pub fn key(i: *const Inspect) u64 {
+        return if (i.id == 0) 0 else std.hash.Wyhash.hash(@backingInt(i.tab), std.mem.asBytes(&i.id)) | 1;
+    }
+};
+
+/// What to do to someone that goes on living.
+pub const Change = struct { id: u64, what: stop.Change };
 
 /// What the picture shows, worked out once for each second.
 pub const Series = struct {
@@ -169,12 +222,20 @@ pub const App = struct {
     dialog: ?Dialog = null,
     /// When it opened: the click that did it must not answer it too.
     dialog_at: u64 = 0,
+    inspect: Inspect,
+    pids: std.ArrayList(u32) = .empty,
+    /// For the clipboard.
+    clip: std.ArrayList(u8) = .empty,
+    clip_asked: bool = false,
     /// A press of the right button, not yet looked at.
     right: ?[2]f32 = null,
 
     /// When the newest second came, in the frames' clock.
     came: u64 = 0,
     end: ?End = null,
+    change: ?Change = null,
+    /// Watchtower's own number.
+    me: u32 = 0,
     /// Told to end, at `ending_at` (a second of the model).
     ending: ?End = null,
     ending_at: u64 = 0,
@@ -199,7 +260,7 @@ pub const App = struct {
     pub fn init(gpa: std.mem.Allocator) error{OutOfMemory}!App {
         const scratch = try gpa.alloc(f32, model_mod.keep);
         errdefer gpa.free(scratch);
-        return .{ .gpa = gpa, .model = try .init(gpa), .painter = .{ .gpa = gpa }, .scratch = scratch };
+        return .{ .gpa = gpa, .model = try .init(gpa), .painter = .{ .gpa = gpa }, .scratch = scratch, .inspect = .{ .look = .{ .arena = .init(gpa) } } };
     }
 
     pub fn deinit(app: *App) void {
@@ -209,6 +270,10 @@ pub const App = struct {
         app.shut.deinit(app.gpa);
         app.rows.deinit(app.gpa);
         app.query.deinit(app.gpa);
+        app.inspect.order.deinit(app.gpa);
+        app.inspect.look.arena.deinit();
+        app.pids.deinit(app.gpa);
+        app.clip.deinit(app.gpa);
         app.gpa.free(app.scratch);
     }
 
@@ -245,10 +310,15 @@ pub const App = struct {
                 if (i) |x| if (app.ending == null) app.say(4, "{s} has closed", .{x.name});
             }
         }
+        if (app.inspect.id != 0) {
+            const i = m.byId(app.inspect.id);
+            if (i == null or !app.there(i.?)) {
+                app.show(null);
+                if (i) |x| if (app.ending == null) app.say(4, "{s} has closed", .{x.name});
+            } else try app.line();
+        }
         if (app.dialog) |d| switch (d) {
-            .end => |e| if (m.byId(e.id) == null or !m.byId(e.id).?.alive) {
-                app.dialog = null;
-            },
+            .end => |e| if (m.byId(e.id) == null or !m.byId(e.id).?.alive) app.closeDialog(),
             else => {},
         };
         if (app.ending) |e| {
@@ -519,23 +589,240 @@ pub const App = struct {
     }
 
     pub fn askTo(app: *App, force: bool) void {
-        const i = app.item() orelse return;
+        app.askFor(app.item() orelse return, force);
+    }
+    pub fn askFor(app: *App, i: *const Item, force: bool) void {
         if (!app.closable(i)) return;
         // An app's first process is the app: nothing is left of it without that one.
         const to = if (i.app) |a| (if (a.pid == i.pid and a.alive) a else i) else i;
+        const back = app.inspect.id;
         app.show(.{ .end = .{ .id = to.id, .force = force } });
+        // A "no" leads back to it.
+        app.inspect.id = back;
     }
 
     pub fn show(app: *App, d: ?Dialog) void {
         app.menu = null;
         app.dialog = d;
         app.dialog_at = 0;
+        if (d == null or d.? != .inspect) {
+            app.inspect.id = 0;
+            app.inspect.look.clear();
+            app.inspect.choosing = false;
+        }
+    }
+
+    /// The question gives way to the window it was asked from; anything else just closes.
+    pub fn closeDialog(app: *App) void {
+        if (app.dialog != null and app.dialog.? == .end and app.inspect.id != 0) {
+            app.dialog = .inspect;
+        } else app.show(null);
+    }
+
+    // ── the window about one ────────────────────────────────────────────────────────────────
+
+    pub fn inspectIt(app: *App, id: u64, tab: Tab) void {
+        app.typing = false;
+        app.show(.inspect);
+        app.inspect.from = null;
+        app.inspect.tab = tab;
+        app.inspect.open = false;
+        app.turnTo(id, 0);
+    }
+
+    fn turnTo(app: *App, id: u64, scroll: f32) void {
+        const i = &app.inspect;
+        i.id = id;
+        i.scroll = scroll;
+        // Until it is drawn; the last one's may be shorter.
+        i.scroll_most = scroll;
+        i.choosing = false;
+        i.look.clear();
+        i.order.clearRetainingCapacity();
+        app.line() catch {};
+    }
+
+    /// Goes from an app into one of its processes.
+    pub fn goInto(app: *App, id: u64) void {
+        const i = &app.inspect;
+        i.from = i.id;
+        i.from_scroll = i.scroll;
+        i.open = false;
+        app.turnTo(id, 0);
+    }
+    /// And back, to where it was.
+    pub fn goBack(app: *App) void {
+        const i = &app.inspect;
+        const to = i.from orelse return;
+        i.from = null;
+        i.tab = .overview;
+        i.open = true;
+        app.turnTo(to, i.from_scroll);
+    }
+
+    pub fn setTab(app: *App, t: Tab) void {
+        const i = &app.inspect;
+        i.choosing = false;
+        if (i.tab == t) return;
+        i.tab = t;
+        i.scroll = 0;
+        i.look.clear();
+    }
+
+    /// Whom the window shows.
+    pub fn inspected(app: *const App) ?*Item {
+        return app.model.byId(app.inspect.id);
+    }
+
+    /// The process an app is known by, or its only one; a process is that itself.
+    pub fn main(app: *const App, i: *Item) ?*Item {
+        if (i.app != null) return i;
+        var some: ?*Item = null;
+        for (app.model.procs.items) |p| if (p.app == i and app.there(p)) {
+            if (p.pid == i.pid) return p;
+            if (some == null) some = p;
+        };
+        return some;
+    }
+
+    /// An app's processes that are there.
+    pub fn parts(app: *const App, i: *const Item) usize {
+        if (i.app != null) return 1;
+        var n: usize = 0;
+        for (app.model.procs.items) |p| n += @intFromBool(p.app == i and app.there(p));
+        return n;
+    }
+
+    /// Puts an app's processes in line: the ones there keep their places.
+    fn line(app: *App) error{OutOfMemory}!void {
+        const i = app.inspected() orelse return;
+        const order = &app.inspect.order;
+        var n: usize = 0;
+        for (order.items) |id| {
+            const p = app.model.byId(id) orelse continue;
+            if (!app.there(p) or p.app != i) continue;
+            order.items[n] = id;
+            n += 1;
+        }
+        order.items.len = n;
+        if (i.app != null) return;
+        for (app.model.procs.items) |p| {
+            if (p.app != i or !app.there(p) or std.mem.findScalar(u64, order.items[0..n], p.id) != null) continue;
+            try order.append(app.gpa, p.id);
+        }
+        // The busiest of the new ones first.
+        std.mem.sort(u64, order.items[n..], app, struct {
+            fn before(a: *App, x: u64, y: u64) bool {
+                const px = a.model.byId(x).?;
+                const py = a.model.byId(y).?;
+                const vx = if (a.pin == null) px.calm[0] else px.then[0];
+                const vy = if (a.pin == null) py.calm[0] else py.then[0];
+                return if (vx != vy) vx > vy else px.pid < py.pid;
+            }
+        }.before);
+    }
+
+    /// What has to be read for it: only what shows, and nothing of a second gone by.
+    pub fn wants(app: *App) ?detail.Ask {
+        const w = &app.inspect;
+        if (w.id == 0 or app.pin != null) return null;
+        const i = app.inspected() orelse return null;
+        const first = app.main(i) orelse return null;
+        app.pids.clearRetainingCapacity();
+        app.pids.append(app.gpa, first.pid) catch return null;
+        const part: detail.Part = switch (w.tab) {
+            .overview => if (w.open and app.parts(i) == 1) .threads else .overview,
+            .files => .files,
+            .sockets => .sockets,
+            .linux => .linux,
+            .control => .control,
+        };
+        // In the order the model has them, which doesn't change.
+        if (i.app == null) for (app.model.procs.items) |p| {
+            if (p.app == i and p.alive and p != first) app.pids.append(app.gpa, p.pid) catch return null;
+        };
+        return .{ .key = w.key(), .pids = app.pids.items, .part = part };
+    }
+
+    /// Takes in what was read. `new` gets nothing back but its memory.
+    pub fn learn(app: *App, new: *detail.Look) void {
+        defer new.clear();
+        const w = &app.inspect;
+        if (new.key != w.key()) return;
+        if (w.look.key == new.key) detail.follow(&w.look.detail, &new.detail, app.gpa) catch {};
+        std.mem.swap(detail.Look, &w.look, new);
+    }
+
+    /// What was read, once it is there; null for a second gone by.
+    pub fn learnt(app: *const App) ?*const detail.Detail {
+        const w = &app.inspect;
+        return if (app.pin == null and w.look.key == w.key()) &w.look.detail else null;
+    }
+
+    /// Whether it can be held still from here: Watchtower itself couldn't wake up again.
+    pub fn holdable(app: *const App, i: *const Item) bool {
+        if (!app.closable(i)) return false;
+        if (i.app != null) return i.pid != app.me;
+        for (app.model.procs.items) |p| if (p.app == i and p.alive and p.pid != app.me) return true;
+        return false;
+    }
+
+    /// Whether all of it is held still.
+    pub fn isHeld(app: *const App, i: *const Item) bool {
+        if (i.app != null) return i.state == .stopped;
+        var any = false;
+        for (app.model.procs.items) |p| if (p.app == i and p.alive and p.pid != app.me) {
+            if (p.state != .stopped) return false;
+            any = true;
+        };
+        return any;
+    }
+
+    pub fn ask(app: *App, what: stop.Change) void {
+        const i = app.inspected() orelse return;
+        if (if (what == .nice) !app.closable(i) else !app.holdable(i)) return;
+        app.change = .{ .id = i.id, .what = what };
+    }
+
+    /// What came of it: shown at once, and said.
+    pub fn changed(app: *App, c: Change, done: stop.Done) void {
+        const i = app.model.byId(c.id) orelse return;
+        if (done.did == 0) {
+            if (done.refused > 0) app.say(6, "Linux didn’t let Watchtower change {s}.", .{i.name});
+            return;
+        }
+        switch (c.what) {
+            .pause, .wake => {
+                const state: model_mod.State = if (c.what == .pause) .stopped else .sleeping;
+                for (app.model.procs.items) |p| if ((p == i or p.app == i) and p.alive and p.pid != app.me) {
+                    p.state = state;
+                };
+                if (i.app == null) i.state = state;
+            },
+            .nice => |n| {
+                i.nice = n;
+                if (app.inspect.id == c.id) app.inspect.look.detail.nice = n;
+            },
+        }
+        if (done.refused > 0) return app.say(6, "Linux refused it for {d} of {d} processes.", .{ done.refused, done.refused + done.did });
+        switch (c.what) {
+            .pause => app.say(4, "{s} is suspended", .{i.name}),
+            .wake => app.say(4, "{s} is running again", .{i.name}),
+            .nice => |n| app.say(4, "{s} has priority {d} now", .{ i.name, n }),
+        }
+    }
+
+    pub fn copy(app: *App, s: []const u8) void {
+        app.clip.clearRetainingCapacity();
+        app.clip.appendSlice(app.gpa, s) catch return;
+        app.clip_asked = true;
+        app.say(3, "Copied", .{});
     }
 
     pub fn yes(app: *App) void {
         const d = app.dialog orelse return;
         if (d != .end) return;
-        app.dialog = null;
+        app.show(null);
         const i = app.model.byId(d.end.id) orelse return;
         app.end = d.end;
         app.ending = d.end;
@@ -584,10 +871,9 @@ pub const App = struct {
 
     pub fn key(app: *App, k: Key) void {
         if (app.dialog) |d| {
-            if (k == .escape) app.dialog = null;
-            if (k == .enter) if (d == .end) app.yes() else {
-                app.dialog = null;
-            };
+            if (d == .inspect) return app.inspectKey(k);
+            if (k == .escape) app.closeDialog();
+            if (k == .enter) if (d == .end) app.yes() else app.closeDialog();
             return;
         }
         if (app.menu != null) {
@@ -639,7 +925,7 @@ pub const App = struct {
                     }
                 } else app.fold(row, k == .right);
             },
-            .enter => {},
+            .enter => if (app.item()) |i| app.inspectIt(i.id, .overview),
             .escape => if (app.typing or app.query.words.items.len > 0) {
                 app.typing = false;
                 if (app.query.words.items.len > 0) app.clearQuery();
@@ -657,9 +943,35 @@ pub const App = struct {
         }
     }
 
+    fn inspectKey(app: *App, k: Key) void {
+        const w = &app.inspect;
+        const tab = @backingInt(w.tab);
+        const page = @max(60, w.body.h - 60);
+        const by: f32 = switch (k) {
+            .escape => {
+                if (w.choosing) w.choosing = false else app.closeDialog();
+                return;
+            },
+            .left => return if (tab > 0) app.setTab(@fromBackingInt(tab - 1)),
+            .right => return if (tab + 1 < std.enums.values(Tab).len) app.setTab(@fromBackingInt(tab + 1)),
+            .up => -60,
+            .down => 60,
+            .up_page => -page,
+            .down_page => page,
+            .home => -w.scroll,
+            .end => w.scroll_most,
+            else => return,
+        };
+        _ = slide(&w.scroll, by, w.scroll_most);
+    }
+
     /// The wheel, in logical pixels. True if something took it.
     pub fn wheel(app: *App, x: f32, y: f32, dx: f32, dy: f32) bool {
-        if (app.dialog != null) return false;
+        if (app.dialog) |d| {
+            const w = &app.inspect;
+            if (d != .inspect or w.choosing or !w.body.contains(x, y)) return false;
+            return slide(&w.scroll, dy, w.scroll_most);
+        }
         if (app.menu != null) {
             if (!app.menu_rect.contains(x, y)) return false;
             return slide(&app.menu_scroll, dy, app.menu_most);

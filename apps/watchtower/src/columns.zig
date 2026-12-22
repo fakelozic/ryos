@@ -207,7 +207,7 @@ pub const Look = struct {
 };
 
 /// "/user.slice/…/app.slice/app-x.scope" is known by its last two parts.
-fn shortGroup(path: []const u8) []const u8 {
+pub fn shortGroup(path: []const u8) []const u8 {
     var at = path.len;
     for (0..2) |_| at = std.mem.findScalarLast(u8, path[0..at], '/') orelse return path;
     return path[at + 1 ..];

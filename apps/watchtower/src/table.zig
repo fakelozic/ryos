@@ -362,7 +362,10 @@ fn rows(ui: *Ui, app: *App, pal: *const Pal, places: []const Place, area: Rect, 
         switch (a.what) {
             .fold => app.fold(a.row, null),
             .pick => app.pick(if (app.picked == a.row.item.id) null else a.row.item.id),
-            .open => app.pick(a.row.item.id),
+            .open => {
+                app.pick(a.row.item.id);
+                app.inspectIt(a.row.item.id, .overview);
+            },
         }
         ui.refresh();
     }
@@ -408,7 +411,7 @@ fn name(ui: *Ui, app: *App, pal: *const Pal, row: app_mod.Row, x0: f32, mid: f32
     var x = x0 + if (app.mode == .processes) @as(f32, 0) else 20;
     const child = row.depth > 0;
     if (!child) {
-        icon(ui, app, pal, it, x, mid);
+        icon(ui, app, pal, it, x, mid, 21);
         x += 30;
     }
     var b: [16]u8 = undefined;
@@ -437,8 +440,8 @@ fn meter(ui: *Ui, pal: *const Pal, x: f32, mid: f32, part: f32, hot: bool) void 
     };
 }
 
-pub fn icon(ui: *Ui, app: *App, pal: *const Pal, it: *const Item, x: f32, mid: f32) void {
-    const size: f32 = 21;
+/// The picture of its app, `size` wide.
+pub fn icon(ui: *Ui, app: *App, pal: *const Pal, it: *const Item, x: f32, mid: f32, size: f32) void {
     const r: Rect = .{ .x = x, .y = mid - size / 2, .w = size, .h = size };
     const of = it.app orelse it;
     if (app.icons) |icons| {
@@ -453,13 +456,13 @@ pub fn icon(ui: *Ui, app: *App, pal: *const Pal, it: *const Item, x: f32, mid: f
             return;
         }
     }
-    look.box(ui, r, .{ .radius = 7, .fill = pal.track });
+    look.box(ui, r, .{ .radius = size / 3, .fill = pal.track });
     var letter: [4]u8 = undefined;
     const n = std.unicode.utf8ByteSequenceLength(if (of.name.len > 0) of.name[0] else '?') catch 1;
     const first = if (of.name.len >= n) of.name[0..n] else "?";
     @memcpy(letter[0..first.len], first);
     if (first.len == 1) letter[0] = std.ascii.toUpper(letter[0]);
-    _ = put(ui, style(.strong, 11), app.hold(letter[0..first.len]), x + size / 2, mid, .middle, null, pal.txt);
+    _ = put(ui, style(.strong, @round(size * 0.52)), app.hold(letter[0..first.len]), x + size / 2, mid, .middle, null, pal.txt);
 }
 
 fn foot(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32, edge: f32) void {
@@ -493,9 +496,13 @@ fn foot(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32, edge: f32) void {
     var x = c.x - 7;
     var hit = false;
     if (app.closable(i)) {
-        x = look.button(ui, pal, "foot end", "End task", x, mid, 29, pal.bad, &hit) - 16;
+        x = look.button(ui, pal, "foot end", "End task", x, mid, 29, pal.bad, &hit) - 8;
         if (hit) app.askTo(false);
     }
+    var all = false;
+    x = look.button(ui, pal, "foot inspect", "Inspect", x, mid, 29, pal.txt, &all) - 16;
+    if (all) app.inspectIt(i.id, .overview);
+    hit = hit or all;
     if (close.hit) app.pick(null);
     if (hit or close.hit) ui.refresh();
     look.element(ui, "picked");

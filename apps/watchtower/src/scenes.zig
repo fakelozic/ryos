@@ -8,6 +8,8 @@ const app_mod = @import("app.zig");
 const read = @import("read.zig");
 const model_mod = @import("model.zig");
 const glow = @import("glow.zig");
+const detail = @import("detail.zig");
+const inspect = @import("inspect.zig");
 const fonts_mod = @import("fonts.zig");
 const App = app_mod.App;
 
@@ -129,6 +131,63 @@ fn sample(out: *read.Sample, mood: Mood, n: u64, without: ?u32) !void {
     out.procs = procs.items;
 }
 
+/// How the made-up reader answers.
+const Teller = struct {
+    refused: detail.Refused = .{},
+    /// A command line of so many words.
+    words: usize = 0,
+    many: bool = false,
+    lowest: i8 = 0,
+    /// Looks taken.
+    looks: u64 = 0,
+
+    /// What `detail.read` would say of a made-up process.
+    fn answer(t: *Teller, a: std.mem.Allocator, to: detail.Ask, now: u64) !detail.Detail {
+        t.looks += 1;
+        const pid = to.pids[0];
+        var d: detail.Detail = .{ .part = to.part, .at = now, .refused = t.refused, .parent = "session", .nice = 0, .lowest = t.lowest };
+        if (d.refused.of == 0) d.refused.of = @intCast(to.pids.len);
+        const closed = d.refused.all();
+        switch (to.part) {
+            .overview, .threads => {
+                var w: std.Io.Writer.Allocating = .init(a);
+                try w.writer.writeAll("/usr/bin/made-up --new-window");
+                for (0..t.words) |i| try w.writer.print(" --setting-{d}=/srv/made-up/a/longer/path/{d}", .{ i, i * i });
+                d.cmd = w.written();
+                d.cmd_len = d.cmd.len;
+                if (to.part == .threads) {
+                    const names = [_][]const u8{ "made-up", "io worker", "event loop", "compositor", "pool 1", "pool 2", "pool 3", "sound", "disk cache", "timer" };
+                    d.threads = try a.alloc(detail.Thread, names.len);
+                    // After the first look, the later ones did more.
+                    for (d.threads, names, 0..) |*o, n, i| o.* = .{ .id = pid + @as(u32, @intCast(i)), .name = n, .used = (20 - i) * 1_000_000_000 + t.looks * i * 20_000_000 };
+                }
+            },
+            .files => if (!closed) {
+                const some = [_][]const u8{ "/dev/null", "/usr/lib64/libmade-up.so.2", "/home/sam/.config/made-up/settings", "/home/sam/.cache/made-up/pages/index-of-everything-seen-this-week.sqlite", "/home/sam/Documents/a report.odt", "/memfd:shared pictures (deleted)", "anon_inode:[eventpoll]" };
+                const n: usize = if (t.many) detail.most_files else some.len;
+                d.files = try a.alloc(detail.File, n);
+                for (d.files, 0..) |*f, i| f.* = if (i < some.len) .{ .fd = @intCast(i * 3), .path = some[i], .times = if (i == 6) 12 else 1 } else .{ .fd = @intCast(i * 3), .path = try a.print("/srv/made-up/part-{d}", .{i}) };
+                d.pipes = 12;
+                d.sockets = 96;
+                if (t.many) d.more_files = 3512;
+            },
+            .sockets => if (!closed) {
+                const some = [_]detail.Link{
+                    .{ .udp = false, .state = .established, .local = "192.0.2.7:50110", .remote = "192.0.2.80:443", .inode = 11 },
+                    .{ .udp = false, .state = .closing, .local = "[2001:db8:2222:3333:4444:5555:6666:7777]:50112", .remote = "[2001:db8:aaaa:bbbb:cccc:dddd:eeee:ffff]:443", .inode = 12 },
+                    .{ .udp = true, .state = .open, .local = "0.0.0.0:5353", .remote = "", .inode = 13 },
+                };
+                d.links = try a.dupe(detail.Link, &some);
+                d.unix = 7;
+                d.unix_names = try a.dupe([]const u8, &.{ "/run/made-up/bus", "@made-up-display" });
+            },
+            .linux => d.linux = .{ .rss = 4_600 << 20, .pss = if (closed) null else 3_400 << 20, .swap = 0, .policy = "SCHED_OTHER", .cpus = "0-11", .wait = "ep_poll", .fds = if (closed) null else 1162, .limit = .{ 1024, 524288 }, .switches = .{ 1_234_567, 8_910 }, .group = "/user.slice/made-up.slice/app.slice/app-made-up.scope", .groups = 1, .quota = detail.Linux.unlimited, .weight = 100, .group_memory = 3_900 << 20, .group_limit = detail.Linux.unlimited, .tasks = 149, .kills = 0 },
+            .control => {},
+        }
+        return d;
+    }
+};
+
 pub const Scene = struct {
     name: []const u8,
     mood: Mood = .busy,
@@ -164,6 +223,28 @@ pub const scenes = [_]Scene{
     .{ .name = "pressure", .run = pressure },
     .{ .name = "users", .dark = false, .run = users },
     .{ .name = "help", .run = help },
+    .{ .name = "inspect", .run = inspectApp },
+    .{ .name = "inspect-unfolded", .dark = false, .run = inspectUnfolded },
+    .{ .name = "inspect-process", .run = inspectProcess },
+    .{ .name = "inspect-threads", .dark = false, .run = inspectThreads },
+    .{ .name = "inspect-long", .run = inspectLong },
+    .{ .name = "inspect-files", .run = inspectFiles },
+    .{ .name = "inspect-files-many", .dark = false, .run = inspectMany },
+    .{ .name = "inspect-sockets", .run = inspectSockets },
+    .{ .name = "inspect-linux", .run = inspectLinux },
+    .{ .name = "inspect-linux-end", .dark = false, .run = inspectLinuxEnd },
+    .{ .name = "inspect-control", .run = inspectControl },
+    .{ .name = "inspect-priority", .dark = false, .run = inspectPriority },
+    .{ .name = "inspect-suspended", .run = inspectSuspended },
+    .{ .name = "inspect-protected", .run = inspectProtected },
+    .{ .name = "inspect-refused", .run = inspectRefused },
+    .{ .name = "inspect-refused-linux", .dark = false, .run = inspectRefusedLinux },
+    .{ .name = "inspect-refused-some", .run = inspectRefusedSome },
+    .{ .name = "inspect-past", .run = inspectPast },
+    .{ .name = "inspect-past-linux", .dark = false, .run = inspectPastLinux },
+    .{ .name = "inspect-small", .size = view_mod.min_size, .run = inspectLinux },
+    .{ .name = "inspect-1.25", .scale = .{ .per120 = 150 }, .run = inspectUnfolded },
+    .{ .name = "inspect-2", .scale = .whole(2), .dark = false, .run = inspectPink },
     .{ .name = "disk", .run = disk },
     .{ .name = "network", .dark = false, .run = network },
     .{ .name = "no-graphics-card", .mood = .no_gpu, .run = graphics },
@@ -183,18 +264,32 @@ pub const Play = struct {
     mood: Mood,
     n: u64 = 0,
     without: ?u32 = null,
+    teller: Teller = .{},
+    fresh: detail.Look,
 
     fn draw(ui: *zui.Ui, p: *Play) void {
         view_mod.view(ui, p.app);
     }
     pub fn frame(p: *Play) !void {
+        // The answer is there before the next picture.
+        if (p.app.wants()) |w| if (w.key != p.app.inspect.look.key or w.part != p.app.inspect.look.detail.part) try p.tell();
         _ = try p.h.frame(draw, p);
+    }
+    /// The reader's answer to what the window wants to know.
+    pub fn tell(p: *Play) !void {
+        const to = p.app.wants() orelse return;
+        p.fresh.clear();
+        p.fresh.key = to.key;
+        p.fresh.detail = try p.teller.answer(p.fresh.arena.allocator(), to, p.h.now);
+        p.app.learn(&p.fresh);
+        p.h.ui.refresh();
     }
     /// One second's numbers, nothing drawn.
     pub fn quick(p: *Play) !void {
         p.n += 1;
         try sample(&p.out, p.mood, p.n, p.without);
         try p.app.take(&p.out, p.h.now);
+        try p.tell();
         p.h.ui.refresh();
     }
     /// One second goes by: its numbers, the slide, and the rest.
@@ -243,6 +338,19 @@ pub const Play = struct {
             if (std.mem.eql(u8, r.item.name, name)) return p.app.list.y + (@as(f32, @floatFromInt(i)) + 0.5) * p.app.row_height - p.app.scroll;
         }
         return error.NoSuchRow;
+    }
+    /// The corner of the small window.
+    pub fn sheet(p: *Play) [2]f32 {
+        const W = p.width();
+        const H: f32 = @floatFromInt(p.h.size[1]);
+        return .{ @round((W - 510) / 2), @round((H - inspect.height) * 0.42) };
+    }
+    pub fn tab(p: *Play, name: []const u8) !void {
+        const t = std.meta.stringToEnum(app_mod.Tab, name).?;
+        const c = p.sheet();
+        const xs = [_]f32{ 60, 130, 185, 245, 300 };
+        try p.click(c[0] + xs[@backingInt(t)], c[1] + 86);
+        if (p.app.inspect.tab != t) return error.WrongTab;
     }
     /// The middle of the row of tools over the list.
     pub fn tools(p: *Play) f32 {
@@ -368,6 +476,110 @@ fn help(p: *Play) !void {
     p.app.show(.help);
     away(p);
 }
+fn open(p: *Play, name: []const u8, t: app_mod.Tab) !void {
+    try p.pick(name);
+    p.app.inspectIt(p.app.picked.?, t);
+    away(p);
+    p.h.ui.refresh();
+    try p.frame();
+}
+fn inspectApp(p: *Play) !void {
+    try open(p, "Web browser", .overview);
+}
+fn inspectUnfolded(p: *Play) !void {
+    try inspectApp(p);
+    p.app.inspect.open = true;
+    p.app.inspect.reveal = true;
+    p.h.ui.refresh();
+    try p.frame();
+    try p.frame();
+    p.h.move(p.sheet()[0] + 100, p.sheet()[1] + 400);
+}
+fn inspectProcess(p: *Play) !void {
+    try inspectApp(p);
+    const id = for (p.app.model.procs.items) |i| {
+        if (std.mem.eql(u8, i.name, "web-addon")) break i.id;
+    } else unreachable;
+    p.app.goInto(id);
+    p.h.move(p.sheet()[0] + 28, p.sheet()[1] + 36);
+}
+fn inspectThreads(p: *Play) !void {
+    try open(p, "Notes", .overview);
+    p.app.inspect.open = true;
+    p.app.inspect.reveal = true;
+    try p.second();
+    try p.second();
+}
+fn inspectLong(p: *Play) !void {
+    p.teller.words = 200;
+    try open(p, "Notes", .overview);
+    p.h.move(p.sheet()[0] + 100, p.sheet()[1] + 400);
+}
+fn inspectFiles(p: *Play) !void {
+    try open(p, "Notes", .files);
+    p.h.move(p.sheet()[0] + 100, p.sheet()[1] + 230);
+}
+fn inspectMany(p: *Play) !void {
+    p.teller.many = true;
+    try open(p, "Web browser", .files);
+    for (0..3) |_| {
+        p.app.key(.end);
+        p.h.ui.refresh();
+        try p.frame();
+    }
+}
+fn inspectSockets(p: *Play) !void {
+    try open(p, "Web browser", .sockets);
+    p.h.move(p.sheet()[0] + 400, p.sheet()[1] + 285);
+}
+fn inspectLinux(p: *Play) !void {
+    try open(p, "Web browser", .linux);
+}
+fn inspectLinuxEnd(p: *Play) !void {
+    try open(p, "Notes", .linux);
+    p.app.key(.end);
+}
+fn inspectControl(p: *Play) !void {
+    try open(p, "Web browser", .control);
+}
+fn inspectPriority(p: *Play) !void {
+    try open(p, "Films", .control);
+    p.app.inspect.choosing = true;
+    p.h.move(p.sheet()[0] + 400, p.sheet()[1] + 112 + 48 + 16 + 5 + 33 * 3.5);
+}
+fn inspectSuspended(p: *Play) !void {
+    try open(p, "Films", .control);
+    p.app.ask(.pause);
+    p.app.changed(p.app.change.?, .{ .did = 1 });
+}
+fn inspectProtected(p: *Play) !void {
+    try open(p, "Desktop", .control);
+}
+fn inspectRefused(p: *Play) !void {
+    p.teller.refused = .{ .count = 1, .of = 1, .other = true };
+    p.app.setMode(.processes);
+    try open(p, "system", .overview);
+}
+fn inspectRefusedLinux(p: *Play) !void {
+    try inspectRefused(p);
+    p.app.setTab(.linux);
+}
+fn inspectRefusedSome(p: *Play) !void {
+    p.teller.refused = .{ .count = 2, .of = 7 };
+    try open(p, "Web browser", .files);
+}
+fn inspectPast(p: *Play) !void {
+    try pin(p);
+    try open(p, "Web browser", .overview);
+}
+fn inspectPastLinux(p: *Play) !void {
+    try pin(p);
+    try open(p, "Web browser", .linux);
+}
+fn inspectPink(p: *Play) !void {
+    p.app.setWarm(.pink);
+    try open(p, "Web browser", .sockets);
+}
 fn hour(p: *Play) !void {
     p.app.setRange(.hour);
     away(p);
@@ -381,8 +593,9 @@ pub fn play(p: *Play, gpa: std.mem.Allocator, scene: Scene, h: *Harness, fonts: 
     app.dark = scene.dark;
     app.clock = clock;
     app.twelve = true;
-    p.* = .{ .h = h, .app = app, .out = .{ .arena = .init(gpa) }, .mood = scene.mood };
+    p.* = .{ .h = h, .app = app, .out = .{ .arena = .init(gpa) }, .fresh = .{ .arena = .init(gpa) }, .mood = scene.mood };
     errdefer p.out.arena.deinit();
+    errdefer p.fresh.arena.deinit();
     try p.frame();
     for (0..scene.seconds) |i| if (i + 70 < scene.seconds) try p.quick() else try p.second();
     try scene.run(p);
@@ -418,6 +631,7 @@ pub fn main(init: std.process.Init) !void {
         defer h.deinit();
         defer app.deinit();
         defer p.out.arena.deinit();
+        defer p.fresh.arena.deinit();
         // For its own icon in the corner.
         app.icons = &icons;
         h.ui.refresh();
@@ -459,6 +673,7 @@ const Rig = struct {
         r.h.deinit();
         r.app.deinit();
         r.p.out.arena.deinit();
+        r.p.fresh.arena.deinit();
     }
     fn picked(r: *Rig) []const u8 {
         return (r.app.item() orelse return "").name;
@@ -760,4 +975,304 @@ test "the menus: a press beside one only closes it, and the columns stay to pick
     try r.p.frame();
     try testing.expectEqualStrings("Films", r.picked());
     try testing.expect(r.app.menu.? == .row);
+}
+
+/// Whom the small window shows; "" while it is closed.
+fn shown(r: *Rig) []const u8 {
+    const d = r.app.dialog orelse return "";
+    return if (d == .inspect) r.app.inspected().?.name else "";
+}
+
+test "inspect opens by a double click, Enter, the foot and the menu, and gives the same page back" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 8 });
+    defer r.deinit();
+    const H: f32 = @floatFromInt(r.h.size[1]);
+    try testing.expect(r.app.wants() == null);
+    try r.p.pick("Films");
+    try testing.expectEqualStrings("", shown(&r));
+    const scroll = r.app.scroll;
+    r.app.key(.enter);
+    r.h.ui.refresh();
+    try r.p.frame();
+    try testing.expectEqualStrings("Films", shown(&r));
+    r.app.key(.escape);
+    try testing.expectEqualStrings("", shown(&r));
+    try testing.expectEqualStrings("Films", r.picked());
+    try testing.expectEqual(scroll, r.app.scroll);
+    // Closed, nothing is read any more, and nothing of it kept.
+    try testing.expect(r.app.wants() == null and r.app.inspect.look.key == 0);
+
+    // Two quick clicks on another. A third right after, on the shade, isn't meant for it.
+    r.h.advance(ms(700));
+    const y = try r.p.row("Notes");
+    try r.p.click(180, y);
+    try r.p.click(180, y);
+    try testing.expectEqualStrings("Notes", shown(&r));
+    try testing.expectEqualStrings("Notes", r.picked());
+    try r.p.click(180, y);
+    try testing.expectEqualStrings("Notes", shown(&r));
+    // Later such a press closes it, and picks nothing.
+    r.h.advance(ms(700));
+    try r.p.click(180, try r.p.row("Films"));
+    try testing.expectEqualStrings("", shown(&r));
+    try testing.expectEqualStrings("Notes", r.picked());
+
+    try r.p.click(r.p.width() - 190, H - 23);
+    try testing.expectEqualStrings("Notes", shown(&r));
+    // The cross.
+    r.h.advance(ms(700));
+    try r.p.click(r.p.sheet()[0] + 480, r.p.sheet()[1] + 30);
+    try testing.expectEqualStrings("", shown(&r));
+
+    for ([_]app_mod.Tab{ .overview, .control }, 0..) |t, i| {
+        r.app.right = .{ 300, try r.p.row("Films") };
+        r.h.ui.refresh();
+        try r.p.frame();
+        const m = r.app.menu_rect;
+        try r.p.click(m.x + 60, m.y + 5 + 16 + 33 * @as(f32, @floatFromInt(i)));
+        try testing.expectEqualStrings("Films", shown(&r));
+        try testing.expectEqual(t, r.app.inspect.tab);
+        r.app.key(.escape);
+    }
+}
+
+test "inspect's tabs, by the pointer and the keys: only the one that shows is read" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 8 });
+    defer r.deinit();
+    try inspectApp(&r.p);
+    for ([_][]const u8{ "files", "sockets", "linux", "control", "overview" }) |n| {
+        try r.p.tab(n);
+        try testing.expectEqualStrings(n, @tagName(r.app.wants().?.part));
+        try testing.expectEqualStrings(n, @tagName(r.app.learnt().?.part));
+        try testing.expectEqual(@as(usize, 7), r.app.wants().?.pids.len);
+    }
+    r.app.key(.left);
+    try testing.expectEqual(app_mod.Tab.overview, r.app.inspect.tab);
+    for (0..9) |_| r.app.key(.right);
+    try testing.expectEqual(app_mod.Tab.control, r.app.inspect.tab);
+    r.app.key(.left);
+    // What was read for another tab is not this one's.
+    try testing.expectEqual(app_mod.Tab.linux, r.app.inspect.tab);
+    try testing.expect(r.app.learnt() == null);
+    // An answer that comes too late is let go.
+    r.p.fresh.key = 99;
+    r.app.learn(&r.p.fresh);
+    try testing.expect(r.app.learnt() == null);
+    try r.p.frame();
+    r.p.fresh.key = 99;
+    r.app.learn(&r.p.fresh);
+    try testing.expectEqual(detail.Part.linux, r.app.learnt().?.part);
+
+    // The wheel and the keys move what is under the tabs, and another tab begins at its top.
+    const c = r.p.sheet();
+    try testing.expect(r.app.inspect.scroll_most > 0);
+    try testing.expect(!r.app.wheel(c[0] + 200, c[1] + 50, 0, 40));
+    try testing.expect(r.app.wheel(c[0] + 200, c[1] + 300, 0, 40));
+    try testing.expectEqual(@as(f32, 40), r.app.inspect.scroll);
+    r.app.key(.end);
+    try testing.expectEqual(r.app.inspect.scroll_most, r.app.inspect.scroll);
+    r.app.key(.home);
+    try testing.expectEqual(@as(f32, 0), r.app.inspect.scroll);
+    r.app.key(.end);
+    try r.p.tab("files");
+    try testing.expectEqual(@as(f32, 0), r.app.inspect.scroll);
+}
+
+test "inspect unfolds an app's processes, goes into one and back to the same place" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 8 });
+    defer r.deinit();
+    try inspectApp(&r.p);
+    const c = r.p.sheet();
+    try r.p.click(c[0] + 80, c[1] + 491);
+    try testing.expect(r.app.inspect.open);
+    // They came into sight.
+    const scroll = r.app.inspect.scroll;
+    try testing.expect(scroll > 0 and scroll == r.app.inspect.scroll_most);
+    var before: [7]u64 = undefined;
+    @memcpy(&before, r.app.inspect.order.items);
+    for (0..6) |_| try r.p.second();
+    try testing.expectEqualSlices(u64, &before, r.app.inspect.order.items);
+
+    // The last but one.
+    try r.p.click(c[0] + 100, c[1] + inspect.height - 1 - 14 - 28 * 1.5);
+    try testing.expectEqual(before[5], r.app.inspect.id);
+    try testing.expectEqual(@as(usize, 1), r.app.wants().?.pids.len);
+    try testing.expect(!r.app.inspect.open and r.app.inspect.scroll == 0);
+    // Its threads: read only once they are unfolded, and in the order they had.
+    try testing.expectEqual(detail.Part.overview, r.app.wants().?.part);
+    try r.p.click(c[0] + 80, c[1] + 491);
+    try testing.expectEqual(detail.Part.threads, r.app.wants().?.part);
+    try testing.expectEqual(@as(usize, 10), r.app.learnt().?.threads.len);
+    try testing.expect(std.math.isNan(r.app.learnt().?.threads[9].cpu));
+    for (0..2) |_| try r.p.second();
+    try testing.expectEqualStrings("timer", r.app.learnt().?.threads[9].name);
+    try testing.expectApproxEqAbs(@as(f32, 18), r.app.learnt().?.threads[9].cpu, 1);
+    try r.p.tab("files");
+
+    try r.p.click(c[0] + 28, c[1] + 36);
+    try testing.expectEqualStrings("Web browser", shown(&r));
+    try testing.expect(r.app.inspect.open and r.app.inspect.from == null);
+    try testing.expectEqual(app_mod.Tab.overview, r.app.inspect.tab);
+    try testing.expectEqual(scroll, r.app.inspect.scroll);
+    // The page behind still has the app picked.
+    try testing.expectEqualStrings("Web browser", r.picked());
+}
+
+/// Where the line `n` of the priorities is.
+fn level(p: *Play, n: usize) [2]f32 {
+    return .{ p.sheet()[0] + 400, p.sheet()[1] + 112 + 48 + 16 + 5 + 5 + 16 + 33 * @as(f32, @floatFromInt(n)) };
+}
+
+test "inspect gives another priority, but only what Linux would allow" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 8 });
+    defer r.deinit();
+    try open(&r.p, "Films", .control);
+    const id = r.app.picked.?;
+    const c = r.p.sheet();
+    try r.p.click(c[0] + 400, c[1] + 160);
+    try testing.expect(r.app.inspect.choosing);
+    // Above normal needs admin rights: the press does nothing, and the menu stays.
+    try r.p.click(level(&r.p, 1)[0], level(&r.p, 1)[1]);
+    try testing.expect(r.app.change == null and r.app.inspect.choosing);
+    // Escape closes only the menu, as does a press beside it, on a button.
+    r.app.key(.escape);
+    try testing.expect(!r.app.inspect.choosing);
+    try testing.expectEqualStrings("Films", shown(&r));
+    try r.p.click(c[0] + 400, c[1] + 160);
+    try r.p.click(c[0] + 274, c[1] + 238);
+    try testing.expect(!r.app.inspect.choosing and r.app.change == null);
+    // What it has already is no change.
+    try r.p.click(c[0] + 400, c[1] + 160);
+    try r.p.click(level(&r.p, 2)[0], level(&r.p, 2)[1]);
+    try testing.expect(!r.app.inspect.choosing and r.app.change == null);
+
+    try r.p.click(c[0] + 400, c[1] + 160);
+    try r.p.click(level(&r.p, 4)[0], level(&r.p, 4)[1]);
+    try testing.expectEqual(app_mod.Change{ .id = id, .what = .{ .nice = 10 } }, r.app.change.?);
+    r.app.changed(r.app.change.?, .{ .did = 1 });
+    try testing.expectEqual(@as(?i8, 10), r.app.learnt().?.nice);
+    try testing.expectEqualStrings("Films has priority 10 now", r.app.note);
+    r.app.changed(r.app.change.?, .{ .refused = 1 });
+    try testing.expectEqualStrings("Linux didn’t let Watchtower change Films.", r.app.note);
+    // With admin rights all of them.
+    r.p.teller.lowest = -20;
+    try r.p.second();
+    try r.p.click(c[0] + 400, c[1] + 160);
+    try r.p.click(level(&r.p, 0)[0], level(&r.p, 0)[1]);
+    try testing.expectEqual(@as(i8, -10), r.app.change.?.what.nice);
+}
+
+test "inspect suspends and resumes, but not Watchtower, nor what has to run, nor another user's" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 8 });
+    defer r.deinit();
+    const c = r.p.sheet();
+    try open(&r.p, "Films", .control);
+    try r.p.click(c[0] + 274, c[1] + 238);
+    try testing.expect(r.app.change.?.what == .pause);
+    r.app.changed(r.app.change.?, .{ .did = 1 });
+    try testing.expectEqualStrings("Films is suspended", r.app.note);
+    r.h.ui.refresh();
+    try r.p.frame();
+    try r.p.click(c[0] + 274, c[1] + 238);
+    try testing.expect(r.app.change.?.what == .wake);
+    r.app.changed(r.app.change.?, .{ .did = 1 });
+    try testing.expect(!r.app.isHeld(r.app.inspected().?));
+
+    // Watchtower itself.
+    r.app.change = null;
+    r.app.me = r.app.main(r.app.inspected().?).?.pid;
+    r.h.ui.refresh();
+    try r.p.frame();
+    try r.p.click(c[0] + 274, c[1] + 238);
+    r.app.ask(.pause);
+    try testing.expect(r.app.change == null);
+    try testing.expect(!r.app.holdable(r.app.main(r.app.inspected().?).?));
+    // Its priority may go down all the same.
+    r.app.ask(.{ .nice = 5 });
+    try testing.expect(r.app.change != null);
+    r.app.change = null;
+    r.app.me = 0;
+
+    // Another user's: neither that, nor the question.
+    r.p.teller.refused = .{ .count = 1, .of = 1, .other = true };
+    try r.p.second();
+    for ([_]f32{ 274, 356, 444 }) |x| try r.p.click(c[0] + x, c[1] + 238);
+    try r.p.click(c[0] + 400, c[1] + 160);
+    try testing.expect(r.app.change == null and !r.app.inspect.choosing);
+    try testing.expectEqualStrings("Films", shown(&r));
+    r.p.teller.refused = .{};
+
+    // The desktop, and a second gone by.
+    for (0..2) |i| {
+        r.app.key(.escape);
+        if (i == 1) r.app.pinAt(r.app.model.now - 2);
+        try open(&r.p, if (i == 0) "Desktop" else "Films", .control);
+        for ([_]f32{ 274, 356, 444 }) |x| try r.p.click(c[0] + x, c[1] + 238);
+        r.app.ask(.pause);
+        r.app.ask(.{ .nice = 5 });
+        try testing.expect(r.app.change == null and r.app.dialog.? == .inspect);
+    }
+    // Of the past nothing is read.
+    try testing.expect(r.app.wants() == null and r.app.learnt() == null);
+}
+
+test "inspect ends one through the question, a no leads back, and it closes with what it shows" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 8 });
+    defer r.deinit();
+    const c = r.p.sheet();
+    try open(&r.p, "Films", .control);
+    for ([_]f32{ 356, 444 }, 0..) |x, i| {
+        try r.p.click(c[0] + x, c[1] + 238);
+        try testing.expectEqual(i == 1, r.app.dialog.?.end.force);
+        r.app.key(.escape);
+        r.h.ui.refresh();
+        try r.p.frame();
+        try testing.expectEqualStrings("Films", shown(&r));
+        try testing.expectEqual(app_mod.Tab.control, r.app.inspect.tab);
+    }
+    try r.p.click(c[0] + 356, c[1] + 238);
+    r.app.key(.enter);
+    try testing.expect(r.app.end != null and r.app.dialog == null and r.app.wants() == null);
+    try testing.expectEqualStrings("Films", r.picked());
+
+    // It ends by itself while the window shows it.
+    r.app.end = null;
+    r.app.ending = null;
+    r.app.pick(null);
+    try open(&r.p, "Films", .overview);
+    r.p.without = 4;
+    try r.p.second();
+    try testing.expectEqual(@as(?app_mod.Dialog, null), r.app.dialog);
+    try testing.expectEqualStrings("Films has closed", r.app.note);
+    try testing.expect(r.app.wants() == null);
+}
+
+test "inspect copies what is pressed" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 8 });
+    defer r.deinit();
+    const c = r.p.sheet();
+    const Try = struct { tab: app_mod.Tab, x: f32, y: f32, text: []const u8 };
+    for ([_]Try{
+        .{ .tab = .overview, .x = 200, .y = 281, .text = "/usr/bin/made-up --new-window" },
+        .{ .tab = .files, .x = 200, .y = 239, .text = "/home/sam/.cache/made-up/pages/index-of-everything-seen-this-week.sqlite" },
+        .{ .tab = .sockets, .x = 440, .y = 282, .text = "192.0.2.80:443" },
+        .{ .tab = .linux, .x = 200, .y = 456, .text = "/user.slice/made-up.slice/app.slice/app-made-up.scope" },
+    }) |t| {
+        r.app.clip_asked = false;
+        // The browser: the numbers of its rows are those in the pictures.
+        try open(&r.p, "Web browser", t.tab);
+        try r.p.click(c[0] + t.x, c[1] + t.y);
+        try testing.expect(r.app.clip_asked);
+        try testing.expectEqualStrings(t.text, r.app.clip.items);
+        try testing.expectEqualStrings("Copied", r.app.note);
+        r.app.key(.escape);
+        r.app.pick(null);
+    }
 }

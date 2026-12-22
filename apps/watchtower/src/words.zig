@@ -36,6 +36,18 @@ pub fn mark(m: Metric, v: f32, buf: []u8) []const u8 {
     return if (n == @round(n)) print(buf, "{d:.0}{s}", .{ n, unit }) catch "" else print(buf, "{d:.1}{s}", .{ n, unit }) catch "";
 }
 
+/// "1,234,567".
+pub fn whole(n: u64, buf: []u8) []const u8 {
+    var b: [24]u8 = undefined;
+    const d = print(&b, "{d}", .{n}) catch return "";
+    var w: std.Io.Writer = .fixed(buf);
+    for (d, 0..) |c, i| {
+        if (i > 0 and (d.len - i) % 3 == 0) w.writeByte(',') catch return "";
+        w.writeByte(c) catch return "";
+    }
+    return w.buffered();
+}
+
 /// "1 process", "2 processes".
 pub fn many(n: u64, comptime word: []const u8, buf: []u8) []const u8 {
     const plural = comptime if (std.mem.endsWith(u8, word, "s") or std.mem.endsWith(u8, word, "ch")) word ++ "es" else word ++ "s";
@@ -124,6 +136,9 @@ test "numbers as people say them" {
     try eq("2.5 MB/s", mark(.net, 2.5, &b));
     try eq("500 KB/s", mark(.net, 0.5, &b));
     try eq("16 GB", mark(.mem, 16, &b));
+    try eq("999", whole(999, &b));
+    try eq("1,024", whole(1024, &b));
+    try eq("12,345,678", whole(12345678, &b));
     try eq("1 process", many(1, "process", &b));
     try eq("12 processes", many(12, "process", &b));
     try eq("3 hours", ago(3 * 3600 + 100, &b));

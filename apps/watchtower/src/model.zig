@@ -437,6 +437,12 @@ pub const Model = struct {
         return find(m.apps.items, id) orelse find(m.procs.items, id);
     }
 
+    /// The process with this number at second `t`.
+    pub fn byPid(m: *const Model, pid: u32, t: u64) ?*Item {
+        for (m.procs.items) |p| if (p.pid == pid and wasThere(p, t)) return p;
+        return null;
+    }
+
     /// Forgets what ended before all that is kept, and the oldest of the dead when a busy build
     /// leaves thousands. A process never outlasts its app here: it was seen no later.
     fn sweep(m: *Model) void {

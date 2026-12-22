@@ -10,6 +10,7 @@ const words = @import("words.zig");
 const table = @import("table.zig");
 const activity = @import("activity.zig");
 const view_mod = @import("view.zig");
+const inspect = @import("inspect.zig");
 
 const draw = zui.draw;
 const Ui = zui.Ui;
@@ -50,6 +51,8 @@ const Do = union(enum) {
     pressure,
     users,
     help,
+    inspect,
+    control,
     end,
     force,
 };
@@ -116,7 +119,10 @@ fn menu(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
                 app.menu = null;
                 return;
             };
+            l.appendAssumeCapacity(.{ .act = .{ .words = app.fmt("Inspect {s}", .{i.name}), .do = .inspect, .symbol = .inspect } });
             if (app.closable(i)) {
+                l.appendAssumeCapacity(.{ .act = .{ .words = "Process controls", .do = .control, .symbol = .sliders } });
+                l.appendAssumeCapacity(.rule);
                 l.appendAssumeCapacity(.{ .act = .{ .words = "End task", .do = .end, .symbol = .close } });
                 l.appendAssumeCapacity(.{ .act = .{ .words = "Force stop", .do = .force, .symbol = .info, .bad = true } });
             } else l.appendAssumeCapacity(.{ .head = if (app.pin != null) "Go live to end this" else "This has to keep running" });
@@ -175,7 +181,7 @@ fn menu(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
                     look.swatch(ui, at + 8, mid, 8, a.do.warm);
                     at += 26;
                 }
-                _ = put(ui, st, a.words, at, mid, .left, null, ink);
+                _ = put(ui, st, a.words, at, mid, .left, lr.right() - 10 - at, ink);
                 if (a.on) look.symbol(ui, .check, lr.right() - 10 - 15, mid, 15, pal.ink);
             },
         }
@@ -211,6 +217,7 @@ fn act(app: *App, d: Do, W: f32) void {
         .pressure => app.show(.pressure),
         .users => app.show(.users),
         .help => app.show(.help),
+        .inspect, .control => app.inspectIt(app.picked orelse return, if (d == .control) .control else .overview),
         .end => app.askTo(false),
         .force => app.askTo(true),
     }
@@ -226,7 +233,8 @@ fn dialog(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
         .end => 152,
         .pressure => 392,
         .users => 74 + 58 * @as(f32, @floatFromInt(@min(7, users(app, null)))),
-        .help => 540,
+        .help => 598,
+        .inspect => inspect.height,
     };
     const w = @min(@as(f32, if (d == .end) 420 else 510), W - 24);
     const h = @min(high, H - 24);
@@ -234,8 +242,10 @@ fn dialog(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
     const away = ui.handle("shade", .{ .x = 0, .y = 0, .w = W, .h = H });
     look.element(ui, "shade");
     look.box(ui, .{ .x = 0, .y = 0, .w = W, .h = H }, .{ .fill = .hexAlpha(0x070810, 0.52) });
-    while (ui.dragged(away)) |x| if (x.phase == .grab) {
-        app.dialog = null;
+    // A third click right after the two that opened it isn't meant for this.
+    const soon = d == .inspect and ui.time() -| app.dialog_at < 400 * std.time.ns_per_ms;
+    while (ui.dragged(away)) |x| if (x.phase == .grab and !soon) {
+        app.closeDialog();
         ui.refresh();
     };
     const plate = ui.handle("dialog", r);
@@ -248,15 +258,17 @@ fn dialog(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
     const c = look.press(ui, pal, "Close this", cr, 6);
     look.symbol(ui, .close, cr.x + 6.5, cr.y + 15.5, 18, if (c.over) pal.ink else pal.sub);
     if (c.hit) {
-        app.dialog = null;
+        app.closeDialog();
         ui.refresh();
         return;
     }
+    if (d == .inspect) return inspect.view(ui, app, pal, r, cr.x);
     const name = switch (d) {
         .end => |e| app.fmt("{s} {s}?", .{ if (e.force) "Force stop" else "End", if (app.model.byId(e.id)) |i| i.name else "it" }),
         .pressure => "Resource pressure",
         .users => "Users",
         .help => "Shortcuts and filters",
+        .inspect => unreachable,
     };
     _ = put(ui, .{ .face = look.Face.title.id(), .size = 18, .spacing = -0.5 }, name, x, r.y + 30, .left, cr.x - x - 10, pal.ink);
     switch (d) {
@@ -266,6 +278,7 @@ fn dialog(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
             _ = users(app, .{ .ui = ui, .pal = pal, .x = x, .right = right, .y = r.y + 60 });
         },
         .help => help(ui, app, pal, x, right, r.y + 66),
+        .inspect => unreachable,
     }
 }
 
@@ -283,7 +296,7 @@ fn end(ui: *Ui, app: *App, pal: *const Pal, r: Rect, e: app_mod.End) void {
     var no = false;
     const left = look.button(ui, pal, "yes", if (e.force) "Force stop" else "End task", r.right() - 22, mid, 32, pal.bad, &hit);
     _ = look.button(ui, pal, "no", "Cancel", left - 7, mid, 32, pal.txt, &no);
-    if (no) app.dialog = null else if (hit and ui.time() -| app.dialog_at > 400 * std.time.ns_per_ms) app.yes();
+    if (no) app.closeDialog() else if (hit and ui.time() -| app.dialog_at > 400 * std.time.ns_per_ms) app.yes();
     if (no or hit) ui.refresh();
 }
 
@@ -395,6 +408,8 @@ fn help(ui: *Ui, app: *App, pal: *const Pal, x: f32, right: f32, top: f32) void 
         .{ "Step through time", "Left, Right" },
         .{ "Move through the list", "Up, Down" },
         .{ "Fold or unfold the picked row", "Left, Right" },
+        .{ "Inspect the picked row", "Enter, or a double click" },
+        .{ "Another tab while inspecting", "Left, Right" },
         .{ "End the picked task", "Delete" },
         .{ "Light or dark", "L" },
         .{ "Clear, or go live", "Escape" },

@@ -9,6 +9,7 @@ const view = @import("view.zig");
 const app_mod = @import("app.zig");
 const settings = @import("settings.zig");
 const read = @import("read.zig");
+const detail = @import("detail.zig");
 const stop = @import("stop.zig");
 const words = @import("words.zig");
 const names = @import("names.zig");
@@ -41,6 +42,13 @@ const Main = struct {
     app: *app_mod.App,
     worker: *read.Worker,
     worker_slot: usize = 0,
+    /// Reads what the window about one process shows.
+    closer: *detail.Worker,
+    closer_slot: usize = 0,
+    /// What it gives comes in here.
+    fresh: detail.Look,
+    clipboard: input.Clipboard,
+    clipboard_slot: usize = 0,
     dark: dark_mod.Watch,
     dark_slot: ?usize = null,
     late_fonts: text.desktop.Late = .{},
@@ -59,6 +67,7 @@ const Main = struct {
             else => {},
         };
         if (try m.seat.handle(msg)) |event| try m.take(event);
+        try m.clipboard.handle(msg);
     }
 
     fn take(m: *Main, event: input.Event) !void {
@@ -171,6 +180,17 @@ const Main = struct {
         m.ui.refresh();
     }
 
+    /// Holds still, wakes, or gives another priority to whom the person said.
+    fn change(m: *Main) void {
+        const c = m.app.change orelse return;
+        m.app.change = null;
+        const item = m.app.model.byId(c.id) orelse return;
+        var arena: std.heap.ArenaAllocator = .init(m.gpa);
+        defer arena.deinit();
+        m.app.changed(c, stop.change(&m.app.model, item, c.what, arena.allocator()) catch return);
+        m.ui.refresh();
+    }
+
     pub fn update(m: *Main, loop: *surface.Loop) !void {
         if (m.closing) return loop.stop();
         const now = sys.monoNs();
@@ -184,6 +204,11 @@ const Main = struct {
             try m.app.take(&m.worker.front, now);
             m.ui.refresh();
         }
+        if (loop.ready(m.closer_slot) != 0 and m.closer.ready.take() and m.closer.take(&m.fresh)) {
+            m.app.learn(&m.fresh);
+            m.ui.refresh();
+        }
+        if (loop.ready(m.clipboard_slot) != 0) m.clipboard.step(now);
         if (m.late_fonts.count > 0) _ = m.late_fonts.reap();
         while (m.seat.repeat(now)) |event| try m.take(event);
         _ = m.window.surface.check(now);
@@ -202,6 +227,13 @@ const Main = struct {
             m.built = .{ size[0], size[1], scale.per120 };
         }
         m.end();
+        m.change();
+        // Nothing for a window that nobody sees.
+        m.closer.want(if (m.window.states.suspended) null else m.app.wants()) catch {};
+        if (m.app.clip_asked) {
+            m.app.clip_asked = false;
+            m.clipboard.copy(.{ .text = m.app.clip.items }, m.seat.lastSerial()) catch m.app.say(4, "It couldn’t be copied.", .{});
+        }
         if (m.app.settings_changed) {
             m.app.settings_changed = false;
             settings.save(m.env, m.app.settings);
@@ -221,6 +253,7 @@ const Main = struct {
         };
         loop.wakeAt(s.deadline());
         loop.wakeAt(m.seat.deadline());
+        loop.wakeAt(m.clipboard.deadline());
         // Nobody sees a hidden window slide.
         if (!m.window.states.suspended) if (m.ui.deadline()) |t| if (t > now) loop.wakeAt(t);
     }
@@ -255,6 +288,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
     defer worker.deinit();
     try worker.start();
 
+    var closer: detail.Worker = try .init(gpa, .{});
+    defer closer.deinit();
+
     var fonts: text.Fonts = .{};
     const loaded = try fonts_mod.desktop(&fonts, env);
     var cache: text.GlyphCache = try .init(gpa, .{});
@@ -266,6 +302,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     app.icons = &icons;
     app.settings = settings.load(env);
     app.twelve = words.twelveHours();
+    app.me = @intCast(std.os.linux.getpid());
 
     var display: surface.Display = undefined;
     try display.init(env);
@@ -283,10 +320,15 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .renderer = .{ .fonts = &fonts, .cache = &cache },
         .app = &app,
         .worker = &worker,
+        .closer = &closer,
+        .fresh = .{ .arena = .init(gpa) },
+        .clipboard = try .init(gpa, &display.conn, &display.globals, seat.id),
         .dark = .init(env),
         .late_fonts = loaded.late,
     };
     defer m.ui.deinit();
+    defer m.clipboard.deinit();
+    defer m.fresh.arena.deinit();
     defer m.dark.deinit();
     app.dark = m.dark.dark;
     try m.window.init(&display, .{
@@ -300,6 +342,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     defer m.window.deinit();
     var loop: surface.Loop = .init(&display.conn);
     m.worker_slot = try loop.add(worker.ready.fd, std.os.linux.POLL.IN);
+    m.closer_slot = try loop.add(closer.ready.fd, std.os.linux.POLL.IN);
+    m.clipboard_slot = try loop.add(m.clipboard.fd, std.os.linux.POLL.IN);
     if (m.dark.fd >= 0) m.dark_slot = try loop.add(m.dark.fd, std.os.linux.POLL.IN);
     try loop.run(&m);
 }
@@ -320,6 +364,7 @@ test {
     _ = @import("net.zig");
     _ = @import("gpu.zig");
     _ = @import("columns.zig");
+    _ = @import("detail.zig");
     _ = @import("symbols.zig");
     _ = settings;
 }
