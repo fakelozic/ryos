@@ -24,6 +24,8 @@ corners, all the same shape, without a title bar.
 - [`apps/buzz`](apps/buzz): files. Everyday folders at the side, or the folder above and a preview;
   dark or light with the desktop. Thumbnails are made in a separate, locked-down process.
   Details (Alt+Enter) has a window of its own: sizes, dates, metadata, permissions and more.
+  In a terminal, `buzz FOLDER` shows it and `buzz FILE` opens the file with its usual program;
+  `buzz --pick FILE` shows it in its folder.
 - [`apps/glance`](apps/glance): pictures ([README](apps/glance/README.md)).
 - [`apps/tally`](apps/tally): a calculator.
 - [`apps/folio`](apps/folio): a Vim-key editor for Markdown and plain-text notes, in progress

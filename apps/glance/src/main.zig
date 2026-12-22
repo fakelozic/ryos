@@ -19,8 +19,8 @@ const Loaded = loader_mod.Loaded;
 const View = view_mod.View;
 const ms = std.time.ns_per_ms;
 
-/// See zui's examples/hello: less resident thread-local memory.
-pub const std_options: std.Options = .{ .signal_stack_size = 1 << 17 };
+/// Less memory in every thread (see `zui.os.signal_stack_size`).
+pub const std_options: std.Options = .{ .signal_stack_size = zui.os.signal_stack_size };
 
 const ink: draw.Color = .hex(0x0c0d10);
 /// Around the picture in a window: glass, blurred by the compositor.
@@ -837,7 +837,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var seat: input.Seat = undefined;
     // libxkbcommon (loaded with dlopen, if it is there) says which keys type + and -: they
     // aren't where US has them on German, Spanish or Swedish keyboards. Without it, US positions.
-    try seat.init(&display.conn, &display.globals, .{});
+    try seat.init(&display.conn, &display.globals, .{ .keymap = .on_focus });
     defer seat.deinit();
     var loader: loader_mod.Loader = try .init(paths);
 

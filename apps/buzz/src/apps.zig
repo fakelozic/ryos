@@ -299,6 +299,37 @@ pub fn open(gpa: std.mem.Allocator, env: sys.Environ, app: *const App, files: []
     return true;
 }
 
+/// Whether opening a file of this kind means running it, when its mode allows that.
+pub fn runs(kind: []const u8) bool {
+    for ([_][]const u8{ "application/x-executable", "application/vnd.appimage", "application/x-iso9660-appimage" }) |k| if (std.mem.eql(u8, kind, k)) return true;
+    return false;
+}
+
+/// How opening files went.
+pub const Outcome = union(enum) {
+    opened,
+    /// This program should have, but didn't start.
+    silent: []const u8,
+    /// No program here opens them.
+    nobody,
+};
+
+/// Opens `files`, all of the kind `kind`, with the usual program for it.
+pub fn openKind(gpa: std.mem.Allocator, a: std.mem.Allocator, env: sys.Environ, known: *const Apps, types: *const Types, kind: []const u8, files: []const [:0]const u8, here: [:0]const u8) Outcome {
+    var found: [1]*const App = undefined;
+    const all = known.openers(types, kind, &found);
+    if (all.len > 0) return if (open(gpa, env, all[0], files, here)) .opened else .{ .silent = all[0].name };
+    // Text can always be read in a terminal.
+    const textual = std.mem.startsWith(u8, kind, "text/") or if (types.parent(kind, 0)) |p| std.mem.startsWith(u8, p, "text/") else false;
+    if (textual) for ([_]?[]const u8{ env.get("VISUAL"), env.get("EDITOR"), "nano", "vim", "vi", "less" }) |e| {
+        const editor = e orelse continue;
+        if (editor.len == 0 or spawn.onPath(env, fs.baseName(editor)) == null) continue;
+        const argv = [_][:0]const u8{ a.dupeSentinel(u8, editor, 0) catch return .nobody, files[0] };
+        if (start(a, env, &argv, true, here)) return .opened;
+    };
+    return .nobody;
+}
+
 const testing = std.testing;
 
 test "Exec lines" {

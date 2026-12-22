@@ -265,6 +265,15 @@ pub const Lookup = struct {
         return out[0..n];
     }
 
+    /// The paths that change when a theme or its icons do, each ended by a 0: the folders themes are
+    /// in, and each theme's own folder, index.theme and icon-theme.cache.
+    pub fn watched(l: *const Lookup, a: std.mem.Allocator) error{OutOfMemory}![]const u8 {
+        var out: std.ArrayList(u8) = .empty;
+        for ([_][]const []const u8{ l.bases.dirs, l.bases.pixmaps }) |group| for (group) |dir| try out.print(a, "{s}\x00", .{dir});
+        for (l.chain) |t| for (t.roots) |root| try out.print(a, "{0s}\x00{0s}/index.theme\x00{0s}/icon-theme.cache\x00", .{root});
+        return out.items;
+    }
+
     fn visit(l: *Lookup, a: std.mem.Allocator, chain: *std.ArrayList(Loaded), id: []const u8, depth: u8) error{OutOfMemory}!void {
         if (depth > 8 or chain.items.len >= 16 or !validName(id)) return;
         for (chain.items) |t| if (std.mem.eql(u8, t.id, id)) return;

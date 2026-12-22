@@ -30,8 +30,8 @@ const input = zui.input;
 const sys = zui.os.sys;
 const disk = core.disk;
 
-/// See zui's examples/hello: less resident thread-local memory.
-pub const std_options: std.Options = .{ .signal_stack_size = 1 << 17 };
+/// Less memory in every thread (see `zui.os.signal_stack_size`).
+pub const std_options: std.Options = .{ .signal_stack_size = zui.os.signal_stack_size };
 
 const usage =
     \\Usage: folio FILE
@@ -200,7 +200,7 @@ fn run(io: Io, environ: std.process.Environ, path: []const u8, started: u64) u8 
     };
     defer display.deinit();
     var seat: input.Seat = undefined;
-    seat.init(&display.conn, &display.globals, .{ .compose = .of(env) }) catch |err| return failed(io, "the seat", err);
+    seat.init(&display.conn, &display.globals, .{ .compose = .of(env), .keymap = .on_focus }) catch |err| return failed(io, "the seat", err);
     defer seat.deinit();
     var window: Window = undefined;
     window.init(gpa, &display, &seat, &app, &cache, .{}) catch |err| return failed(io, "the window", err);

@@ -1,9 +1,11 @@
 //! Icons in their own colours, from the desktop's icon theme. They are SVG files, drawn once at the
 //! exact size by the system's librsvg and then kept in ~/.cache/buzz, so most starts never load it.
+//! Those of the first pictures are kept together (icon_pack.zig), and the theme isn't even read.
 
 const std = @import("std");
 const zui = @import("zui");
 const theme = @import("icon_theme.zig");
+const Pack = @import("icon_pack.zig").Pack;
 const trash = @import("trash.zig");
 const fs = @import("fs.zig");
 
@@ -47,19 +49,41 @@ fn render(data: []const u8, px: u32, out: []u32) bool {
 pub const Icons = struct {
     gpa: std.mem.Allocator,
     arena: std.heap.ArenaAllocator,
-    lookup: theme.Lookup,
+    bases: theme.Bases,
+    name: []const u8,
+    /// The theme, read when an icon is first missing from `pack`.
+    lookup: ?theme.Lookup = null,
+    /// What the theme's icons depend on, and its versions when it was read (`Pack.write`).
+    watched: []const u8 = "",
+    stamp: u64 = 0,
+    pack: Pack,
     /// ~/.cache/buzz, or null to keep nothing.
     cache: ?[:0]const u8,
     /// By "name@size".
     have: std.StringHashMapUnmanaged(?Image) = .empty,
 
     pub fn init(gpa: std.mem.Allocator, bases: theme.Bases, name: []const u8, cache: ?[:0]const u8) Icons {
-        return .{ .gpa = gpa, .arena = .init(gpa), .lookup = .init(gpa, bases, name), .cache = cache };
+        return .{ .gpa = gpa, .arena = .init(gpa), .bases = bases, .name = name, .pack = .open(cache, bases, name, zui.os.sys.wallNs()), .cache = cache };
     }
     pub fn deinit(s: *Icons) void {
-        s.lookup.deinit();
+        if (s.lookup) |*l| l.deinit();
+        s.pack.deinit(s.gpa);
         s.have.deinit(s.gpa);
         s.arena.deinit();
+    }
+
+    /// After the first picture: keeps the icons it needed together, if they weren't yet.
+    pub fn keepFirst(s: *Icons) void {
+        s.pack.write(s.gpa, s.watched, s.stamp);
+    }
+
+    fn themes(s: *Icons) *theme.Lookup {
+        if (s.lookup) |*l| return l;
+        s.lookup = .init(s.gpa, s.bases, s.name);
+        const l = &s.lookup.?;
+        s.watched = l.watched(s.arena.allocator()) catch "";
+        s.stamp = Pack.stampOf(s.watched);
+        return l;
     }
 
     /// The first of `names` the theme has, `px` pixels wide.
@@ -72,14 +96,16 @@ pub const Icons = struct {
         var buf: [300]u8 = undefined;
         const key = std.fmt.bufPrint(&buf, "{s}@{d}", .{ name, px }) catch return null;
         if (s.have.get(key)) |i| return i;
-        const i = s.make(name, px);
+        const packed_one = s.pack.get(name, px);
+        const i = if (packed_one) |p| p else s.make(name, px);
+        s.pack.use(s.gpa, name, px, i, packed_one != null);
         const kept = s.arena.allocator().dupe(u8, key) catch return i;
         s.have.put(s.gpa, kept, i) catch {};
         return i;
     }
 
     fn make(s: *Icons, name: []const u8, px: u32) ?Image {
-        const found = s.lookup.find(name, px) orelse return null;
+        const found = s.themes().find(name, px) orelse return null;
         if (found.format != .svg) return null;
         const pixels = s.arena.allocator().alloc(u32, px * px) catch return null;
         const image: Image = .{ .pixels = pixels, .width = px, .height = px };
@@ -90,6 +116,7 @@ pub const Icons = struct {
         var h: std.hash.Wyhash = .init(px);
         h.update(found.path.slice());
         h.update(std.mem.asBytes(&i.mtime.sec));
+        if (i.mtime.nsec != 0) h.update(std.mem.asBytes(&i.mtime.nsec));
         const kept: ?[:0]const u8 = if (s.cache) |c| std.fmt.bufPrintSentinel(&buf, "{s}/{x}", .{ c, h.final() }, 0) catch null else null;
         if (kept) |k| if (fs.ok(linux.open(k, .{ .CLOEXEC = true }, 0)) catch null) |rc| {
             const fd: linux.fd_t = @intCast(rc);

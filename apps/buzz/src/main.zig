@@ -15,6 +15,7 @@ const draw_mod = @import("draw.zig");
 const recent = @import("recent.zig");
 const Share = @import("share.zig").Share;
 const fs = @import("fs.zig");
+const arguments = @import("arguments.zig");
 const icons_mod = @import("icons.zig");
 const icon_theme = @import("icon_theme.zig");
 const jobs = @import("jobs.zig");
@@ -38,8 +39,8 @@ const zoom_mod = @import("zoom.zig");
 const cwd = linux.AT.FDCWD;
 const ms = std.time.ns_per_ms;
 
-/// See zui's examples/hello: less resident thread-local memory.
-pub const std_options: std.Options = .{ .signal_stack_size = 1 << 17 };
+/// Less memory in every thread (see `zui.os.signal_stack_size`).
+pub const std_options: std.Options = .{ .signal_stack_size = zui.os.signal_stack_size };
 
 const watched = linux.IN.CREATE | linux.IN.DELETE | linux.IN.MOVED_FROM | linux.IN.MOVED_TO | linux.IN.CLOSE_WRITE | linux.IN.ATTRIB | linux.IN.DELETE_SELF | linux.IN.MOVE_SELF | linux.IN.ONLYDIR;
 
@@ -89,6 +90,8 @@ pub const Main = struct {
     title: ?[:0]const u8 = null,
     window: surface.Toplevel = undefined,
     closing: bool = false,
+    /// Nothing has been drawn yet.
+    fresh: bool = true,
     /// The press of the left button that holds what is dragged, as the desktop counts them.
     press: u32 = 0,
     /// The picture the desktop carries with the pointer.
@@ -663,7 +666,7 @@ pub const Main = struct {
                 continue;
             }
             const k = m.kindOf(path, i);
-            if (i.runs and (std.mem.eql(u8, k, "application/x-executable") or std.mem.eql(u8, k, "application/vnd.appimage") or std.mem.eql(u8, k, "application/x-iso9660-appimage"))) {
+            if (i.runs and apps_mod.runs(k)) {
                 if (apps_mod.start(a, m.env, &.{path}, false, here)) app.say("Started {s}", .{i.shown}, false) else app.say("{s} didn't start", .{i.shown}, false);
                 continue;
             }
@@ -679,21 +682,11 @@ pub const Main = struct {
     }
 
     fn openAll(m: *Main, a: std.mem.Allocator, kind: []const u8, files: []const [:0]const u8, here: [:0]const u8) void {
-        var found: [1]*const apps_mod.App = undefined;
-        const all = m.knownApps().openers(m.types, kind, &found);
-        if (all.len > 0) {
-            if (apps_mod.open(m.gpa, m.env, all[0], files, here)) return;
-            return m.app.say("{s} didn't start", .{all[0].name}, false);
+        switch (apps_mod.openKind(m.gpa, a, m.env, m.knownApps(), m.types, kind, files, here)) {
+            .opened => {},
+            .silent => |name| m.app.say("{s} didn't start", .{name}, false),
+            .nobody => m.app.say("No program here opens {s}", .{fs.baseName(files[0])}, false),
         }
-        // Text can always be read in a terminal.
-        const textual = std.mem.startsWith(u8, kind, "text/") or if (m.types.parent(kind, 0)) |p| std.mem.startsWith(u8, p, "text/") else false;
-        if (textual) for ([_]?[]const u8{ m.env.get("VISUAL"), m.env.get("EDITOR"), "nano", "vim", "vi", "less" }) |e| {
-            const editor = e orelse continue;
-            if (editor.len == 0 or zui.os.spawn.onPath(m.env, fs.baseName(editor)) == null) continue;
-            const argv = [_][:0]const u8{ a.dupeSentinel(u8, editor, 0) catch return, files[0] };
-            if (apps_mod.start(a, m.env, &argv, true, here)) return;
-        };
-        m.app.say("No program here opens {s}", .{fs.baseName(files[0])}, false);
     }
 
     // ── The window ──
@@ -869,6 +862,11 @@ pub const Main = struct {
             // It painted every pixel, so every corner is cut, not only the damaged ones.
             m.chrome.finish(&m.window, frame.pixels, frame.width, frame.height, frame.scale, &.{zui.draw.DeviceRect.whole(frame.width, frame.height)});
             try m.window.present(&frame);
+            if (m.fresh) {
+                m.fresh = false;
+                m.display.flush() catch {};
+                m.app.icons.keepFirst();
+            }
             // What moved gets one more frame, to land exactly where it is going.
             if (m.app.moving(at)) s.damageAll();
             // A drag may have begun or ended just now, or the list moved under one that lies still.
@@ -889,7 +887,12 @@ fn folders(a: std.mem.Allocator, env: sys.Environ, own: []const u8, fallback: []
     try out.append(a, if (env.folder(own)) |d| d else try a.print("{s}/{s}", .{ home, fallback }));
     const all = env.get(others) orelse "";
     var parts = std.mem.tokenizeScalar(u8, if (all.len > 0) all else usual, ':');
-    while (parts.next()) |p| if (p[0] == '/') try out.append(a, std.mem.trimEnd(u8, p, "/"));
+    // XDG_DATA_DIRS often names a folder twice: once is enough to read it.
+    next: while (parts.next()) |p| if (p[0] == '/') {
+        const dir = std.mem.trimEnd(u8, p, "/");
+        for (out.items) |o| if (std.mem.eql(u8, o, dir)) continue :next;
+        try out.append(a, dir);
+    };
     return out.items;
 }
 
@@ -904,6 +907,81 @@ fn themeName(a: std.mem.Allocator, env: sys.Environ, config: []const u8, bases: 
         };
     }
     return icon_theme.defaultTheme(bases);
+}
+
+/// The kinds of files, read when first asked for, or beside other work from `begin` on.
+const LateTypes = struct {
+    gpa: std.mem.Allocator,
+    data: []const []const u8,
+    types: ?Types = null,
+    thread: ?std.Thread = null,
+
+    fn begin(l: *LateTypes) void {
+        if (l.types == null) l.thread = std.Thread.spawn(.{ .stack_size = 1 << 20 }, beside, .{l}) catch null;
+    }
+    fn beside(l: *LateTypes) void {
+        l.load();
+        zui.os.crew.releaseStack();
+    }
+    fn load(l: *LateTypes) void {
+        l.types = .load(l.gpa, l.data);
+    }
+    pub fn get(l: *LateTypes) *const Types {
+        if (l.thread) |t| t.join();
+        l.thread = null;
+        if (l.types == null) l.load();
+        return &l.types.?;
+    }
+};
+
+const Asked = struct { words: []const [:0]const u8, always: bool, here: [:0]const u8, exe: [:0]const u8, config: []const []const u8, types: *LateTypes };
+
+/// Does what the words after `buzz` ask for (arguments.zig), but for the first window: where that
+/// one begins, or null when there is none to show. Whatever terminal it came from is free by then.
+fn begin(gpa: std.mem.Allocator, a: std.mem.Allocator, env: sys.Environ, asked: Asked) !?arguments.Place {
+    var terminal: arguments.Terminal = .find();
+    var words = asked.words;
+    if (words.len > arguments.most) {
+        terminal.say("that is {d} things, and it opens {d} at once at most", .{ words.len, arguments.most });
+        if (terminal.here()) std.process.exit(1);
+        words = words[0..arguments.most];
+    }
+    if (asked.always) {
+        terminal.leave(0);
+        if (words.len == 0) return .{ .path = "" };
+        const given: []const u8 = try apps_mod.fromUri(a, words[0]) orelse words[0];
+        if (arguments.virtual(given)) |path| return .{ .path = path };
+        const path = try std.fs.path.resolvePosix(a, &.{ asked.here, given });
+        // Not there (any more): the window says so.
+        _ = fs.infoAt(cwd, try a.dupeSentinel(u8, path, 0), 0) catch return .{ .path = path };
+        return arguments.pickedIn(path);
+    }
+    const plan = try arguments.plan(a, words, asked.here, asked.types);
+    var windows: std.ArrayList(arguments.Place) = .empty;
+    try windows.appendSlice(a, plan.windows);
+    for (plan.missing) |m| terminal.say("there is no \"{s}\" here", .{m});
+    const code: u8 = @intFromBool(plan.missing.len > 0);
+    if (plan.files.len > 0) {
+        var known: apps_mod.Apps = .load(gpa, asked.types.data, asked.config, env.get("XDG_CURRENT_DESKTOP") orelse "");
+        defer known.deinit();
+        terminal.quiet();
+        for (try arguments.open(gpa, a, env, &known, asked.types.get(), plan.files, asked.here)) |f| {
+            if (f.why.len > 0) terminal.say("{s}", .{f.why});
+            // At least it can be seen where it is.
+            try windows.append(a, arguments.pickedIn(f.path));
+        }
+    }
+    if (windows.items.len == 0) {
+        // Without a terminal to say it in, a window says what is missing.
+        if (terminal.here() or plan.files.len > 0) std.process.exit(code);
+        return .{ .path = try std.fs.path.resolvePosix(a, &.{ asked.here, plan.missing[0] }) };
+    }
+    terminal.leave(code);
+    for (windows.items[1..]) |w| {
+        const path = try a.dupeSentinel(u8, if (w.pick) |p| try std.fs.path.resolvePosix(a, &.{ w.path, p }) else w.path, 0);
+        _ = apps_mod.start(a, env, if (w.pick != null) &.{ asked.exe, "--pick", path } else &.{ asked.exe, path }, false, null);
+    }
+    return windows.items[0];
 }
 
 /// Buzz started with this and paths shows what there is to know of them (about.zig).
@@ -930,36 +1008,41 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var exe_buf: [4096]u8 = undefined;
     const exe_len = fs.ok(linux.readlinkat(cwd, "/proc/self/exe", &exe_buf, exe_buf.len)) catch 0;
 
-    // Where to begin: a path, an address, or home. A file: the folder it is in, the file picked.
+    // Where to begin: a folder, an address, or home, and what is picked there.
     var start: []const u8 = home;
     var pick: ?[]const u8 = null;
     var asked: ?ask.Request = null;
+    var types: LateTypes = .{ .gpa = gpa, .data = data };
     const shows = if (first) |f| std.mem.eql(u8, f, about_argument) else false;
     if (first) |f| if (!shows) {
         if (std.mem.eql(u8, f, "--portal")) return portal.serve(gpa, env, try a.dupeSentinel(u8, exe_buf[0..exe_len], 0));
-        if (std.mem.eql(u8, f, "--choose")) asked = try ask.read(a, trash_mod.readWhole(a, "/proc/self/fd/0") orelse "");
-        // --pick shows a folder in the one it is in, as it does a file.
-        const always = std.mem.eql(u8, f, "--pick");
-        const arg = if (asked != null) if (asked.?.folder.len > 0) asked.?.folder else home else if (always) args.next() orelse home else f;
-        var buf: [4096]u8 = undefined;
-        const path = if (try apps_mod.fromUri(a, arg)) |p| p else arg;
-        if (std.mem.startsWith(u8, path, "trash:")) start = list.trash_path else if (std.mem.eql(u8, path, list.recent_path) or std.mem.eql(u8, path, list.starred_path)) start = path else {
-            start = try std.fs.path.resolvePosix(a, &.{ sys.currentFolder(&buf) catch "/", path });
-            if (fs.infoAt(cwd, try a.dupeSentinel(u8, start, 0), 0)) |i| {
-                if (always or !i.isDir()) {
-                    pick = fs.baseName(start);
-                    start = fs.parentPath(start) orelse "/";
-                }
-            } else |_| {}
+        var here_buf: [4096]u8 = undefined;
+        const here = try a.dupeSentinel(u8, sys.currentFolder(&here_buf) catch "/", 0);
+        if (std.mem.eql(u8, f, "--choose")) {
+            asked = try ask.read(a, trash_mod.readWhole(a, "/proc/self/fd/0") orelse "");
+            if (asked.?.folder.len > 0) start = arguments.virtual(asked.?.folder) orelse try std.fs.path.resolvePosix(a, &.{ here, asked.?.folder });
+        } else {
+            var words: std.ArrayList([:0]const u8) = .empty;
+            // --pick shows a folder in the one it is in, as it does a file.
+            const always = std.mem.eql(u8, f, "--pick");
+            if (!always) try words.append(a, f);
+            while (args.next()) |w| try words.append(a, w);
+            const place = try begin(gpa, a, env, .{ .words = words.items, .always = always, .here = here, .exe = try a.dupeSentinel(u8, exe_buf[0..exe_len], 0), .config = config, .types = &types }) orelse return;
+            if (place.path.len > 0) start = place.path;
+            pick = place.pick;
         }
-    };
+    } else {} else {
+        var terminal: arguments.Terminal = .find();
+        terminal.leave(0);
+    }
 
     var fonts: text.Fonts = .{};
     // A lookup too slow to wait for is collected with the programs we start (`Main.update`).
     _ = try text.desktop.load(&fonts, env, if (shows) &about.roles else &draw_mod.roles, text.desktop.limit_ns);
     var cache: text.GlyphCache = try .init(gpa, .{});
     var renderer: text.Renderer = .{ .fonts = &fonts, .cache = &cache };
-    var types: Types = .load(gpa, data);
+    // Read while the window is being made ready.
+    types.begin();
     const bases: icon_theme.Bases = try .fromEnv(a, home, env.folder("XDG_DATA_HOME"), env.get("XDG_DATA_DIRS"));
     const icon_cache = if (sys.appFolder(env, "XDG_CACHE_HOME", ".cache", "buzz") catch null) |p| try a.dupeSentinel(u8, p.slice(), 0) else null;
     var icons: icons_mod.Icons = .init(gpa, bases, themeName(a, env, config[0], bases), icon_cache);
@@ -982,7 +1065,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
             .home = home,
             .data = data,
             .config = config,
-            .types = &types,
+            .types = types.get(),
             .icons = &icons,
             .fonts = &fonts,
             .renderer = &renderer,
@@ -1009,7 +1092,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     try display.init(env);
     defer display.deinit();
     var seat: input.Seat = undefined;
-    try seat.init(&display.conn, &display.globals, .{});
+    try seat.init(&display.conn, &display.globals, .{ .keymap = .on_focus });
     defer seat.deinit();
 
     var m: Main = .{
@@ -1021,7 +1104,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
             .renderer = &renderer,
             .icons = &icons,
             .scaled = .{ .gpa = gpa },
-            .types = &types,
+            .types = types.get(),
             .trash = &trash,
             .worker = &worker,
             .home = home,
@@ -1031,7 +1114,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .display = &display,
         .seat = &seat,
         .clip = try .init(gpa, &display.conn, &display.globals, seat.id),
-        .types = &types,
+        .types = types.get(),
         .data = data,
         .config = config,
         .exe = try a.dupeSentinel(u8, exe_buf[0..exe_len], 0),
@@ -1107,6 +1190,8 @@ test {
     _ = list;
     _ = look;
     _ = @import("kept.zig");
+    _ = @import("icon_pack.zig");
+    _ = arguments;
     _ = @import("exif.zig");
     _ = facts;
     _ = @import("rights.zig");

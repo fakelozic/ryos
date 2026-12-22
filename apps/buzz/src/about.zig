@@ -1245,6 +1245,8 @@ pub const Window = struct {
     /// As large as Buzz's other windows are drawn (zoom.zig).
     zoom: f32 = 1,
     closing: bool = false,
+    /// Nothing has been drawn yet.
+    fresh: bool = true,
 
     /// The window's size on the screen.
     fn size(w: *const Window) [2]u32 {
@@ -1338,6 +1340,11 @@ pub const Window = struct {
             v.paint(&canvas, now);
             w.chrome.finish(&w.top, frame.pixels, frame.width, frame.height, frame.scale, &.{draw.DeviceRect.whole(frame.width, frame.height)});
             try w.top.present(&frame);
+            if (w.fresh) {
+                w.fresh = false;
+                w.display.flush() catch {};
+                v.icons.keepFirst();
+            }
             // What moved gets one more frame, to land exactly where it is going.
             if (v.moving(now) or v.dirty) s.damageAll();
             v.dirty = false;
@@ -1387,7 +1394,7 @@ pub fn run(s: Start, paths: []const [:0]const u8) !void {
     var display: surface.Display = undefined;
     try display.init(s.env);
     var seat: input.Seat = undefined;
-    try seat.init(&display.conn, &display.globals, .{});
+    try seat.init(&display.conn, &display.globals, .{ .keymap = .on_focus });
     var clip: input.Clipboard = try .init(s.gpa, &display.conn, &display.globals, seat.id);
     var w: Window = .{ .v = &v, .display = &display, .seat = &seat, .clip = &clip, .look = .init(s.env), .zoom = s.zoom };
     v.look = w.look.now;

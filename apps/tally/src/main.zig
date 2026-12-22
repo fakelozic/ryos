@@ -24,8 +24,8 @@ const sys = zui.os.sys;
 const runner = zui.runner;
 const Ui = zui.Ui;
 
-/// See zui's examples/hello: less resident thread-local memory.
-pub const std_options: std.Options = .{ .signal_stack_size = 1 << 17 };
+/// Less memory in every thread (see `zui.os.signal_stack_size`).
+pub const std_options: std.Options = .{ .signal_stack_size = zui.os.signal_stack_size };
 
 /// How far one notch of a mouse wheel moves the history, in its own pixels: a little under two
 /// of its rows, as GTK's `pow(page, 2/3)` gives for a list this tall.
@@ -39,6 +39,8 @@ const Main = struct {
     window: surface.Toplevel = undefined,
     ui: Ui,
     renderer: text.Renderer,
+    /// Helps with large repaints.
+    crew: zui.os.Crew = .{},
     app: *screen.App,
     dark: dark_mod.Watch,
     /// The dark watch's place in the loop.
@@ -292,6 +294,7 @@ const Main = struct {
             draw.replay(&canvas, &m.ui.list, redraw, .{
                 .background = m.app.bg,
                 .text = m.renderer.textRenderer(),
+                .helpers = .of(&m.crew),
             });
             m.chrome.finish(&m.window, frame.pixels, frame.width, frame.height, frame.scale, redraw);
             try m.window.present(&frame);
@@ -366,7 +369,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     try display.init(env);
     defer display.deinit();
     var seat: input.Seat = undefined;
-    try seat.init(&display.conn, &display.globals, .{});
+    try seat.init(&display.conn, &display.globals, .{ .keymap = .on_focus });
     defer seat.deinit();
 
     var m: Main = .{
@@ -382,6 +385,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     };
     defer m.clip.deinit();
     defer m.ui.deinit();
+    defer m.crew.deinit();
     defer m.dark.deinit();
     defer m.stopPaste();
     m.shared = .init(app.data_dir);
