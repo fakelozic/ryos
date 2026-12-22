@@ -1,6 +1,6 @@
 .{
     .name = .watchtower,
-    .version = "0.1.0-alpha",
+    .version = "0.0.1",
     .fingerprint = 0x52cc7728704bd9be,
     .minimum_zig_version = "0.17.1",
     .dependencies = .{

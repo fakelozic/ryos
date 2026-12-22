@@ -1,6 +1,6 @@
 # Watchtower
 
-What your PC is doing, in one picture and one list. Alpha.
+What your PC is doing, in one picture and one list. Version 0.0.1: young, but it works.
 
 - **The graph** shows the last minute, 5 or 15 minutes, or hour. Blue is everything together, orange (or pink) is
   one app: the one you picked, or the one that uses most. Click it to see everything as it was at that second,
@@ -13,6 +13,8 @@ What your PC is doing, in one picture and one list. Alpha.
   another priority. A click on a path, an address or the command line copies it.
 - **End task** asks an app to close, **Force stop** (right click) ends it at once. Both ask you first. The desktop
   can't be ended from here.
+- **Hardware** goes into each of the five: every thread of the processor, what fills the memory, the graphics card's
+  engines, the disks' health and space, and which app is connected to where.
 - **Resource pressure** shows how often work had to wait for the processor, the memory or a disk.
 
 ## Keys
