@@ -13,8 +13,38 @@ pub const Entry = struct {
     file: []const u8,
     name: []const u8,
     icon: []const u8 = "",
+    /// What it runs, "notes", or "" when that can't be told from its line.
+    program: []const u8 = "",
     on: bool,
 };
+
+/// The program in a command line, a .desktop file's or a running process's, without its folder. For
+/// a script that is the script. "" where the line says too little: "sh -c …", "flatpak run …".
+pub fn programOf(line: []const u8) []const u8 {
+    var rest = std.mem.trimStart(u8, line, " ");
+    var script = false;
+    while (rest.len > 0) {
+        const quoted = rest[0] == '"';
+        const from = rest[@intFromBool(quoted)..];
+        const end = std.mem.findScalar(u8, from, if (quoted) '"' else ' ') orelse from.len;
+        const word = from[0..end];
+        rest = std.mem.trimStart(u8, from[@min(from.len, end + 1)..], " ");
+        const name = std.fs.path.basename(word);
+        if (script) {
+            if (word.len > 1 and word[0] == '-') {
+                if (std.mem.eql(u8, word, "-c") or std.mem.eql(u8, word, "-m") or std.mem.eql(u8, word, "-e")) return "";
+                continue;
+            }
+            return name;
+        }
+        if (std.mem.eql(u8, name, "env") or (!quoted and std.mem.findScalar(u8, word, '=') != null)) continue;
+        if (std.mem.eql(u8, name, "flatpak")) return "";
+        for ([_][]const u8{ "sh", "bash", "dash", "zsh", "perl", "ruby", "node" }) |w| script = script or std.mem.eql(u8, name, w);
+        script = script or std.mem.startsWith(u8, name, "python");
+        if (!script) return name;
+    }
+    return "";
+}
 
 pub const Folders = struct {
     /// ~/.config/autostart.
@@ -58,11 +88,11 @@ pub const Folders = struct {
             if (!full.exec or full.name.len == 0) continue;
             if (base.quiet or !base.fits(f.desktop)) continue;
             own = own or std.mem.eql(u8, n, own_file);
-            try out.append(a, .{ .file = n, .name = full.name, .icon = full.icon, .on = !top.off });
+            try out.append(a, .{ .file = n, .name = full.name, .icon = full.icon, .program = programOf(full.line), .on = !top.off });
         }
         if (!own and f.own.len > 0) if (read(a, f.own)) |t| {
             const d = parse(t);
-            try out.append(a, .{ .file = own_file, .name = d.name, .icon = d.icon, .on = false });
+            try out.append(a, .{ .file = own_file, .name = d.name, .icon = d.icon, .program = programOf(d.line), .on = false });
         };
         std.mem.sort(Entry, out.items, {}, struct {
             fn before(_: void, x: Entry, y: Entry) bool {
@@ -121,6 +151,7 @@ const Desktop = struct {
     name: []const u8 = "",
     icon: []const u8 = "",
     exec: bool = false,
+    line: []const u8 = "",
     off: bool = false,
     /// Part of the desktop, not an app.
     quiet: bool = false,
@@ -170,7 +201,10 @@ fn parse(t: []const u8) Desktop {
         const yes = std.ascii.eqlIgnoreCase(l.value, "true");
         if (std.mem.eql(u8, l.key, "Name")) d.name = l.value;
         if (std.mem.eql(u8, l.key, "Icon")) d.icon = l.value;
-        if (std.mem.eql(u8, l.key, "Exec")) d.exec = l.value.len > 0;
+        if (std.mem.eql(u8, l.key, "Exec")) {
+            d.exec = l.value.len > 0;
+            d.line = l.value;
+        }
         if (std.mem.eql(u8, l.key, "Hidden")) d.off = d.off or yes;
         if (std.mem.eql(u8, l.key, gnome)) d.off = d.off or std.ascii.eqlIgnoreCase(l.value, "false");
         if (std.mem.eql(u8, l.key, "NoDisplay")) d.quiet = yes;
@@ -195,6 +229,24 @@ fn with(a: Allocator, t: []const u8, on: bool) error{OutOfMemory}![]const u8 {
 }
 
 const testing = std.testing;
+
+test "the program in a line" {
+    for ([_][2][]const u8{
+        .{ "notes", "notes" },
+        .{ "/usr/bin/notes --hidden %U", "notes" },
+        .{ "\"/opt/My Notes/notes\" --hidden", "notes" },
+        .{ "env LANG=C GDK_SCALE=2 notes", "notes" },
+        .{ "/usr/bin/python3 -Es /usr/bin/firewall-applet", "firewall-applet" },
+        .{ "bash /home/sam/start.sh", "start.sh" },
+        .{ "sh -c \"sleep 5; notes\"", "" },
+        .{ "python3 -m notes", "" },
+        .{ "/usr/bin/flatpak run --command=notes org.made.Up", "" },
+        .{ "python3", "" },
+        .{ "  ", "" },
+        .{ "", "" },
+        .{ "\"", "" },
+    }) |c| try testing.expectEqualStrings(c[1], programOf(c[0]));
+}
 
 test "the list: the PC's and the person's own, without parts of the desktop" {
     const dir = private_file.testing_dir;

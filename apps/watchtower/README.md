@@ -15,6 +15,12 @@ What your PC is doing, in one picture and one list. Version 0.0.1: young, but it
   can't be ended from here.
 - **Hardware** goes into each of the five: every thread of the processor, what fills the memory, the graphics card's
   engines, the disks' health and space, and which app is connected to where.
+- **Services** lists what runs in the background, for the whole PC and for you, and stops or starts it. For the PC's
+  own services your desktop asks for your password. What the PC can't do without has no button.
+- **Startup** lists the apps that open when you sign in, with a switch for each. Only your own
+  `~/.config/autostart` is changed.
+- **Export activity as CSV** (in the ⋯ menu) saves every process with all its numbers to your downloads, for a
+  spreadsheet: as it is now, or as it was at the second you picked.
 - **Resource pressure** shows how often work had to wait for the processor, the memory or a disk.
 
 ## Keys
@@ -22,6 +28,7 @@ What your PC is doing, in one picture and one list. Version 0.0.1: young, but it
 | Key | Does |
 |---|---|
 | / or Ctrl+F | Search |
+| Ctrl+V, Ctrl+C, Ctrl+X | Paste into the search; copy or cut what is selected there |
 | 1 to 5 | The five numbers |
 | Space | Pause, or go live |
 | Left, Right | Step through time; with a row picked, fold or unfold it |

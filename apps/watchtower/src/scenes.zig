@@ -12,6 +12,11 @@ const detail = @import("detail.zig");
 const board = @import("board.zig");
 const inspect = @import("inspect.zig");
 const fonts_mod = @import("fonts.zig");
+const services = @import("services.zig");
+const units = @import("units.zig");
+const startup = @import("startup.zig");
+const csv = @import("csv.zig");
+const autostart = @import("autostart.zig");
 const App = app_mod.App;
 
 const Harness = zui.ui.testing.Harness;
@@ -45,7 +50,7 @@ const made = [_]Made{
 /// The made-up now: a Friday morning.
 const clock: i64 = 1_800_000_000;
 
-const Mood = enum { calm, busy, full, no_gpu };
+const Mood = enum { calm, busy, full, no_gpu, served };
 
 /// Second `n` of a made-up day.
 fn sample(out: *read.Sample, mood: Mood, n: u64, without: ?u32) !void {
@@ -114,6 +119,11 @@ fn sample(out: *read.Sample, mood: Mood, n: u64, without: ?u32) !void {
         try apps.append(a, .{ .id = 1 << 63 | @as(u64, i + 1), .name = m.name, .icon = "", .kind = m.kind, .v = whole, .parts = @intCast(m.parts.len) });
         for (&sum, v) |*o, x| o.* += x;
     }
+    if (mood == .served) for (made_services, 0..) |m, i| if (m[2] == .running) {
+        // Of two processes the older one counts, though its number is higher.
+        for ([_]u32{ 132, 131 }, [_]i64{ 9000, 60 }) |first, age| try procs.append(a, .{ .id = @as(u64, first + i * 9) << 22, .pid = @intCast(first + i * 9), .parent = 1, .app = 1, .name = m[0], .user = if (m[3]) "sam" else "root", .group = try a.print("{s}/{s}.service", .{ if (m[3]) "/user.slice/user-1000.slice/user@1000.service/session.slice" else "/system.slice", m[0] }), .started = clock - age, .v = @splat(0) });
+        apps.items[1].parts += 2;
+    };
     for (0..5) |k| out.facts[k] = sum[k];
     out.cores = try a.alloc(u8, 12);
     for (out.cores, 0..) |*c, i| {
@@ -139,8 +149,50 @@ fn sample(out: *read.Sample, mood: Mood, n: u64, without: ?u32) !void {
     out.procs = procs.items;
 }
 
+/// Nobody's real services: name, what it is, how it is, and whether it is the person's.
+const made_services = [_]struct { []const u8, []const u8, units.State, bool }{
+    .{ "network", "Network management", .running, false },
+    .{ "sound", "Audio and video", .running, true },
+    .{ "wireless", "Wireless devices nearby", .running, false },
+    .{ "remote-login", "Remote login", .running, false },
+    .{ "printing", "Printing", .running, false },
+    .{ "systemd-journald", "System journal", .running, false },
+    .{ "dbus-broker", "Message bus", .running, false },
+    .{ "scheduler", "Scheduled tasks", .running, false },
+    .{ "polkit", "Authorization", .running, false },
+    .{ "power", "Power management", .running, false },
+    .{ "disks", "Storage devices", .running, false },
+    .{ "neighbours", "Local discovery", .running, false },
+    .{ "firewall", "Firewall", .running, false },
+    .{ "names", "DNS resolver", .running, false },
+    .{ "colours", "Colour management", .running, true },
+    .{ "a-backup-with-a-very-long-name-that-never-seems-to-end", "Copies everything you have to another place every night, slowly", .failed, false },
+    .{ "web-server", "", .stopped, false },
+    .{ "photo-sync", "Sends photos to another computer", .stopped, true },
+};
+
+/// What opens when nobody signs in.
+const made_startup = [_]struct { []const u8, bool }{ .{ "Backup", false }, .{ "Calendar with a very long name that says all it can do for you", true }, .{ "Music", true }, .{ "Notes", true }, .{ "Photos", false }, .{ "Terminal", false }, .{ "Watchtower", false }, .{ "Web browser", true } };
+
 /// How the made-up reader answers.
 const Teller = struct {
+    /// Says nothing at all.
+    dumb: bool = false,
+    /// How each of `made_services` is now; null: not named.
+    states: [made_services.len]?units.State = blk: {
+        var x: [made_services.len]?units.State = undefined;
+        for (&x, made_services) |*o, m| o.* = m[2];
+        break :blk x;
+    },
+    /// Which of `made_startup` are on, and how long the PC took to start.
+    on: [made_startup.len]bool = blk: {
+        var x: [made_startup.len]bool = undefined;
+        for (&x, made_startup) |*o, m| o.* = m[1];
+        break :blk x;
+    },
+    boot: u64 = 32_819,
+    /// Neither the PC's bus nor the session's answers.
+    silent: bool = false,
     refused: detail.Refused = .{},
     /// A command line of so many words.
     words: usize = 0,
@@ -154,8 +206,8 @@ const Teller = struct {
     /// What `detail.read` would say of a made-up process.
     fn answer(t: *Teller, a: std.mem.Allocator, to: detail.Ask, now: u64) !detail.Detail {
         t.looks += 1;
-        if (!to.part.near()) return tellOf(t, a, to, now);
-        const pid = to.pids[0];
+        if (!to.part.near() and to.part != .services and to.part != .startup) return tellOf(t, a, to, now);
+        const pid = if (to.pids.len > 0) to.pids[0] else 0;
         var d: detail.Detail = .{ .part = to.part, .at = now, .refused = t.refused, .parent = "session", .nice = 0, .lowest = t.lowest };
         if (d.refused.of == 0) d.refused.of = @intCast(to.pids.len);
         const closed = d.refused.all();
@@ -193,6 +245,22 @@ const Teller = struct {
                 d.unix_names = try a.dupe([]const u8, &.{ "/run/made-up/bus", "@made-up-display" });
             },
             .linux => d.linux = .{ .rss = 4_600 << 20, .pss = if (closed) null else 3_400 << 20, .swap = 0, .policy = "SCHED_OTHER", .cpus = "0-11", .wait = "ep_poll", .fds = if (closed) null else 1162, .limit = .{ 1024, 524288 }, .switches = .{ 1_234_567, 8_910 }, .group = "/user.slice/made-up.slice/app.slice/app-made-up.scope", .groups = 1, .quota = detail.Linux.unlimited, .weight = 100, .group_memory = 3_900 << 20, .group_limit = detail.Linux.unlimited, .tasks = 149, .kills = 0 },
+            .services => {
+                d.silent = @splat(t.silent);
+                var out: std.ArrayList(units.Service) = .empty;
+                if (!t.silent) for (made_services, t.states) |m, state| if (state) |s| {
+                    try out.append(a, .{ .name = m[0], .words = m[1], .state = s, .mine = m[3] });
+                };
+                if (t.many) for (0..200) |i| try out.append(a, .{ .name = try a.print("made-up-{d:0>3}", .{i}), .words = "One of many", .state = if (i % 3 == 0) .stopped else .running });
+                units.Units.sort(out.items);
+                d.services = out.items;
+            },
+            .startup => {
+                d.boot = t.boot;
+                const n: usize = if (t.silent) 0 else if (t.many) 60 else t.on.len;
+                d.startup = try a.alloc(autostart.Entry, n);
+                for (d.startup, 0..) |*e, i| e.* = if (i < t.on.len) .{ .file = try a.print("made-up-{d}.desktop", .{i}), .name = made_startup[i][0], .on = t.on[i] } else .{ .file = try a.print("made-up-{d}.desktop", .{i}), .name = try a.print("One of many {d}", .{i}), .on = i % 2 == 0 };
+            },
             else => {},
         }
         return d;
@@ -310,6 +378,34 @@ pub const scenes = [_]Scene{
     .{ .name = "wide", .size = .{ 1500, 1000 }, .dark = false },
     .{ .name = "scale-1.25", .scale = .{ .per120 = 150 } },
     .{ .name = "scale-2", .scale = .whole(2), .dark = false },
+    .{ .name = "services", .mood = .served, .run = servicesHover },
+    .{ .name = "services-light", .mood = .served, .dark = false, .run = servicesEnd },
+    .{ .name = "services-1.25", .mood = .served, .scale = .{ .per120 = 150 }, .run = servicesHover },
+    .{ .name = "services-2", .mood = .served, .scale = .whole(2), .dark = false, .run = servicesHover },
+    .{ .name = "services-small", .mood = .served, .size = view_mod.min_size, .run = servicesPage },
+    .{ .name = "services-wide", .mood = .served, .size = .{ 1500, 1000 }, .run = servicesPage },
+    .{ .name = "services-search", .mood = .served, .run = servicesSearch },
+    .{ .name = "services-no-match", .mood = .served, .dark = false, .run = servicesNoMatch },
+    .{ .name = "services-ask", .mood = .served, .run = servicesAsk },
+    .{ .name = "services-ask-light", .mood = .served, .dark = false, .run = servicesAskMine },
+    .{ .name = "services-under-way", .mood = .served, .run = servicesUnderWay },
+    .{ .name = "services-under-way-light", .mood = .served, .dark = false, .run = servicesUnderWay },
+    .{ .name = "services-refused", .mood = .served, .run = servicesRefused },
+    .{ .name = "services-pinned", .mood = .served, .run = servicesPinned },
+    .{ .name = "services-nothing-yet", .mood = .served, .run = servicesNothingYet },
+    .{ .name = "services-silent", .mood = .served, .dark = false, .run = servicesSilent },
+    .{ .name = "services-200", .mood = .served, .run = servicesMany },
+    .{ .name = "startup", .run = startupHover },
+    .{ .name = "startup-light", .dark = false, .run = startupPage },
+    .{ .name = "startup-1.25", .scale = .{ .per120 = 150 }, .run = startupHover },
+    .{ .name = "startup-2", .scale = .whole(2), .dark = false, .run = startupHover },
+    .{ .name = "startup-small", .size = view_mod.min_size, .run = startupPage },
+    .{ .name = "startup-half-way", .run = startupHalfWay },
+    .{ .name = "startup-failed", .dark = false, .run = startupFailed },
+    .{ .name = "startup-pinned", .run = startupPinned },
+    .{ .name = "startup-nothing-yet", .run = startupNothingYet },
+    .{ .name = "startup-none", .dark = false, .run = startupNone },
+    .{ .name = "startup-many", .run = startupMany },
 };
 
 pub const Play = struct {
@@ -332,6 +428,7 @@ pub const Play = struct {
     }
     /// The reader's answer to what the window wants to know.
     pub fn tell(p: *Play) !void {
+        if (p.teller.dumb) return;
         const to = p.app.wants() orelse return;
         p.fresh.clear();
         p.fresh.key = to.key;
@@ -413,8 +510,9 @@ pub const Play = struct {
     }
     pub fn type_(p: *Play, words: []const u8) !void {
         p.app.key(.find);
-        p.app.query.set(p.app.gpa, words, words.len);
-        p.app.query.mark = p.app.query.caret;
+        const f = p.app.field();
+        f.set(p.app.gpa, words, words.len);
+        f.mark = f.caret;
         p.app.queryChanged();
         p.h.ui.refresh();
         try p.frame();
@@ -709,6 +807,136 @@ fn hour(p: *Play) !void {
     away(p);
 }
 
+fn goTo(p: *Play, page: app_mod.Page) !void {
+    p.app.goTo(page);
+    p.h.ui.refresh();
+    try p.frame();
+    away(p);
+    try p.frame();
+}
+fn servicesPage(p: *Play) !void {
+    try goTo(p, .services);
+}
+/// Where the row of the service is, and its button.
+fn serviceRow(p: *Play, name: []const u8) ![2]f32 {
+    const app = p.app;
+    const s = app.scrolls.getPtr(.services);
+    for (app.services.rows.items, 0..) |r, i| {
+        if (!std.mem.eql(u8, app.boards.getPtr(.services).detail.services[r.at].name, name)) continue;
+        return .{ p.width() - view_mod.edgeOf(p.width()) - 6 - 25, s.body.y - s.at + 53 * @as(f32, @floatFromInt(i)) + 26 };
+    }
+    return error.NoSuchRow;
+}
+fn servicesHover(p: *Play) !void {
+    try servicesPage(p);
+    const at = try serviceRow(p, "names");
+    p.h.move(at[0], at[1]);
+}
+fn servicesEnd(p: *Play) !void {
+    try servicesPage(p);
+    p.app.key(.end);
+    p.h.ui.refresh();
+    try p.frame();
+    const at = try serviceRow(p, "web-server");
+    p.h.move(300, at[1]);
+}
+fn servicesSearch(p: *Play) !void {
+    try servicesPage(p);
+    try p.type_("re");
+}
+fn servicesNoMatch(p: *Play) !void {
+    try servicesPage(p);
+    try p.type_("zebra");
+}
+fn servicesAsk(p: *Play) !void {
+    try servicesPage(p);
+    const at = try serviceRow(p, "printing");
+    try p.click(at[0], at[1]);
+    away(p);
+}
+fn servicesAskMine(p: *Play) !void {
+    try servicesPage(p);
+    const at = try serviceRow(p, "sound");
+    try p.click(at[0], at[1]);
+    away(p);
+}
+fn servicesUnderWay(p: *Play) !void {
+    try servicesAsk(p);
+    p.app.yes();
+}
+fn servicesRefused(p: *Play) !void {
+    try servicesUnderWay(p);
+    services.served(p.app, .refused, p.h.now);
+}
+fn servicesPinned(p: *Play) !void {
+    try pin(p);
+    try servicesPage(p);
+}
+fn servicesNothingYet(p: *Play) !void {
+    p.teller.dumb = true;
+    try servicesPage(p);
+}
+fn servicesSilent(p: *Play) !void {
+    p.teller.silent = true;
+    try servicesPage(p);
+}
+fn servicesMany(p: *Play) !void {
+    p.teller.many = true;
+    try servicesPage(p);
+    for (0..4) |_| p.app.key(.down_page);
+}
+
+fn startupPage(p: *Play) !void {
+    try goTo(p, .startup);
+}
+/// Where a row's switch is.
+fn switchAt(p: *Play, n: usize) [2]f32 {
+    const s = p.app.scrolls.getPtr(.startup);
+    return .{ p.width() - view_mod.edgeOf(p.width()) - 6 - 17, s.body.y - s.at + 53 * @as(f32, @floatFromInt(n)) + 26 };
+}
+fn startupHover(p: *Play) !void {
+    try startupPage(p);
+    const at = switchAt(p, 3);
+    p.h.move(at[0], at[1]);
+}
+fn startupHalfWay(p: *Play) !void {
+    try startupPage(p);
+    const at = switchAt(p, 4);
+    try p.click(at[0], at[1]);
+    p.h.advance(ms(30));
+}
+/// Nobody may write below a folder that isn't there.
+fn startupFailed(p: *Play) !void {
+    try startupPage(p);
+    const at = switchAt(p, 4);
+    try p.click(at[0], at[1]);
+    _ = startup.write(p.app, &.{ .mine = "/proc/nowhere", .others = &.{} });
+    away(p);
+    p.h.ui.refresh();
+    try p.frame();
+    p.h.advance(ms(200));
+}
+fn startupPinned(p: *Play) !void {
+    try pin(p);
+    try startupPage(p);
+}
+fn startupNothingYet(p: *Play) !void {
+    p.teller.dumb = true;
+    try startupPage(p);
+}
+fn startupNone(p: *Play) !void {
+    p.teller.silent = true;
+    p.teller.boot = 0;
+    try startupPage(p);
+}
+fn startupMany(p: *Play) !void {
+    p.teller.many = true;
+    try startupPage(p);
+    p.app.key(.end);
+    p.h.ui.refresh();
+    try p.frame();
+}
+
 pub fn play(p: *Play, gpa: std.mem.Allocator, scene: Scene, h: *Harness, fonts: *const zui.text.Fonts, app: *App) !void {
     try h.init(gpa, .{ .size = scene.size, .scale = scene.scale, .fonts = fonts, .format = .argb8888 });
     errdefer h.deinit();
@@ -807,11 +1035,13 @@ const Rig = struct {
     }
 };
 
-/// Every scene plays, and each frame is what a whole redraw would give. In four parts: they run
-/// side by side.
+/// Every scene plays, and each frame is what a whole redraw would give. In eight parts, which run
+/// side by side, and a last one, alone: zui has one scratch for filled paths, for one thread at a
+/// time, and the pictures of the processor's threads are such.
 fn playAll(part: usize) !void {
     for (scenes, 0..) |s, i| {
-        if (i % 4 != part) continue;
+        const alone = std.mem.startsWith(u8, s.name, "hardware");
+        if (if (alone) part != 8 else i % 8 != part) continue;
         var r: Rig = .{};
         var scene = s;
         scene.seconds = @min(scene.seconds, 12);
@@ -824,8 +1054,8 @@ fn playAll(part: usize) !void {
     }
 }
 test "every scene plays, and redraws only what changed" {
-    var threads: [4]std.Thread = undefined;
-    var bad: [4]?anyerror = @splat(null);
+    var threads: [8]std.Thread = undefined;
+    var bad: [8]?anyerror = @splat(null);
     for (&threads, &bad, 0..) |*t, *b, i| t.* = try std.Thread.spawn(.{}, struct {
         fn run(part: usize, out: *?anyerror) void {
             playAll(part) catch |e| {
@@ -835,6 +1065,7 @@ test "every scene plays, and redraws only what changed" {
     }.run, .{ i, b });
     for (threads) |t| t.join();
     for (bad) |b| if (b) |e| return e;
+    try playAll(8);
 }
 
 test "pointing at the picture holds it still, and it goes on after" {
@@ -1534,4 +1765,405 @@ test "inspect copies what is pressed" {
         r.app.key(.escape);
         r.app.pick(null);
     }
+}
+
+/// Every service's name in the order of the rows, with spaces between.
+fn standing(r: *Rig, buf: []u8) []const u8 {
+    var w: std.Io.Writer = .fixed(buf);
+    for (r.app.services.rows.items) |x| w.print("{s} ", .{r.app.boards.getPtr(.services).detail.services[x.at].name}) catch break;
+    return w.buffered();
+}
+fn stateOf(r: *Rig, name: []const u8) units.State {
+    for (r.app.boards.getPtr(.services).detail.services) |s| if (std.mem.eql(u8, s.name, name)) return s.state;
+    unreachable;
+}
+fn made_(name: []const u8) usize {
+    for (made_services, 0..) |m, i| if (std.mem.eql(u8, m[0], name)) return i;
+    unreachable;
+}
+
+test "services: the failed one first, each with its oldest process, and only what shows is drawn" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 3, .mood = .served, .run = servicesPage });
+    defer r.deinit();
+    var b: [4000]u8 = undefined;
+    const order = standing(&r, &b);
+    try testing.expect(std.mem.startsWith(u8, order, "a-backup-with-a-very-long-name-that-never-seems-to-end colours dbus-broker disks "));
+    try testing.expect(std.mem.endsWith(u8, order, " wireless photo-sync web-server "));
+    const l = r.app.services.rows.items;
+    try testing.expectEqual(@as(u32, 0), l[0].pid);
+    try testing.expectEqual(@as(u32, 132 + 14 * 9), l[1].pid);
+    // Two hundred more cost nothing to draw.
+    const few = r.h.ui.list.commands.items.len;
+    r.p.teller.many = true;
+    try r.p.second();
+    try testing.expectEqual(@as(usize, 218), r.app.services.rows.items.len);
+    try testing.expect(r.h.ui.list.commands.items.len < few + 12);
+}
+
+test "services: stopping asks, no does nothing, yes goes out once and is over when it shows" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 3, .mood = .served, .run = servicesPage });
+    defer r.deinit();
+    const app = &r.app;
+    const printing = made_("printing");
+    var b: [2][4000]u8 = undefined;
+    const before = standing(&r, &b[0]);
+    var at = try serviceRow(&r.p, "printing");
+    try r.p.click(at[0], at[1]);
+    try testing.expectEqualStrings("printing", app.dialog.?.service.name());
+    try testing.expect(!app.dialog.?.service.start);
+    app.key(.escape);
+    try testing.expect(app.dialog == null and app.order_asked == null);
+    // Beside the button nothing happens.
+    try r.p.click(300, at[1]);
+    try testing.expect(app.dialog == null);
+    // The same press can't answer too: a second one a little later does.
+    try r.p.click(at[0], at[1]);
+    const yes: [2]f32 = .{ (980 + 420) / 2 - 22 - 20, @round((1000 - 152) * 0.42) + 152 - 38 };
+    try r.p.click(yes[0], yes[1]);
+    try testing.expect(app.dialog != null);
+    r.h.advance(ms(500));
+    try r.p.click(yes[0], yes[1]);
+    try testing.expect(app.dialog == null);
+    try testing.expectEqualStrings("printing", app.order_asked.?.name());
+    app.order_asked = null;
+    // Under way: the others rest, and all stand where they stood.
+    at = try serviceRow(&r.p, "power");
+    try r.p.click(at[0], at[1]);
+    try testing.expect(app.dialog == null and app.order_asked == null);
+    services.served(app, .done, r.h.now);
+    try testing.expect(app.again_asked);
+    try r.p.second();
+    try testing.expect(app.services.doing != null);
+    r.p.teller.states[printing] = .stopping;
+    try r.p.second();
+    try testing.expect(app.services.doing != null);
+    r.p.teller.states[printing] = .stopped;
+    try r.p.second();
+    try testing.expect(app.services.doing == null);
+    try testing.expectEqualStrings("printing has stopped", app.note);
+    try testing.expectEqualStrings(before, standing(&r, &b[1]));
+    // It offers to start it again now, without a question.
+    at = try serviceRow(&r.p, "printing");
+    try r.p.click(at[0], at[1]);
+    try testing.expect(app.dialog == null and app.order_asked.?.start);
+    services.served(app, .done, r.h.now);
+    // What is still as it was right after hasn't begun yet.
+    try r.p.tell();
+    try testing.expect(app.services.doing != null);
+    r.p.teller.states[printing] = .running;
+    for (0..2) |_| try r.p.second();
+    try testing.expectEqualStrings("printing has started", app.note);
+    // Leaving and coming back puts them in order again.
+    r.p.teller.states[made_("network")] = .failed;
+    try r.p.second();
+    try testing.expectEqualStrings(before, standing(&r, &b[1]));
+    try goTo(&r.p, .activity);
+    try goTo(&r.p, .services);
+    try testing.expect(std.mem.startsWith(u8, standing(&r, &b[1])[55..], "network colours "));
+}
+
+test "services: a no from Linux, one that fails, one that takes long, and one that is left" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 3, .mood = .served, .run = servicesUnderWay });
+    defer r.deinit();
+    const app = &r.app;
+    services.served(app, .refused, r.h.now);
+    try testing.expect(app.services.doing == null);
+    try testing.expectEqualStrings("Linux didn’t let Watchtower stop printing.", app.note);
+    const sound = units.Order.of(&.{ .name = "sound", .state = .running, .mine = true }, false).?;
+    services.begin(app, sound);
+    services.served(app, .failed, r.h.now);
+    try testing.expectEqualStrings("sound couldn’t be stopped.", app.note);
+    services.begin(app, sound);
+    services.served(app, .done, r.h.now);
+    for (0..9) |_| try r.p.second();
+    try testing.expect(app.services.doing != null);
+    for (0..3) |_| try r.p.second();
+    try testing.expectEqualStrings("sound is still running", app.note);
+    try testing.expect(app.services.doing == null);
+    // Started, and dead at once.
+    var start = sound;
+    start.start = true;
+    services.begin(app, start);
+    services.served(app, .done, r.h.now);
+    r.p.teller.states[made_("sound")] = .failed;
+    for (0..2) |_| try r.p.second();
+    try testing.expectEqualStrings("sound stopped again at once.", app.note);
+    // The password takes its time: the page can be left, and the order isn't forgotten.
+    services.begin(app, sound);
+    try goTo(&r.p, .activity);
+    try testing.expect(app.services.doing != null);
+    services.served(app, .done, r.h.now);
+    try testing.expectEqualStrings("sound was told to stop", app.note);
+    try testing.expect(app.services.doing == null);
+}
+
+test "services: one no longer named has stopped, and a bus that is silent changes nothing" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 3, .mood = .served, .run = servicesPage });
+    defer r.deinit();
+    var b: [2][4000]u8 = undefined;
+    const before = standing(&r, &b[0]);
+    r.p.teller.silent = true;
+    try r.p.second();
+    try testing.expectEqualStrings(before, standing(&r, &b[1]));
+    try testing.expectEqual(units.State.running, stateOf(&r, "network"));
+    r.p.teller.silent = false;
+    // The question about it goes away with it.
+    var at = try serviceRow(&r.p, "network");
+    try r.p.click(at[0], at[1]);
+    try testing.expect(r.app.dialog != null);
+    r.p.teller.states[made_("network")] = null;
+    for (0..3) |_| try r.p.second();
+    try testing.expect(r.app.dialog == null);
+    try testing.expectEqualStrings(before, standing(&r, &b[1]));
+    try testing.expectEqual(units.State.stopped, stateOf(&r, "network"));
+    r.p.teller.states[made_("network")] = .running;
+    try r.p.second();
+    try testing.expectEqual(units.State.running, stateOf(&r, "network"));
+    try testing.expectEqualStrings(before, standing(&r, &b[1]));
+    // What the PC can't do without has no button.
+    at = try serviceRow(&r.p, "dbus-broker");
+    try r.p.click(at[0], at[1]);
+    try testing.expect(r.app.dialog == null and r.app.order_asked == null);
+}
+
+test "services: the search, the wheel and the keys, and a second gone by" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 12, .mood = .served, .size = view_mod.min_size, .run = servicesPage });
+    defer r.deinit();
+    const app = &r.app;
+    const s = app.scrolls.getPtr(.services);
+    try testing.expect(app.wheel(300, 400, 0, 60));
+    try testing.expectEqual(@as(f32, 60), s.at);
+    // Over the titles the wheel does nothing: only the rows move.
+    try testing.expect(!app.wheel(300, 100, 0, 60));
+    app.key(.end);
+    r.h.ui.refresh();
+    try r.p.frame();
+    try testing.expectEqual(s.most, s.at);
+    const at = try serviceRow(&r.p, "web-server");
+    try testing.expect(at[1] + 27 <= s.body.bottom());
+    try r.p.type_("dns");
+    try testing.expectEqual(@as(f32, 0), s.at);
+    try testing.expectEqual(@as(usize, 1), app.services.rows.items.len);
+    try r.p.type_("132");
+    var b: [4000]u8 = undefined;
+    try testing.expectEqualStrings("network ", standing(&r, &b));
+    app.key(.escape);
+    try testing.expectEqual(made_services.len, app.services.rows.items.len);
+    app.pinAt(8);
+    r.h.ui.refresh();
+    try r.p.frame();
+    const stop = try serviceRow(&r.p, "colours");
+    try r.p.click(stop[0], stop[1]);
+    try testing.expect(app.dialog == null);
+    app.key(.escape);
+    try testing.expect(app.pin == null and app.page == .services);
+}
+
+test "startup: a switch acts at once, slides, and an older look doesn't turn it back" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 3, .run = startupPage });
+    defer r.deinit();
+    const app = &r.app;
+    const list = &app.boards.getPtr(.startup).detail.startup;
+    const at = switchAt(&r.p, 4);
+    // A look that was begun before.
+    r.p.fresh.key = app.wants().?.key;
+    r.p.fresh.detail = try r.p.teller.answer(r.p.fresh.arena.allocator(), app.wants().?, r.h.now);
+    try r.p.click(at[0], at[1]);
+    try testing.expect(list.*[4].on);
+    try testing.expectEqual(@as(usize, 1), app.startup.asked.items.len);
+    app.learn(&r.p.fresh);
+    try testing.expect(list.*[4].on);
+    // It is under way for a moment, and then rests.
+    var frames: usize = 0;
+    while (r.h.ui.animating) : (frames += 1) {
+        r.h.advance(ms(16));
+        try r.p.frame();
+        if (frames > 12) return error.NeverRests;
+    }
+    try testing.expect(frames >= 6);
+    try r.h.expectFullRedraw();
+    // Back before it was written: nothing to do.
+    r.h.advance(ms(700));
+    try r.p.click(at[0], at[1]);
+    try testing.expect(!list.*[4].on and app.startup.asked.items.len == 0);
+    // Beside the switch nothing happens.
+    try r.p.click(300, at[1]);
+    try testing.expect(!list.*[4].on);
+    // Without motion it is there at once.
+    r.h.ui.setMotion(false);
+    try r.p.click(at[0], at[1]);
+    try testing.expect(list.*[4].on and !r.h.ui.animating);
+}
+
+test "startup: what is switched is written, and what can't be goes back and says so" {
+    const dir = zui.os.private_file.testing_dir;
+    const root = try dir.make("watchtower-startup");
+    defer dir.removeTree(root.slice()) catch {};
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const f: autostart.Folders = .{ .mine = try a.print("{s}/home/autostart", .{root.slice()}), .others = &.{try a.print("{s}/pc", .{root.slice()})} };
+    try zui.os.sys.makePath(f.others[0], 0o700);
+    try zui.os.private_file.replaceQuick(try a.print("{s}/made-up-4.desktop", .{f.others[0]}), "[Desktop Entry]\nName=Photos\nExec=photos\n");
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 3, .run = startupPage });
+    defer r.deinit();
+    r.p.teller.on[4] = true;
+    try r.p.second();
+    const list = &r.app.boards.getPtr(.startup).detail.startup;
+    const at = switchAt(&r.p, 4);
+    try testing.expect(!startup.write(&r.app, &f));
+    try r.p.click(at[0], at[1]);
+    try testing.expect(startup.write(&r.app, &f));
+    try testing.expect(!list.*[4].on and r.app.note.len == 0 and r.app.startup.asked.items.len == 0);
+    const now = try f.list(a);
+    try testing.expect(now.len == 1 and !now[0].on);
+    // One that has gone meanwhile can't be written.
+    r.h.advance(ms(700));
+    const gone = switchAt(&r.p, 5);
+    try r.p.click(gone[0], gone[1]);
+    try testing.expect(list.*[5].on);
+    try testing.expect(startup.write(&r.app, &f));
+    try testing.expect(!list.*[5].on);
+    try testing.expectEqualStrings("Terminal couldn’t be switched on.", r.app.note);
+}
+
+test "startup: what runs, its memory, and the last boot" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 12, .run = startupPage });
+    defer r.deinit();
+    // Of those that are on: Music, Notes and the Web browser run.
+    var sum: f32 = 0;
+    for (r.app.model.apps.items) |i| for ([_][]const u8{ "Music", "Notes", "Web browser" }) |n| if (std.mem.eql(u8, i.name, n)) {
+        sum += i.v[1];
+    };
+    try testing.expect(sum > 2);
+    try testing.expectApproxEqAbs(sum, startup.memoryOfAll(&r.app), 0.001);
+    // By the program it runs: an app of another name, a process of the background, and nobody.
+    const list = r.app.boards.getPtr(.startup).detail.startup;
+    const alone = for (r.app.model.procs.items) |p| {
+        if (p.app.?.sys and !p.foreign and p.v[1] > 0) break p;
+    } else unreachable;
+    for (list) |*e| e.on = false;
+    try testing.expectEqual(@as(f32, 0), startup.memoryOfAll(&r.app));
+    const shell = for (r.app.model.apps.items) |i| {
+        if (std.mem.eql(u8, i.name, "Terminal")) break i;
+    } else unreachable;
+    list[0] = .{ .file = "x", .name = "Another name", .program = "shell", .on = true };
+    try testing.expectApproxEqAbs(shell.v[1], startup.memoryOfAll(&r.app), 0.001);
+    list[1] = .{ .file = "y", .name = "And another", .program = autostart.programOf(alone.cmd), .on = true };
+    try testing.expectApproxEqAbs(shell.v[1] + alone.v[1], startup.memoryOfAll(&r.app), 0.001);
+    // Twice the same one counts once.
+    list[2] = .{ .file = "z", .name = "Terminal", .on = true };
+    try testing.expectApproxEqAbs(shell.v[1] + alone.v[1], startup.memoryOfAll(&r.app), 0.001);
+    list[1].program = "nobody";
+    try testing.expectApproxEqAbs(shell.v[1], startup.memoryOfAll(&r.app), 0.001);
+    try r.p.tell();
+    // It isn't counted any more once it is closed.
+    r.p.without = 2;
+    try r.p.second();
+    try testing.expect(startup.memoryOfAll(&r.app) < 0.5);
+    r.app.pinAt(8);
+    try testing.expect(startup.memoryOfAll(&r.app) > 2);
+    // The wheel moves the rows.
+    r.p.teller.many = true;
+    try r.p.second();
+    try testing.expect(r.app.wheel(300, 600, 0, 120));
+    try testing.expectEqual(@as(f32, 120), r.app.scrolls.getPtr(.startup).at);
+}
+
+test "paste: into the search of either page, and copied or cut from it" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 3, .mood = .served });
+    defer r.deinit();
+    const app = &r.app;
+    // Nobody types: it goes nowhere.
+    app.paste("films");
+    try testing.expectEqualStrings("", app.query.words.items);
+    app.key(.find);
+    app.paste("films\n");
+    try testing.expectEqualStrings("films", app.query.words.items);
+    try testing.expectEqualStrings("Films", r.first());
+    try testing.expectEqual(@as(usize, 1), app.rows.items.len);
+    app.copyPicked(false);
+    try testing.expect(!app.clip_asked);
+    app.query.mark = 1;
+    app.copyPicked(false);
+    try testing.expectEqualStrings("ilms", app.clip.items);
+    try testing.expect(app.clip_asked);
+    app.copyPicked(true);
+    try testing.expectEqualStrings("f", app.query.words.items);
+    try testing.expect(app.rows.items.len > 1);
+    try goTo(&r.p, .services);
+    app.key(.find);
+    app.paste("remote\nlogin");
+    try testing.expectEqualStrings("remote login", app.filter.words.items);
+    try testing.expectEqualStrings("f", app.query.words.items);
+    try testing.expectEqual(@as(usize, 1), app.services.rows.items.len);
+}
+
+test "csv: a press in the menu, all that is read only when asked for, and a line for each" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 12 });
+    defer r.deinit();
+    const app = &r.app;
+    try testing.expect(!app.wantsExtra() and !csv.ready(app));
+    try menuMore(&r.p);
+    const m = app.menu_rect;
+    try r.p.click(m.x + 60, m.y + 5 + 33 * 3.5);
+    try testing.expect(app.menu == null and app.export_asked != null);
+    try testing.expect(app.wantsExtra());
+    try r.p.second();
+    try testing.expect(csv.ready(app));
+    var w: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer w.deinit();
+    try csv.write(app, &w.writer, testing.allocator);
+    var lines = std.mem.splitSequence(u8, w.written(), "\r\n");
+    try testing.expectEqualStrings("\"Time\",\"Name\",\"PID\",\"Parent PID\",\"User\",\"Status\",\"CPU (%)\",\"Memory (GB)\",\"GPU (%)\",\"Disk (MB/s)\",\"Network (MB/s)\",\"Threads\",\"Started\",\"Nice\",\"Read (MB/s)\",\"Write (MB/s)\",\"Download (MB/s)\",\"Upload (MB/s)\",\"RSS (GB)\",\"Swap (GB)\",\"Open files\",\"Control group\",\"Waits for\",\"Command\"", lines.next().?);
+    var n: usize = 0;
+    while (lines.next()) |l| if (l.len > 0) {
+        n += 1;
+        try testing.expectEqual(@as(usize, 24 * 2), std.mem.countScalar(u8, l, '"'));
+    };
+    var there: usize = 0;
+    for (app.model.procs.items) |p| there += @intFromBool(p.alive);
+    try testing.expectEqual(there, n);
+    // At a second gone by: those there then, without what is only known of now.
+    app.pinAt(8);
+    try testing.expect(csv.ready(app));
+    w.clearRetainingCapacity();
+    try csv.write(app, &w.writer, testing.allocator);
+    lines = std.mem.splitSequence(u8, w.written(), "\r\n");
+    _ = lines.next();
+    var b: [24]u8 = undefined;
+    const first = lines.next().?;
+    try testing.expect(std.mem.startsWith(u8, first[1..], @import("words.zig").stamp(app.model.wall(8), .full, &b)));
+    try testing.expect(std.mem.find(u8, first, "sleeping") == null and std.mem.find(u8, first, "Running") == null);
+}
+
+test "csv: a home without anything in it gets the file, and a home that is no folder a note" {
+    const dir = zui.os.private_file.testing_dir;
+    const root = try dir.make("watchtower-export");
+    defer dir.removeTree(root.slice()) catch {};
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 3 });
+    defer r.deinit();
+    const app = &r.app;
+    var b: [300]u8 = undefined;
+    const home = [_:null]?[*:0]const u8{(try std.fmt.bufPrintSentinel(&b, "HOME={s}", .{root.slice()}, 0)).ptr};
+    app.export_asked = 1;
+    csv.save(app, .{ .block = &home });
+    try testing.expect(app.export_asked == null);
+    try testing.expectEqualStrings("Saved to your home folder", app.note);
+    try zui.os.sys.makePath((try zui.os.sys.Path.join(&.{ root.slice(), "Downloads" })).slice(), 0o700);
+    csv.save(app, .{ .block = &home });
+    try testing.expectEqualStrings("Saved to Downloads", app.note);
+    csv.save(app, .{ .block = &.{"HOME=/dev/null"} });
+    try testing.expectEqualStrings("The file couldn’t be saved.", app.note);
 }

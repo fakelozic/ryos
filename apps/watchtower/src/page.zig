@@ -57,6 +57,12 @@ pub const Body = struct {
         return .{ .ui = ui, .app = app, .pal = pal, .x = edge, .right = W - edge, .y = top - s.at, .clip = s.body };
     }
 
+    /// The part above that, which stays.
+    pub fn still(ui: *Ui, app: *App, pal: *const Pal, W: f32, top: f32, bottom: f32) Body {
+        const edge = view_mod.edgeOf(W);
+        return .{ .ui = ui, .app = app, .pal = pal, .x = edge, .right = W - edge, .y = top, .clip = .{ .x = 0, .y = top, .w = W, .h = @max(0, bottom - top) } };
+    }
+
     pub fn end(b: *Body) void {
         b.ui.list.popClip() catch |e| b.ui.fail(e);
         const s = b.app.scrolled();

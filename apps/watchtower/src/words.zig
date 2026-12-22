@@ -115,6 +115,19 @@ pub fn second(t: i64, twelve: bool, buf: []u8) []const u8 {
     return print(buf, "{d}:{d:0>2}:{d:0>2} {s}", .{ if (h % 12 == 0) 12 else h % 12, min, sec, if (h < 12) "AM" else "PM" }) catch "";
 }
 
+/// For a file: "2026-12-23 04:15:09"; in its name: "2026-12-23-0415".
+pub fn stamp(t: i64, how: enum { full, file }, buf: []u8) []const u8 {
+    var a: Tm = undefined;
+    const l: c_long = t;
+    if (localtime_r(&l, &a) == null) return "";
+    const year: u32 = @intCast(@max(0, a.year + 1900));
+    const n: [5]u32 = .{ @intCast(a.mon + 1), @intCast(a.mday), @intCast(a.hour), @intCast(a.min), @intCast(a.sec) };
+    return switch (how) {
+        .full => print(buf, "{d:0>4}-{d:0>2}-{d:0>2} {d:0>2}:{d:0>2}:{d:0>2}", .{ year, n[0], n[1], n[2], n[3], n[4] }),
+        .file => print(buf, "{d:0>4}-{d:0>2}-{d:0>2}-{d:0>2}{d:0>2}", .{ year, n[0], n[1], n[2], n[3] }),
+    } catch "";
+}
+
 fn clockOf(a: *const Tm, today: bool, week: bool, twelve: bool, buf: []u8) []const u8 {
     const days = [_][]const u8{ "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
     const months = [_][]const u8{ "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
@@ -159,6 +172,8 @@ test "numbers as people say them" {
     try eq("8 h 16 min", span(29793, &b));
     try eq("1 day 0 h", span(86400, &b));
     try eq("3 days 4 h", span(76 * 3600 + 59, &b));
+    try std.testing.expectEqual(@as(usize, 19), stamp(1_800_000_000, .full, &b).len);
+    try std.testing.expect(std.mem.startsWith(u8, stamp(1_800_000_000, .file, &b), "2027-01-15-"));
     var t: Tm = undefined;
     t.hour = 0;
     t.min = 5;

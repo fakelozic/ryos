@@ -29,6 +29,32 @@ pub const Field = struct {
         f.caret = r[0] + s.len;
         f.mark = f.caret;
     }
+    /// The most bytes a paste makes it.
+    const most = 1000;
+
+    /// Puts in what was copied somewhere: a field has one line, so the end of one becomes a space.
+    /// As much of it as fits.
+    pub fn paste(f: *Field, gpa: std.mem.Allocator, s: []const u8) void {
+        const r = f.range();
+        const room = most -| (f.words.items.len - (r[1] - r[0]));
+        var buf: [most]u8 = undefined;
+        var n: usize = 0;
+        const t = std.mem.trimEnd(u8, s, "\r\n");
+        var i: usize = 0;
+        while (i < t.len) {
+            const len = std.unicode.utf8ByteSequenceLength(t[i]) catch 1;
+            const all = t[i..@min(t.len, i + len)];
+            i += all.len;
+            // Not a letter at all.
+            if (!std.unicode.utf8ValidateSlice(all)) continue;
+            const letter = if (all.len == 1 and std.ascii.isControl(all[0])) " " else all;
+            if (all[0] == '\n' and i > 1 and t[i - 2] == '\r') continue;
+            if (n + letter.len > room) break;
+            @memcpy(buf[n..][0..letter.len], letter);
+            n += letter.len;
+        }
+        if (n > 0) f.put(gpa, buf[0..n]);
+    }
     fn back(f: *const Field, word: bool) usize {
         var i = f.caret;
         const s = f.words.items;
@@ -89,3 +115,34 @@ pub const Field = struct {
         return true;
     }
 };
+
+const testing = std.testing;
+
+test "what is pasted becomes one line, takes the place of what is picked, and ends somewhere" {
+    const gpa = testing.allocator;
+    var f: Field = .{};
+    defer f.deinit(gpa);
+    f.paste(gpa, "one\r\ntwo\nthree\tfour\n\n");
+    try testing.expectEqualStrings("one two three four", f.words.items);
+    try testing.expectEqual(f.words.items.len, f.caret);
+    f.mark = 4;
+    f.caret = 7;
+    f.paste(gpa, "zw\xffölf\xc3");
+    try testing.expectEqualStrings("one zwölf three four", f.words.items);
+    try testing.expectEqual(@as(usize, 10), f.caret);
+    // Nothing to put in: what is picked stays.
+    f.mark = 0;
+    f.paste(gpa, "\n");
+    try testing.expectEqualStrings("one zwölf three four", f.words.items);
+    f.mark = 0;
+    f.caret = f.words.items.len;
+    f.paste(gpa, &@as([4000]u8, @splat('x')));
+    try testing.expectEqual(@as(usize, 1000), f.words.items.len);
+    f.paste(gpa, "y");
+    try testing.expectEqual(@as(usize, 1000), f.words.items.len);
+    // Never half a letter.
+    f.set(gpa, "", 0);
+    f.paste(gpa, "a" ++ @as([1000]u8, @bitCast(@as([500][2]u8, @splat("ö".*)))));
+    try testing.expectEqual(@as(usize, 999), f.words.items.len);
+    try testing.expect(std.unicode.utf8ValidateSlice(f.words.items));
+}

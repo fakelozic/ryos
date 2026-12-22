@@ -191,10 +191,20 @@ pub fn button(ui: *Ui, pal: *const Pal, id: []const u8, name: []const u8, x: f32
     const h = ui.handle(id, r);
     hit.* = clicked(ui, h, r);
     element(ui, id);
-    const over = h.hovered or h.held;
-    box(ui, r, .{ .radius = 7, .fill = if (h.held) pal.track else if (over) pal.elev else pal.flat, .border = .{ .width = 1, .color = if (over) pal.track else pal.hair } });
-    _ = put(ui, s, name, r.x + w / 2, mid, .middle, null, if (over and ink.eql(pal.txt)) pal.ink else ink);
+    buttonFace(ui, pal, r, name, ink, if (h.held) .held else if (h.hovered) .over else .calm);
     return r.x;
+}
+
+/// How a button looks; `off`: it can't be pressed now.
+pub fn buttonFace(ui: *Ui, pal: *const Pal, r: Rect, name: []const u8, ink: Color, how: enum { calm, over, held, off }) void {
+    const over = how == .over or how == .held;
+    box(ui, r, .{ .radius = 7, .fill = switch (how) {
+        .calm => pal.flat,
+        .over => pal.elev,
+        .held => pal.track,
+        .off => pal.flat.withAlpha(0),
+    }, .border = .{ .width = 1, .color = if (over) pal.track else pal.hair } });
+    _ = put(ui, style(.medium, 12.5), name, r.x + r.w / 2, r.y + r.h / 2, .middle, null, if (how == .off) pal.dim.withAlpha(0.6) else if (over and ink.eql(pal.txt)) pal.ink else ink);
 }
 
 /// What a menu or a dialog lies on.

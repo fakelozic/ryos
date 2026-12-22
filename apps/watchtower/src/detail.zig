@@ -98,6 +98,8 @@ pub const Detail = struct {
 
     hard: board.Hard = .{},
     services: []units.Service = &.{},
+    /// `units.Units.silent`.
+    silent: [2]bool = .{ false, false },
     startup: []autostart.Entry = &.{},
     /// Milliseconds the PC took to start, or 0.
     boot: u64 = 0,
@@ -1040,7 +1042,9 @@ pub const Worker = struct {
             // What takes two looks is there sooner; what takes long is looked at less often.
             const took = sys.monoNs() - from;
             const gap: u64 = if (first and part.hasty()) 400 * std.time.ns_per_ms else if (part == .services or part == .startup) 3 * std.time.ns_per_s else std.time.ns_per_s;
-            next = from + @max(gap, 20 * took);
+            // Once in a while a look at the services takes long; that says nothing of the next one.
+            const long = part == .services and tools.units.searched;
+            next = from + if (long) took + gap else @max(gap, 20 * took);
         }
     }
 };
@@ -1059,7 +1063,10 @@ const Tools = struct {
             .gpu => d.hard = try t.board.graphics(a),
             .disk => d.hard = try t.board.disk(a),
             .net => return t.board.network(a, pids, other),
-            .services => d.services = try t.units.list(a),
+            .services => {
+                d.services = try t.units.list(a);
+                d.silent = t.units.silent;
+            },
             .startup => {
                 if (t.startup) |f| d.startup = try f.list(a);
                 d.boot = t.units.bootTime();
@@ -1529,7 +1536,9 @@ test "every part comes through the line as it was read" {
         try testing.expectEqual(here.threads.len > 0, d.threads.len > 0);
         try testing.expectEqual(here.files.len, d.files.len);
     }
-    // Nobody waits for ever, nor when it is time to stop.
+    // Nobody waits for ever, nor when it is time to stop. Here nobody answers.
+    const dumb, const alone = try testLine();
+    defer for ([_]sys.fd_t{ dumb, alone }) |fd| sys.close(fd);
     stop.store(true, .release);
-    try testing.expectError(error.Stopped, askOther(a, ours, &pids, .overview, &stop));
+    try testing.expectError(error.Stopped, askOther(a, alone, &pids, .overview, &stop));
 }

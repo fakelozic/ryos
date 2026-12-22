@@ -12,6 +12,11 @@ const read = @import("read.zig");
 const detail = @import("detail.zig");
 const stop = @import("stop.zig");
 const keeper = @import("keeper.zig");
+const csv = @import("csv.zig");
+const units = @import("units.zig");
+const services = @import("services.zig");
+const autostart = @import("autostart.zig");
+const startup = @import("startup.zig");
 const words = @import("words.zig");
 const names = @import("names.zig");
 const dark_mod = @import("dark.zig");
@@ -48,8 +53,15 @@ const Main = struct {
     closer_slot: usize = 0,
     /// What it gives comes in here.
     fresh: detail.Look,
+    /// Stops and starts services.
+    doer: *units.Doer,
+    doer_slot: usize = 0,
+    folders: *const autostart.Folders,
     clipboard: input.Clipboard,
     clipboard_slot: usize = 0,
+    /// Pasted from another app, which may take its time.
+    pasted: ?input.clipboard.Reading = null,
+    paste_slot: ?usize = null,
     dark: dark_mod.Watch,
     dark_slot: ?usize = null,
     late_fonts: text.desktop.Late = .{},
@@ -122,6 +134,10 @@ const Main = struct {
         }
         const free = app.menu == null and app.dialog == null;
         if (app.typing and free) {
+            if (k.mods.ctrl and !held) {
+                if (k.isKey(.v)) return m.paste();
+                if (k.isKey(.c) or k.isKey(.x)) return app.copyPicked(k.isKey(.x));
+            }
             const f = app.field();
             const was = std.hash.Wyhash.hash(0, f.words.items);
             if (f.key(m.gpa, k)) {
@@ -163,6 +179,41 @@ const Main = struct {
         app.key(what);
     }
 
+    /// The most bytes looked at; the search takes only the first of them.
+    const most_pasted = 1 << 20;
+
+    fn paste(m: *Main) void {
+        m.dropPaste();
+        switch (m.clipboard.paste(.text, most_pasted) catch .none) {
+            .none => {},
+            .now => |s| {
+                defer m.gpa.free(s);
+                m.app.paste(s);
+            },
+            .reading => |r| m.pasted = r,
+        }
+    }
+    fn dropPaste(m: *Main) void {
+        if (m.pasted) |*r| r.deinit();
+        m.pasted = null;
+    }
+    /// Takes what has come of it, and has the loop wait for the rest.
+    fn pasting(m: *Main, loop: *surface.Loop, now: u64) !void {
+        if (m.paste_slot) |i| loop.remove(i);
+        m.paste_slot = null;
+        const r = if (m.pasted) |*r| r else return;
+        // The search was left: nobody waits for it.
+        if (m.app.typing) if (r.step(now)) |whole| {
+            if (!whole) {
+                m.paste_slot = try loop.add(r.fd, std.os.linux.POLL.IN);
+                return loop.wakeAt(r.until);
+            }
+            m.app.paste(r.got.items);
+            m.ui.refresh();
+        } else |_| {};
+        m.dropPaste();
+    }
+
     /// Ends what the person asked to be ended.
     fn end(m: *Main) void {
         const e = m.app.end orelse return;
@@ -193,6 +244,14 @@ const Main = struct {
         m.ui.refresh();
     }
 
+    /// Passes on what the page "Services" was asked for.
+    fn order(m: *Main) void {
+        const o = m.app.order_asked orelse return;
+        m.app.order_asked = null;
+        if (!m.doer.begin(o)) services.served(m.app, .failed, sys.monoNs());
+        m.ui.refresh();
+    }
+
     pub fn update(m: *Main, loop: *surface.Loop) !void {
         if (m.closing) return loop.stop();
         const now = sys.monoNs();
@@ -210,9 +269,14 @@ const Main = struct {
             m.app.learn(&m.fresh);
             m.ui.refresh();
         }
+        if (loop.ready(m.doer_slot) != 0) if (m.doer.take()) |came| {
+            services.served(m.app, came, now);
+            m.ui.refresh();
+        };
         if (loop.ready(m.clipboard_slot) != 0) m.clipboard.step(now);
         if (m.late_fonts.count > 0) _ = m.late_fonts.reap();
         while (m.seat.repeat(now)) |event| try m.take(event);
+        try m.pasting(loop, now);
         _ = m.window.surface.check(now);
         const s = &m.window.surface;
         const scale = s.wanted();
@@ -230,6 +294,20 @@ const Main = struct {
         }
         m.end();
         m.change();
+        m.order();
+        if (csv.ready(m.app)) {
+            csv.save(m.app, m.env);
+            m.ui.refresh();
+        }
+        if (startup.write(m.app, m.folders)) {
+            m.app.startup.written = sys.monoNs();
+            m.app.again_asked = true;
+            m.ui.refresh();
+        }
+        if (m.app.again_asked) {
+            m.app.again_asked = false;
+            m.closer.again();
+        }
         // Nothing for a window that nobody sees.
         m.closer.want(if (m.window.states.suspended) null else m.app.wants()) catch {};
         if (m.app.clip_asked) {
@@ -301,11 +379,14 @@ pub fn main(init: std.process.Init.Minimal) !void {
     worker.env = env;
     try worker.start();
 
-    const startup: @import("autostart.zig").Folders = try .fromEnv(names_arena.allocator(), env);
+    const folders: autostart.Folders = try .fromEnv(names_arena.allocator(), env);
     var closer: detail.Worker = try .init(gpa, .{});
     defer closer.deinit();
     closer.env = env;
-    closer.startup = &startup;
+    closer.startup = &folders;
+
+    var doer: units.Doer = try .init(gpa, env);
+    defer doer.deinit();
 
     var fonts: text.Fonts = .{};
     const loaded = try fonts_mod.desktop(&fonts, env);
@@ -337,6 +418,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .app = &app,
         .worker = &worker,
         .closer = &closer,
+        .doer = &doer,
+        .folders = &folders,
         .fresh = .{ .arena = .init(gpa) },
         .clipboard = try .init(gpa, &display.conn, &display.globals, seat.id),
         .dark = .init(env),
@@ -344,6 +427,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     };
     defer m.ui.deinit();
     defer m.clipboard.deinit();
+    defer m.dropPaste();
     defer m.fresh.arena.deinit();
     defer m.dark.deinit();
     app.dark = m.dark.dark;
@@ -359,6 +443,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var loop: surface.Loop = .init(&display.conn);
     m.worker_slot = try loop.add(worker.ready.fd, std.os.linux.POLL.IN);
     m.closer_slot = try loop.add(closer.ready.fd, std.os.linux.POLL.IN);
+    m.doer_slot = try loop.add(doer.ready.fd, std.os.linux.POLL.IN);
     m.clipboard_slot = try loop.add(m.clipboard.fd, std.os.linux.POLL.IN);
     if (m.dark.fd >= 0) m.dark_slot = try loop.add(m.dark.fd, std.os.linux.POLL.IN);
     try loop.run(&m);
@@ -381,12 +466,16 @@ test {
     _ = @import("gpu.zig");
     _ = @import("columns.zig");
     _ = @import("detail.zig");
+    _ = @import("inspect.zig");
     _ = @import("wire.zig");
+    _ = @import("field.zig");
     _ = @import("symbols.zig");
     _ = settings;
     _ = keeper;
     _ = @import("bus.zig");
     _ = @import("board.zig");
-    _ = @import("units.zig");
-    _ = @import("autostart.zig");
+    _ = csv;
+    _ = units;
+    _ = services;
+    _ = autostart;
 }
