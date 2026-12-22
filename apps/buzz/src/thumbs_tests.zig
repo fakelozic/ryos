@@ -36,6 +36,11 @@ const Bench = struct {
         return b.t.get(path, i.mtime.sec, i.size, px);
     }
 
+    fn shape(b: *Bench, path: [:0]const u8) !?[2]u32 {
+        const i = try fs.infoAt(cwd, path, 0);
+        return b.t.shape(path, i.mtime.sec, i.size);
+    }
+
     /// Draws frames until nothing more comes, and gives what the last one got.
     fn show(b: *Bench, path: [:0]const u8, px: u32) !?Image {
         while (true) {
@@ -167,14 +172,14 @@ test "thumbs: a small picture stays small and is made once for all sizes" {
     try testing.expectEqual(19, (try b.show(tiny, 19)).?.width);
 }
 
-test "thumbs: until the right size is there, the nearest smaller one, or else the smallest" {
+test "thumbs: until the right size is there, the next larger one, or else the nearest" {
     var b: Bench = undefined;
     try b.init();
     defer b.deinit();
     const big = try b.home.file("big.png", try plain(b.home.arena.allocator(), 900, 600, .{ 9, 99, 199, 255 }), then);
     for ([_]u32{ 300, 96, 600, 130 }) |px| try testing.expectEqual(px, (try b.show(big, px)).?.width);
     b.t.begin();
-    for ([_][2]u32{ .{ 110, 96 }, .{ 200, 130 }, .{ 500, 300 }, .{ 800, 600 }, .{ 50, 96 } }) |c|
+    for ([_][2]u32{ .{ 110, 130 }, .{ 200, 300 }, .{ 500, 600 }, .{ 800, 600 }, .{ 50, 96 }, .{ 40, 96 } }) |c|
         try testing.expectEqual(c[1], (try b.ask(big, c[0])).?.width);
     b.t.end();
 }
@@ -203,6 +208,71 @@ test "thumbs: pictures of every kind" {
         try testing.expect(i.width == d[1] and i.height == d[2]);
         if (n < 3) try testing.expectEqual(0xffff0000, i.pixels[i.pixels.len - 1]);
     }
+}
+
+test "thumbs: a file's shape is its own, not that of a small picture of it" {
+    var b: Bench = undefined;
+    try b.init();
+    defer b.deinit();
+    const a = b.home.arena.allocator();
+    const again = struct {
+        /// As a new window would, which knows nothing yet.
+        fn again(x: *Bench) !void {
+            x.t.deinit();
+            x.t = try .open(gpa, try sys.Path.join(&.{ x.home.path, ".cache/thumbnails" }), reader ++ "");
+        }
+    }.again;
+    const Shape = [2]u32;
+    const wide = try b.home.file("wide.png", try plain(a, 1410, 540, .{ 9, 9, 9, 255 }), then);
+    try testing.expectEqual(null, try b.shape(wide));
+    for ([_]u32{ 128, 192, 40, 500 }) |px| {
+        const i = (try b.show(wide, px)).?;
+        // Its own size, made smaller once, whatever it was made from.
+        try testing.expectEqual(@import("shrink.zig").scaled(1410, 540, px), Shape{ i.width, i.height });
+        try testing.expectEqual(Shape{ 1410, 540 }, (try b.shape(wide)).?);
+    }
+    try testing.expect(try Bench.there(try b.kept("large", wide)));
+    try again(&b);
+    try testing.expectEqual(49, (try b.show(wide, 128)).?.height);
+    try testing.expectEqual(Shape{ 1410, 540 }, (try b.shape(wide)).?);
+
+    // Every kind says it, also a photo that is turned.
+    const samples = "../glance/src/testdata/";
+    for ([_][]const u8{ "small.png", "small.jpg", "small.webp", "two.gif", "turned.jpg" }) |name| {
+        const bytes = try zui.os.private_file.readAlloc(a, try a.printSentinel("{s}{s}", .{ samples, name }, 0), 1 << 20, null);
+        const path = try b.home.file(name, bytes, then);
+        for (0..2) |_| {
+            _ = (try b.show(path, 5)).?;
+            try testing.expectEqual(if (std.mem.eql(u8, name, "turned.jpg")) Shape{ 400, 640 } else Shape{ 8, 6 }, (try b.shape(path)).?);
+            _ = try Bench.there(try b.kept("large", path));
+            try again(&b);
+        }
+    }
+    // A drawing can be as large as there is room.
+    const drawing = try b.home.file("a.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='12'></svg>", then);
+    _ = try b.show(drawing, 40);
+    try testing.expectEqual(Shape{ 2048, 1024 }, (try b.shape(drawing)).?);
+    // What Buzz can't read is as large as the largest picture others made of it. The shape a window
+    // has it keeps, also when a larger one comes: the preview would move.
+    const film = try b.home.file("film.mkv", "not a picture", then);
+    for ([_]struct { []const u8, u32, u32 }{ .{ "normal", 128, 53 }, .{ "large", 256, 107 } }) |s| {
+        const px = try a.alloc(u32, s[1] * s[2]);
+        @memset(px, 0xff102030);
+        _ = try b.home.file(try a.print(".cache/thumbnails/{s}/{s}", .{ s[0], &thumbs.Uri.of(film).name }), try thumbs.png(a, .{ .pixels = px, .width = s[1], .height = s[2] }, "file:///x", then, 13), then);
+        _ = (try b.show(film, s[1])).?;
+        try testing.expectEqual(Shape{ 128, 53 }, (try b.shape(film)).?);
+    }
+    try again(&b);
+    try testing.expectEqual(128, (try b.show(film, 128)).?.width);
+    try testing.expectEqual(Shape{ 256, 107 }, (try b.shape(film)).?);
+    // One that lies about itself gets the shape of what came out of it.
+    const lies = try a.dupe(u8, try plain(a, 300, 100, .{ 9, 9, 9, 255 }));
+    const honest = try thumbs.png(a, .{ .pixels = &@as([128 * 43]u32, @splat(0xff102030)), .width = 128, .height = 43 }, "file:///x", then, lies.len);
+    std.mem.writeInt(u32, lies[16..20], 3, .big);
+    const liar = try b.home.file("liar.png", lies, then);
+    _ = try b.home.file(try a.print(".cache/thumbnails/normal/{s}", .{&thumbs.Uri.of(liar).name}), honest, then);
+    _ = (try b.show(liar, 100)).?;
+    try testing.expectEqual(Shape{ 2048, 688 }, (try b.shape(liar)).?);
 }
 
 test "thumbs: others' pictures count only when they fit the file" {
@@ -446,6 +516,11 @@ test "thumbs: at most 32 MB, the longest unseen goes first, and never what is on
         // The first one is always on the screen.
         try testing.expectEqual(n > 0, t.get(path, 0, 1, 512) != null);
         t.end();
+        // The first was asked for: that there is no such file must not come after its picture.
+        if (n == 0) {
+            try testing.expect(try data_tests.ready(t.fd, 10_000));
+            _ = t.take();
+        }
         try testing.expect(try bring(&t, @intCast(n)));
         try testing.expect(t.held <= 32 << 20);
     }

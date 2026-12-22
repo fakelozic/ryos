@@ -19,6 +19,8 @@ pub const argument = "--read-pictures";
 /// The longest side of a picture it hands over.
 pub const most_side = 2048;
 const most_bytes = most_side * most_side * 4;
+/// The longest side of a picture whose shape it tells.
+const most_long = 1 << 24;
 /// The most pixels a file may unpack to.
 const most_pixels = 120_000_000;
 /// How long one picture may take.
@@ -31,6 +33,8 @@ pub const What = enum(u32) {
     picture,
     /// An SVG, as big as it is wanted.
     drawing,
+    /// Not the picture: only how wide and high the PNG, JPEG, WebP or GIF is.
+    shape,
 };
 
 pub const Ask = extern struct { turn: u32, what: What, side: u32, unused: u32 = 0, mtime: i64, size: u64 };
@@ -57,19 +61,32 @@ pub const Helper = struct {
     /// Has `file` read, at most `side` pixels long. Null: there is no picture in it, or reading it
     /// crashed, took too long or gave nonsense. Rung `quit` ends the wait.
     pub fn read(h: *Helper, file: sys.fd_t, what: What, side: u32, mtime: i64, size: u64, quit: sys.fd_t) ?Picture {
+        const answer = h.answered(file, .{ .turn = 0, .what = what, .side = @min(side, most_side), .mtime = mtime, .size = size }, quit) orelse return null;
+        const count = @as(usize, answer.width) * answer.height;
+        return .{ .pixels = std.mem.bytesAsSlice(u32, h.running.?.memory)[0..count], .width = answer.width, .height = answer.height };
+    }
+
+    /// How wide and high the picture in `file` is, as it lies there: a photo may be shown turned.
+    pub fn shape(h: *Helper, file: sys.fd_t, quit: sys.fd_t) ?[2]u32 {
+        const answer = h.answered(file, .{ .turn = 0, .what = .shape, .side = most_long, .mtime = 0, .size = 0 }, quit) orelse return null;
+        return .{ answer.width, answer.height };
+    }
+
+    /// Null where there is no picture.
+    fn answered(h: *Helper, file: sys.fd_t, question: Ask, quit: sys.fd_t) ?Answer {
         const until = sys.monoNs() + patience;
         // One that ended since the last file, for want of memory say: this file did nothing to it.
         if (h.running) |r| if (ended(r.process)) h.stop();
         if (h.running == null) h.running = h.start() catch return null;
         const r = &h.running.?;
         h.turn +%= 1;
-        const answer = ask(r, file, .{ .turn = h.turn, .what = what, .side = side, .mtime = mtime, .size = size }, until, quit) catch {
+        var mine = question;
+        mine.turn = h.turn;
+        const answer = ask(r, file, mine, until, quit) catch {
             h.stop();
             return null;
         };
-        if (answer.width == 0) return null;
-        const count = @as(usize, answer.width) * answer.height;
-        return .{ .pixels = std.mem.bytesAsSlice(u32, r.memory)[0..count], .width = answer.width, .height = answer.height };
+        return if (answer.width == 0) null else answer;
     }
 
     fn ended(process: sys.fd_t) bool {
@@ -98,7 +115,7 @@ pub const Helper = struct {
         if (bytes.len != @sizeOf(Answer)) return error.Nonsense;
         const answer = std.mem.bytesToValue(Answer, bytes[0..@sizeOf(Answer)]);
         if (answer.turn != question.turn or (answer.width == 0) != (answer.height == 0)) return error.Nonsense;
-        if (@max(answer.width, answer.height) > @min(question.side, most_side)) return error.Nonsense;
+        if (@max(answer.width, answer.height) > question.side) return error.Nonsense;
         return answer;
     }
 
@@ -188,6 +205,7 @@ fn receive(socket: sys.fd_t, bytes: []u8) !?sys.fd_t {
 }
 
 pub fn picture(file: sys.fd_t, q: *const Ask, out: []u32) anyerror![2]u32 {
+    if (q.what == .shape) return shapeOf(file);
     const data = try decode.slurp(file);
     defer pages.free(data);
     const side = @min(q.side, most_side);
@@ -198,6 +216,44 @@ pub fn picture(file: sys.fd_t, q: *const Ask, out: []u32) anyerror![2]u32 {
     const w, const h = shrink.fit(p.width, p.height, side);
     try shrink.shrink(pages, out[0 .. w * h], w, h, p.frames[0].pixels, p.width, p.height);
     return .{ w, h };
+}
+
+/// How wide and high the picture is, by its first bytes: far quicker than reading it.
+fn shapeOf(file: sys.fd_t) ![2]u32 {
+    var b: [30]u8 = @splat(0);
+    _ = try sys.check(linux.pread(file, &b, b.len, 0));
+    const read = std.mem.readInt;
+    const size: [2]u32 = switch (decode.Format.of(&b) orelse return error.Unknown) {
+        .png => .{ read(u32, b[16..20], .big), read(u32, b[20..24], .big) },
+        .gif => .{ read(u16, b[6..8], .little), read(u16, b[8..10], .little) },
+        .webp => switch (b[15]) {
+            ' ' => .{ read(u16, b[26..28], .little) & 0x3fff, read(u16, b[28..30], .little) & 0x3fff },
+            'L' => .{ 1 + (read(u32, b[21..25], .little) & 0x3fff), 1 + (read(u32, b[21..25], .little) >> 14 & 0x3fff) },
+            'X' => .{ 1 + @as(u32, read(u24, b[24..27], .little)), 1 + @as(u32, read(u24, b[27..30], .little)) },
+            else => return error.Unknown,
+        },
+        .jpeg => try jpegShape(file),
+    };
+    if (@min(size[0], size[1]) == 0 or @max(size[0], size[1]) > most_long) return error.Broken;
+    return size;
+}
+
+/// A JPEG says it in the part that starts a frame (SOF), after words and a small picture perhaps.
+fn jpegShape(file: sys.fd_t) ![2]u32 {
+    var at: i64 = 2;
+    // Far more parts than there ever are.
+    for (0..1000) |_| {
+        var b: [9]u8 = undefined;
+        if (try sys.check(linux.pread(file, &b, b.len, at)) < b.len or b[0] != 0xff) break;
+        switch (b[1]) {
+            // The picture itself starts, or there is none.
+            0xd9, 0xda => break,
+            0xc0...0xc3, 0xc5...0xc7, 0xc9...0xcb, 0xcd...0xcf => return .{ std.mem.readInt(u16, b[7..9], .big), std.mem.readInt(u16, b[5..7], .big) },
+            else => {},
+        }
+        at += 2 + @as(i64, std.mem.readInt(u16, b[2..4], .big));
+    }
+    return error.Broken;
 }
 
 /// Whether a thumbnail's own words say it was made from a file of this age and, if it says, size.
@@ -276,7 +332,7 @@ test "whatever the helper says, no more is read than there is" {
     var rnd = std.Random.DefaultPrng.init(11);
     const random = rnd.random();
     for (0..200_000) |_| {
-        const question: Ask = .{ .turn = random.int(u8), .what = .picture, .side = random.uintAtMost(u32, 5000), .mtime = 0, .size = 0 };
+        const question: Ask = .{ .turn = random.int(u8), .what = .picture, .side = random.uintAtMost(u32, most_side), .mtime = 0, .size = 0 };
         var bytes: [@sizeOf(Answer) + 1]u8 = undefined;
         for (std.mem.bytesAsSlice(u32, bytes[0..@sizeOf(Answer)])) |*n| n.* = switch (random.uintAtMost(u8, 4)) {
             0 => 0,

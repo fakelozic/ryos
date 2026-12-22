@@ -31,11 +31,22 @@ pub const Ask = struct {
     preview: bool = false,
     /// How large a grid's icons are asked to be: one of `stops`.
     art: f32 = usual,
+    /// And the icons in a list's rows: one of `row_stops`.
+    row_art: f32 = usual_row,
+    /// How wide the preview was made; null: as it usually is.
+    info: ?f32 = null,
 };
 
 /// How large a grid's icons can be, and how large they are at first.
 pub const stops = [_]f32{ 48, 56, usual, 80, 96, 112, 128, 144, 160, 176, 192 };
 pub const usual = 66;
+/// The same for a list's. What is usual there is a little smaller in a narrow window.
+pub const row_stops = [_]f32{ 16, 20, usual_row, 32, 40, 48, 56, 64 };
+pub const usual_row = 26;
+
+pub fn stopsOf(view: View) []const f32 {
+    return if (view == .grid) &stops else &row_stops;
+}
 
 pub const Layout = struct {
     /// The width class: what the design changes at 800, 655, 520 and 345.
@@ -67,6 +78,8 @@ pub const Layout = struct {
     items: Rect,
     /// The preview; its first pixel is a line.
     info: Rect,
+    /// How wide it usually is in this window.
+    usual_info: f32,
     /// How tall the preview's title is: the headings', also beside a grid, which has none.
     title: f32,
 
@@ -79,6 +92,8 @@ pub const Layout = struct {
 
     // ── Sizes ──
     row: f32,
+    /// How high a row usually is: the folders beside keep to it.
+    usual_high: f32,
     /// From the pane's side to the first letter of a heading.
     edge: f32,
     place: f32,
@@ -226,7 +241,7 @@ pub const Layout = struct {
 
     /// The folder above (0) and the folders in it, in columns.
     pub fn siblingAt(l: *const Layout, i: usize) Rect {
-        return .{ .x = l.side.x + side_inset, .y = l.side.y + l.headings.h + list_pad - l.row + @as(f32, @floatFromInt(i)) * l.row, .w = l.side.w - 2 * side_inset, .h = l.row };
+        return .{ .x = l.side.x + side_inset, .y = l.side.y + l.headings.h + list_pad + (@as(f32, @floatFromInt(i)) - 1) * l.usual_high, .w = l.side.w - 2 * side_inset, .h = l.usual_high };
     }
 };
 
@@ -255,7 +270,6 @@ pub fn of(a: Ask) Layout {
 
     const top = 34;
     const foot = at(wide, .{ 36, 35, 35, 36, 36 });
-    const row = at(wide, .{ 40, 37, 37, 36, 36 });
     const rail = at(wide, .{ 192, 161, 144, 120, 105 });
     const small = wide == .w520 or wide == .w345;
 
@@ -297,11 +311,18 @@ pub fn of(a: Ask) Layout {
     const mid: Rect = .fromCorners(0, top, w, @max(top, note.y));
     const side_w = if (a.panes == .none or columns and small) 0 else @min(rail, w);
     const preview = a.preview and a.panes == .places and (wide == .full or wide == .w800);
-    const info_w = if (columns or preview) @round(w * at(wide, .{ 0.34, 0.32, 0.30, 0.40, 0.40 })) else 0;
+    const usual_info = if (columns or preview) @round(w * at(wide, .{ 0.34, 0.32, 0.30, 0.40, 0.40 })) else 0;
+    const info_w = if (a.info != null and usual_info > 0) within(a.info.?, usual_info, w - side_w, small) else usual_info;
     const pane: Rect = .fromCorners(side_w, mid.y, @max(side_w, w - info_w), mid.bottom());
     const title = at(wide, .{ 35, 33, 33, 33, 33 });
     const heading = if (view == .grid) 0 else title;
     const items: Rect = .fromCorners(pane.x, pane.y + heading, pane.right(), @max(pane.y + heading, pane.bottom()));
+
+    // A row grows with its icon, which leaves the names room.
+    const usual_high = at(wide, .{ 40, 37, 37, 36, 36 });
+    const usual_icon = if (columns) at(wide, .{ 23, 23, 23, 19, 19 }) else at(wide, .{ 26, 24, 24, 21, 21 });
+    const icon = if (a.row_art == usual_row) usual_icon else if (a.row_art < usual_row) @min(a.row_art, usual_icon - 1) else @min(a.row_art, @max(usual_icon, @round(items.w * 0.3)));
+    const row = if (icon == usual_icon) usual_high else icon + @as(f32, if (icon < usual_row) 12 else 14);
 
     const grid_pad = at(wide, .{ 14, 14, 8, 8, 8 });
     const room = items.w - 2 * grid_pad;
@@ -337,28 +358,38 @@ pub fn of(a: Ask) Layout {
         .headings = .{ .x = pane.x, .y = pane.y, .w = pane.w, .h = heading },
         .items = items,
         .info = .{ .x = pane.right(), .y = mid.y, .w = info_w, .h = mid.h },
+        .usual_info = usual_info,
         .title = title,
         .note = note,
         .foot = .{ .y = floor, .w = w, .h = foot },
         .foot_gap = if (small) 3 else 10,
         .foot_pad = if (small) .{ 6, 6 } else .{ at(wide, .{ 18, 14, 11, 9, 9 }), 10 },
         .row = row,
+        .usual_high = usual_high,
         .edge = at(wide, .{ 18, 14, 11, 9, 9 }),
         .place = at(wide, .{ 36, 34, 34, 34, 34 }),
         .place_pad = at(wide, .{ 12, 9, 9, 6, 3 }),
-        .place_gap = at(wide, .{ 12, 10, 7, 7, 5 }),
+        .place_gap = at(wide, .{ 13, 11, 8, 8, 5 }),
         .side_pad = if (wide == .full or wide == .w800) .{ 10, 8 } else .{ 8, 5 },
         // The preview says both; the size stays while the names have room beside it.
         .size_w = if (columns or preview and pane.w < 360) 0 else at(wide, .{ 104, 77, 82, 0, 0 }),
         .when_w = if (columns or preview and pane.w < 640) 0 else at(wide, .{ 174, 138, 0, 0, 0 }),
         .column_gap = at(wide, .{ 18, 10, 6, 6, 6 }),
-        .icon = if (columns) at(wide, .{ 23, 23, 23, 19, 19 }) else at(wide, .{ 26, 24, 24, 21, 21 }),
+        .icon = icon,
         .icon_gap = if (columns) at(wide, .{ 8, 8, 5, 5, 5 }) else at(wide, .{ 11, 9, 9, 6, 6 }),
         .across = across,
         .cell = .{ cell_w, 9 + art + 8 + 36 },
         .art = art,
         .grid_pad = grid_pad,
     };
+}
+
+/// How wide a preview that is usually `usual_info` can be, nearest to `asked`: it and the files both
+/// stay wide enough to be of use. `room` is what they share.
+fn within(asked: f32, usual_info: f32, room: f32, small: bool) f32 {
+    const least = @min(usual_info, @as(f32, if (small) 110 else 160));
+    const files = @min(room - usual_info, @as(f32, if (small) 150 else 200));
+    return std.math.clamp(@round(asked), least, @max(usual_info, @floor(room - files)));
 }
 
 const testing = std.testing;
@@ -482,4 +513,34 @@ test "a preview beside the places leaves the names room" {
         try testing.expect(l.nameIn(l.item(0)).w >= 130);
     }
     for ([_]f32{ 655, 520, 345 }) |w| try expectEqual(0, of(.{ .size = .{ w, 600 }, .preview = true }).info.w);
+}
+
+test "a preview made narrower or wider leaves itself and the files of use" {
+    for ([_]f32{ 1920.5, 958, 801, 800, 656, 655, 520, 360, 345, 240 }) |w| for ([_]Panes{ .places, .columns }) |panes| for (std.enums.values(View)) |view| {
+        const ask: Ask = .{ .size = .{ w, 600 }, .panes = panes, .view = view, .preview = true };
+        const usual_one = of(ask);
+        const had = usual_one.info.w;
+        var last: f32 = 0;
+        for ([_]f32{ 0, 110, 160, 230.4, 300, 420, 700, 65535 }) |asked| {
+            var a = ask;
+            a.info = asked;
+            const l = of(a);
+            if (had == 0) {
+                try expectEqual(0, l.info.w);
+                continue;
+            }
+            try testing.expect(l.info.w >= last and l.info.w >= @min(had, @as(f32, if (w > 520) 160 else 110)));
+            try testing.expect(l.pane.w >= @min(usual_one.pane.w, @as(f32, if (w > 520) 200 else 150)));
+            // Between the two it is as wide as asked, to the whole pixel.
+            if (asked > 160 and l.pane.w > 201) try expectEqual(@round(asked), l.info.w);
+            // The side doesn't move, and the names have room.
+            try expectEqual(usual_one.side, l.side);
+            try expectEqual(w, l.info.right());
+            try testing.expect(l.nameIn(l.item(0)).w >= 60 and l.across >= 1);
+            last = l.info.w;
+        }
+        var a = ask;
+        a.info = had;
+        try expectEqual(usual_one, of(a));
+    };
 }

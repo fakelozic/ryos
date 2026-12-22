@@ -8,6 +8,7 @@ const fs = @import("fs.zig");
 const layout_mod = @import("layout.zig");
 const list = @import("list.zig");
 const look = @import("look.zig");
+const shrink = @import("shrink.zig");
 const symbols = @import("symbols.zig");
 const trash_mod = @import("trash.zig");
 
@@ -152,6 +153,20 @@ pub fn hit(app: *const App, p: [2]f32) ?Button {
     return null;
 }
 
+/// What is said beside a button that has only a symbol; null for one with words. The large preview
+/// has nothing to explain.
+pub fn tipOf(app: *const App, b: *const Button) ?app_mod.Said {
+    if (app.peek) return null;
+    switch (b.how) {
+        .tool, .slider => {},
+        .small => if (b.words.len > 0) return null,
+        // The house stands for its folder's name.
+        .crumb => if (b.symbol == null) return null else if (b.act == .go) return .{ .words = b.words },
+        else => return null,
+    }
+    return app.said(b.act);
+}
+
 /// Where the button for `act` is, for tests.
 pub fn find(app: *const App, act: Act) ?Rect {
     const l = app.layout();
@@ -234,8 +249,8 @@ fn paintButton(p: Pen, b: Button, lit: bool, open: bool) void {
         },
         .slider => {
             const on = lit or p.app.sliding != null;
-            const n = std.mem.findScalar(f32, &layout_mod.stops, p.app.art) orelse 0;
-            const at = b.r.x + knob / 2 + (b.r.w - knob) * @as(f32, @floatFromInt(n)) / (layout_mod.stops.len - 1);
+            const part = @as(f32, @floatFromInt(p.app.stop(p.l.view))) / @as(f32, @floatFromInt(layout_mod.stopsOf(p.l.view).len - 1));
+            const at = b.r.x + knob / 2 + (b.r.w - knob) * part;
             const track: Rect = .{ .x = b.r.x, .y = mid - 1.5, .w = b.r.w, .h = 3 };
             p.plate(track, 1.5, c.button);
             p.plate(.{ .x = track.x, .y = track.y, .w = at - track.x, .h = 3 }, 1.5, c.secondary.withAlpha(if (on) 0.9 else 0.6));
@@ -244,7 +259,7 @@ fn paintButton(p: Pen, b: Button, lit: bool, open: bool) void {
         .picture => {
             const i = &p.app.listing.items[b.act.pick];
             var buf: [std.os.linux.PATH_MAX]u8 = undefined;
-            if (pathIn(p.app, &buf, i)) |path| if (p.app.extras.picture(i, path, p.px(@max(b.r.w, b.r.h) * 1.5))) |image| cover(p, image, b.r, 0) else p.fill(b.r, c.rail);
+            if (pathIn(p.app, &buf, i)) |path| if (p.app.extras.picture(i, path, unhurried(p, p.px(@max(b.r.w, b.r.h) * 1.5)))) |image| cover(p, image, b.r, 0) else p.fill(b.r, c.rail);
             if (lit) p.fill(b.r, c.canvas.withAlpha(0.15));
         },
     }
@@ -313,7 +328,7 @@ fn barButtons(app: *const App, l: *const Layout, out: *Buttons) void {
     out.add(.{ .r = l.back, .act = .back, .how = .tool, .symbol = .back, .off = app.behind.items.len == 0 });
     if (l.forward) |r| out.add(.{ .r = r, .act = .forward, .how = .tool, .symbol = .forward, .off = app.ahead.items.len == 0 });
     if (l.up) |r| out.add(.{ .r = r, .act = .up, .how = .tool, .symbol = .up, .off = fs.parentPath(app.listing.path) == null and !app.isVirtual() });
-    out.add(.{ .r = l.toggle, .act = .panes, .how = .tool, .symbol = .sidebar, .size = 17, .on = app.alone });
+    out.add(.{ .r = l.toggle, .act = .panes, .how = .tool, .symbol = .sidebar, .on = app.alone });
     if (app.seeking()) {
         const r = pathBox(app, l);
         out.add(.{ .r = .{ .x = r.right() - 26, .y = r.y + 1, .w = 24, .h = 24 }, .act = .search, .how = .small, .symbol = .close, .size = 14 });
@@ -356,7 +371,7 @@ fn crumbs(app: *const App, l: *const Layout, out: *Buttons) void {
     for (all, w[0..all.len], 0..) |c, cw, i| {
         if (i > 0 and i <= skip) {
             if (i > 1) continue;
-            out.add(.{ .r = .{ .x = x, .y = l.path.y, .w = house, .h = l.path.h }, .act = .{ .fold = skip }, .how = .crumb, .symbol = .more, .size = 15 });
+            out.add(.{ .r = .{ .x = x, .y = l.path.y, .w = house, .h = l.path.h }, .act = .{ .fold = skip }, .how = .crumb, .symbol = .more });
             x += house + between;
             continue;
         }
@@ -364,7 +379,7 @@ fn crumbs(app: *const App, l: *const Layout, out: *Buttons) void {
         const tiny = i == 0 and small_root and !last;
         // The last one gives way when even that is too much.
         const r: Rect = .{ .x = x, .y = l.path.y, .w = if (tiny) house else if (last) @max(0, @min(cw, l.path.right() - x)) else cw, .h = l.path.h };
-        out.add(.{ .r = r, .act = .{ .go = app.listing.path[0..c.end] }, .how = .crumb, .words = c.words, .on = last, .size = 15, .symbol = if (!tiny) null else if (std.mem.eql(u8, c.words, "Home")) .home else .disk });
+        out.add(.{ .r = r, .act = .{ .go = app.listing.path[0..c.end] }, .how = .crumb, .words = c.words, .on = last, .symbol = if (!tiny) null else if (std.mem.eql(u8, c.words, "Home")) .home else .disk });
         x += r.w + between;
     }
 }
@@ -425,7 +440,8 @@ fn editing(app: *App, l: *const Layout) ?FieldAt {
             const n = l.nameIn(r);
             const style = nameStyle(l, false);
             if (l.view == .grid) return inBox(&app.field, .{ .x = r.x + 3, .y = n.y - 4, .w = r.w - 6, .h = 25 }, 6, style);
-            return inBox(&app.field, .{ .x = n.x - 7, .y = r.y + 5, .w = n.w + 7, .h = r.h - 10 }, 7, style);
+            const h = @min(l.usual_high - 10, r.h - 4);
+            return inBox(&app.field, .{ .x = n.x - 7, .y = r.y + (r.h - h) / 2, .w = n.w + 7, .h = h }, 7, style);
         },
     }
 }
@@ -499,7 +515,7 @@ fn sideButtons(app: *const App, l: *const Layout, out: *Buttons) void {
         .places => {
             var buf: [@import("places.zig").most]layout_mod.Group = undefined;
             const groups = app.groups(&buf);
-            for (app.places, 0..) |place, i| out.add(.{ .r = l.placeAt(groups, i).offset(0, -app.side_top), .act = .{ .go = place.path }, .how = .place, .symbol = place.symbol, .size = if (l.over(.w345)) 17 else 14, .words = place.name, .on = app.place == i, .in = l.side });
+            for (app.places, 0..) |place, i| out.add(.{ .r = l.placeAt(groups, i).offset(0, -app.side_top), .act = .{ .go = place.path }, .how = .place, .symbol = place.symbol, .size = if (l.over(.w345)) 16 else 14, .words = place.name, .on = app.place == i, .in = l.side });
         },
         .columns => {
             if (l.side.w == 0) return;
@@ -592,12 +608,13 @@ fn pathIn(app: *const App, buf: *[std.os.linux.PATH_MAX]u8, i: *const list.Item)
 }
 
 /// How large the pictures beside the names are asked for: enough for an ordinary photo to fill
-/// its box from edge to edge. In a grid it is one of a few sizes, so that the slider doesn't have
-/// every picture made again at each stop.
+/// its box from edge to edge. It is one of a few sizes, so that the slider doesn't have every
+/// picture made again at each stop; but a list as it usually is has them exactly.
 fn smallPx(p: Pen) u32 {
     const px = p.px(1.5 * p.l.pictureWide());
-    if (p.l.view != .grid) return px;
-    for ([_]u32{ 128, 192, 256, 384, 512, 768 }) |n| if (px <= n) return n;
+    const grid = p.l.view == .grid;
+    if (!grid and p.l.row == p.l.usual_high) return px;
+    for ([_]u32{ 48, 64, 96, 128, 192, 256, 384, 512, 768 }) |n| if (px <= n and (n >= 128 or !grid)) return n;
     return 1024;
 }
 
@@ -866,7 +883,7 @@ fn detail(p: Pen, r: Rect, large: ?[2]f32) f32 {
     facts[n] = .{ "Where", tilde(app, &where, in orelse "/") };
     n += 1;
     // Side by side, or one under the other where it is narrow.
-    const stacked = large == null and !l.over(.w800);
+    const stacked = large == null and r.w < 240;
     for (facts[0..n]) |f| {
         const style: text.Style = if (std.mem.eql(u8, f[0], "Where")) .{ .face = mono, .size = 11.5 } else small;
         const w = p.write(small, r.x, y + 9, c.secondary, f[0], null);
@@ -907,15 +924,20 @@ fn block(p: Pen, style: text.Style, r: Rect, high: f32, comptime most: usize, co
 fn art(p: Pen, r: Rect, one: ?*list.Item, large: ?[2]f32) f32 {
     const app = p.app;
     const l = p.l;
-    const high: f32 = if (large == null) @round(r.w / 1.24) else if (l.wide == .full) 195 else if (l.over(.w520)) 153 else 145;
+    // A preview made wider gives pictures the room, not the icons.
+    const more = if (large == null) @max(0, l.info.w - l.usual_info) else 0;
+    const high: f32 = if (large == null) @round((r.w - more) / 1.24) else if (l.wide == .full) 195 else if (l.over(.w520)) 153 else 145;
     const icon: f32 = if (large != null) 102 else if (l.over(.w520)) @min(r.w, 100) else 62;
     const box: Rect = .{ .x = r.x + (r.w - icon) / 2, .y = r.y + (high - icon) / 2, .w = icon, .h = icon };
     const i = one orelse {
         drawIcon(p, &.{ "folder", "inode-directory" }, box, 1);
         return high;
     };
-    if (fitted(p, i, large orelse .{ r.w, 235 })) |f| {
-        cover(p, f.image, p.exact(r.x + (r.w - f.w) / 2, r.y, p.px(f.w), p.px(f.h)), 0);
+    // And as much of the height as leaves what is written under it in sight.
+    const tall = @max(235, @min(235 * l.info.w / @max(1, l.usual_info), l.info.h - 230));
+    if (fitted(p, i, large orelse .{ r.w, tall })) |f| {
+        const at = p.exact(r.x + (r.w - f.w) / 2, r.y, p.px(f.w), p.px(f.h));
+        if (f.image) |image| cover(p, image, at, 0) else p.fill(at, p.c.rail);
         return f.h;
     }
     if (app.opening(i)) |s| {
@@ -942,31 +964,35 @@ fn art(p: Pen, r: Rect, one: ?*list.Item, large: ?[2]f32) f32 {
     return high;
 }
 
-const Fitted = struct { image: Image, w: f32, h: f32 };
+/// A picture's box, and the picture as soon as there is one.
+const Fitted = struct { image: ?Image, w: f32, h: f32 };
 
 /// The picture of `i` as large as it can be in `room`; a small one, an icon say, keeps its size.
-/// What there is may be smaller or larger than what is asked for: until the right one is made, and
-/// when the one for the list will do.
+/// The box comes from the file's own width and height alone, so it is the same whichever picture
+/// there is meanwhile: the right one is made after it was asked for.
 fn fitted(p: Pen, i: *const list.Item, room: [2]f32) ?Fitted {
+    const x = p.app.extras;
     var buf: [std.os.linux.PATH_MAX]u8 = undefined;
     const path = pathIn(p.app, &buf, i) orelse return null;
-    const first = p.app.extras.picture(i, path, smallPx(p)) orelse return null;
+    const whole = x.shape(i, path) orelse {
+        // It comes with a picture of any size.
+        _ = x.picture(i, path, smallPx(p));
+        return null;
+    };
     const k = p.canvas.scale.factor();
-    const w: f32 = @floatFromInt(first.width);
-    const h: f32 = @floatFromInt(first.height);
-    const grow = @min(room[0] * k / w, room[1] * k / h);
-    const long: u32 = @trunc(@max(1, @round(@max(w, h) * grow)));
-    const image = p.app.extras.picture(i, path, long) orelse first;
-    const side_px = @max(image.width, image.height);
-    const iw: f32 = @floatFromInt(image.width);
-    const ih: f32 = @floatFromInt(image.height);
-    if (side_px == long or side_px + 1 == long) return .{ .image = image, .w = iw / k, .h = ih / k };
-    if (side_px < 200 and side_px < long) {
-        // One of its pixels to one of the desktop's.
-        const own = @min(k, @as(f32, @floatFromInt(long)) / @as(f32, @floatFromInt(side_px)));
-        return .{ .image = image, .w = iw * own / k, .h = ih * own / k };
-    }
-    return .{ .image = image, .w = w * grow / k, .h = h * grow / k };
+    const grow = @min(room[0] * k / @as(f32, @floatFromInt(whole[0])), room[1] * k / @as(f32, @floatFromInt(whole[1])));
+    const side_px = @max(whole[0], whole[1]);
+    const long: u32 = @trunc(@max(1, @round(@as(f32, @floatFromInt(side_px)) * grow)));
+    // One of its pixels to one of the desktop's.
+    const size = shrink.scaled(whole[0], whole[1], if (side_px < 200) @min(long, p.px(@floatFromInt(side_px))) else long);
+    return .{ .image = x.picture(i, path, unhurried(p, long)), .w = @as(f32, @floatFromInt(size[0])) / k, .h = @as(f32, @floatFromInt(size[1])) / k };
+}
+
+/// How large a picture in the preview is asked for when it is drawn `long` pixels long: while the
+/// edge is dragged it isn't made again at every one of them.
+fn unhurried(p: Pen, long: u32) u32 {
+    if (p.app.edging != null) for ([_]u32{ 256, 384, 512, 768, 1024, 1536, 2048 }) |n| if (long <= n) return n;
+    return long;
 }
 
 // ── The large preview ──
@@ -1059,8 +1085,8 @@ fn footButtons(app: *const App, l: *const Layout, out: *Buttons) void {
         if (l.over(.w520)) f.x -= 1 + l.foot_gap; // the thin line
     }
     const word = if (l.view == .grid and l.over(.w520)) heading(app, app.sorted().key) else "";
-    f.add(if (word.len == 0) 28 else @ceil(width(app, small, word)) + 15 + 6 + 12, l.foot_gap, .{ .r = undefined, .act = .sorting, .how = .small, .symbol = .sort, .size = 15, .words = word });
-    if (l.view == .grid and l.over(.w655)) f.add(96, l.foot_gap, .{ .r = undefined, .act = .art, .how = .slider });
+    f.add(if (word.len == 0) 28 else @ceil(width(app, small, word)) + 16 + 6 + 12, l.foot_gap, .{ .r = undefined, .act = .sorting, .how = .small, .symbol = .sort, .words = word });
+    if (l.over(.w655)) f.add(96, l.foot_gap, .{ .r = undefined, .act = .art, .how = .slider });
     if (app.choosing != null) return if (hasFilter(app)) filterButton(app, l, &f);
 
     const Quick = struct { Act, Symbol };
@@ -1284,6 +1310,35 @@ fn panel(p: Pen, lines: []const app_mod.Line, box: Rect, from_: Rect, when: u64,
     }
 }
 
+/// The words beside a button: under one in the bar, above one at the bottom.
+fn tip(p: Pen, all: []const Button) void {
+    const app = p.app;
+    const c = p.c;
+    if (!app.tip.out or app.menu != null) return;
+    const s, const box = for (all) |b| {
+        if (std.meta.eql(b.r, app.tip.of.?)) if (tipOf(app, &b)) |s| break .{ s, tipBox(app, p.l, b.r, s) };
+    } else return;
+    const alpha = app.progress(app.tip.from.?, app_mod.Tip.fade_ns);
+    p.canvas.shadow(box, 6, round, .{ .blur = 10, .dy = 3, .color = c.shadow.withAlpha(c.shadow.a * 0.7 * alpha) });
+    p.canvas.box(box, .{ .radius = 6, .exponent = round, .fill = c.popup.withAlpha(alpha), .border = .{ .width = 1, .color = c.edge.withAlpha(alpha) } });
+    const mid = box.y + box.h / 2;
+    const w = p.write(small, box.x + tip_pad, mid, c.ink.withAlpha(alpha), s.words, box.w - 2 * tip_pad);
+    if (s.hint.len > 0) _ = p.write(tip_hint, box.x + tip_pad + w + 10, mid, c.secondary.withAlpha(alpha), s.hint, null);
+}
+const tip_pad = 9;
+const tip_hint: text.Style = .{ .size = 11 };
+
+pub fn tipBox(app: *const App, l: *const Layout, b: Rect, s: app_mod.Said) Rect {
+    const w = @ceil(2 * tip_pad + width(app, small, s.words) + if (s.hint.len > 0) 10 + width(app, tip_hint, s.hint) else 0);
+    const h = 26;
+    return .{
+        .x = @max(6, @min(@round(b.x + (b.w - w) / 2), app.size[0] - w - 6)),
+        .y = if (b.y < l.bar.bottom()) l.bar.bottom() + 6 else l.foot.y - 6 - h,
+        .w = w,
+        .h = h,
+    };
+}
+
 pub fn paint(app: *App, canvas: *draw.Canvas) void {
     const l = app.layout();
     const p: Pen = .{ .app = app, .canvas = canvas, .c = app.look.colors(), .l = &l };
@@ -1308,6 +1363,7 @@ pub fn paint(app: *App, canvas: *draw.Canvas) void {
     }
     if (saveName(app, &l)) |f| field(p, f, app.choosing.?.typing);
     if (t < 1) p.fill(.{ .y = l.bar.bottom(), .w = app.size[0], .h = l.note.y - l.bar.bottom() }, p.c.canvas.withAlpha(0.2 * (1 - t)));
+    tip(p, b.all());
     menu(p);
     peek(p);
 }

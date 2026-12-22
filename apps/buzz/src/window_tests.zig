@@ -641,6 +641,30 @@ test "the view and the order are kept for the next window" {
     w.m.app.previews = false;
     try w.pass();
     try testing.expectEqualStrings("grid size back 128 alone\n", trash_mod.readWhole(a, path).?);
+    w.m.app.row_art = 48;
+    w.m.app.wide = 300;
+    try w.pass();
+    const all = "grid size back 128 alone rows=48 preview=300\n";
+    try testing.expectEqualStrings(all, trash_mod.readWhole(a, path).?);
+    // An edge that is being dragged is kept where it is let go.
+    w.m.app.wide = 310;
+    w.m.app.edging = .{ .off = 0, .was = null };
+    try w.pass();
+    try testing.expectEqualStrings(all, trash_mod.readWhole(a, path).?);
+    w.m.app.edging = null;
+    try w.pass();
+    try testing.expectEqualStrings("grid size back 128 alone rows=48 preview=310\n", trash_mod.readWhole(a, path).?);
+    // The next window finds it all.
+    w.m.app.view = .list;
+    w.m.app.sort = .{};
+    w.m.app.art = 66;
+    w.m.app.row_art = 26;
+    w.m.app.previews = true;
+    w.m.app.wide = null;
+    w.m.recall(path);
+    try testing.expect(w.m.app.view == .grid and w.m.app.sort.key == .size and w.m.app.sort.back and w.m.app.art == 128 and w.m.app.row_art == 48 and !w.m.app.previews and w.m.app.wide == 310);
+    w.m.app.row_art = 26;
+    w.m.app.wide = null;
     w.m.app.art = 66;
     w.m.app.previews = true;
     // The trash's own order is not kept.
@@ -649,12 +673,24 @@ test "the view and the order are kept for the next window" {
     try testing.expectEqualStrings("grid size back 66\n", trash_mod.readWhole(a, path).?);
 }
 
+test "the words beside a button go when all gets larger and the button is elsewhere" {
+    var w: Window = undefined;
+    try w.init();
+    defer w.deinit();
+    const r = @import("draw.zig").find(&w.m.app, .folder).?;
+    try w.m.take(.{ .pointer = .{ .surface = w.m.window.surface.id, .x = r.x + 5, .y = r.y + 5, .moved = true } });
+    _ = try w.passes(600 * ms);
+    try testing.expect(w.m.app.tip.out);
+    try w.key(.equal, true);
+    try testing.expect(w.m.zoom > 1 and !w.m.app.tip.out);
+}
+
 test "at rest the loop sleeps, whatever is shown" {
     var w: Window = undefined;
     try w.init();
     defer w.deinit();
     const app = &w.m.app;
-    for (0..7) |what| {
+    for (0..8) |what| {
         switch (what) {
             0 => try w.key(.digit_2, true),
             1 => try w.go("docs"),
@@ -669,6 +705,14 @@ test "at rest the loop sleeps, whatever is shown" {
                 try w.key(.down, false);
                 try w.key(.down, false);
                 try testing.expect(app.looking and app.layout().info.w > 0);
+            },
+            // The words beside a button, which come by themselves.
+            6 => {
+                const r = @import("draw.zig").find(app, .folder).?;
+                try w.m.take(.{ .pointer = .{ .surface = w.m.window.surface.id, .x = r.x + 5, .y = r.y + 5, .moved = true } });
+                try testing.expect(!app.tip.out);
+                _ = try w.passes(600 * ms);
+                try testing.expect(app.tip.out);
             },
             // The second menu, on its way out and gone.
             else => {

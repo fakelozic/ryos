@@ -29,6 +29,8 @@ const ms = std.time.ns_per_ms;
 const twice_ns = 400 * ms;
 /// A press that moves further than this is a drag.
 const still_px = 5;
+/// How wide the strip is where the preview's edge is taken hold of.
+const edge_px = 8;
 
 /// What the window has to do after an event. `menu`: look up what can open the files picked, then
 /// `fileMenu` at the pointer.
@@ -70,7 +72,7 @@ pub const Act = union(enum) {
     panes,
     /// Shows a preview beside the places when a file is picked, or no more.
     preview,
-    /// The slider that makes a grid's icons larger and smaller.
+    /// The slider that makes the icons larger and smaller.
     art,
     search,
     /// Opens a menu under its button.
@@ -114,6 +116,28 @@ pub const Menu = struct {
         /// its way over here it may cross one.
         left: u64 = 0,
     };
+};
+
+/// What a button or a menu's line does, in words, and the keys for it.
+pub const Said = struct { words: []const u8, hint: []const u8 = "" };
+
+/// The words beside a button that has only a symbol: they come when the pointer rests on it.
+pub const Tip = struct {
+    /// The button, or null.
+    of: ?Rect = null,
+    /// Since when they show, or from when on they will; null: not on this button any more.
+    from: ?u64 = null,
+    /// They are out.
+    out: bool = false,
+    /// When the pointer last took them away by going off their button.
+    left: ?u64 = null,
+
+    /// The pointer rests this long before they come.
+    const rest_ns = 500 * ms;
+    /// On its way from one button to the next it takes no longer than this, and the next one's
+    /// words come at once.
+    const next_ns = 300 * ms;
+    pub const fade_ns = 80 * ms;
 };
 
 /// The menu beside another one stays this long after the pointer went to another line.
@@ -197,8 +221,11 @@ pub const App = struct {
     previews: bool = true,
     /// It has, and stays for as long as this folder is shown.
     looking: bool = false,
-    /// How large a grid's icons are, kept too.
+    /// How large a grid's icons are, and a list's, kept too.
     art: f32 = layout_mod.usual,
+    row_art: f32 = layout_mod.usual_row,
+    /// How wide the preview was made by its edge, kept too; null: as it usually is.
+    wide: ?f32 = null,
     /// What is left on a disk, while its top folder is shown.
     space: ?Space = null,
     /// The large preview is open.
@@ -239,8 +266,12 @@ pub const App = struct {
 
     pointer: ?[2]f32 = null,
     hover: ?usize = null,
-    /// The button under the pointer.
+    /// The button under the pointer, and whether it has only a symbol.
     hot: ?Rect = null,
+    bare: bool = false,
+    tip: Tip = .{},
+    /// The left button is down.
+    down: bool = false,
     mods: input.Mods = .{},
     last_click: struct { row: usize = 0, when: u64 = 0, at: [2]f32 = .{ 0, 0 } } = .{},
     /// The left button is down here: on a folder, which opens when it comes up, or on the bar.
@@ -253,6 +284,10 @@ pub const App = struct {
     grab: ?f32 = null,
     /// The slider is held; it is here.
     sliding: ?Rect = null,
+    /// The preview's edge is held, this far right of its line.
+    edging: ?struct { off: f32, was: ?Standing } = null,
+    /// When the edge was last pressed, and where: again right after is a double click.
+    edged: struct { at: f32 = 0, when: u64 = 0 } = .{},
     /// When the side panes last changed.
     swapped: u64 = 0,
     choice: usize = 0,
@@ -298,8 +333,15 @@ pub const App = struct {
     /// When the window should look again though nothing happened.
     pub fn wake(app: *App, now: u64) ?u64 {
         if (app.worker.now() != null) return now + 60 * ms;
-        if (app.menu) |*m| if (m.beside) |b| if (b.left > 0) return @max(b.left + linger_ns, now);
-        return if (app.note_len > 0) @max(app.note_until, now) else null;
+        var first: ?u64 = null;
+        for ([_]?u64{
+            if (app.menu) |*m| (if (m.beside) |b| (if (b.left > 0) b.left + linger_ns else null) else null) else null,
+            if (app.note_len > 0) app.note_until else null,
+            if (app.tip.out) null else app.tip.from,
+        }) |at| if (at) |t| {
+            first = @max(now, @min(t, first orelse t));
+        };
+        return first;
     }
 
     pub fn inTrash(app: *const App) bool {
@@ -408,6 +450,8 @@ pub const App = struct {
             .panes = app.panes(),
             .view = app.view,
             .art = app.art,
+            .row_art = app.row_art,
+            .info = app.wide,
             .preview = app.previews and app.looking,
             .makes = !app.isVirtual(),
             .notes = app.choosing != null and (now == .note or now == .busy),
@@ -631,18 +675,49 @@ pub const App = struct {
         app.animate(115 * ms);
     }
 
-    /// Makes a grid's icons this large.
-    fn resize(app: *App, art: f32) void {
-        if (art == app.art) return;
+    /// Whether the preview's edge is taken hold of at `p`: a little to both sides of its line, but
+    /// not where the files' scroll bar is.
+    fn onEdge(app: *const App, l: *const layout_mod.Layout, p: [2]f32) bool {
+        const from = l.info.x - @as(f32, if (app.barOf(l) == null) edge_px / 2 else 0);
+        return l.info.w > 0 and !app.peek and (Rect{ .x = from, .y = l.info.y, .w = edge_px, .h = l.info.h }).contains(p[0], p[1]);
+    }
+    fn takeEdge(app: *App, l: *const layout_mod.Layout, x: f32) void {
+        const twice = app.now -| app.edged.when < twice_ns and @abs(x - app.edged.at) <= still_px;
+        app.edged = .{ .at = x, .when = if (twice) 0 else app.now };
         const was = app.standing(null);
-        app.art = art;
+        if (twice) app.widen(null, was) else app.edging = .{ .off = x - l.info.x, .was = was };
+    }
+    /// Makes the preview this wide, or as wide as it usually is.
+    fn widen(app: *App, to: ?f32, was: ?Standing) void {
+        const before = app.layout().info.w;
+        app.wide = to;
+        const now = app.layout().info.w;
+        if (to != null) app.wide = now;
+        if (now == before) return;
+        app.putBack(was);
+        const l = app.layout();
+        app.info_top = @min(app.info_top, draw_mod.infoDeepest(app, &l));
+    }
+
+    /// Which of its stops the slider is at.
+    pub fn stop(app: *const App, view: layout_mod.View) usize {
+        return std.mem.findScalar(f32, layout_mod.stopsOf(view), if (view == .grid) app.art else app.row_art).?;
+    }
+    /// Makes the icons as large as stop `n` says.
+    fn resize(app: *App, n: usize) void {
+        const view = app.layout().view;
+        const to = layout_mod.stopsOf(view)[n];
+        const art = if (view == .grid) &app.art else &app.row_art;
+        if (to == art.*) return;
+        const was = app.standing(null);
+        art.* = to;
         app.putBack(was);
     }
     /// To where the slider at `r` was taken to.
     fn slide(app: *App, r: Rect, x: f32) void {
-        const last = layout_mod.stops.len - 1;
+        const last: f32 = @floatFromInt(layout_mod.stopsOf(app.layout().view).len - 1);
         const at = (x - r.x - draw_mod.knob / 2) / (r.w - draw_mod.knob);
-        app.resize(layout_mod.stops[@trunc(@round(std.math.clamp(at, 0, 1) * last))]);
+        app.resize(@trunc(@round(std.math.clamp(at, 0, 1) * last)));
     }
 
     pub fn pickName(app: *App, name: []const u8) void {
@@ -1209,6 +1284,7 @@ pub const App = struct {
         app.now = now;
         app.mods = e.mods;
         if (!e.down()) return .nothing;
+        app.hush();
         const held = e.state == .repeated;
         app.dirty = true;
         if (app.menu) |*m| {
@@ -1378,6 +1454,68 @@ pub const App = struct {
         return true;
     }
 
+    // ── Words ──
+
+    /// What `a` does, for menus and for buttons that have only a symbol.
+    pub fn said(app: *const App, a: Act) Said {
+        return switch (a) {
+            .cut => .{ .words = "Cut", .hint = "Ctrl X" },
+            .copy => .{ .words = "Copy", .hint = "Ctrl C" },
+            .copy_path => .{ .words = "Copy path", .hint = "Ctrl Shift C" },
+            .paste => .{ .words = "Paste", .hint = "Ctrl V" },
+            .rename => .{ .words = "Rename", .hint = "F2" },
+            .discard => .{ .words = "Move to Trash", .hint = "Del" },
+            .restore => .{ .words = "Put back" },
+            .folder => .{ .words = "New folder", .hint = "Ctrl Shift N" },
+            .back => .{ .words = "Back", .hint = "Alt Left" },
+            .forward => .{ .words = "Forward", .hint = "Alt Right" },
+            .up => .{ .words = "Up", .hint = "Alt Up" },
+            .panes => .{ .words = if (app.place != null or app.isVirtual()) (if (app.alone) "Show sidebar" else "Hide sidebar") else if (app.alone) "Show columns" else "Hide side panes", .hint = "F9" },
+            .search => if (app.seeking()) .{ .words = "Close search", .hint = "Esc" } else .{ .words = "Search here", .hint = "Ctrl F" },
+            .view => |v| if (v == .list) .{ .words = "List", .hint = "Ctrl 1" } else .{ .words = "Grid", .hint = "Ctrl 2" },
+            .art => .{ .words = "Icon size" },
+            .sorting => .{ .words = "Sort by" },
+            .more => .{ .words = "More" },
+            .fold => .{ .words = "More folders" },
+            else => .{ .words = "" },
+        };
+    }
+    fn line(app: *const App, a: Act, symbol: Symbol) Line {
+        const s = app.said(a);
+        return .{ .words = s.words, .hint = s.hint, .act = a, .symbol = symbol };
+    }
+
+    /// The words beside a button go, and stay away until the pointer has been elsewhere.
+    pub fn hush(app: *App) void {
+        if (app.tip.out) app.dirty = true;
+        app.tip = .{ .of = app.signed() };
+    }
+    /// The button under the pointer, if it has only a symbol.
+    fn signed(app: *const App) ?Rect {
+        return if (app.bare) app.hot else null;
+    }
+    /// What the pointer did, for the words beside a button.
+    fn rests(app: *App, f: *const input.Frame) void {
+        if (f.pressed(input.pointer.button.left)) app.down = true;
+        if (f.released(input.pointer.button.left) or f.cancelled or f.left != 0) app.down = false;
+        for (f.buttons()) |b| if (b.pressed) return app.hush();
+        if (f.scroll.any()) return app.hush();
+        // What comes under a pointer that lies still isn't asked about.
+        if (app.down or !f.moved and !f.entered and f.left == 0) return;
+        const t = &app.tip;
+        const of = app.signed();
+        if (std.meta.eql(of, t.of)) {
+            if (t.from != null and !t.out) t.from = app.now + Tip.rest_ns;
+            return;
+        }
+        if (t.out) {
+            t.left = app.now;
+            app.dirty = true;
+        }
+        const soon = if (t.left) |at| app.now - at < Tip.next_ns else false;
+        t.* = .{ .of = of, .left = t.left, .from = if (of == null) null else if (soon) app.now -| Tip.fade_ns else app.now + Tip.rest_ns };
+    }
+
     // ── The menu ──
 
     pub fn closeMenu(app: *App) void {
@@ -1472,7 +1610,7 @@ pub const App = struct {
     fn fileLines(app: *App, a: std.mem.Allocator, l: *std.ArrayList(Line), openers: []const Line) !void {
         const n = app.picked();
         if (app.inTrash()) {
-            try l.append(a, .{ .words = "Put back", .act = .restore, .symbol = .restore });
+            try l.append(a, app.line(.restore, .restore));
             try l.append(a, .{ .words = "Delete for good", .act = .erase, .symbol = .trash, .hint = "Del" });
             return l.append(a, .{ .words = "Empty trash", .act = .empty, .symbol = .trash, .gap = true });
         }
@@ -1486,19 +1624,22 @@ pub const App = struct {
             if (!app.extras.isStarred(p)) break false;
         } else true;
         try l.append(a, .{ .words = if (starred) "Remove star" else "Star", .act = .{ .star = !starred }, .symbol = .star });
-        try l.append(a, .{ .words = "Cut", .act = .cut, .symbol = .cut, .hint = "Ctrl X", .gap = true });
-        try l.append(a, .{ .words = "Copy", .act = .copy, .symbol = .copy, .hint = "Ctrl C" });
-        try l.append(a, .{ .words = "Copy path", .act = .copy_path, .symbol = .link, .hint = "Ctrl Shift C" });
-        if (n == 1) try l.append(a, .{ .words = "Rename", .act = .rename, .symbol = .edit, .hint = "F2" });
-        try l.append(a, .{ .words = "Move to Trash", .act = .discard, .symbol = .trash, .hint = "Del", .gap = true });
+        const cut = l.items.len;
+        try l.append(a, app.line(.cut, .cut));
+        l.items[cut].gap = true;
+        try l.append(a, app.line(.copy, .copy));
+        try l.append(a, app.line(.copy_path, .copy_path));
+        if (n == 1) try l.append(a, app.line(.rename, .edit));
+        try l.append(a, app.line(.discard, .trash));
+        l.items[l.items.len - 1].gap = true;
     }
 
     fn folderLines(app: *App, a: std.mem.Allocator, l: *std.ArrayList(Line)) !void {
         if (app.inTrash()) return l.append(a, .{ .words = "Empty trash", .act = .empty, .symbol = .trash, .gap = l.items.len > 0 });
         const from = l.items.len;
         if (!app.isVirtual()) {
-            try l.append(a, .{ .words = "New folder", .act = .folder, .symbol = .new_folder, .hint = "Ctrl Shift N" });
-            if (app.can_paste) try l.append(a, .{ .words = "Paste", .act = .paste, .symbol = .paste, .hint = "Ctrl V" });
+            try l.append(a, app.line(.folder, .new_folder));
+            if (app.can_paste) try l.append(a, app.line(.paste, .paste));
         }
         if (app.choosing == null) {
             const gap = l.items.len > from;
@@ -1519,12 +1660,11 @@ pub const App = struct {
     fn menuLines(app: *App, a: std.mem.Allocator, l: *std.ArrayList(Line), what: Act) !void {
         switch (what) {
             .more => {
-                const places = app.place != null or app.isVirtual();
-                try l.append(a, .{ .words = if (app.alone) (if (places) "Show sidebar" else "Show columns") else if (places) "Hide sidebar" else "Hide side panes", .act = .panes, .symbol = .sidebar, .hint = "F9" });
+                try l.append(a, app.line(.panes, .sidebar));
                 const at = app.layout();
                 if (at.panes == .places and at.over(.w655)) try l.append(a, .{ .words = if (at.info.w > 0) "Hide preview" else "Show preview", .act = .preview, .symbol = .show, .hint = "F11" });
                 if (app.panes() != .places) try l.append(a, .{ .words = "Places", .act = .places, .symbol = .home });
-                try l.append(a, .{ .words = if (app.seeking()) "Close search" else "Search here", .act = .search, .symbol = .search, .hint = "Ctrl F" });
+                try l.append(a, app.line(.search, .search));
                 try app.folderLines(a, l);
                 if (app.picked() > 0) {
                     if (app.inTrash()) l.items.len -= 1; // the picked ones' lines have it too
@@ -1605,18 +1745,25 @@ pub const App = struct {
         const p = app.pointer;
         var row: ?usize = null;
         var hot: ?Rect = null;
+        app.bare = false;
         if (app.menu) |*m| {
             if (p) |x| app.pointMenu(m, x);
-        } else if (p) |x| {
-            if (draw_mod.hit(app, x)) |b| hot = b.r else if (!app.peek) row = app.rowAt(x);
-        }
+        } else if (p) |x| if (app.edging == null) {
+            if (draw_mod.hit(app, x)) |b| {
+                hot = b.r;
+                app.bare = draw_mod.tipOf(app, &b) != null;
+            } else if (!app.peek) row = app.rowAt(x);
+        };
         if (row != app.hover or !std.meta.eql(hot, app.hot)) app.dirty = true;
         app.hover = row;
         app.hot = hot;
     }
 
     pub fn shape(app: *App) input.Shape {
+        if (app.edging != null) return .col_resize;
         const p = app.pointer orelse return .default;
+        const l = app.layout();
+        if (app.menu == null and !app.down and app.onEdge(&l, p)) return .col_resize;
         return if (app.menu == null and draw_mod.fieldAt(app, p) != null) .text else .default;
     }
 
@@ -1627,6 +1774,7 @@ pub const App = struct {
         if (f.surface != 0) app.pointer = .{ f.x, f.y };
         if (f.scroll.any()) app.wheel(f);
         app.point();
+        app.rests(f);
         if (f.pressed(b.side) or f.pressed(b.back)) app.travel(&app.behind, &app.ahead);
         if (f.pressed(b.extra) or f.pressed(b.forward)) app.travel(&app.ahead, &app.behind);
         const p = app.pointer orelse return .nothing;
@@ -1634,8 +1782,9 @@ pub const App = struct {
             if (app.sweep != null or app.held != null) app.dirty = true;
             app.sweep = null;
             app.grab = null;
-            if (app.sliding != null) app.dirty = true;
+            if (app.sliding != null or app.edging != null) app.dirty = true;
             app.sliding = null;
+            app.edging = null;
             const held = app.held;
             app.held = null;
             // A folder opens when the button comes up on it.
@@ -1652,6 +1801,10 @@ pub const App = struct {
         };
         if (app.sliding) |r| {
             app.slide(r, p[0]);
+            return .nothing;
+        }
+        if (app.edging) |e| {
+            if (app.layout().info.w == 0) app.edging = null else app.widen(app.size[0] - p[0] + e.off, e.was);
             return .nothing;
         }
         if (app.grab) |g| {
@@ -1681,6 +1834,11 @@ pub const App = struct {
         if (again_ and !on_bar) return .nothing;
         if (app.peek) {
             app.peek = false;
+            return .nothing;
+        }
+        const l = app.layout();
+        if (left and app.onEdge(&l, p)) {
+            app.takeEdge(&l, p[0]);
             return .nothing;
         }
         // The second click on a file opens it, also where the first brought the preview and moved it.
@@ -1719,7 +1877,6 @@ pub const App = struct {
             }
             return .nothing;
         }
-        const l = app.layout();
         if (l.bar.contains(p[0], p[1])) {
             if (!left) return .nothing;
             if (on_bar) return .maximize;
@@ -1773,14 +1930,14 @@ pub const App = struct {
         const p = app.pointer orelse return;
         const l = app.layout();
         const steps: f32 = @floatFromInt(f.scroll.steps120[1]);
-        const by = if (steps != 0) steps / 120 * l.row * 3 else f.scroll.dy;
+        const by = if (steps != 0) steps / 120 * l.usual_high * 3 else f.scroll.dy;
         if (app.menu != null) return app.scrollMenu(by);
         if (app.peek) return;
         if (l.foot.contains(p[0], p[1])) {
             const over = draw_mod.hit(app, p) orelse return;
             if (over.act != .art or steps == 0) return;
-            const n = std.mem.findScalar(f32, &layout_mod.stops, app.art) orelse return;
-            return app.resize(layout_mod.stops[if (steps < 0) @min(n + 1, layout_mod.stops.len - 1) else n -| 1]);
+            const n = app.stop(l.view);
+            return app.resize(if (steps < 0) @min(n + 1, layout_mod.stopsOf(l.view).len - 1) else n -| 1);
         }
         if (l.side.contains(p[0], p[1])) {
             app.side_top = std.math.clamp(app.side_top + by, 0, app.sideDeepest(&l));
@@ -1812,6 +1969,10 @@ pub const App = struct {
         if (app.note_len > 0 and now >= app.note_until) app.note_len = 0;
         if (app.menu) |*m| if (m.beside) |b| if (b.left > 0 and now >= b.left + linger_ns) {
             m.beside = null;
+        };
+        if (app.tip.from) |t| if (!app.tip.out and now >= t) {
+            app.tip.out = true;
+            if (now - t < Tip.fade_ns) app.animate(Tip.fade_ns);
         };
         // The window changed size, or a line at the bottom came or went.
         if (app.target > app.deepest()) app.scrollTo(app.target, false);

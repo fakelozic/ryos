@@ -40,13 +40,21 @@ const Made = struct {
     used: u64,
 };
 
+/// What is known of a file.
+const Known = struct {
+    made: std.ArrayList(Made) = .empty,
+    /// How wide and high it is, whatever sizes there are pictures of: those are whole pixels, so each
+    /// is a little wider or narrower than the next. 0 × 0 until it is known, and then it stays.
+    whole: [2]u32 = .{ 0, 0 },
+};
+
 pub const Thumbs = struct {
     /// Readable when a picture has arrived: put it in the loop, then call `take`.
     fd: sys.fd_t,
     gpa: std.mem.Allocator,
     away: *Away(Hand),
     /// By `fileKey`.
-    files: std.AutoHashMapUnmanaged(u64, std.ArrayList(Made)) = .empty,
+    files: std.AutoHashMapUnmanaged(u64, Known) = .empty,
     held: usize = 0,
     frame: u64 = 1,
     /// The bytes of what this frame has drawn, and the last one had.
@@ -74,8 +82,8 @@ pub const Thumbs = struct {
         t.away.close();
         var files = t.files.valueIterator();
         while (files.next()) |f| {
-            for (f.items) |m| if (m.image) |i| pages.free(i.pixels);
-            f.deinit(t.gpa);
+            for (f.made.items) |m| if (m.image) |i| pages.free(i.pixels);
+            f.made.deinit(t.gpa);
         }
         t.files.deinit(t.gpa);
         t.asked.deinit(t.gpa);
@@ -116,11 +124,12 @@ pub const Thumbs = struct {
         // The biggest ones aren't in the cache, so a window being resized would have each made anew.
         const side = if (px > sides[sides.len - 1].px) @min(px - px % 64, helper_mod.most_side) else px;
         const key = fileKey(path, mtime, size);
-        // Until the right one is there: the best that is smaller, or else the smallest that is larger.
+        // What stands in until the right one is there.
         var nearest: ?*Made = null;
         var useless = false;
         var none = false;
-        if (t.files.getPtr(key)) |all| for (all.items) |*m| {
+        const known = t.files.getPtr(key);
+        if (known) |k| for (k.made.items) |*m| {
             const image = m.image orelse {
                 m.used = t.frame;
                 if (m.bytes == 0) none = true;
@@ -134,13 +143,26 @@ pub const Thumbs = struct {
                 nearest = m;
                 continue;
             };
-            if (if (n.px < side) m.px > n.px and m.px < side else m.px < n.px) nearest = m;
+            if (farFrom(side, m.px) < farFrom(side, n.px)) nearest = m;
         };
         // What failed at one size isn't tried at others.
         if (!useless and !(none and nearest == null)) if (t.words.allocator().dupeSentinel(u8, path, 0)) |mine| {
-            t.asked.append(t.gpa, .{ .key = key +% side, .path = mine, .file = key, .mtime = mtime, .size = size, .px = side }) catch {};
+            t.asked.append(t.gpa, .{ .key = key +% side, .path = mine, .file = key, .mtime = mtime, .size = size, .px = side, .whole = if (known) |k| k.whole else .{ 0, 0 } }) catch {};
         } else |_| {};
         return if (nearest) |m| t.use(m) else null;
+    }
+
+    /// The smallest that is larger looks best in place of one of `px`; then the largest that is
+    /// smaller. One more than twice as large comes last: it takes long to draw.
+    fn farFrom(px: u32, other: u32) u32 {
+        return if (other > 2 * px) other else if (other < px) 2 * px - other else other - px;
+    }
+
+    /// How wide and high the picture is in its file, as it is shown; null until one of any size has
+    /// come. One it can't be told of (a film's, a drawing's) is as large as its largest, or larger.
+    pub fn shape(t: *const Thumbs, path: [:0]const u8, mtime: i64, size: u64) ?[2]u32 {
+        const known = t.files.get(fileKey(path, mtime, size)) orelse return null;
+        return if (known.whole[0] == 0) null else known.whole;
     }
 
     fn use(t: *Thumbs, m: *Made) ?Image {
@@ -163,7 +185,7 @@ pub const Thumbs = struct {
                     made.image = null;
                 }
             }
-            t.keep(got.file, made) catch {
+            t.keep(got.file, made, got.whole) catch {
                 if (made.image) |image| pages.free(image.pixels);
                 continue;
             };
@@ -174,15 +196,16 @@ pub const Thumbs = struct {
         return new;
     }
 
-    fn keep(t: *Thumbs, file: u64, made: Made) !void {
+    fn keep(t: *Thumbs, file: u64, made: Made, whole: [2]u32) !void {
         if (t.files.count() > 5000) t.forget();
-        const e = try t.files.getOrPutValue(t.gpa, file, .empty);
-        for (e.value_ptr.items, 0..) |m, i| if (m.px == made.px) {
+        const known = (try t.files.getOrPutValue(t.gpa, file, .{})).value_ptr;
+        if (known.whole[0] == 0) known.whole = whole;
+        for (known.made.items, 0..) |m, i| if (m.px == made.px) {
             t.drop(m);
-            _ = e.value_ptr.swapRemove(i);
+            _ = known.made.swapRemove(i);
             break;
         };
-        try e.value_ptr.append(t.gpa, made);
+        try known.made.append(t.gpa, made);
     }
 
     fn drop(t: *Thumbs, m: Made) void {
@@ -198,9 +221,9 @@ pub const Thumbs = struct {
             var oldest: ?struct { *std.ArrayList(Made), usize } = null;
             var when = t.frame;
             var files = t.files.valueIterator();
-            while (files.next()) |f| for (f.items, 0..) |m, i| if (m.image != null and m.used < when) {
+            while (files.next()) |f| for (f.made.items, 0..) |m, i| if (m.image != null and m.used < when) {
                 when = m.used;
-                oldest = .{ f, i };
+                oldest = .{ &f.made, i };
             };
             const list, const i = oldest orelse return false;
             t.drop(list.swapRemove(i));
@@ -213,13 +236,13 @@ pub const Thumbs = struct {
         var old: std.ArrayList(u64) = .empty;
         defer old.deinit(t.gpa);
         var files = t.files.iterator();
-        while (files.next()) |f| for (f.value_ptr.items) |m| {
+        while (files.next()) |f| for (f.value_ptr.made.items) |m| {
             if (m.used == t.frame) break;
         } else old.append(t.gpa, f.key_ptr.*) catch return;
         for (old.items) |key| {
             var f = t.files.fetchRemove(key).?.value;
-            for (f.items) |m| t.drop(m);
-            f.deinit(t.gpa);
+            for (f.made.items) |m| t.drop(m);
+            f.made.deinit(t.gpa);
         }
     }
 };
@@ -242,8 +265,9 @@ const sides = [_]struct { px: u32, folder: []const u8 }{
 };
 
 pub const Hand = struct {
-    pub const Job = struct { key: u64, path: [:0]const u8, file: u64, mtime: i64, size: u64, px: u32 };
-    pub const Got = struct { file: u64, px: u32, image: ?Image };
+    /// `whole`: how wide and high the picture is in its file, where that is known.
+    pub const Job = struct { key: u64, path: [:0]const u8, file: u64, mtime: i64, size: u64, px: u32, whole: [2]u32 = .{ 0, 0 } };
+    pub const Got = struct { file: u64, px: u32, image: ?Image, whole: [2]u32 = .{ 0, 0 } };
     pub const hands = 3;
     pub const rest_after = 10 * std.time.ns_per_s;
 
@@ -264,33 +288,59 @@ pub const Hand = struct {
         defer file.close();
         const uri = Uri.of(if (file.real) |*r| r.slice() else job.path);
         const quit = away.quit.fd;
+        const what = file.what(job.path);
+        // First of all: a picture is good only until the helper is asked again.
+        const whole = if (job.whole[0] > 0) job.whole else h.shape(&file, what, &uri, job, quit);
         // The smallest that is big enough.
         var from: usize = 0;
         while (from < sides.len and sides[from].px < job.px) from += 1;
-        for (from..sides.len) |n| if (h.cached(&uri, n, job, quit)) |p| return finish(away, job, p);
-        if (h.make(&file, job, from, quit)) |p| {
-            finish(away, job, p);
+        for (from..sides.len) |n| if (h.cached(&uri, n, job, quit)) |p| return finish(away, job, p, whole);
+        if (what) |w| if (h.make(&file, w, job, from, quit)) |p| {
+            finish(away, job, p, whole);
             // Only now, so that nobody waits for it.
             if (from < sides.len and file.settled()) h.store(&uri, @max(from, 1), job, p) catch {};
             return;
-        }
+        };
         // Too small, but better than none.
         var n = from;
         while (n > 0) {
             n -= 1;
-            if (h.cached(&uri, n, job, quit)) |p| return finish(away, job, p);
+            if (h.cached(&uri, n, job, quit)) |p| return finish(away, job, p, whole);
         }
-        finish(away, job, null);
+        away.give(job.key, .{ .file = job.file, .px = job.px, .image = null });
     }
 
     /// Hands over `p`, no longer than the job wants it.
-    fn finish(away: *Away(Hand), job: Job, p: ?helper_mod.Picture) void {
-        const image = if (p) |x| copy(x, job.px, job.key) catch null else null;
-        away.give(job.key, .{ .file = job.file, .px = job.px, .image = image });
+    fn finish(away: *Away(Hand), job: Job, p: helper_mod.Picture, says: ?[2]u32) void {
+        // Without a size of its own it can be made as large as there is room.
+        const whole = (if (says) |s| lying(s, p) else null) orelse shrink.scaled(p.width, p.height, helper_mod.most_side);
+        away.give(job.key, .{ .file = job.file, .px = job.px, .image = copy(p, job.px, whole, job.key) catch null, .whole = whole });
     }
 
-    fn copy(p: helper_mod.Picture, px: u32, id: u64) !Image {
-        const w, const h = shrink.fit(p.width, p.height, px);
+    /// `whole` turned the way `p` is, or null where `p` can't be a picture of that: a camera turns a
+    /// photo by a word beside it, and the file's own size is no more to be trusted than the rest.
+    fn lying(whole: [2]u32, p: helper_mod.Picture) ?[2]u32 {
+        for ([_][2]u32{ whole, .{ whole[1], whole[0] } }) |size| {
+            const w, const h = shrink.scaled(size[0], size[1], @max(p.width, p.height));
+            if (@max(w, p.width) - @min(w, p.width) <= 1 and @max(h, p.height) - @min(h, p.height) <= 1) return size;
+        }
+        return null;
+    }
+
+    fn shape(h: *Hand, file: *const File, what: ?helper_mod.What, uri: *const Uri, job: Job, quit: sys.fd_t) ?[2]u32 {
+        if (what) |w| return if (w == .picture) h.helper.shape(file.fd, quit) else null;
+        // Not one that Buzz can read: what others made of it is all there is.
+        var n = sides.len;
+        while (n > 0) {
+            n -= 1;
+            if (h.cached(uri, n, job, quit)) |p| return .{ p.width, p.height };
+        }
+        return null;
+    }
+
+    fn copy(p: helper_mod.Picture, px: u32, whole: [2]u32, id: u64) !Image {
+        const small = shrink.scaled(whole[0], whole[1], px);
+        const w, const h = if (@max(p.width, p.height) <= px) .{ p.width, p.height } else .{ @min(small[0], p.width), @min(small[1], p.height) };
         const pixels = try pages.alloc(u32, w * h);
         errdefer pages.free(pixels);
         try shrink.shrink(pages, pixels, w, h, p.pixels, p.width, p.height);
@@ -311,8 +361,7 @@ pub const Hand = struct {
         return sys.Path.join(&.{ cache.slice(), sides[n].folder, &uri.name }) catch null;
     }
 
-    fn make(h: *Hand, file: *const File, job: Job, from: usize, quit: sys.fd_t) ?helper_mod.Picture {
-        const what = file.what(job.path) orelse return null;
+    fn make(h: *Hand, file: *const File, what: helper_mod.What, job: Job, from: usize, quit: sys.fd_t) ?helper_mod.Picture {
         if (h.ours(file)) return null;
         // 256 at least: then the list, the grid and most screens share one.
         const side = if (from < sides.len) sides[@max(from, 1)].px else job.px;

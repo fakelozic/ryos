@@ -5,7 +5,8 @@ const std = @import("std");
 const zui = @import("zui");
 const bench = @import("bench.zig");
 const fs = @import("fs.zig");
-const View = @import("layout.zig").View;
+const layout = @import("layout.zig");
+const View = layout.View;
 const draw = zui.draw;
 const sys = zui.os.sys;
 const linux = std.os.linux;
@@ -30,8 +31,9 @@ fn photos(a: std.mem.Allocator, b: *bench.Bench, long: u32) !void {
     };
 }
 
-/// Draws it at both scales, a little further down each time, as when scrolling.
-fn redraws(gpa: std.mem.Allocator, b: *bench.Bench, what: []const u8) !void {
+/// Draws it at both scales, a little further down each time, as when scrolling, or with the preview
+/// a little wider, as when its edge is dragged.
+fn redraws(gpa: std.mem.Allocator, b: *bench.Bench, what: []const u8, moves: enum { files, edge }) !void {
     for ([_]u32{ 1, 2 }) |n| {
         const px = try gpa.alloc(u32, width * n * height * n);
         defer gpa.free(px);
@@ -48,8 +50,10 @@ fn redraws(gpa: std.mem.Allocator, b: *bench.Bench, what: []const u8) !void {
         for (0..10) |_| b.app.paint(&canvas, b.app.now);
         var times: [60]u64 = undefined;
         for (&times, 0..) |*t, i| {
-            b.app.target = @floatFromInt(i * 7);
-            b.app.scroll.jump(b.app.target);
+            if (moves == .edge) b.app.wide = @floatFromInt(200 + i * 5) else {
+                b.app.target = @floatFromInt(i * 7);
+                b.app.scroll.jump(b.app.target);
+            }
             const at = sys.monoNs();
             b.app.paint(&canvas, b.app.now);
             t.* = sys.monoNs() - at;
@@ -83,12 +87,14 @@ pub fn main(init: std.process.Init) !void {
     const a = init.arena.allocator();
     var here: [4096]u8 = undefined;
     const home = try a.print("{s}/.zig-cache/speed", .{try sys.currentFolder(&here)});
-    const views = [_]struct { folder: []const u8, name: []const u8, view: View }{
+    const views = [_]struct { folder: []const u8, name: []const u8, view: View, rows: f32 = layout.usual_row }{
         .{ .folder = "Downloads", .name = "list", .view = .list },
         .{ .folder = "Downloads", .name = "grid", .view = .grid },
         .{ .folder = "Videos", .name = "photos, list", .view = .list },
         .{ .folder = "Videos", .name = "photos, grid", .view = .grid },
         .{ .folder = "many", .name = "columns", .view = .list },
+        .{ .folder = "Videos", .name = "photos, small rows", .view = .list, .rows = 16 },
+        .{ .folder = "Videos", .name = "photos, large rows", .view = .list, .rows = 64 },
     };
     const pictures = try a.print("{s}/Pictures", .{home});
     try fill(a, pictures, 200, &.{"jpg"});
@@ -124,11 +130,14 @@ pub fn main(init: std.process.Init) !void {
             t.* = sys.monoNs() - at;
         }
         b.app.view = v.view;
+        b.app.row_art = v.rows;
         b.app.now += std.time.ns_per_s;
         var buf: [64]u8 = undefined;
         say(try std.fmt.bufPrint(&buf, "{s}: open {d} files", .{ v.name, b.app.listing.items.len }), &times);
         // A photo, so that the preview beside the columns has one to show.
         _ = b.clickRow(0x110, 0);
-        try redraws(gpa, &b, v.name);
+        try redraws(gpa, &b, v.name, .files);
     }
+    b.app.edging = .{ .off = 0, .was = null };
+    try redraws(gpa, &b, "photos, preview's edge dragged", .edge);
 }

@@ -965,57 +965,449 @@ test "a double click opens the file it began on, though the preview moves it" {
     };
 }
 
-test "the slider makes a grid's icons larger and smaller" {
+test "the slider makes the icons larger and smaller" {
     var r: Room = undefined;
     try r.init();
     defer r.deinit();
     const b = &r.b;
     const app = &b.app;
-    for (0..90) |i| try r.file(try r.arena.allocator().print("z{d:0>2}", .{i}), "");
+    // In a place, and in a folder further in, which has its columns.
+    for ([_][]const u8{ "", "docs/" }) |dir| for (0..90) |i| try r.file(try r.arena.allocator().print("{s}z{d:0>2}", .{ dir, i }), "");
     app.reload();
-    try expectEqual(null, draw_mod.find(app, .art)); // a list has none
-    b.key(.digit_2, true);
-    const s = draw_mod.find(app, .art).?;
-    const mid = s.y + s.h / 2;
-    const before = app.layout();
-    // Held at one end and pulled past the other.
-    _ = b.button(left, true, s.x + 1, mid);
-    try expectEqual(layout.stops[0], app.art);
-    try expect(app.layout().across > before.across);
-    var was = app.art;
-    var x = s.x;
-    while (x < s.right() + 60) : (x += 3) {
-        b.move(x, mid - 40); // it needn't stay on it
-        try expect(app.art >= was);
-        was = app.art;
-        try paint(b);
-    }
-    try expectEqual(layout.stops[layout.stops.len - 1], app.art);
-    try expect(app.layout().across < before.across and app.layout().cell[1] > before.cell[1]);
-    _ = b.button(left, false, s.right() + 60, mid - 40);
-    b.move(s.x, mid);
-    try expectEqual(was, app.art);
-    // The wheel over it goes a stop at a time, and the files stay where they are.
-    var f: zui.input.Frame = .{ .surface = 1, .x = s.x + 20, .y = mid };
-    f.scroll.steps120[1] = 120;
-    _ = app.mouse(&f, app.now);
-    try expectEqual(layout.stops[layout.stops.len - 2], app.art);
-    f.scroll.steps120[1] = -120;
-    for (0..3) |_| _ = app.mouse(&f, app.now);
-    try expectEqual(was, app.art);
-    // The file looked at stays where it was, whatever the size.
-    app.pickName("z60");
-    app.show(app.cursor.?);
-    app.now += 1000 * ms;
-    const y = app.layout().item(app.cursor.?).y - app.top();
-    for ([_]f32{ 2, 30, 50, 70, 94 }) |to| {
-        b.press(left, s.x + to, mid);
+    for ([_]zui.input.Key{ .digit_1, .digit_2, .digit_3 }) |view| {
+        if (view == .digit_3) app.go(try r.at("docs"), .new) else b.key(view, true);
+        try expectEqual(view == .digit_3, app.layout().panes == .columns);
+        const grid = app.layout().view == .grid;
+        const art = if (grid) &app.art else &app.row_art;
+        const other = if (grid) &app.row_art else &app.art;
+        app.row_art = layout.usual_row;
+        const others = other.*;
+        const stops = layout.stopsOf(app.layout().view);
+        const s = draw_mod.find(app, .art).?;
+        const mid = s.y + s.h / 2;
+        const before = app.layout();
+        // Held at one end and pulled past the other.
+        _ = b.button(left, true, s.x + 1, mid);
+        try expectEqual(stops[0], art.*);
+        try expect(if (grid) app.layout().across > before.across else app.layout().row < before.row);
+        var was = art.*;
+        var x = s.x;
+        while (x < s.right() + 60) : (x += 3) {
+            b.move(x, mid - 40); // it needn't stay on it
+            try expect(art.* >= was);
+            was = art.*;
+            try paint(b);
+        }
+        try expectEqual(stops[stops.len - 1], art.*);
+        try expect(if (grid) app.layout().across < before.across and app.layout().cell[1] > before.cell[1] else app.layout().row > before.row);
+        _ = b.button(left, false, s.right() + 60, mid - 40);
+        b.move(s.x, mid);
+        try expectEqual(was, art.*);
+        // The wheel over it goes a stop at a time, and the files stay where they are.
+        var f: zui.input.Frame = .{ .surface = 1, .x = s.x + 20, .y = mid };
+        f.scroll.steps120[1] = 120;
+        _ = app.mouse(&f, app.now);
+        try expectEqual(stops[stops.len - 2], art.*);
+        f.scroll.steps120[1] = -120;
+        for (0..3) |_| _ = app.mouse(&f, app.now);
+        try expectEqual(was, art.*);
+        // The file looked at stays where it was, whatever the size.
+        app.pickName("z60");
+        app.show(app.cursor.?);
         app.now += 1000 * ms;
-        try testing.expectApproxEqAbs(y, app.layout().item(app.cursor.?).y - app.top(), 1);
-        try b.apart();
+        const y = app.layout().item(app.cursor.?).y - app.top();
+        for ([_]f32{ 2, 30, 50, 70, 94 }) |to| {
+            b.press(left, s.x + to, mid);
+            app.now += 1000 * ms;
+            try testing.expectApproxEqAbs(y, app.layout().item(app.cursor.?).y - app.top(), 1);
+            try b.apart();
+        }
+        // The grid and the lists have each their own size.
+        try expectEqual(others, other.*);
+        // Ctrl with + is still the whole window's.
+        was = art.*;
+        b.key(.equal, true);
+        try expectEqual(was, art.*);
+        b.key(.digit_0, true);
     }
-    // Ctrl with + is still the whole window's.
-    was = app.art;
-    b.key(.equal, true);
-    try expectEqual(was, app.art);
+}
+
+test "a list's rows are as high as their icons need, and leave the names room" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    const app = &b.app;
+    try r.file("docs/a", "");
+    for ([_][]const u8{ r.home, try r.at("docs") }) |dir| for ([_]f32{ 360, 520, 655, 800, 958, 1500 }) |w| {
+        app.go(dir, .new);
+        b.key(.home, false);
+        app.size = .{ w, 600 };
+        app.row_art = layout.usual_row;
+        const usual = app.layout();
+        try expectEqual(usual.usual_high, usual.row);
+        var last: layout.Layout = undefined;
+        for (layout.row_stops, 0..) |stop, i| {
+            app.row_art = stop;
+            const l = app.layout();
+            // Only what the files are listed in changes.
+            try expectEqual(usual.items, l.items);
+            try expectEqual(usual.usual_high, l.usual_high);
+            try expectEqual(usual.siblingAt(3), l.siblingAt(3));
+            try expect(l.row >= l.icon + 10);
+            try expect(l.nameIn(l.item(0)).w >= 90);
+            if (i > 0) try expect(l.icon >= last.icon and l.row >= last.row);
+            last = l;
+            // A name being typed stays inside its row.
+            b.key(.f2, false);
+            try paint(b);
+            b.key(.escape, false);
+            // The slider is there wherever there is room for it.
+            try expectEqual(w > 655, draw_mod.find(app, .art) != null);
+        }
+        if (w >= 800) try expectEqual(64, last.icon);
+        // Beside a wide preview there is less room for them.
+        app.wide = 900;
+        app.now += 1000 * ms;
+        b.press(left, last.item(0).x + 60, last.item(0).y + 8);
+        const l = app.layout();
+        try expect(l.icon <= @max(usual.icon, l.items.w * 0.3 + 1));
+        app.wide = null;
+        app.row_art = layout.usual_row;
+        b.key(.home, false);
+    };
+}
+
+test "the preview's edge is dragged, and goes no further than is good" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    const app = &b.app;
+    for ([_][]const u8{ "", "docs/" }) |dir| for (0..90) |i| try r.file(try r.arena.allocator().print("{s}z{d:0>2}", .{ dir, i }), "");
+    app.reload();
+    for (0..3) |n| {
+        app.wide = null;
+        if (n < 2) b.key(if (n == 0) .digit_1 else .digit_2, true) else app.go(try r.at("docs"), .new);
+        app.mods = .{};
+        app.show(app.rowNamed("z03").?);
+        app.now += 1000 * ms;
+        _ = b.clickRow(left, app.rowNamed("z03").?);
+        app.now += 1000 * ms;
+        const usual = app.layout().info;
+        try expect(usual.w > 0);
+        app.scrollTo(400, false);
+        const picked = app.cursor;
+        // The files' scroll bar is left of the line, so there it is the bar that is taken.
+        b.move(usual.x - 2, 300);
+        try expectEqual(.default, app.shape());
+        _ = b.button(left, true, usual.x - 2, 300);
+        try expect(app.edging == null and app.grab != null);
+        _ = b.button(left, false, usual.x - 2, 300);
+        app.scrollTo(400, false);
+        const first = app.layout().lineAt(app.layout().items.y, app.top()).? * app.layout().across;
+        for ([_]f32{ 0, 7 }) |off| {
+            const at_ = app.layout().info.x + off;
+            b.move(at_, 300);
+            try expectEqual(.col_resize, app.shape());
+            // Taken hold of, it doesn't jump; then it goes along with the pointer.
+            _ = b.button(left, true, at_, 300);
+            try expectEqual(at_ - off, app.layout().info.x);
+            for ([_]f32{ 0, -40, -80, 25, 60, -9 }) |by| {
+                b.move(at_ + by, 200);
+                try expectEqual(at_ - off + by, app.layout().info.x);
+                try expectEqual(app.size[0], app.layout().info.right());
+                try expect(app.hover == null and app.hot == null);
+                try expectEqual(.col_resize, app.shape());
+                try b.apart();
+                try paint(b);
+            }
+            // As far as it goes, and it is with the pointer again when that comes back.
+            b.move(3, 200);
+            const l = app.layout();
+            try expectEqual(200, l.pane.w);
+            // It is the edge that is held, not the place under the pointer.
+            b.move(60, 98);
+            try expect(app.hover == null and app.hot == null and app.shape() == .col_resize);
+            // What is kept is how far it went, not how far the pointer did.
+            app.size[0] += 300;
+            try expectEqual(l.info.w, app.layout().info.w);
+            app.size[0] -= 300;
+            b.move(app.size[0] + 50, 200);
+            try expectEqual(160, app.layout().info.w);
+            b.move(at_ - 30, 200);
+            try expectEqual(at_ - off - 30, app.layout().info.x);
+            _ = b.button(left, false, at_ - 30, 200);
+            b.move(at_ + 90, 200);
+            try expectEqual(at_ - off - 30, app.layout().info.x);
+            try expect(app.edging == null and app.shape() == .default);
+            app.now += 1000 * ms;
+        }
+        // The files stay where they are, and what is picked stays picked.
+        if (n != 1) try expectEqual(first, app.layout().lineAt(app.layout().items.y, app.top()).?);
+        try expectEqual(picked, app.cursor);
+        // In a grid the file looked at does, however many are beside it.
+        app.show(app.rowNamed("z60").?);
+        app.now += 1000 * ms;
+        _ = b.clickRow(left, app.rowNamed("z60").?);
+        app.now += 1000 * ms;
+        const y = app.layout().item(app.cursor.?).y - app.top();
+        const held = app.layout().info.x + 2;
+        const across = app.layout().across;
+        _ = b.button(left, true, held, 300);
+        for ([_]f32{ -60, -130, 100 }) |by| {
+            b.move(held + by, 300);
+            try expectEqual(y, app.layout().item(app.cursor.?).y - app.top());
+            if (n == 1 and by == -130) try expect(app.layout().across < across);
+        }
+        b.move(held, 300);
+        _ = b.button(left, false, held, 300);
+        app.now += 1000 * ms;
+        // In a smaller window, too, there is room for both; in a larger one it is as it was made.
+        const made = app.layout().info.w;
+        app.size[0] = 700;
+        try expect(app.layout().pane.w >= 200);
+        app.size[0] = 958;
+        try expectEqual(made, app.layout().info.w);
+        // Two clicks bring back the usual width.
+        const edge = app.layout().info.x + 4;
+        b.press(left, edge, 300);
+        app.now += 100 * ms;
+        b.press(left, edge, 300);
+        try expectEqual(null, app.wide);
+        try expectEqual(usual, app.layout().info);
+        // Two that are far apart in time don't, nor does one alone make it another width.
+        app.now += 1000 * ms;
+        b.press(left, usual.x + 2, 300);
+        try expectEqual(null, app.wide);
+        app.wide = 300;
+        app.now += 1000 * ms;
+        b.press(left, app.layout().info.x + 2, 300);
+        try expectEqual(300, app.wide);
+        app.now += 1000 * ms;
+    }
+}
+
+test "the preview's edge without a scroll bar, and when the preview goes while it is held" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    const app = &b.app;
+    try r.file("z", "");
+    app.reload();
+    _ = b.clickRow(left, app.rowNamed("z").?);
+    app.now += 1000 * ms;
+    const x = app.layout().info.x;
+    // Both sides of the line, 8 pixels in all; not in the bars.
+    for ([_]struct { f32, f32, bool }{ .{ -5, 300, false }, .{ -4, 300, true }, .{ 3.9, 300, true }, .{ 4.1, 300, false }, .{ 0, 20, false }, .{ 0, 590, false }, .{ 0, 36, true } }) |c| {
+        b.move(x + c[0], c[1]);
+        try expectEqual(if (c[2]) .col_resize else zui.input.Shape.default, app.shape());
+    }
+    // Not while something else is dragged over it.
+    _ = b.button(left, true, x - 90, 400);
+    b.move(x, 300);
+    try expectEqual(.default, app.shape());
+    _ = b.button(left, false, x, 300);
+    try expectEqual(.col_resize, app.shape());
+    _ = b.clickRow(left, app.rowNamed("z").?);
+    app.now += 1000 * ms;
+    // Not under the large preview or a menu.
+    app.peek = true;
+    b.move(x, 300);
+    try expectEqual(.default, app.shape());
+    app.peek = false;
+    _ = b.clickOn(.more);
+    b.move(x, 300);
+    try expectEqual(.default, app.shape());
+    b.key(.escape, false);
+    _ = b.button(left, true, x, 300);
+    b.key(.f11, false);
+    try expectEqual(0, app.layout().info.w);
+    b.move(x - 50, 300);
+    try expect(app.edging == null and app.wide == null);
+    _ = b.button(left, false, x - 50, 300);
+    b.key(.f11, false);
+    // Scrolled to its end, it still is when it gets shorter.
+    app.size[1] = 260;
+    var l = app.layout();
+    app.info_top = draw_mod.infoDeepest(app, &l);
+    app.now += 1000 * ms;
+    _ = b.button(left, true, l.info.x, 150);
+    b.move(l.info.x + 50, 150);
+    _ = b.button(left, false, l.info.x + 50, 150);
+    try expect(app.info_top > 0);
+    l = app.layout();
+    try expectEqual(draw_mod.infoDeepest(app, &l), app.info_top);
+    app.size[1] = 600;
+    app.info_top = 0;
+    app.wide = null;
+    // A grab the compositor takes away ends it.
+    app.now += 1000 * ms;
+    _ = b.button(left, true, x, 300);
+    b.move(x - 50, 300);
+    _ = app.mouse(&.{ .surface = 1, .x = x - 60, .y = 300, .cancelled = true }, app.now);
+    b.move(x + 40, 300);
+    try expect(app.edging == null and app.layout().info.x < x - 40);
+}
+
+/// The pointer rests in the middle of the button for `act`.
+fn restOn(b: *bench.Bench, act: app_mod.Act) void {
+    const r = draw_mod.find(&b.app, act).?;
+    b.move(r.x + r.w / 2, r.y + r.h / 2);
+}
+/// Whether the words beside a button show, some time later.
+fn told(b: *bench.Bench, later: u64) !bool {
+    b.app.now += later;
+    try paint(b);
+    return b.app.tip.out;
+}
+
+test "words come beside a button once the pointer rests on it" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    const app = &b.app;
+    app.pickName("notes.txt");
+    restOn(b, .copy);
+    try expectEqual(app.now + 500 * ms, app.wake(app.now).?);
+    try expect(!try told(b, 499 * ms));
+    // Moving on the same button is no rest.
+    const r_copy = draw_mod.find(app, .copy).?;
+    b.move(r_copy.x + 3, r_copy.y + 3);
+    try expect(!try told(b, 499 * ms));
+    try expect(try told(b, 1 * ms));
+    // They fade in, and then there is nothing more to wait for.
+    try expect(app.moving(app.now) and app.wake(app.now) == null);
+    try expect(try told(b, 100 * ms));
+    try expect(!app.moving(app.now) and app.wake(app.now) == null);
+    b.move(r_copy.x + 5, r_copy.y + 5);
+    try expect(app.tip.out);
+    // The next button's come at once, also over a short gap; not after a longer one.
+    restOn(b, .rename);
+    try expect(try told(b, 0) and !app.moving(app.now));
+    b.move(500, 300);
+    try expect(!try told(b, 200 * ms));
+    restOn(b, .discard);
+    try expect(try told(b, 0));
+    b.move(500, 300);
+    try expect(!try told(b, 301 * ms));
+    restOn(b, .discard);
+    try expect(!try told(b, 499 * ms));
+    try expect(try told(b, 1 * ms));
+    // The pointer leaves the window.
+    _ = app.mouse(&.{ .left = 1 }, app.now);
+    try expect(!try told(b, 2000 * ms));
+    // A press, a key or the wheel sends them away, or keeps them from coming; and they stay away
+    // until the pointer has been elsewhere.
+    for (0..6) |n| {
+        const act: app_mod.Act = if (n % 3 == 0) .back else .art;
+        restOn(b, act);
+        if (n < 3) try expect(try told(b, 500 * ms));
+        const p = app.pointer.?;
+        switch (n % 3) {
+            0 => b.press(left, p[0], p[1]),
+            1 => b.key(.left_shift, false),
+            else => {
+                var f: zui.input.Frame = .{ .surface = 1, .x = p[0], .y = p[1] };
+                f.scroll.steps120[1] = 120;
+                _ = app.mouse(&f, app.now);
+            },
+        }
+        try expectEqual(null, app.wake(app.now));
+        try expect(!try told(b, 0));
+        b.move(p[0] + 1, p[1]);
+        try expect(!try told(b, 2000 * ms));
+        b.move(500, 300);
+        app.now += 1000 * ms;
+    }
+    // Nor do they come after a click that was the first the button heard of the pointer.
+    _ = b.clickOn(.back);
+    try expect(!try told(b, 2000 * ms));
+    b.move(500, 300);
+    app.now += 1000 * ms;
+    // Nor for a button that comes under a pointer that lies still.
+    b.key(.escape, false);
+    try expect(draw_mod.find(app, .rename) == null);
+    _ = b.button(left, true, r_copy.x + 5, r_copy.y + 5);
+    app.pickName("notes.txt");
+    var up: zui.input.Frame = .{ .surface = 1, .x = r_copy.x + 5, .y = r_copy.y + 5, .button_count = 1 };
+    up.buttons_buf[0] = .{ .code = left, .pressed = false, .serial = 1 };
+    _ = app.mouse(&up, app.now);
+    try expect(draw_mod.find(app, .rename) != null);
+    try expect(!try told(b, 2000 * ms));
+    b.move(500, 300);
+    app.now += 1000 * ms;
+    // None while a button is held, whatever is dragged, nor under a menu.
+    restOn(b, .art);
+    const s = app.pointer.?;
+    _ = b.button(left, true, s[0], s[1]);
+    restOn(b, .copy);
+    try expect(!try told(b, 2000 * ms));
+    _ = b.button(left, false, r_copy.x + 4, r_copy.y + 4);
+    try expect(try told(b, 500 * ms));
+    b.app.fileMenu(&.{}, .{ 300, 200 });
+    restOn(b, .copy);
+    try expect(!try told(b, 2000 * ms));
+    b.key(.escape, false);
+    // Without motion they are there or not.
+    app.look.still = true;
+    b.move(500, 300);
+    app.now += 1000 * ms;
+    restOn(b, .copy);
+    try expect(try told(b, 500 * ms) and !app.moving(app.now));
+}
+
+test "every button that is only a symbol says what it does, near it and inside the window" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    const app = &b.app;
+    app.can_paste = true;
+    var seen: usize = 0;
+    for ([_][]const u8{ r.home, try r.at("docs/deep"), list.trash_path, list.recent_path }) |path| for ([_]f32{ 1500, 958, 800, 655, 520, 360, 330 }) |w| for (0..5) |n| {
+        app.size = .{ w, 500 };
+        app.go(path, .new);
+        app.choosing = null;
+        switch (n) {
+            0 => {},
+            1 => b.key(.home, false),
+            2 => _ = b.clickOn(.search),
+            3 => app.choosing = .{ .kind = .open, .accept = "Open" },
+            else => app.view = if (app.view == .grid) .list else .grid,
+        }
+        const l = app.layout();
+        var all: draw_mod.Buttons = .{};
+        draw_mod.buttons(app, &l, &all);
+        for (all.all()) |x| {
+            const says = draw_mod.tipOf(app, &x) orelse {
+                // Its own words, or a picture.
+                try expect(x.words.len > 0 or x.how == .picture);
+                continue;
+            };
+            try expect(says.words.len > 0 and (x.words.len == 0 or x.how == .crumb));
+            seen += 1;
+            const box = draw_mod.tipBox(app, &l, x.r, says);
+            try expect(box.x >= 0 and box.right() <= w and box.y >= 0 and box.bottom() <= 500);
+            // Below in the bar and above at the bottom, never where the pointer is.
+            try expect(if (l.bar.contains(x.r.x, x.r.y)) box.y >= x.r.bottom() else box.bottom() <= x.r.y);
+        }
+    };
+    try expect(seen > 500);
+    // A menu's line says the same as the button for it.
+    app.choosing = null;
+    app.size = .{ 958, 600 };
+    app.view = .list;
+    app.go(r.home, .new);
+    app.pickName("notes.txt");
+    _ = b.clickOn(.more);
+    var same: usize = 0;
+    for ([_]app_mod.Act{ .panes, .search, .folder, .paste, .copy, .rename, .discard }) |act| for (app.menu.?.lines) |x| if (std.meta.eql(x.act, act)) {
+        same += 1;
+        try expectEqualStrings(app.said(act).words, x.words);
+        try expectEqualStrings(app.said(act).hint, x.hint);
+    };
+    try expectEqual(7, same);
 }

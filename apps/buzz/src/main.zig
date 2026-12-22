@@ -154,10 +154,26 @@ pub const Main = struct {
         if (zoom == m.zoom) return;
         m.zoom = zoom;
         m.app.closeMenu();
+        m.app.hush();
         m.app.dirty = true;
         m.app.say("{d} %", .{zoom_mod.percent(zoom)}, false);
         var buf: [8]u8 = undefined;
         keep(m.zoom_file, std.fmt.bufPrint(&buf, "{d}\n", .{zoom_mod.percent(zoom)}) catch return);
+    }
+
+    /// Shows the files as the last window did, whose `file` this is.
+    pub fn recall(m: *Main, file: [:0]const u8) void {
+        m.kept_file = file;
+        if (trash_mod.readWhole(m.gpa, file)) |bytes| {
+            defer m.gpa.free(bytes);
+            m.kept = .read(bytes);
+        }
+        m.app.view = m.kept.view;
+        m.app.sort = m.kept.sort;
+        m.app.art = m.kept.art;
+        m.app.row_art = m.kept.row_art;
+        m.app.previews = m.kept.preview;
+        m.app.wide = m.kept.info;
     }
 
     /// Keeps `bytes` for the next window.
@@ -566,10 +582,10 @@ pub const Main = struct {
         try m.carryOn(at);
         m.follow();
         try m.chrome.markOpaque(&m.window, true);
-        const kept: Kept = .{ .view = m.app.view, .sort = m.app.sort, .art = m.app.art, .preview = m.app.previews };
-        if (!std.meta.eql(kept, m.kept)) {
+        const kept: Kept = .{ .view = m.app.view, .sort = m.app.sort, .art = m.app.art, .row_art = m.app.row_art, .preview = m.app.previews, .info = m.app.wide };
+        if (m.app.edging == null and !std.meta.eql(kept, m.kept)) {
             m.kept = kept;
-            var buf: [32]u8 = undefined;
+            var buf: Kept.Buffer = undefined;
             keep(m.kept_file, kept.write(&buf));
         }
         const size = m.window.size();
@@ -742,13 +758,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         const path = try std.fs.path.joinZ(a, &.{ dir.slice(), "zoom" });
         m.zoom_file = path;
         if (trash_mod.readWhole(a, path)) |bytes| m.zoom = zoom_mod.parse(bytes) orelse 1;
-        const view = try std.fs.path.joinZ(a, &.{ dir.slice(), "view" });
-        m.kept_file = view;
-        if (trash_mod.readWhole(a, view)) |bytes| m.kept = .read(bytes);
-        m.app.view = m.kept.view;
-        m.app.sort = m.kept.sort;
-        m.app.art = m.kept.art;
-        m.app.previews = m.kept.preview;
+        m.recall(try std.fs.path.joinZ(a, &.{ dir.slice(), "view" }));
     }
     m.app.go(start, .new);
     if (m.app.listing.path.len == 0) m.app.go(home, .new);
@@ -788,6 +798,7 @@ test {
     _ = @import("file_tests.zig");
     _ = @import("app_tests.zig");
     _ = @import("view_tests.zig");
+    _ = @import("preview_tests.zig");
     _ = @import("window_tests.zig");
     _ = @import("data_tests.zig");
     _ = Types;

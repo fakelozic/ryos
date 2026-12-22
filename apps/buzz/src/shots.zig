@@ -11,11 +11,12 @@ const fs = @import("fs.zig");
 const list = @import("list.zig");
 const places = @import("places.zig");
 const draw_mod = @import("draw.zig");
+const symbols = @import("symbols.zig");
 const draw = zui.draw;
 const sys = zui.os.sys;
 const linux = std.os.linux;
 
-const State = enum { home, downloads, grid, menu, columns, folder, notes, picked, rename, rename_grid, hover, question, note, progress, search, nothing, path, bare, sorting, more, places, deep, trash, recent, disk, empty, failed, peek, peek_text, box, many, preview, preview_grid, small_icons, large_icons, open_with, open, open_many, open_folder, open_folders, save };
+const State = enum { home, downloads, grid, menu, columns, folder, notes, picked, rename, rename_grid, hover, question, note, progress, search, nothing, path, bare, sorting, more, places, deep, trash, recent, disk, empty, failed, peek, peek_text, box, many, preview, preview_grid, small_icons, large_icons, small_rows, large_rows, large_columns, narrow_preview, wide_preview, wide_columns, tip_copy, tip_folder, tip_back, tip_size, symbols, open_with, open, open_many, open_folder, open_folders, save };
 
 /// The state, its picture's name, whether it is dark, the scale in 120ths and the window's size.
 const Shot = struct { state: State, dark: bool = true, scale: u32 = 180, size: [2]u32 = .{ 958, 600 }, tag: []const u8 = "" };
@@ -72,6 +73,12 @@ pub fn main(init: std.process.Init) !void {
         try all.append(a, .{ .state = s, .dark = dark, .size = if (chooser) .{ 800, 560 } else .{ 958, 600 } });
     };
     for ([_]State{ .downloads, .columns }) |s| try all.append(a, .{ .state = s, .scale = 140 });
+    // What was made larger, wider or said, where there is less room, and at other scales.
+    for ([_]State{ .small_rows, .large_rows, .large_columns, .narrow_preview, .wide_preview, .wide_columns, .tip_copy, .tip_folder, .tip_back }) |s| {
+        for ([_][2]u32{ .{ 800, 560 }, .{ 655, 520 }, .{ 520, 480 }, .{ 360, 400 } }) |size| try all.append(a, .{ .state = s, .size = size, .tag = try a.print("-w{d}", .{size[0]}) });
+        for ([_]u32{ 120, 240 }) |scale| try all.append(a, .{ .state = s, .scale = scale });
+    }
+    for ([_]bool{ true, false }) |dark| for ([_]u32{ 120, 150, 240 }) |scale| try all.append(a, .{ .state = .symbols, .dark = dark, .scale = scale });
     for (all.items) |s| {
         const name = try a.print("{t}{s}-{s}@{d}", .{ s.state, s.tag, if (s.dark) "dark" else "light", s.scale });
         if (std.mem.find(u8, name, only) == null) continue;
@@ -143,6 +150,7 @@ fn shoot(init: std.process.Init, home: []const u8, s: Shot, path: []const u8) !v
     var canvas: draw.Canvas = .init(px, dev[0], dev[1], .argb8888, scale);
     // Twice: the large preview takes its size from the first.
     for (0..2) |_| app.paint(&canvas, app.now);
+    if (s.state == .symbols) sheet(&canvas, app.look.colors());
     const chrome: zui.surface.Chrome = .{ .outline = app.look.colors().rim };
     var cut = chrome;
     cut.cutCorners(px, dev[0], dev[1], scale, s.size, &.{draw.DeviceRect.whole(dev[0], dev[1])});
@@ -159,6 +167,20 @@ fn shoot(init: std.process.Init, home: []const u8, s: Shot, path: []const u8) !v
     try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = path, .data = try draw.png.encode(a, page[0], page[1], rgba) });
 }
 
+/// Every symbol as it is used: 14, 16 and 20 pixels wide, and once large.
+fn sheet(canvas: *draw.Canvas, c: *const @import("look.zig").Palette) void {
+    canvas.clear(canvas.whole(), c.bar);
+    for (std.enums.values(symbols.Name), 0..) |name, i| {
+        const x: f32 = @floatFromInt(20 + i % 6 * 156);
+        const y: f32 = @floatFromInt(14 + i / 6 * 72);
+        var at = x;
+        for ([_]f32{ 14, 16, 20, 48 }) |size| {
+            symbols.stroke(canvas, name, .{ .x = at, .y = y + @round((56 - size) / 2), .w = size, .h = size }, c.label);
+            at += size + 10;
+        }
+    }
+}
+
 /// Brings the window into the state.
 fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !void {
     const app = &b.app;
@@ -166,7 +188,7 @@ fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !
     const wallpapers = try a.print("{s}/Wallpapers", .{downloads});
     if (state != .home) app.go(switch (state) {
         .grid, .rename_grid, .small_icons => home,
-        .columns, .folder => wallpapers,
+        .columns, .folder, .large_columns, .wide_columns => wallpapers,
         .notes => try a.print("{s}/Fonts", .{downloads}),
         .deep => try a.print("{s}/Dark/A rather long name for a folder/and another/one", .{wallpapers}),
         .trash => list.trash_path,
@@ -197,6 +219,27 @@ fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !
             const s = draw_mod.find(app, .art).?;
             b.press(0x110, s.x + s.w * @as(f32, if (state == .small_icons) 0 else 0.8), s.y + s.h / 2);
         },
+        .small_rows, .large_rows, .large_columns => {
+            app.row_art = if (state == .small_rows) 16 else 64;
+            app.pickName(if (state == .large_columns) "Glass.jpg" else "Soft light.png");
+        },
+        .narrow_preview, .wide_preview, .wide_columns => {
+            app.wide = if (state == .narrow_preview) 160 else 460;
+            app.pickName(if (state == .wide_columns) "Glass.jpg" else "Afterglow.jpg");
+            app.looking = true;
+        },
+        .tip_copy, .tip_folder, .tip_back, .tip_size => {
+            app.pickName("Orbit.svg");
+            // In a narrow window some of the buttons are only in the menu.
+            const r = draw_mod.find(app, switch (state) {
+                .tip_copy => .copy,
+                .tip_folder => .folder,
+                .tip_size => .art,
+                else => .back,
+            }) orelse draw_mod.find(app, .more).?;
+            b.move(r.x + r.w / 2, r.y + r.h / 2);
+        },
+        .symbols => {},
         .open_with => {
             app.pickName("Afterglow.jpg");
             app.fileMenu(&.{ "Glance", "Gwenview", "Krita", "Firefox" }, .{ 330, 200 });

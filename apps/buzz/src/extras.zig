@@ -20,6 +20,8 @@ pub const Space = struct { free: u64, total: u64 };
 /// Answers for tests, by a file's name.
 pub const Fake = struct {
     pictures: std.StringHashMapUnmanaged(Image) = .empty,
+    /// How large a picture is in its file, where that isn't what `pictures` has.
+    shapes: std.StringHashMapUnmanaged([2]u32) = .empty,
     counts: std.StringHashMapUnmanaged(u32) = .empty,
     openings: std.StringHashMapUnmanaged([]const u8) = .empty,
     kinds: std.StringHashMapUnmanaged([]const u8) = .empty,
@@ -33,6 +35,7 @@ pub const Fake = struct {
 
     pub fn deinit(f: *Fake, gpa: Gpa) void {
         f.pictures.deinit(gpa);
+        f.shapes.deinit(gpa);
         f.counts.deinit(gpa);
         f.openings.deinit(gpa);
         f.kinds.deinit(gpa);
@@ -79,6 +82,14 @@ pub const Extras = struct {
         f.asked += 1;
         f.largest = @max(f.largest, px);
         return f.pictures.get(i.name);
+    }
+
+    /// How wide and high the picture of `i` is in its file; null until one of any size is here.
+    pub fn shape(x: Extras, i: *const list.Item, path: [:0]const u8) ?[2]u32 {
+        if (!x.pictured(i)) return null;
+        const f = x.fake orelse return x.thumbs.shape(path, i.mtime, i.size);
+        const image = f.pictures.get(i.name).?;
+        return f.shapes.get(i.name) orelse .{ image.width, image.height };
     }
 
     /// How many things are in the folder at `path`; null: not known yet.
