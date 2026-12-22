@@ -1,0 +1,13 @@
+.{
+    .name = .watchtower,
+    .version = "0.1.0-alpha",
+    .fingerprint = 0x52cc7728704bd9be,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .zui = .{
+            .url = "git+https://github.com/fakelozic/zui#d5d03e7c812b88fcb7f917ff5169b576544c77f676ac33362a3541ecf4d7257b",
+            .hash = "zui-0.2.0-dev-AKvLmIa7UQBpi8KJYJuER7tetfdbiVqPqC9HKOZJ55Ab",
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "packaging", "README.md" },
+}

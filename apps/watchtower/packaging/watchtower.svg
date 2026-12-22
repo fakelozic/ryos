@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#232838"/><stop offset="1" stop-color="#0d0f16"/></linearGradient>
+    <linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="30" x2="0" y2="118"><stop offset="0" stop-color="#6f80ff"/><stop offset=".36" stop-color="#3a4cf0"/><stop offset=".58" stop-color="#5a2bb8"/><stop offset=".74" stop-color="#ff3894"/><stop offset="1" stop-color="#ff9cc6"/></linearGradient>
+    <filter id="f" x="-.3" y="-.3" width="1.6" height="1.6"><feGaussianBlur stdDeviation="5"/></filter>
+    <clipPath id="c"><path d="M64 8c46 0 56 10 56 56s-10 56-56 56S8 110 8 64 18 8 64 8z"/></clipPath>
+  </defs>
+  <path d="M64 8c46 0 56 10 56 56s-10 56-56 56S8 110 8 64 18 8 64 8z" fill="url(#b)"/>
+  <g clip-path="url(#c)">
+    <path d="M0 86h26V74h17v8h17V62h17V44h17v10h34v80H0z" fill="url(#g)" filter="url(#f)"/>
+    <path d="M0 88h26V74h17v8h17V60h17V42h17v11h34" fill="none" stroke="#fff" stroke-width="3.5" stroke-linejoin="round"/>
+  </g>
+  <path d="M64 8c46 0 56 10 56 56s-10 56-56 56S8 110 8 64 18 8 64 8z" fill="none" stroke="#fff" stroke-opacity=".1" stroke-width="1.5"/>
+</svg>

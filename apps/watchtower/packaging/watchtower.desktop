@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Watchtower
+GenericName=System Monitor
+Comment=See what your PC is doing, and close what is in the way
+Exec=@BIN@
+Icon=watchtower
+Terminal=false
+Categories=System;Monitor;
+Keywords=task manager;processes;cpu;memory;ram;kill;slow;
+StartupWMClass=watchtower
