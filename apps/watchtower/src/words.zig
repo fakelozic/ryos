@@ -4,34 +4,41 @@ const std = @import("std");
 const Metric = @import("model.zig").Metric;
 const print = std.fmt.bufPrint;
 
-/// An app's own number: "3.4%", "820 MB".
+/// "3.4%", "820 MB", "120 KB/s"; "—" for what isn't known.
 pub fn amount(m: Metric, v: f32, buf: []u8) []const u8 {
+    if (std.math.isNan(v)) return "—";
     return switch (m) {
         .cpu, .gpu => if (v < 0.05) "0%" else if (v < 9.95) print(buf, "{d:.1}%", .{v}) catch "" else print(buf, "{d:.0}%", .{v}) catch "",
-        .mem => if (v < 0.9995) print(buf, "{d} MB", .{@as(u32, @intFromFloat(@round(v * 1024)))}) catch "" else print(buf, "{d:.1} GB", .{v}) catch "",
-        .disk, .net => if (v < 0.005 or (m == .disk and v < 0.05)) "0" else speed(v, buf),
-    };
-}
-
-/// The whole PC's: steadier.
-pub fn whole(m: Metric, v: f32, buf: []u8) []const u8 {
-    return switch (m) {
-        .cpu, .gpu => print(buf, "{d:.0}%", .{v}) catch "",
-        .mem => print(buf, "{d:.1} GB", .{v}) catch "",
+        .mem => if (v * 1024 < 999.5) print(buf, "{d:.0} MB", .{v * 1024}) catch "" else if (v < 999.5) print(buf, "{d:.1} GB", .{v}) catch "" else print(buf, "{d:.1} TB", .{v / 1024}) catch "",
         .disk, .net => speed(v, buf),
     };
 }
 
 fn speed(v: f32, buf: []u8) []const u8 {
-    if (v >= 999.5) return print(buf, "{d:.1} GB/s", .{v / 1000}) catch "";
-    if (v >= 99.95) return print(buf, "{d:.0} MB/s", .{v}) catch "";
-    if (v < 0.095 and v >= 0.005) return print(buf, "{d:.2} MB/s", .{v}) catch "";
-    return print(buf, "{d:.1} MB/s", .{v}) catch "";
+    if (v < 0.0005) return "0 KB/s";
+    if (v < 0.9995) return print(buf, "{d:.0} KB/s", .{v * 1000}) catch "";
+    if (v < 99.95) return print(buf, "{d:.1} MB/s", .{v}) catch "";
+    if (v < 999.5) return print(buf, "{d:.0} MB/s", .{v}) catch "";
+    return print(buf, "{d:.1} GB/s", .{v / 1000}) catch "";
+}
+
+/// A round number for the picture's side: "100%", "16 GB", "2.5 MB/s".
+pub fn mark(m: Metric, v: f32, buf: []u8) []const u8 {
+    const unit = switch (m) {
+        .cpu, .gpu => "%",
+        .mem => " GB",
+        .disk, .net => if (v < 1) " KB/s" else if (v < 1000) " MB/s" else " GB/s",
+    };
+    const n = switch (m) {
+        .cpu, .gpu, .mem => v,
+        .disk, .net => if (v < 1) v * 1000 else if (v < 1000) v else v / 1000,
+    };
+    return if (n == @round(n)) print(buf, "{d:.0}{s}", .{ n, unit }) catch "" else print(buf, "{d:.1}{s}", .{ n, unit }) catch "";
 }
 
 /// "1 process", "2 processes".
 pub fn many(n: u64, comptime word: []const u8, buf: []u8) []const u8 {
-    const plural = comptime if (std.mem.endsWith(u8, word, "s")) word ++ "es" else word ++ "s";
+    const plural = comptime if (std.mem.endsWith(u8, word, "s") or std.mem.endsWith(u8, word, "ch")) word ++ "es" else word ++ "s";
     return print(buf, "{d} {s}", .{ n, if (n == 1) word else plural }) catch "";
 }
 
@@ -43,13 +50,12 @@ pub fn ago(secs: i64, buf: []u8) []const u8 {
     return many(s / 86400, "day", buf);
 }
 
-/// How far back a second in the picture is.
+/// How far back, short: "45s", "2m", "1m 30s", "1h".
 pub fn back(secs: u64, buf: []u8) []const u8 {
-    if (secs == 0) return "Now";
-    var b: [32]u8 = undefined;
-    if (secs < 60) return print(buf, "{s} ago", .{many(secs, "second", &b)}) catch "";
-    if (secs == 60) return "1 minute ago";
-    return print(buf, "1 minute {s} ago", .{many(secs - 60, "second", &b)}) catch "";
+    if (secs < 60) return print(buf, "{d}s", .{secs}) catch "";
+    if (secs % 3600 == 0) return print(buf, "{d}h", .{secs / 3600}) catch "";
+    if (secs % 60 == 0) return print(buf, "{d}m", .{secs / 60}) catch "";
+    return print(buf, "{d}m {d}s", .{ secs / 60, secs % 60 }) catch "";
 }
 
 const Tm = extern struct { sec: c_int, min: c_int, hour: c_int, mday: c_int, mon: c_int, year: c_int, wday: c_int, yday: c_int, isdst: c_int, gmtoff: c_long, zone: ?[*:0]const u8 };
@@ -75,6 +81,18 @@ pub fn clock(t: i64, now: i64, twelve: bool, buf: []u8) []const u8 {
     return clockOf(&a, a.yday == b.yday and a.year == b.year, now - t < 6 * 86400, twelve, buf);
 }
 
+/// "3:05:09 PM", or "15:05:09".
+pub fn second(t: i64, twelve: bool, buf: []u8) []const u8 {
+    var a: Tm = undefined;
+    const l: c_long = t;
+    if (localtime_r(&l, &a) == null) return "";
+    const h: u32 = @intCast(a.hour);
+    const min: u32 = @intCast(a.min);
+    const sec: u32 = @intCast(a.sec);
+    if (!twelve) return print(buf, "{d}:{d:0>2}:{d:0>2}", .{ h, min, sec }) catch "";
+    return print(buf, "{d}:{d:0>2}:{d:0>2} {s}", .{ if (h % 12 == 0) 12 else h % 12, min, sec, if (h < 12) "AM" else "PM" }) catch "";
+}
+
 fn clockOf(a: *const Tm, today: bool, week: bool, twelve: bool, buf: []u8) []const u8 {
     const days = [_][]const u8{ "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
     const months = [_][]const u8{ "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
@@ -95,16 +113,23 @@ test "numbers as people say them" {
     try eq("10%", amount(.cpu, 9.96, &b));
     try eq("820 MB", amount(.mem, 820.0 / 1024.0, &b));
     try eq("1.0 GB", amount(.mem, 0.9999, &b));
-    try eq("0", amount(.disk, 0.01, &b));
-    try eq("0.02 MB/s", amount(.net, 0.02, &b));
+    try eq("1.0 GB", amount(.mem, 1002.0 / 1024.0, &b));
+    try eq("—", amount(.mem, std.math.nan(f32), &b));
+    try eq("0 KB/s", amount(.disk, 0.0004, &b));
+    try eq("20 KB/s", amount(.net, 0.02, &b));
+    try eq("1.0 MB/s", amount(.net, 0.9996, &b));
     try eq("51.4 MB/s", amount(.disk, 51.42, &b));
-    try eq("512 MB/s", whole(.disk, 512.3, &b));
-    try eq("1.2 GB/s", whole(.disk, 1234, &b));
-    try eq("0.0 MB/s", whole(.net, 0, &b));
+    try eq("512 MB/s", amount(.disk, 512.3, &b));
+    try eq("1.2 GB/s", amount(.disk, 1234, &b));
+    try eq("2.5 MB/s", mark(.net, 2.5, &b));
+    try eq("500 KB/s", mark(.net, 0.5, &b));
+    try eq("16 GB", mark(.mem, 16, &b));
     try eq("1 process", many(1, "process", &b));
     try eq("12 processes", many(12, "process", &b));
     try eq("3 hours", ago(3 * 3600 + 100, &b));
-    try eq("1 minute 5 seconds ago", back(65, &b));
+    try eq("1m 5s", back(65, &b));
+    try eq("1h", back(3600, &b));
+    try eq("45s", back(45, &b));
     var t: Tm = undefined;
     t.hour = 0;
     t.min = 5;

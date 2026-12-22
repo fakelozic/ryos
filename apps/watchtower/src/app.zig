@@ -1,0 +1,777 @@
+//! What the window shows and what was asked of it: the page, the second looked at, the rows, the
+//! picked one, the search. `view.zig` and the pages draw it, `main.zig` feeds it and does what it
+//! asks for.
+
+const std = @import("std");
+const zui = @import("zui");
+const model_mod = @import("model.zig");
+const read = @import("read.zig");
+const glow = @import("glow.zig");
+const columns = @import("columns.zig");
+const look = @import("look.zig");
+const Field = @import("field.zig").Field;
+const Settings = @import("settings.zig").Settings;
+const Icons = @import("icons.zig").Icons;
+
+const Rect = zui.draw.Rect;
+const Item = model_mod.Item;
+const Model = model_mod.Model;
+const Metric = model_mod.Metric;
+const Column = columns.Column;
+const sys = zui.os.sys;
+
+pub const Page = enum {
+    activity,
+
+    pub fn title(p: Page) []const u8 {
+        return switch (p) {
+            .activity => "Activity",
+        };
+    }
+};
+pub const Mode = enum { apps, processes, tree };
+
+pub const Range = enum {
+    minute,
+    five,
+    quarter,
+    hour,
+
+    pub fn seconds(r: Range) u32 {
+        return switch (r) {
+            .minute => 60,
+            .five => 300,
+            .quarter => 900,
+            .hour => 3600,
+        };
+    }
+    /// Seconds in one step of the picture.
+    pub fn step(r: Range) u32 {
+        return switch (r) {
+            .minute => 1,
+            .five => 3,
+            .quarter => 9,
+            .hour => 30,
+        };
+    }
+    pub fn words(r: Range) []const u8 {
+        return switch (r) {
+            .minute => "1 minute",
+            .five => "5 minutes",
+            .quarter => "15 minutes",
+            .hour => "1 hour",
+        };
+    }
+};
+
+pub const Row = struct {
+    item: *Item,
+    /// Steps in from the left.
+    depth: u8 = 0,
+    /// How many are under it, and whether they show.
+    under: u32 = 0,
+    open: bool = false,
+};
+
+pub const Key = enum { up, down, left, right, enter, escape, delete, space, find, look, help, up_page, down_page, home, end };
+
+/// What the person asked to be ended.
+pub const End = struct { id: u64, force: bool };
+
+pub const Menu = union(enum) {
+    range,
+    columns,
+    more,
+    style,
+    /// A row's, at the pointer.
+    row: [2]f32,
+};
+pub const Dialog = union(enum) {
+    end: End,
+    pressure,
+    users,
+    help,
+};
+
+/// What the picture shows, worked out once for each second.
+pub const Series = struct {
+    key: u64 = 0,
+    steps: u32 = 0,
+    /// Seconds in a step.
+    each: u32 = 1,
+    blank: u32 = 0,
+    /// The second each step stands for: in a longer one, its highest.
+    seconds: [glow.most]u64 = @splat(0),
+    all: [glow.most]f32 = @splat(0),
+    one: [glow.most]f32 = @splat(0),
+    most: f32 = 0,
+    mean: f32 = std.math.nan(f32),
+    peak: f32 = std.math.nan(f32),
+    peak_at: u64 = 0,
+};
+
+pub const App = struct {
+    gpa: std.mem.Allocator,
+    model: Model,
+    painter: glow.Painter,
+    /// Null in the tests: letters stand in.
+    icons: ?*Icons = null,
+    settings: Settings = .{},
+    /// For `main.zig`: they changed, keep them.
+    settings_changed: bool = false,
+
+    page: Page = .activity,
+    metric: Metric = .cpu,
+    mode: Mode = .apps,
+    range: Range = .minute,
+    /// The second everything is shown of, or null: now.
+    pin: ?u64 = null,
+    /// The picture's newest second, while it stands still.
+    held: ?u64 = null,
+    /// The pointer is over the picture.
+    over_glow: bool = false,
+    series: Series = .{},
+    scratch: []f32,
+
+    picked: ?u64 = null,
+    /// Whose part the picture shows when nothing is picked.
+    leader: u64 = 0,
+    /// Unfolded in the list, and folded in the tree.
+    open: std.AutoHashMapUnmanaged(u64, void) = .empty,
+    shut: std.AutoHashMapUnmanaged(u64, void) = .empty,
+    rows: std.ArrayList(Row) = .empty,
+    /// What is sorted by, when it isn't the metric.
+    sort_by: ?Column = null,
+    rising: bool = false,
+    /// The columns picked, or null: as many as there is room for.
+    chosen: ?columns.Set = null,
+    query: Field = .{},
+    typing: bool = false,
+    beat: u32 = 0,
+
+    in_list: bool = false,
+    scroll: f32 = 0,
+    scroll_most: f32 = 0,
+    across: f32 = 0,
+    across_most: f32 = 0,
+    list: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
+    row_height: f32 = 39,
+    /// Bring the picked row into sight.
+    reveal: bool = false,
+    /// The last click on a row, for a double one.
+    click_id: u64 = 0,
+    click_at: u64 = 0,
+
+    menu: ?Menu = null,
+    menu_scroll: f32 = 0,
+    menu_most: f32 = 0,
+    menu_rect: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
+    dialog: ?Dialog = null,
+    /// When it opened: the click that did it must not answer it too.
+    dialog_at: u64 = 0,
+    /// A press of the right button, not yet looked at.
+    right: ?[2]f32 = null,
+
+    /// When the newest second came, in the frames' clock.
+    came: u64 = 0,
+    end: ?End = null,
+    /// Told to end, at `ending_at` (a second of the model).
+    ending: ?End = null,
+    ending_at: u64 = 0,
+    note_buf: [160]u8 = undefined,
+    note: []const u8 = "",
+    note_until: u64 = 0,
+
+    /// The desktop's look.
+    dark: bool = true,
+    twelve: bool = false,
+    bg: zui.draw.Color = .black,
+    move_asked: bool = false,
+    painted: u64 = 0,
+    /// Pictures painted so far.
+    paints: u64 = 0,
+    /// This frame's words.
+    said: [32 << 10]u8 = undefined,
+    said_len: usize = 0,
+    /// The wall clock, for the tests to set.
+    clock: ?i64 = null,
+
+    pub fn init(gpa: std.mem.Allocator) error{OutOfMemory}!App {
+        const scratch = try gpa.alloc(f32, model_mod.keep);
+        errdefer gpa.free(scratch);
+        return .{ .gpa = gpa, .model = try .init(gpa), .painter = .{ .gpa = gpa }, .scratch = scratch };
+    }
+
+    pub fn deinit(app: *App) void {
+        app.model.deinit();
+        app.painter.deinit();
+        app.open.deinit(app.gpa);
+        app.shut.deinit(app.gpa);
+        app.rows.deinit(app.gpa);
+        app.query.deinit(app.gpa);
+        app.gpa.free(app.scratch);
+    }
+
+    pub fn isDark(app: *const App) bool {
+        return app.settings.dark orelse app.dark;
+    }
+
+    /// The second shown.
+    pub fn at(app: *const App) u64 {
+        return app.pin orelse app.model.now;
+    }
+    /// How items are looked at: now, or at the pinned second.
+    pub fn eyes(app: *const App) columns.Look {
+        return .{ .back = app.pin != null, .gpu = app.model.gpu_shares, .net = app.model.net_shares };
+    }
+    pub fn there(app: *const App, i: *const Item) bool {
+        return if (app.pin) |t| Model.wasThere(i, t) else i.alive;
+    }
+
+    /// One more second. `now` in the frames' clock.
+    pub fn take(app: *App, s: *const read.Sample, now: u64) error{OutOfMemory}!void {
+        try app.model.take(s);
+        app.came = now;
+        const m = &app.model;
+        // What is looked at was long ago: it is forgotten bit by bit.
+        if (app.pin) |p| if (p < m.oldest()) app.pinAt(m.oldest());
+        if (app.held) |h| if (m.oldest() > 1 and h < m.oldest() + app.range.seconds()) {
+            app.held = @min(m.now, m.oldest() + app.range.seconds());
+        };
+        if (app.picked) |id| {
+            const i = m.byId(id);
+            if (i == null or !app.there(i.?)) {
+                app.picked = null;
+                if (i) |x| if (app.ending == null) app.say(4, "{s} has closed", .{x.name});
+            }
+        }
+        if (app.dialog) |d| switch (d) {
+            .end => |e| if (m.byId(e.id) == null or !m.byId(e.id).?.alive) {
+                app.dialog = null;
+            },
+            else => {},
+        };
+        if (app.ending) |e| {
+            const i = m.byId(e.id);
+            if (i == null or !i.?.alive) {
+                app.ending = null;
+                if (i) |x| app.say(4, "{s} has closed", .{x.name});
+            } else if (m.now - app.ending_at > 5) {
+                app.ending = null;
+                app.say(8, "{s} is still open. Force stop ends it at once.", .{i.?.name});
+            }
+        }
+        if (app.note.len > 0 and m.now >= app.note_until) app.note = "";
+        app.lead();
+        if (app.pin != null) return;
+        app.beat += 1;
+        if (app.beat < 4 or (app.beat % 2 == 0 and !app.in_list)) app.sort() else try app.fill();
+    }
+
+    /// Who uses most, not changing its mind for a little.
+    fn lead(app: *App) void {
+        const k = @backingInt(app.metric);
+        const known = switch (app.metric) {
+            .gpu => app.model.gpu_shares,
+            .net => app.model.net_shares,
+            else => true,
+        };
+        if (!known) {
+            app.leader = 0;
+            return;
+        }
+        var best: ?*Item = null;
+        for (app.model.apps.items) |i| {
+            if (i.alive and (best == null or i.calm[k] > best.?.calm[k])) best = i;
+        }
+        const b = best orelse return;
+        if (app.model.byId(app.leader)) |old| if (old.alive and old.app == null and b.calm[k] < old.calm[k] * 1.3 + 0.01) return;
+        app.leader = b.id;
+    }
+
+    /// Whose part the picture shows.
+    pub fn who(app: *App) ?*Item {
+        if (app.item()) |i| return i;
+        if (app.pin == null) return app.model.byId(app.leader);
+        // At a second gone by: who used most then.
+        var best: ?*Item = null;
+        const l = app.eyes();
+        const p: model_mod.Part = @fromBackingInt(@backingInt(app.metric));
+        for (app.model.apps.items) |i| {
+            const v = l.part(i, p);
+            if (app.there(i) and !std.math.isNan(v) and (best == null or v > l.part(best.?, p))) best = i;
+        }
+        return best;
+    }
+
+    pub fn item(app: *const App) ?*Item {
+        return app.model.byId(app.picked orelse return null);
+    }
+
+    pub fn sorting(app: *const App) Column {
+        return app.sort_by orelse .of(app.metric);
+    }
+
+    pub fn sort(app: *App) void {
+        const c = app.sorting();
+        const l = app.eyes();
+        for ([_][]const *Item{ app.model.apps.items, app.model.procs.items }) |list| for (list) |i| {
+            // Now, the numbers of the last few seconds: rows don't jump about.
+            const v = if (app.pin == null and c.metric() != null and !std.math.isNan(l.number(i, c))) i.calm[@backingInt(c.metric().?)] else l.number(i, c);
+            i.rank = if (std.math.isNan(v)) -1 else v;
+        };
+        app.fill() catch {};
+    }
+
+    const Order = struct {
+        by: Column,
+        rising: bool,
+        look: columns.Look,
+
+        fn before(o: Order, a: *Item, b: *Item) bool {
+            if (o.by.isText()) {
+                const c = std.ascii.orderIgnoreCase(o.look.text(a, o.by), o.look.text(b, o.by));
+                if (c != .eq) return (c == .lt) == o.rising;
+            } else if (a.rank != b.rank) return (a.rank < b.rank) == o.rising;
+            const c = std.ascii.orderIgnoreCase(a.name, b.name);
+            return if (c != .eq) c == .lt else a.id < b.id;
+        }
+    };
+
+    /// Makes the rows again, in the order they were last sorted.
+    pub fn fill(app: *App) error{OutOfMemory}!void {
+        app.rows.clearRetainingCapacity();
+        var arena: std.heap.ArenaAllocator = .init(app.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const o: Order = .{ .by = app.sorting(), .rising = app.rising, .look = app.eyes() };
+        const f: columns.Filter = .of(app.query.words.items);
+        const all = f.count == 0;
+
+        var procs: std.ArrayList(*Item) = .empty;
+        for (app.model.procs.items) |p| if (app.there(p)) try procs.append(a, p);
+        std.mem.sort(*Item, procs.items, o, Order.before);
+        if (app.mode == .processes) {
+            for (procs.items) |p| if (f.matches(o.look, p)) try app.rows.append(app.gpa, .{ .item = p });
+            return;
+        }
+        var apps: std.ArrayList(*Item) = .empty;
+        // The desktop is always there, but may have nothing running.
+        for (app.model.apps.items) |i| if (app.there(i) and (i.parts > 0 or app.pin != null)) try apps.append(a, i);
+        std.mem.sort(*Item, apps.items, o, Order.before);
+        if (app.mode == .apps) {
+            for (apps.items) |i| {
+                const mine = f.matches(o.look, i);
+                var under: u32 = 0;
+                var hits: u32 = 0;
+                for (procs.items) |p| if (p.app == i) {
+                    under += 1;
+                    hits += @intFromBool(f.matches(o.look, p));
+                };
+                if (!mine and hits == 0) continue;
+                const open = under > 1 and (app.open.contains(i.id) or (!all and !mine));
+                try app.rows.append(app.gpa, .{ .item = i, .under = if (under > 1) under else 0, .open = open });
+                if (open) for (procs.items) |p| if (p.app == i and (mine or f.matches(o.look, p))) try app.rows.append(app.gpa, .{ .item = p, .depth = 1 });
+            }
+            return;
+        }
+        // The tree: each app's first processes, and what they started.
+        var by: std.AutoHashMapUnmanaged(u32, *Item) = .empty;
+        for (procs.items) |p| try by.put(a, p.pid, p);
+        for (apps.items) |i| for (procs.items) |p| {
+            if (p.app != i) continue;
+            if (by.get(p.parent)) |q| if (q.app == i and q != p) continue;
+            try app.branch(p, 0, procs.items, &f, o.look);
+        };
+    }
+
+    /// A process and all it started. Gives nothing where nothing fits the search.
+    fn branch(app: *App, p: *Item, depth: u8, procs: []const *Item, f: *const columns.Filter, l: columns.Look) error{OutOfMemory}!void {
+        const place = app.rows.items.len;
+        const all = f.count == 0;
+        const open = !all or !app.shut.contains(p.id);
+        try app.rows.append(app.gpa, .{ .item = p, .depth = depth, .open = open });
+        var under: u32 = 0;
+        for (procs) |q| {
+            if (q.parent != p.pid or q.app != p.app or q == p) continue;
+            under += 1;
+            if (open and depth < 40) try app.branch(q, depth + 1, procs, f, l);
+        }
+        app.rows.items[place].under = under;
+        if (!all and app.rows.items.len == place + 1 and !f.matches(l, p)) app.rows.items.len = place;
+    }
+
+    pub fn setMetric(app: *App, m: Metric) void {
+        if (app.metric == m) return;
+        app.metric = m;
+        app.sort_by = null;
+        app.rising = false;
+        app.scroll = 0;
+        app.leader = 0;
+        app.lead();
+        app.sort();
+    }
+
+    pub fn setMode(app: *App, mode: Mode) void {
+        if (app.mode == mode) return;
+        app.mode = mode;
+        app.scroll = 0;
+        if (app.item()) |p| {
+            if (mode == .apps) {
+                // An app with only one has no row for it.
+                if (p.app) |a| if (a.parts > 1) app.open.put(app.gpa, a.id, {}) catch {} else {
+                    app.picked = a.id;
+                };
+            } else if (p.app == null) app.picked = null;
+        }
+        app.reveal = app.picked != null;
+        app.sort();
+    }
+
+    pub fn sortBy(app: *App, c: Column) void {
+        app.rising = if (app.sorting() == c and app.sort_by != null) !app.rising else c.rises();
+        app.sort_by = c;
+        app.scroll = 0;
+        app.sort();
+    }
+
+    pub fn resetSort(app: *App) void {
+        app.sort_by = null;
+        app.rising = false;
+        app.scroll = 0;
+        app.sort();
+    }
+
+    pub fn pick(app: *App, id: ?u64) void {
+        app.picked = id;
+    }
+
+    /// Shows second `t`, or now again.
+    pub fn pinAt(app: *App, t: ?u64) void {
+        const m = &app.model;
+        if (t) |x| {
+            const to = std.math.clamp(x, @min(m.now, m.oldest()), m.now);
+            if (app.held == null) app.held = m.now;
+            app.pin = to;
+            // The picture goes along when a step leads out of it.
+            if (to > app.held.?) app.held = to;
+            const first = app.held.? -| (app.range.seconds() - 1);
+            if (to < first) app.held = to + app.range.seconds() - 1;
+            m.lookAt(to);
+        } else {
+            app.pin = null;
+            app.held = null;
+            m.then = 0;
+        }
+        if (app.item()) |i| if (!app.there(i)) {
+            app.picked = null;
+        };
+        app.sort();
+    }
+
+    pub fn setRange(app: *App, r: Range) void {
+        app.range = r;
+        if (app.pin) |p| {
+            app.held = app.model.now;
+            app.pinAt(p);
+        }
+    }
+
+    pub fn fold(app: *App, r: Row, want: ?bool) void {
+        if (r.under == 0) return;
+        const on = want orelse !r.open;
+        if (on == r.open) return;
+        const id = r.item.id;
+        if (app.mode == .tree) {
+            if (on) _ = app.shut.remove(id) else app.shut.put(app.gpa, id, {}) catch {};
+        } else if (on) app.open.put(app.gpa, id, {}) catch {} else {
+            _ = app.open.remove(id);
+        }
+        // What is picked stays in the list.
+        if (!on) if (app.item()) |p| if (inside(app, p, r.item)) app.pick(id);
+        app.fill() catch {};
+    }
+
+    fn inside(app: *const App, p: *const Item, of: *const Item) bool {
+        if (app.mode == .apps) return p.app == of;
+        var q = p;
+        for (0..64) |_| {
+            if (q.app != of.app or q == of) return false;
+            if (q.parent == of.pid) return true;
+            q = for (app.model.procs.items) |x| {
+                if (x.pid == q.parent and app.there(x)) break x;
+            } else return false;
+        }
+        return false;
+    }
+
+    /// Whether it can be closed here.
+    pub fn closable(app: *const App, i: *const Item) bool {
+        if (app.pin != null or !i.alive) return false;
+        if (!i.sys) return true;
+        // Of the background work, one process of the person's own, but not what holds the session.
+        const a = i.app orelse return false;
+        if (a.desktop or i.foreign) return false;
+        for ([_][]const u8{ "systemd", "(sd-pam", "dbus-", "startplasma", "plasma_session", "ksmserver", "gnome-session", "Xwayland" }) |w| {
+            if (std.mem.startsWith(u8, i.name, w)) return false;
+        }
+        return true;
+    }
+
+    pub fn askTo(app: *App, force: bool) void {
+        const i = app.item() orelse return;
+        if (!app.closable(i)) return;
+        // An app's first process is the app: nothing is left of it without that one.
+        const to = if (i.app) |a| (if (a.pid == i.pid and a.alive) a else i) else i;
+        app.show(.{ .end = .{ .id = to.id, .force = force } });
+    }
+
+    pub fn show(app: *App, d: ?Dialog) void {
+        app.menu = null;
+        app.dialog = d;
+        app.dialog_at = 0;
+    }
+
+    pub fn yes(app: *App) void {
+        const d = app.dialog orelse return;
+        if (d != .end) return;
+        app.dialog = null;
+        const i = app.model.byId(d.end.id) orelse return;
+        app.end = d.end;
+        app.ending = d.end;
+        app.ending_at = app.model.now;
+        app.say(6, "Closing {s} …", .{i.name});
+    }
+
+    /// Shows a few words at the bottom for `secs`.
+    pub fn say(app: *App, secs: u64, comptime f: []const u8, args: anytype) void {
+        var w: std.Io.Writer = .fixed(&app.note_buf);
+        w.print(f, args) catch {};
+        app.note = w.buffered();
+        app.note_until = app.model.now + secs;
+    }
+
+    pub fn setWarm(app: *App, w: look.Warm) void {
+        app.settings.warm = w;
+        app.settings_changed = true;
+    }
+    /// The other look; as the desktop's again when that is what it is.
+    pub fn turnLook(app: *App) void {
+        const want = !app.isDark();
+        app.settings.dark = if (want == app.dark) null else want;
+        app.settings_changed = true;
+    }
+
+    pub fn queryChanged(app: *App) void {
+        app.scroll = 0;
+        app.sort();
+    }
+    pub fn clearQuery(app: *App) void {
+        app.query.set(app.gpa, "", 0);
+        app.queryChanged();
+    }
+
+    /// Whether what is dear to read is wanted now.
+    pub fn wantsExtra(app: *const App) bool {
+        if (app.page != .activity) return false;
+        if (app.chosen) |set| {
+            var it = set.iterator();
+            while (it.next()) |c| if (c.isExtra()) return true;
+        }
+        const f: columns.Filter = .of(app.query.words.items);
+        return f.wantsExtra();
+    }
+
+    pub fn key(app: *App, k: Key) void {
+        if (app.dialog) |d| {
+            if (k == .escape) app.dialog = null;
+            if (k == .enter) if (d == .end) app.yes() else {
+                app.dialog = null;
+            };
+            return;
+        }
+        if (app.menu != null) {
+            if (k == .escape) app.menu = null;
+            return;
+        }
+        switch (k) {
+            .up, .down, .up_page, .down_page, .home, .end => {
+                app.typing = false;
+                const rows = app.rows.items;
+                if (rows.len == 0) return;
+                const here: ?usize = for (rows, 0..) |r, i| {
+                    if (r.item.id == app.picked) break i;
+                } else null;
+                const page: usize = @max(1, @as(usize, @intFromFloat(@max(0, app.list.h / app.row_height))) -| 1);
+                const bottom = rows.len - 1;
+                const to = switch (k) {
+                    .home => 0,
+                    .end => bottom,
+                    .up => (here orelse 1) -| 1,
+                    .down => if (here) |i| @min(i + 1, bottom) else 0,
+                    .up_page => (here orelse 0) -| page,
+                    else => @min((here orelse 0) + page, bottom),
+                };
+                app.pick(rows[to].item.id);
+                app.reveal = true;
+            },
+            .left, .right => {
+                const row = for (app.rows.items) |r| {
+                    if (r.item.id == app.picked) break r;
+                } else {
+                    app.pinAt(if (k == .left) app.at() -| 1 else app.at() + 1);
+                    return;
+                };
+                if (app.pin != null and row.under == 0 and row.depth == 0) return app.pinAt(if (k == .left) app.at() -| 1 else app.at() + 1);
+                if (k == .left and (row.under == 0 or !row.open) and row.depth > 0) {
+                    // Out to the one it is under.
+                    var i = app.rows.items.len;
+                    var found = false;
+                    while (i > 0) {
+                        i -= 1;
+                        const r = app.rows.items[i];
+                        if (r.item == row.item) found = true;
+                        if (found and r.depth < row.depth) {
+                            app.pick(r.item.id);
+                            app.reveal = true;
+                            return;
+                        }
+                    }
+                } else app.fold(row, k == .right);
+            },
+            .enter => {},
+            .escape => if (app.typing or app.query.words.items.len > 0) {
+                app.typing = false;
+                if (app.query.words.items.len > 0) app.clearQuery();
+            } else if (app.pin != null) app.pinAt(null) else if (app.page != .activity) {
+                app.page = .activity;
+            } else app.pick(null),
+            .delete => app.askTo(false),
+            .space => app.pinAt(if (app.pin == null) app.model.now else null),
+            .find => {
+                app.page = .activity;
+                app.typing = true;
+            },
+            .look => app.turnLook(),
+            .help => app.show(.help),
+        }
+    }
+
+    /// The wheel, in logical pixels. True if something took it.
+    pub fn wheel(app: *App, x: f32, y: f32, dx: f32, dy: f32) bool {
+        if (app.dialog != null) return false;
+        if (app.menu != null) {
+            if (!app.menu_rect.contains(x, y)) return false;
+            return slide(&app.menu_scroll, dy, app.menu_most);
+        }
+        if (app.page != .activity or !app.list.contains(x, y)) return false;
+        const down = slide(&app.scroll, dy, app.scroll_most);
+        return slide(&app.across, dx, app.across_most) or down;
+    }
+
+    fn slide(v: *f32, by: f32, most: f32) bool {
+        const to = std.math.clamp(v.* + by, 0, most);
+        if (to == v.*) return false;
+        v.* = to;
+        return true;
+    }
+
+    pub fn wall(app: *const App) i64 {
+        return app.clock orelse @intCast(sys.wallNs() / std.time.ns_per_s);
+    }
+
+    pub fn fmt(app: *App, comptime f: []const u8, args: anytype) []const u8 {
+        const s = std.fmt.bufPrint(app.said[app.said_len..], f, args) catch return "";
+        app.said_len += s.len;
+        return s;
+    }
+    /// A copy that lasts as long as the frame.
+    pub fn hold(app: *App, s: []const u8) []const u8 {
+        return app.fmt("{s}", .{s});
+    }
+
+    /// The picture's newest second.
+    pub fn last(app: *const App) u64 {
+        return app.held orelse app.model.now;
+    }
+
+    /// Works out what the picture shows, if anything of it changed.
+    pub fn trace(app: *App) *const Series {
+        const s = &app.series;
+        const m = &app.model;
+        const w = app.who();
+        const end = app.last();
+        var h: std.hash.Wyhash = .init(0);
+        h.update(std.mem.asBytes(&[_]u64{ end, m.now, if (w) |i| i.id else 0, @backingInt(app.metric), @backingInt(app.range), app.pin orelse 0, @intFromBool(m.gpu_shares), @intFromBool(m.net_shares) }));
+        const now = h.final() | 1;
+        if (now == s.key) return s;
+        s.* = .{ .key = now, .each = app.range.step() };
+        const each = s.each;
+        const full = app.range.seconds() / each;
+        const first_known = m.oldest();
+        // A longer range starts with the minute there is, and grows.
+        const steps: u32 = if (each == 1) full else @intCast(std.math.clamp(end / each - @min(end, first_known) / each + 1, @min(full, 60 / each + 1), full));
+        s.steps = steps;
+        const from = (end / each + 1) * each -| steps * each;
+        const long: usize = @intCast(end + 1 - @min(from, end));
+        const one = app.scratch[0..long];
+        if (w) |i| m.trace(i, app.metric, from, one) else @memset(one, 0);
+        for (0..steps) |k| {
+            const at_ = (end / each + 1 + k) * each -| steps * each;
+            if (end / each + 1 + k < steps) {
+                s.blank = @intCast(k + 1);
+                continue;
+            }
+            var best: f32 = std.math.nan(f32);
+            for (at_..@min(at_ + each, end + 1)) |t| {
+                const v = m.total(app.metric, t);
+                if (std.math.isNan(v)) continue;
+                // The pinned second shows itself, not a higher one beside it.
+                if (std.math.isNan(best) or (v >= best and app.pin != s.seconds[k]) or app.pin == t) {
+                    best = v;
+                    s.seconds[k] = t;
+                }
+            }
+            if (std.math.isNan(best)) {
+                if (s.blank == k) s.blank = @intCast(k + 1);
+                continue;
+            }
+            s.all[k] = best;
+            const v = one[@intCast(s.seconds[k] - from)];
+            s.one[k] = @min(v, best);
+        }
+        // From every second, not from what the steps show.
+        var sum: f64 = 0;
+        var n: f64 = 0;
+        for (@max(1, from)..end + 1) |t| {
+            const v = m.total(app.metric, t);
+            if (std.math.isNan(v)) continue;
+            sum += v;
+            n += 1;
+            if (std.math.isNan(s.peak) or v >= s.peak) {
+                s.peak = v;
+                s.peak_at = t;
+            }
+        }
+        if (n > 0) s.mean = @floatCast(sum / n);
+        s.most = topOf(app, if (std.math.isNan(s.peak)) 0 else s.peak);
+        return s;
+    }
+};
+
+/// What the top of the picture stands for.
+fn topOf(app: *const App, peak: f32) f32 {
+    switch (app.metric) {
+        .cpu, .gpu => return 100,
+        .mem => return @max(1, app.model.machine.installed),
+        .disk, .net => {
+            var t: f32 = if (app.metric == .disk) 10 else 2;
+            while (t < peak * 1.02 and t < 50000) {
+                // 1, 2, 5, 10, …
+                const lead_ = t / std.math.pow(f32, 10, @floor(@log10(t) + 0.001));
+                t *= if (lead_ > 1.5 and lead_ < 3) 2.5 else 2;
+            }
+            return @round(t);
+        },
+    }
+}

@@ -1,15 +1,16 @@
-//! The picture of the last minute: a soft glow that breaks into fine grain. Its height is
-//! everything together, the pink low in it is the one app you look at, and a thin white line
-//! steps once a second. It is painted here into pixels of its own, only when it has changed.
+//! The picture: a soft glow that breaks into fine grain. Its height is everything together, the
+//! warm colour low in it is the one app you look at, and a thin white line steps once a second (or
+//! more, when it shows more than a minute). It is painted here into pixels of its own, only when it
+//! has changed. The shape and the colours are the design's (`watchtower-1.1.html`, "paint").
 
 const std = @import("std");
+const Warm = @import("look.zig").Warm;
 
-/// Seconds across.
-pub const seconds = 60;
-/// Room under the picture for the words, above it, and at its sides: logical pixels.
-pub const base = 46;
-pub const top = 18;
-pub const side = 28;
+/// The most steps across.
+pub const most = 128;
+/// Room under the picture for the words and above it, logical pixels.
+pub const base = 43;
+pub const top = 33;
 
 const n = 8;
 const V = @Vector(n, f32);
@@ -19,46 +20,56 @@ pub const Picture = struct {
     width: u32,
     height: u32,
     scale: f32,
-    dark: bool,
-    /// 0 to 1 for each second, the oldest first: everything together, and the one app.
-    all: [seconds]f32,
-    one: [seconds]f32,
-    /// How many of the first seconds there is nothing known about.
+    light: bool,
+    warm: Warm = .orange,
+    /// Room at its sides, logical pixels: it fades out there.
+    side: f32 = 38,
+    /// How many steps there are.
+    steps: u32 = 60,
+    /// 0 to 1 for each step, the oldest first: everything together, and the one app.
+    all: [most]f32 = @splat(0),
+    one: [most]f32 = @splat(0),
+    /// How many of the first steps there is nothing known about.
     blank: u32 = 0,
     /// How far the picture still has to slide left, device pixels.
     shift: f32 = 0,
 };
 
-const Ink = struct { paper: [3]f32, blue: [3]f32, pale: [3]f32, core: [3]f32, fire: [3]f32, peach: [3]f32, low: f32, deep: f32 };
+const Ink = struct { paper: [3]f32, blue: [3]f32, deep: [3]f32, dark: f32, low: f32 };
 
-const light_ink: Ink = .{
-    .paper = .{ 238, 240, 244 },
-    .blue = .{ 38, 58, 214 },
-    .pale = .{ 132, 146, 240 },
-    .core = .{ 12, 16, 52 },
-    .fire = .{ 246, 38, 134 },
-    .peach = .{ 255, 178, 206 },
-    .low = 0.95,
-    .deep = 0.86,
+const light_ink: Ink = .{ .paper = .{ 241, 243, 248 }, .blue = .{ 38, 57, 215 }, .deep = .{ 13, 15, 62 }, .dark = 0.9, .low = 0.56 };
+const dark_ink: Ink = .{ .paper = .{ 16, 17, 22 }, .blue = .{ 56, 75, 255 }, .deep = .{ 18, 13, 70 }, .dark = 0.64, .low = 0.22 };
+
+fn warmInk(pic: *const Picture) [3]f32 {
+    return switch (pic.warm) {
+        .orange => .{ 255, 84, 30 },
+        .pink => if (pic.light) .{ 246, 32, 124 } else .{ 255, 56, 143 },
+    };
+}
+
+/// What each column of pixels needs.
+const Columns = struct {
+    all: []f32,
+    one: []f32,
+    /// 1 / how far it fades above the line, and below the floor.
+    rise: []f32,
+    fall: []f32,
+    /// Weaker at the sides and where little happens.
+    edge: []f32,
+    /// 1 / how softly the warm colour ends.
+    blur: []f32,
+    warm: []f32,
+    middle: []f32,
+    seam: []f32,
+    deep: []f32,
+    low: []f32,
 };
-const dark_ink: Ink = .{
-    .paper = .{ 17, 19, 25 },
-    .blue = .{ 72, 88, 255 },
-    .pale = .{ 58, 66, 170 },
-    .core = .{ 24, 18, 74 },
-    .fire = .{ 255, 56, 148 },
-    .peach = .{ 206, 70, 150 },
-    .low = 0.6,
-    .deep = 0.55,
-};
+const parts = @typeInfo(Columns).@"struct".field_names.len;
 
 pub const Painter = struct {
     gpa: std.mem.Allocator,
     pixels: []u32 = &.{},
-    /// What each column needs, one after the other.
     columns: []align(64) f32 = &.{},
-
-    const parts = 10;
 
     pub fn deinit(p: *Painter) void {
         p.gpa.free(p.pixels);
@@ -69,7 +80,7 @@ pub const Painter = struct {
     pub fn paint(p: *Painter, pic: *const Picture) error{OutOfMemory}!void {
         const w = pic.width;
         const h = pic.height;
-        if (w == 0 or h == 0) return;
+        if (w == 0 or h == 0 or pic.steps == 0) return;
         if (p.pixels.len != w * h) {
             p.gpa.free(p.pixels);
             p.pixels = &.{};
@@ -81,112 +92,83 @@ pub const Painter = struct {
             p.columns = &.{};
             p.columns = try p.gpa.alignedAlloc(f32, .@"64", stride * parts);
         }
+        var c: Columns = undefined;
+        inline for (@typeInfo(Columns).@"struct".field_names, 0..) |name, i| @field(c, name) = p.columns[i * stride ..][0..stride];
+
+        // Everything from here on is in logical pixels, but for the places in `pixels`.
         const d = pic.scale;
-        const col = struct {
-            all: []f32,
-            one: []f32,
-            /// 1 / how far it fades above.
-            rise: []f32,
-            /// Where it starts to thin out under the line, as 1 / its length.
-            under: []f32,
-            /// Weaker at the sides and where little happens.
-            edge: []f32,
-            pink: []f32,
-            middle: []f32,
-            seam: []f32,
-            deep: []f32,
-            low: []f32,
-        };
-        var c: col = undefined;
-        inline for (@typeInfo(col).@"struct".field_names, 0..) |name, i| @field(c, name) = p.columns[i * stride ..][0..stride];
-
-        const wf: f32 = @floatFromInt(w);
-        const span = @as(f32, @floatFromInt(h)) - (base + top) * d;
-        const x0 = side * d;
-        const x1 = wf - side * d;
-        const step = (x1 - x0) / seconds;
-        const slide = pic.shift / step;
-        const raw_all = c.rise;
-        const raw_one = c.under;
-        for (0..stride) |x| {
-            const at = (@as(f32, @floatFromInt(x)) + 0.5 - x0) / step - slide;
-            const i: usize = @intFromFloat(std.math.clamp(@floor(at), 0, seconds - 1));
-            raw_all[x] = @min(1, pic.all[i]) * span;
-            raw_one[x] = @min(1, pic.one[i]) * span;
-        }
-        blur(raw_all, c.all, 13 * d);
-        blur(raw_one, c.one, 15 * d);
-        const ink: *const Ink = if (pic.dark) &dark_ink else &light_ink;
-        // In a low picture the glow is tighter.
-        const v_d = d * std.math.clamp(span / (198 * d), 0.4, 1);
-        const up = 30 * v_d;
-        const down = 20 * v_d;
-        var highest: f32 = 0;
+        const wide = @as(f32, @floatFromInt(w)) / d;
+        const span = @max(1, @as(f32, @floatFromInt(h)) / d - base - top);
+        const step = (wide - 2 * pic.side) / @as(f32, @floatFromInt(pic.steps));
+        const ink: *const Ink = if (pic.light) &light_ink else &dark_ink;
         // Before the first second there is nothing, not a glow of nothing.
-        const from_x = x0 + @as(f32, @floatFromInt(pic.blank)) * step + pic.shift - 18 * d;
-        for (0..stride) |x| {
-            const xf = @as(f32, @floatFromInt(x)) + 0.5;
-            const t = c.all[x];
-            const s = c.one[x];
-            const part = t / span;
-            // It has faded before the picture's top edge.
-            const rise = @min(up * (0.55 + 0.75 * @min(1, part * 1.4)), (span + top * d - t) / 1.6);
-            highest = @max(highest, t + rise * 2.4);
-            c.rise[x] = 1 / rise;
-            c.under[x] = 1 / (down + t * 0.42 + 14 * v_d);
-            c.edge[x] = smooth((xf - x0 * 0.35) / (wf * 0.2)) * smooth((wf - 4 * d - xf) / (40 * d)) * (0.62 + 0.38 * @min(1, part * 2.2));
-            if (pic.blank > 0) c.edge[x] *= smooth((xf - from_x) / (30 * d));
-            c.pink[x] = @min(1, 0.25 + s / (9 * d));
-            c.middle[x] = (s + t) * 0.5;
-            c.seam[x] = 1 / (15 * v_d + 0.3 * @abs(t - s));
-            c.deep[x] = @min(1, part * 1.7) * ink.deep;
-            c.low[x] = 1 / (s * 0.6 + 12 * v_d);
+        const from_x = pic.side + @as(f32, @floatFromInt(pic.blank)) * step + pic.shift / d - 18;
+        var highest: f32 = 0;
+        for (0..stride) |px| {
+            const x = @as(f32, @floatFromInt(px)) / d;
+            const a, const b = soft(pic, (x - pic.side - pic.shift / d) / step - 0.5, step, span);
+            const rise = 16 + 22 * @min(1, a / span * 1.7);
+            highest = @max(highest, a + rise * 1.95);
+            c.all[px] = a;
+            c.one[px] = b;
+            c.rise[px] = 1 / rise;
+            c.fall[px] = 1 / (36 + @min(57, a * 0.58));
+            c.edge[px] = unit((x - 3) / (pic.side + wide * 0.08)) * unit((wide - 3 - x) / (pic.side + 5)) * (0.72 + 0.28 * @min(1, a / 48));
+            if (pic.blank > 0) c.edge[px] *= smooth((x - from_x) / 30);
+            c.blur[px] = 1 / (5.5 + @min(6, b * 0.1));
+            c.warm[px] = @min(1, b / 8);
+            c.middle[px] = (a + b) * 0.49;
+            c.seam[px] = 1 / (12 + 0.34 * @abs(a - b));
+            c.deep[px] = @min(1, a / 62) * ink.dark;
+            c.low[px] = 1 / (b * 0.6 + 7);
         }
 
+        const warm = warmInk(pic);
         const paper = pack3(ink.paper);
-        const steep: V = @splat(1 / (15 * v_d * 0.55));
         const one: V = @splat(1);
         const nil: V = @splat(0);
-        const base_px = base * d;
-        for (0..h) |y| {
-            const row = p.pixels[y * w ..][0..w];
-            const up_here = @as(f32, @floatFromInt(h)) - base_px - @as(f32, @floatFromInt(y));
-            if (up_here > highest or up_here < -down) {
+        for (0..h) |py| {
+            const row = p.pixels[py * w ..][0..w];
+            const down = @as(f32, @floatFromInt(py)) / d;
+            const here = span + top - down;
+            if (here > highest or here < -25) {
                 @memset(row, paper);
                 continue;
             }
-            const at: V = @splat(up_here);
-            const reach: V = @splat(up_here + down);
+            const y: V = @splat(here);
+            const reach: V = @splat(here + 25);
+            // It has faded before the picture's top edge.
+            const roof: V = @splat(@min(1, down / 24));
             var x: usize = 0;
             while (x < w) : (x += n) {
-                const t: V = c.all[x..][0..n].*;
-                const s: V = c.one[x..][0..n].*;
-                const rise: V = c.rise[x..][0..n].*;
-                const over = @max(nil, (at - t) * rise);
-                const f = @min(one, reach * @as(V, c.under[x..][0..n].*));
-                const a = exp(over * over * @as(V, @splat(-1.25))) * f * f * (@as(V, @splat(3)) - f - f) * @as(V, c.edge[x..][0..n].*);
-                const grain = noise(@intCast(x), @intCast(y));
-                // Thin glow is a few whole grains, not a faint veil.
-                const soft: V = @splat(0.38);
-                var g = clamp01((a * @as(V, @splat(1.38)) - grain) / soft);
-                g = g * @as(V, @splat(0.62)) + a * soft;
-                g = @select(f32, a < @as(V, @splat(0.004)), nil, g);
+                const a: V = c.all[x..][0..n].*;
+                const b: V = c.one[x..][0..n].*;
+                const over = @max(nil, (y - a) * @as(V, c.rise[x..][0..n].*));
+                // The empty sky over a low part, as over the highest one.
+                if (@reduce(.And, over > @as(V, @splat(1.95)))) {
+                    @memset(row[x..@min(w, x + n)], paper);
+                    continue;
+                }
+                const f = @sqrt(@min(one, reach * @as(V, c.fall[x..][0..n].*)));
+                var alpha = roof * @as(V, c.edge[x..][0..n].*) * exp(over * over * @as(V, @splat(-1.45))) * f * @sqrt(f);
+                alpha = alpha * alpha * (@as(V, @splat(3)) - alpha - alpha);
+                const grain = noise(@intCast(x), @intCast(py));
+                var g = @as(V, @splat(0.42)) * alpha + @as(V, @splat(0.58)) * clamp01((alpha * @as(V, @splat(1.42)) - grain) * @as(V, @splat(1.0 / 0.42)));
+                g = @select(f32, g < @as(V, @splat(0.002)), nil, g);
 
-                const pink = one / (one + exp((at - s) * steep)) * @as(V, c.pink[x..][0..n].*);
-                const away = (at - @as(V, c.middle[x..][0..n].*)) * @as(V, c.seam[x..][0..n].*);
-                const deep = exp(-away * away) * @as(V, c.deep[x..][0..n].*);
-                const low = clamp01(one - at * @as(V, c.low[x..][0..n].*)) * @as(V, @splat(ink.low));
-                const high = @min(one, over);
-                const jitter = (grain - @as(V, @splat(0.5))) * @as(V, @splat(34)) * g;
+                const mix = @as(V, c.warm[x..][0..n].*) / (one + exp((y - b) * @as(V, c.blur[x..][0..n].*)));
+                const away = (y - @as(V, c.middle[x..][0..n].*)) * @as(V, c.seam[x..][0..n].*);
+                const mid = exp(-away * away) * @as(V, c.deep[x..][0..n].*);
+                const high = @min(one, over) * @as(V, @splat(0.36));
+                const low = clamp01(one - y * @as(V, c.low[x..][0..n].*)) * @as(V, @splat(ink.low));
+                const pale = high + low * mix;
+                const jitter = (grain - @as(V, @splat(0.5))) * @as(V, @splat(39));
                 var out: U = @splat(0xff);
                 inline for (0..3) |k| {
-                    const fire: V = @splat(ink.fire[k]);
                     const blue: V = @splat(ink.blue[k]);
-                    const warm = fire + (@as(V, @splat(ink.peach[k])) - fire) * low;
-                    const cold = blue + (@as(V, @splat(ink.pale[k])) - blue) * high;
-                    var v = cold + (warm - cold) * pink;
-                    v += (@as(V, @splat(ink.core[k])) - v) * deep;
-                    v += jitter;
+                    var v = blue + (@as(V, @splat(warm[k])) - blue) * mix;
+                    v += (@as(V, @splat(ink.deep[k])) - v) * mid;
+                    v += (@as(V, @splat(255)) - v) * pale + jitter;
                     const page: V = @splat(ink.paper[k]);
                     v = page + (v - page) * g;
                     const byte: U = @intFromFloat(@min(@as(V, @splat(255)), @max(nil, v + @as(V, @splat(0.5)))));
@@ -198,37 +180,37 @@ pub const Painter = struct {
                 }
             }
         }
-        p.line(pic, span, x0, x1, step);
+        p.line(pic, span, step);
     }
 
-    /// The crisp line: a step each second, and a little light under it.
-    fn line(p: *Painter, pic: *const Picture, span: f32, x0: f32, x1: f32, step: f32) void {
+    /// The crisp line: a step for each value, and a little light under where each begins.
+    fn line(p: *Painter, pic: *const Picture, span: f32, step: f32) void {
         const d = pic.scale;
-        const floor = @as(f32, @floatFromInt(pic.height)) - base * d;
-        const thick = 1.6 * d;
+        const floor = (span + top) * d;
+        const x0 = pic.side * d;
+        const x1 = @as(f32, @floatFromInt(pic.width)) - pic.side * d;
+        const half_ = 0.825 * d;
+        const steps: f32 = @floatFromInt(pic.steps);
         var before: ?f32 = null;
-        for (0..seconds) |i| {
+        for (0..pic.steps) |i| {
             if (i < pic.blank) continue;
-            const v = @min(1, pic.all[i]);
-            const y = floor - v * span;
-            const strong = @min(1, (@as(f32, @floatFromInt(i)) + 0.8) / 16);
-            const from = x0 + @as(f32, @floatFromInt(i)) * step + pic.shift;
-            const to = from + step + if (i == seconds - 1) step else 0;
-            const a = @max(x0, from);
-            const b = @min(x1, to);
-            if (from >= x0 and from <= x1) {
-                const sheen = 0.34 * strong * @min(1, v * 2);
-                const long: usize = @intFromFloat(46 * d);
-                for (0..long) |k| {
+            const v = @min(1, pic.all[i]) * span;
+            const y = floor - v * d;
+            const at: f32 = @floatFromInt(i);
+            const strong = 0.16 + 0.84 * unit(at / (steps * 0.13));
+            const from = x0 + at * step * d + pic.shift;
+            const to = from + step * d + if (i + 1 == pic.steps) step * d else 0;
+            if (from >= x0 - 0.5 and from <= x1) {
+                const long = @min(65, v + 9) * d;
+                for (0..@intFromFloat(long)) |k| {
                     const kf: f32 = @floatFromInt(k);
-                    p.fill(from, y + kf, from + @max(1, 0.75 * d), y + kf + 1, sheen * (1 - kf / (46 * d)), pic);
+                    p.fill(from, y + kf, from + @max(1, 0.85 * d), y + kf + 1, 0.325 * strong * (1 - kf / long), pic);
                 }
-                if (before) |q| {
-                    const half = thick / 2;
-                    if (@abs(q - y) > thick) p.fill(from - half, @min(q, y) + half, from + half, @max(q, y) - half, strong, pic);
-                }
+                if (before) |q| if (@abs(q - y) > 2 * half_) p.fill(from - half_, @min(q, y) + half_, from + half_, @max(q, y) - half_, strong, pic);
             }
-            if (b > a) p.fill(a - if (from >= x0 and before != null) thick / 2 else 0, y - thick / 2, @min(x1, b + thick / 2), y + thick / 2, strong, pic);
+            const l = @max(x0, from - if (before != null) half_ else 0);
+            const r = @min(x1, to + half_);
+            if (r > l) p.fill(l, y - half_, r, y + half_, strong, pic);
             before = y;
         }
     }
@@ -260,26 +242,32 @@ pub const Painter = struct {
     }
 };
 
-/// Where the line is at `second` (0 the oldest), from the picture's top, in logical pixels.
+/// Where the line is, from the picture's top, in logical pixels.
 pub fn lineY(height: f32, part: f32) f32 {
     return height - base - @min(1, part) * (height - base - top);
 }
 
-fn blur(from: []const f32, to: []f32, sigma: f32) void {
-    var kernel: [256]f32 = undefined;
-    const r: usize = @min(kernel.len / 2 - 1, @as(usize, @intFromFloat(@ceil(sigma * 2.4))));
-    var sum: f32 = 0;
-    for (0..2 * r + 1) |i| {
-        const x = @as(f32, @floatFromInt(i)) - @as(f32, @floatFromInt(r));
-        kernel[i] = @exp(-x * x / (2 * sigma * sigma));
-        sum += kernel[i];
+/// Both values round step `j`, softened over their neighbours.
+fn soft(pic: *const Picture, j: f32, step: f32, span: f32) [2]f32 {
+    const width = 1 / @max(13, step * 0.5);
+    const near = @round(j);
+    var sum: [2]f32 = .{ 0, 0 };
+    var all: f32 = 0;
+    var r = near - 9;
+    while (r <= near + 9) : (r += 1) {
+        const far = (r - j) * step * width;
+        if (@abs(far) > 3.2) continue;
+        const q = @exp(-0.5 * far * far);
+        const k: usize = @intFromFloat(std.math.clamp(r, 0, @as(f32, @floatFromInt(pic.steps - 1))));
+        sum[0] += q * @min(1, pic.all[k]);
+        sum[1] += q * @min(1, pic.one[k]);
+        all += q;
     }
-    for (kernel[0 .. 2 * r + 1]) |*k| k.* /= sum;
-    for (to, 0..) |*o, x| {
-        var v: f32 = 0;
-        for (kernel[0 .. 2 * r + 1], 0..) |k, i| v += k * from[@min(from.len - 1, (x + i) -| r)];
-        o.* = v;
-    }
+    return .{ sum[0] / all * span, sum[1] / all * span };
+}
+
+fn unit(v: f32) f32 {
+    return std.math.clamp(v, 0, 1);
 }
 
 fn smooth(v: f32) f32 {
@@ -344,18 +332,15 @@ test "grain is even and stands still" {
     try testing.expectApproxEqAbs(@as(f32, 0.5), sum / count, 0.01);
 }
 
-test "every size paints, and the paper is kept where nothing happens" {
+test "every size and every number of steps paints, and the paper is kept where nothing happens" {
     var p: Painter = .{ .gpa = testing.allocator };
     defer p.deinit();
-    var pic: Picture = .{ .width = 1, .height = 1, .scale = 1, .dark = false, .all = @splat(1), .one = @splat(0.4) };
-    for ([_][3]u32{ .{ 760, 262, 1 }, .{ 641, 262, 1 }, .{ 1520, 524, 2 }, .{ 57, 70, 1 } }) |s| {
-        pic.width = s[0];
-        pic.height = s[1];
-        pic.scale = @floatFromInt(s[2]);
-        pic.shift = 5;
+    for ([_][3]u32{ .{ 980, 280, 60 }, .{ 641, 262, 100 }, .{ 1520, 524, 120 }, .{ 57, 90, 2 }, .{ 200, 150, 1 } }, 0..) |s, i| {
+        const pic: Picture = .{ .width = s[0], .height = s[1], .scale = if (i == 2) 2 else 1, .light = i % 2 == 0, .side = 18, .steps = s[2], .all = @splat(1), .one = @splat(0.4), .shift = 5, .blank = s[2] / 3 };
         try p.paint(&pic);
+        const paper: u32 = if (pic.light) 0xfff1f3f8 else 0xff101116;
         for (p.pixels) |v| try testing.expectEqual(@as(u32, 0xff), v >> 24);
-        try testing.expectEqual(@as(u32, 0xffeef0f4), p.pixels[0]);
-        try testing.expectEqual(@as(u32, 0xffeef0f4), p.pixels[p.pixels.len - 1]);
+        try testing.expectEqual(paper, p.pixels[0]);
+        try testing.expectEqual(paper, p.pixels[p.pixels.len - 1]);
     }
 }

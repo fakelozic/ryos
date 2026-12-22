@@ -1,12 +1,12 @@
-//! What Watchtower knows: the apps, their processes, and two minutes of numbers for each.
+//! What Watchtower knows: the apps, their processes, and every second of the last hour. The whole
+//! PC's numbers are kept as they are; what each app and process used is kept as what changed, so
+//! an hour of a few hundred of them is a megabyte or two, and any second can still be looked at.
 
 const std = @import("std");
 const read = @import("read.zig");
 
-/// Seconds the picture shows.
-pub const shown = 60;
-/// Seconds kept: enough to hold a picture still for a minute while new seconds come in.
-pub const keep = 128;
+/// Seconds kept: an hour, and a little to hold a picture still in.
+pub const keep = 3720;
 
 pub const Metric = enum(u3) {
     /// Percent of the whole processor.
@@ -23,18 +23,85 @@ pub const Metric = enum(u3) {
     pub const count = 5;
 };
 
-/// One number for each second kept. Half floats: three digits are more than is ever shown.
-pub const Track = [keep]f16;
+/// What is known of an app or a process each second; the first five are the `Metric`s.
+pub const Part = enum(u3) {
+    cpu,
+    mem,
+    gpu,
+    disk,
+    net,
+    /// Of `disk`, what was read.
+    read,
+    /// Of `net`, what came in.
+    down,
+    threads,
+
+    pub const count = 8;
+};
+pub const Values = [Part.count]f32;
+
+/// What is known of the whole PC each second; the first five are the `Metric`s. What can't be read
+/// is NaN.
+pub const Fact = enum(u5) {
+    cpu,
+    mem,
+    gpu,
+    disk,
+    net,
+    read,
+    down,
+    /// GHz.
+    clock,
+    /// °C.
+    heat,
+    /// GB.
+    swap,
+    /// GB of the graphics card's own.
+    vram,
+    gpu_heat,
+    watts,
+    /// Percent of the last ten seconds in which something waited for it.
+    stall_cpu,
+    stall_mem,
+    stall_io,
+
+    pub const count = 16;
+};
+pub const Facts = [Fact.count]f32;
+
+pub const State = enum(u8) {
+    running,
+    sleeping,
+    /// Waits for a disk, or something as slow.
+    waiting,
+    stopped,
+
+    pub fn words(s: State) []const u8 {
+        return switch (s) {
+            .running => "Running",
+            .sleeping => "Sleeping",
+            .waiting => "Disk wait",
+            .stopped => "Stopped",
+        };
+    }
+};
 
 /// An app, or one process.
 pub const Item = struct {
     /// Stays the same while it lives, and is never another's.
     id: u64,
+    /// Its name in the log; never given again.
+    no: u32 = 0,
     name: []const u8,
     /// What a process does, in a few plain words, or "".
     words: []const u8 = "",
     /// An icon's name or file, or "".
     icon: []const u8 = "",
+    /// How it was started: a process's words, spaces between.
+    cmd: []const u8 = "",
+    user: []const u8 = "",
+    /// Its control group, or "".
+    group: []const u8 = "",
     /// The app a process belongs to; null for an app.
     app: ?*Item = null,
     pid: u32 = 0,
@@ -42,40 +109,79 @@ pub const Item = struct {
     parent: u32 = 0,
     /// When it started: wall clock, seconds. For an app, its oldest process.
     started: i64 = 0,
+    state: State = .sleeping,
+    nice: i8 = 0,
     /// The desktop and the background work: they have to keep running.
     sys: bool = false,
     desktop: bool = false,
-    /// Its disk use can't be read.
-    no_io: bool = false,
+    /// It is another user's: some of it can't be read.
+    foreign: bool = false,
     wrapper: bool = false,
     alive: bool = true,
     /// Processes in the app now.
     parts: u32 = 0,
-    /// The last second it lived in.
+    /// The first and the last second it was there.
+    from: u64 = 0,
     seen: u64 = 0,
-    tracks: [Metric.count]Track = @splat(@splat(0)),
-    /// What it was last sorted by (`view.zig`).
+    /// Now.
+    v: Values = @splat(0),
+    /// What the log says it has.
+    logged: Values = @splat(0),
+    /// At the second looked back at (`Model.lookAt`).
+    then: Values = @splat(0),
+    /// `v`, slower: lists don't jump about.
+    calm: Values = @splat(0),
+    /// What it was last sorted by (`app.zig`).
     rank: f32 = 0,
+    /// Only read when someone looks (`read.Extra`).
+    extra: read.Extra = .{},
+
+    pub fn metric(i: *const Item, m: Metric) f32 {
+        return i.v[@backingInt(m)];
+    }
+};
+
+/// Half a minute of what changed. Its first second has everybody in it, so nothing before it is
+/// needed.
+const Block = struct {
+    const seconds = 30;
+    /// The number of this block: its first second is `number * seconds`.
+    number: u64 = std.math.maxInt(u64),
+    bytes: std.ArrayList(u8) = .empty,
+    /// Where each second ends in `bytes`.
+    ends: [seconds]u32 = @splat(0),
 };
 
 pub const Model = struct {
     gpa: std.mem.Allocator,
     apps: std.ArrayList(*Item) = .empty,
     procs: std.ArrayList(*Item) = .empty,
-    totals: [Metric.count]Track = @splat(@splat(0)),
-    /// The number of the newest second. Second `t` is at `t % keep` in every track.
+    /// By `Item.no`.
+    byNo: std.AutoHashMapUnmanaged(u32, *Item) = .empty,
+    next_no: u32 = 1,
+    /// Second `t` is at `t % keep`.
+    facts: []Half,
+    walls: []i64,
+    blocks: [keep / Block.seconds + 2]Block = @splat(.{}),
+    /// The number of the newest second; the first is 1.
     now: u64 = 0,
-    /// The memory there is, GB.
-    memory: f32 = 16,
-    /// The processor's temperature, or null.
-    degrees: ?f32 = null,
-    /// Whether the graphics card's load can be read.
-    has_gpu: bool = false,
-    /// And each app's part of it.
+    /// The second every item's `then` is of, or 0.
+    then: u64 = 0,
+    machine: read.Machine = .{},
+    pressure: [3]@import("facts.zig").Pressure = @splat(.{}),
+    /// Each app's part of the graphics card and of the internet can be read.
     gpu_shares: bool = false,
+    net_shares: bool = false,
 
-    pub fn init(gpa: std.mem.Allocator) Model {
-        return .{ .gpa = gpa };
+    const Half = [Fact.count]f16;
+
+    pub fn init(gpa: std.mem.Allocator) error{OutOfMemory}!Model {
+        const facts = try gpa.alloc(Half, keep);
+        errdefer gpa.free(facts);
+        @memset(facts, @splat(std.math.nan(f16)));
+        const walls = try gpa.alloc(i64, keep);
+        @memset(walls, 0);
+        return .{ .gpa = gpa, .facts = facts, .walls = walls };
     }
 
     pub fn deinit(m: *Model) void {
@@ -83,62 +189,62 @@ pub const Model = struct {
             for (l.items) |i| m.drop(i);
             l.deinit(m.gpa);
         }
+        m.byNo.deinit(m.gpa);
+        for (&m.blocks) |*b| b.bytes.deinit(m.gpa);
+        m.gpa.free(m.facts);
+        m.gpa.free(m.walls);
     }
 
-    pub fn drop(m: *Model, i: *Item) void {
-        m.gpa.free(i.name);
-        m.gpa.free(i.icon);
+    fn drop(m: *Model, i: *Item) void {
+        _ = m.byNo.remove(i.no);
+        for ([_][]const u8{ i.name, i.icon, i.cmd }) |s| m.gpa.free(s);
         m.gpa.destroy(i);
     }
 
-    /// A new item with copies of `name` and `icon`.
+    /// A new item with copies of its words.
     pub fn add(m: *Model, to: *std.ArrayList(*Item), item: Item) error{OutOfMemory}!*Item {
         try to.ensureUnusedCapacity(m.gpa, 1);
+        try m.byNo.ensureUnusedCapacity(m.gpa, 1);
         const i = try m.gpa.create(Item);
         errdefer m.gpa.destroy(i);
         i.* = item;
         i.name = try m.gpa.dupe(u8, item.name);
         errdefer m.gpa.free(i.name);
         i.icon = try m.gpa.dupe(u8, item.icon);
+        errdefer m.gpa.free(i.icon);
+        i.cmd = try m.gpa.dupe(u8, item.cmd);
+        i.no = m.next_no;
+        m.next_no += 1;
+        i.from = m.now;
         i.seen = m.now;
         to.appendAssumeCapacity(i);
+        m.byNo.putAssumeCapacity(i.no, i);
         return i;
-    }
-
-    /// Begins second `now + 1`: every number of it is 0 until it is set.
-    pub fn next(m: *Model) void {
-        m.now += 1;
-        const k = m.now % keep;
-        for (&m.totals) |*t| t[k] = 0;
-        for ([_][]const *Item{ m.apps.items, m.procs.items }) |l| for (l) |i| for (&i.tracks) |*t| {
-            t[k] = 0;
-        };
-    }
-
-    pub fn set(m: *const Model, i: *Item, metric: Metric, v: f32) void {
-        i.tracks[@backingInt(metric)][m.now % keep] = half(v);
-    }
-
-    pub fn setTotal(m: *Model, metric: Metric, v: f32) void {
-        m.totals[@backingInt(metric)][m.now % keep] = half(v);
     }
 
     /// Takes in one second.
     pub fn take(m: *Model, s: *const read.Sample) error{OutOfMemory}!void {
-        m.next();
-        for (&m.totals, s.total) |*t, v| t[m.now % keep] = half(v);
-        m.memory = s.memory;
-        m.degrees = s.degrees;
-        m.has_gpu = s.gpu;
+        m.now += 1;
+        const k = m.now % keep;
+        for (&m.facts[k], s.facts) |*to, v| to.* = half(v);
+        m.walls[k] = s.wall;
+        m.machine = s.machine;
+        m.pressure = s.pressure;
         m.gpu_shares = s.gpu_shares;
+        m.net_shares = s.net_shares;
         const places = try m.gpa.alloc(*Item, s.apps.len);
         defer m.gpa.free(places);
         for (s.apps, places) |a, *place| {
             const i = find(m.apps.items, a.id) orelse try m.add(&m.apps, .{ .id = a.id, .name = a.name, .icon = a.icon, .sys = a.kind != .app, .desktop = a.kind == .desktop });
-            if (!std.mem.eql(u8, i.name, a.name)) try m.rename(i, a.name);
+            if (!std.mem.eql(u8, i.name, a.name)) try m.rename(&i.name, a.name);
             i.parts = a.parts;
             i.started = std.math.maxInt(i64);
-            m.put(i, a.v);
+            i.state = .stopped;
+            i.user = "";
+            i.pid = 0;
+            i.extra = .{};
+            i.v = a.v;
+            i.seen = m.now;
             place.* = i;
         }
         // Both lists are nearly in the same order each time: look on from the last one found.
@@ -146,71 +252,222 @@ pub const Model = struct {
         for (s.procs) |p| {
             const app = places[p.app];
             const i = blk: {
-                for (0..m.procs.items.len) |k| {
-                    const at_ = (near + k) % m.procs.items.len;
+                for (0..m.procs.items.len) |j| {
+                    const at_ = (near + j) % m.procs.items.len;
                     if (m.procs.items[at_].id != p.id) continue;
                     near = at_ + 1;
                     break :blk m.procs.items[at_];
                 }
-                break :blk try m.add(&m.procs, .{ .id = p.id, .name = p.name, .pid = p.pid, .started = p.started });
+                break :blk try m.add(&m.procs, .{ .id = p.id, .name = p.name, .cmd = p.cmd, .pid = p.pid, .started = p.started });
             };
-            if (!std.mem.eql(u8, i.name, p.name)) try m.rename(i, p.name);
+            if (!std.mem.eql(u8, i.name, p.name)) try m.rename(&i.name, p.name);
+            if (!std.mem.eql(u8, i.cmd, p.cmd)) try m.rename(&i.cmd, p.cmd);
             i.words = p.words;
+            i.user = p.user;
+            i.group = p.group;
             i.parent = p.parent;
             i.app = app;
+            i.state = p.state;
+            i.nice = p.nice;
             i.sys = app.sys;
             i.desktop = app.desktop;
-            i.no_io = p.no_io;
+            i.foreign = p.foreign;
             i.wrapper = p.wrapper;
-            app.started = @min(app.started, p.started);
-            m.put(i, p.v);
+            i.extra = p.extra;
+            i.v = p.v;
+            i.seen = m.now;
+            // An app is as awake as its most awake process, and known by its oldest.
+            if (@backingInt(p.state) < @backingInt(app.state)) app.state = p.state;
+            if (p.started < app.started or (p.started == app.started and p.pid < app.pid)) {
+                app.started = p.started;
+                app.pid = p.pid;
+                app.user = p.user;
+                app.group = p.group;
+                app.nice = p.nice;
+            }
+            app.extra.add(&p.extra);
         }
         for ([_][]const *Item{ m.apps.items, m.procs.items }) |l| for (l) |i| {
             i.alive = i.seen == m.now;
+            if (!i.alive) i.v = @splat(0);
+            // Quick to rise, slow to settle: about the last four seconds.
+            const fresh = i.seen - i.from < 2;
+            for (&i.calm, i.v) |*c, v| c.* = if (fresh) v else c.* + (v - c.*) * 0.3;
         };
-        _ = m.sweep();
+        try m.log();
+        m.sweep();
+        if (m.then != 0) m.lookAt(m.then);
     }
 
-    fn put(m: *const Model, i: *Item, v: read.Values) void {
-        for (&i.tracks, v) |*t, x| t[m.now % keep] = half(x);
-        i.seen = m.now;
-    }
-
-    fn rename(m: *Model, i: *Item, name: []const u8) error{OutOfMemory}!void {
+    fn rename(m: *Model, at_: *[]const u8, name: []const u8) error{OutOfMemory}!void {
         const new = try m.gpa.dupe(u8, name);
-        m.gpa.free(i.name);
-        i.name = new;
+        m.gpa.free(at_.*);
+        at_.* = new;
+    }
+
+    /// Writes this second down: for each item its number, which values changed, and those.
+    fn log(m: *Model) error{OutOfMemory}!void {
+        const number = m.now / Block.seconds;
+        const b = &m.blocks[number % m.blocks.len];
+        const whole = b.number != number;
+        if (whole) {
+            b.number = number;
+            b.bytes.clearRetainingCapacity();
+            b.ends = @splat(0);
+        }
+        for ([_][]const *Item{ m.apps.items, m.procs.items }) |l| for (l) |i| {
+            if (!i.alive) continue;
+            var mask: u8 = 0;
+            var out: [4 + 1 + 2 * Part.count]u8 = undefined;
+            var n: usize = 5;
+            for (&i.logged, i.v, 0..) |*was, v, p| {
+                const same = if (p == @backingInt(Part.mem)) @abs(was.* - v) <= was.* / 400 else was.* == @as(f32, half(v));
+                if (if (whole) v == 0 else same) {
+                    if (whole) was.* = 0;
+                    continue;
+                }
+                const h = half(v);
+                was.* = h;
+                mask |= @as(u8, 1) << @intCast(p);
+                std.mem.writeInt(u16, out[n..][0..2], @bitCast(h), .little);
+                n += 2;
+            }
+            if (mask == 0) continue;
+            std.mem.writeInt(u32, out[0..4], i.no, .little);
+            out[4] = mask;
+            try b.bytes.appendSlice(m.gpa, out[0..n]);
+        };
+        const len: u32 = @intCast(b.bytes.items.len);
+        for (b.ends[m.now % Block.seconds ..]) |*e| e.* = len;
+    }
+
+    const Change = struct { no: u32, mask: u8, v: []const u8 };
+    /// The next change in `bytes` from `at` on.
+    fn change(bytes: []const u8, at_: *usize) Change {
+        const no = std.mem.readInt(u32, bytes[at_.*..][0..4], .little);
+        const mask = bytes[at_.* + 4];
+        const from = at_.* + 5;
+        at_.* = from + 2 * @as(usize, @popCount(mask));
+        return .{ .no = no, .mask = mask, .v = bytes[from..at_.*] };
+    }
+
+    fn blockOf(m: *const Model, t: u64) ?*const Block {
+        const number = t / Block.seconds;
+        const b = &m.blocks[number % m.blocks.len];
+        return if (b.number == number) b else null;
+    }
+
+    /// The oldest second still known.
+    pub fn oldest(m: *const Model) u64 {
+        return @max(1, m.now -| (keep - 2));
+    }
+
+    /// Puts what everybody used at second `t` into their `then`.
+    pub fn lookAt(m: *Model, t: u64) void {
+        m.then = t;
+        for ([_][]const *Item{ m.apps.items, m.procs.items }) |l| for (l) |i| {
+            i.then = @splat(0);
+        };
+        const b = m.blockOf(t) orelse return;
+        const end = b.ends[t % Block.seconds];
+        var i: usize = 0;
+        while (i < end) {
+            const c = change(b.bytes.items, &i);
+            const item = m.byNo.get(c.no) orelse continue;
+            apply(c, &item.then);
+        }
+        for ([_][]const *Item{ m.apps.items, m.procs.items }) |l| for (l) |it| {
+            if (!wasThere(it, t)) it.then = @splat(0);
+        };
+    }
+
+    fn apply(c: Change, v: *Values) void {
+        var n: usize = 0;
+        for (v, 0..) |*x, p| if (c.mask >> @intCast(p) & 1 != 0) {
+            x.* = @as(f16, @bitCast(std.mem.readInt(u16, c.v[n..][0..2], .little)));
+            n += 2;
+        };
+    }
+
+    /// Whether it was there at second `t`.
+    pub fn wasThere(i: *const Item, t: u64) bool {
+        return i.from <= t and t <= i.seen;
+    }
+
+    /// What `i` had of `metric` in each of the seconds from `first` on.
+    pub fn trace(m: *const Model, i: *const Item, metric: Metric, first: u64, out: []f32) void {
+        @memset(out, 0);
+        const bit = @as(u8, 1) << @backingInt(metric);
+        const before = bit - 1;
+        const last = first + out.len;
+        var t = first / Block.seconds * Block.seconds;
+        while (t < last) : (t += Block.seconds) {
+            const b = m.blockOf(t) orelse continue;
+            var v: f32 = 0;
+            var at_: usize = 0;
+            for (0..Block.seconds) |k| {
+                while (at_ < b.ends[k]) {
+                    const no = std.mem.readInt(u32, b.bytes.items[at_..][0..4], .little);
+                    const mask = b.bytes.items[at_ + 4];
+                    if (no == i.no and mask & bit != 0) v = @as(f16, @bitCast(std.mem.readInt(u16, b.bytes.items[at_ + 5 + 2 * @as(usize, @popCount(mask & before)) ..][0..2], .little)));
+                    at_ += 5 + 2 * @as(usize, @popCount(mask));
+                }
+                const s = t + k;
+                if (s >= first and s < last and s <= m.now and wasThere(i, s)) out[s - first] = v;
+            }
+        }
+    }
+
+    /// The whole PC's `f` at second `t`: NaN when it isn't known.
+    pub fn fact(m: *const Model, f: Fact, t: u64) f32 {
+        if (t == 0 or t > m.now or t < m.oldest()) return std.math.nan(f32);
+        return m.facts[t % keep][@backingInt(f)];
+    }
+
+    pub fn total(m: *const Model, metric: Metric, t: u64) f32 {
+        return m.fact(@fromBackingInt(@backingInt(metric)), t);
+    }
+
+    /// The wall clock at second `t`.
+    pub fn wall(m: *const Model, t: u64) i64 {
+        return m.walls[t % keep];
     }
 
     pub fn byId(m: *const Model, id: u64) ?*Item {
         return find(m.apps.items, id) orelse find(m.procs.items, id);
     }
 
-    /// Now.
-    pub fn of(m: *const Model, i: *const Item, metric: Metric) f32 {
-        return at(&i.tracks[@backingInt(metric)], m.now);
-    }
-
-    pub fn total(m: *const Model, metric: Metric) f32 {
-        return at(&m.totals[@backingInt(metric)], m.now);
-    }
-
-    /// Forgets what ended long enough ago to have left the picture. True if anything went. A
-    /// process never outlasts its app here: it was seen no later.
-    pub fn sweep(m: *Model) bool {
-        var went = false;
+    /// Forgets what ended before all that is kept, and the oldest of the dead when a busy build
+    /// leaves thousands. A process never outlasts its app here: it was seen no later.
+    fn sweep(m: *Model) void {
+        const most_dead = 4000;
+        var dead: usize = 0;
+        for (m.procs.items) |i| dead += @intFromBool(!i.alive);
+        var before = m.now -| keep;
+        if (dead > most_dead) {
+            // About the oldest eighth goes.
+            var low: u64 = m.now;
+            for (m.procs.items) |i| low = @min(low, i.seen);
+            before = @max(before, low + (m.now - low) / 8 + 1);
+        }
+        if (before == 0 or (dead <= most_dead and m.now % 16 != 0)) return;
         for ([_]*std.ArrayList(*Item){ &m.procs, &m.apps }) |l| {
+            const app = l == &m.apps;
             var n: usize = 0;
             while (n < l.items.len) {
                 const i = l.items[n];
-                if (!i.alive and m.now - i.seen > keep + @as(u64, @intFromBool(i.app == null))) {
+                // An app waits a moment longer: nothing may point at it any more.
+                if (!i.alive and i.seen < before -| @as(u64, @intFromBool(app)) and !(app and m.has(i))) {
                     m.drop(i);
                     _ = l.swapRemove(n);
-                    went = true;
                 } else n += 1;
             }
         }
-        return went;
+    }
+
+    fn has(m: *const Model, app: *const Item) bool {
+        for (m.procs.items) |p| if (p.app == app) return true;
+        return false;
     }
 };
 
@@ -219,31 +476,84 @@ fn find(l: []const *Item, id: u64) ?*Item {
     return null;
 }
 
-pub fn at(t: *const Track, second: u64) f32 {
-    return t[second % keep];
-}
-
+/// Half floats: three digits are more than is ever shown.
 fn half(v: f32) f16 {
-    return @floatCast(std.math.clamp(if (std.math.isNan(v)) 0 else v, 0, 60000));
+    return if (std.math.isNan(v)) std.math.nan(f16) else @floatCast(@min(v, 60000));
 }
 
-test "seconds go round, and what ended leaves after the picture has passed" {
-    var m: Model = .init(std.testing.allocator);
+const testing = std.testing;
+
+/// One made-up second: `n` processes of one app, each with something of its own.
+fn second(out: *read.Sample, n: usize, t: u64) !void {
+    _ = out.arena.reset(.retain_capacity);
+    out.* = .{ .arena = out.arena };
+    const a = out.arena.allocator();
+    out.facts[0] = @floatFromInt(t % 100);
+    out.wall = @intCast(1000 + t);
+    const apps = try a.alloc(read.App, 1);
+    apps[0] = .{ .id = 1 << 63 | 1, .name = "App", .icon = "", .kind = .app, .parts = @intCast(n), .v = @splat(0) };
+    apps[0].v[0] = @floatFromInt(t % 7);
+    const procs = try a.alloc(read.Proc, n);
+    for (procs, 0..) |*p, i| {
+        p.* = .{ .id = i + 1, .pid = @intCast(i + 1), .parent = 0, .app = 0, .name = "p", .started = 5, .v = @splat(0) };
+        p.v[0] = @floatFromInt((t * (i + 1)) % 50);
+        p.v[1] = 0.5;
+        p.v[5] = @floatFromInt(i);
+    }
+    out.apps = apps;
+    out.procs = procs;
+}
+
+test "every second of the last hour can be looked at again" {
+    var m: Model = try .init(testing.allocator);
     defer m.deinit();
-    const i = try m.add(&m.procs, .{ .id = 1, .name = "one" });
-    for (0..300) |n| {
-        m.next();
-        m.set(i, .cpu, @floatFromInt(n % 50));
-        i.seen = m.now;
+    var s: read.Sample = .{ .arena = .init(testing.allocator) };
+    defer s.arena.deinit();
+    for (1..5001) |t| {
+        // The third process ends half way.
+        try second(&s, if (t < 3000) 3 else 2, t);
+        try m.take(&s);
     }
-    try std.testing.expectEqual(@as(f32, 49), m.of(i, .cpu));
-    try std.testing.expectEqual(@as(f32, 0), at(&i.tracks[0], m.now - 49));
-    i.alive = false;
-    for (0..keep + 1) |_| {
-        m.next();
-        try std.testing.expect(!m.sweep());
+    try testing.expectEqual(@as(usize, 3), m.procs.items.len);
+    for ([_]u64{ 5000, 4999, 4000, 2999, 3000, 1300, 1319 }) |t| {
+        m.lookAt(t);
+        for (m.procs.items) |p| {
+            const there = Model.wasThere(p, t);
+            try testing.expectEqual(t < 3000 or p.pid < 3, there);
+            try testing.expectEqual(if (there) @as(f32, @floatFromInt((t * p.pid) % 50)) else 0, p.then[0]);
+            if (there) try testing.expectEqual(@as(f32, 0.5), p.then[1]);
+            if (there) try testing.expectEqual(@as(f32, @floatFromInt(p.pid - 1)), p.then[5]);
+        }
+        try testing.expectEqual(@as(f32, @floatFromInt(t % 7)), m.apps.items[0].then[0]);
+        try testing.expectEqual(@as(f32, @floatFromInt(t % 100)), m.total(.cpu, t));
+        try testing.expectEqual(@as(i64, @intCast(1000 + t)), m.wall(t));
     }
-    m.next();
-    try std.testing.expect(m.sweep());
-    try std.testing.expectEqual(@as(usize, 0), m.procs.items.len);
+    // The same through a trace, over several blocks.
+    var out: [400]f32 = undefined;
+    const third = for (m.procs.items) |p| {
+        if (p.pid == 3) break p;
+    } else unreachable;
+    m.trace(third, .cpu, 2800, &out);
+    for (out, 2800..) |v, t| try testing.expectEqual(if (t < 3000) @as(f32, @floatFromInt((t * 3) % 50)) else 0, v);
+    try testing.expect(std.math.isNan(m.total(.cpu, 1000)));
+    // Long gone, it is forgotten.
+    for (5001..7000) |t| {
+        try second(&s, 2, t);
+        try m.take(&s);
+    }
+    try testing.expectEqual(@as(usize, 2), m.procs.items.len);
+}
+
+test "a build that starts thousands of processes doesn't fill the memory" {
+    var m: Model = try .init(testing.allocator);
+    defer m.deinit();
+    var s: read.Sample = .{ .arena = .init(testing.allocator) };
+    defer s.arena.deinit();
+    for (1..200) |t| {
+        try second(&s, 100, t);
+        for (s.procs) |*p| p.id += t * 1000;
+        try m.take(&s);
+    }
+    try testing.expect(m.procs.items.len < 4300);
+    try testing.expectEqual(m.procs.items.len + 1, m.byNo.count());
 }

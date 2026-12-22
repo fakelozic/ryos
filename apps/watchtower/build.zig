@@ -24,6 +24,7 @@ pub fn build(b: *std.Build) void {
                 .stack_protector = if (o != .debug) true else null,
             });
             m.addImport("zui", lib);
+            m.addAnonymousImport("watchtower.svg", .{ .root_source_file = owner.path("packaging/watchtower.svg") });
             return m;
         }
     };

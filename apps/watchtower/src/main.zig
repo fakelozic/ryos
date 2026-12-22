@@ -6,6 +6,8 @@ const std = @import("std");
 const zui = @import("zui");
 const build_options = @import("build_options");
 const view = @import("view.zig");
+const app_mod = @import("app.zig");
+const settings = @import("settings.zig");
 const read = @import("read.zig");
 const stop = @import("stop.zig");
 const words = @import("words.zig");
@@ -25,17 +27,18 @@ const Ui = zui.Ui;
 /// Less memory in every thread (see `zui.os.signal_stack_size`).
 pub const std_options: std.Options = .{ .signal_stack_size = zui.os.signal_stack_size };
 
-/// How far one notch of the wheel moves the list: a row and a half.
-const wheel_step: f32 = 63;
+/// How far one notch of the wheel moves a list.
+const wheel_step: f32 = 60;
 
 const Main = struct {
     gpa: std.mem.Allocator,
+    env: sys.Environ,
     display: *surface.Display,
     seat: *input.Seat,
     window: surface.Toplevel = undefined,
     ui: Ui,
     renderer: text.Renderer,
-    app: *view.App,
+    app: *app_mod.App,
     worker: *read.Worker,
     worker_slot: usize = 0,
     dark: dark_mod.Watch,
@@ -46,6 +49,8 @@ const Main = struct {
     built: [3]u32 = .{ 0, 0, 0 },
     rounded: ?bool = null,
     closing: bool = false,
+    /// Held down: the wheel moves sideways.
+    shift: bool = false,
 
     pub fn handle(m: *Main, msg: zui.wl.Message) !void {
         _ = try m.display.handle(msg);
@@ -67,9 +72,15 @@ const Main = struct {
                 // The edges resize before anything inside sees the press.
                 if (m.edge != 0 and f.pressed(input.pointer.button.left)) return m.window.resize(m.seat.id, m.seat.lastSerial(), m.edge);
                 if (f.surface == window or f.entered) _ = try m.seat.setCursor(input.Shape.forEdge(m.edge) orelse .default);
-                if (f.target() == window and (f.scroll.dy != 0 or f.scroll.steps120[1] != 0)) {
-                    const dy = if (f.scroll.steps120[1] != 0) @as(f32, @floatFromInt(f.scroll.steps120[1])) / 120 * wheel_step else f.scroll.dy;
-                    if (m.app.wheel(f.x, f.y, dy)) m.ui.refresh();
+                if (f.target() == window) {
+                    const sideways = m.shift;
+                    const dx = notches(f.scroll.steps120[0], f.scroll.dx);
+                    const dy = notches(f.scroll.steps120[1], f.scroll.dy);
+                    if ((dx != 0 or dy != 0) and m.app.wheel(f.x, f.y, if (sideways) dx + dy else dx, if (sideways) 0 else dy)) m.ui.refresh();
+                    if (f.pressed(input.pointer.button.right)) {
+                        m.app.right = .{ f.x, f.y };
+                        m.app.typing = false;
+                    }
                 }
                 m.feed(event, at);
                 // The picture follows the pointer: every place in it shows something else.
@@ -79,46 +90,66 @@ const Main = struct {
         }
     }
 
+    fn notches(steps: i32, smooth: f32) f32 {
+        return if (steps != 0) @as(f32, @floatFromInt(steps)) / 120 * wheel_step else smooth;
+    }
+
     fn feed(m: *Main, event: input.Event, at: u64) void {
         var buf: [runner.max_events]zui.ui.Event = undefined;
         for (runner.translate(event, m.window.surface.id, &buf)) |e| _ = m.ui.inputAt(e, at);
     }
 
     fn key(m: *Main, k: *const input.KeyEvent) void {
+        if (k.key == .left_shift or k.key == .right_shift) m.shift = k.down();
         if (k.surface != m.window.surface.id or !k.down()) return;
         const held = k.state == .repeated;
         if (k.mods.super or k.mods.alt) return;
-        if (k.mods.ctrl) {
-            if (!held and (k.isKey(.q) or k.isKey(.w))) m.closing = true;
-            return;
+        const app = m.app;
+        defer m.ui.refresh();
+        if (k.mods.ctrl and !held) {
+            if (k.isKey(.q) or k.isKey(.w)) m.closing = true;
+            if (k.isKey(.f)) return app.key(.find);
         }
-        const what: view.Key = switch (k.key) {
+        const free = app.menu == null and app.dialog == null;
+        if (app.typing and free) {
+            const was = std.hash.Wyhash.hash(0, app.query.words.items);
+            if (app.query.key(m.gpa, k)) {
+                if (was != std.hash.Wyhash.hash(0, app.query.words.items)) app.queryChanged();
+                return;
+            }
+        }
+        if (k.mods.ctrl) return;
+        const what: app_mod.Key = switch (k.key) {
             .up => .up,
             .down => .down,
+            .left => .left,
+            .right => .right,
+            .page_up => .up_page,
+            .page_down => .down_page,
             else => blk: {
                 if (held) return;
                 break :blk switch (k.key) {
-                    .left => .left,
-                    .right => .right,
+                    .home => .home,
+                    .end => .end,
                     .enter, .kp_enter => .enter,
                     .escape => .escape,
-                    .delete => .close,
-                    .digit_1 => return m.tab(.cpu),
-                    .digit_2 => return m.tab(.mem),
-                    .digit_3 => return m.tab(.gpu),
-                    .digit_4 => return m.tab(.disk),
-                    .digit_5 => return m.tab(.net),
-                    else => if (k.isKey(.l)) .look else if (k.isKey(.a)) .view else return,
+                    .delete => .delete,
+                    .space => .space,
+                    .digit_1, .digit_2, .digit_3, .digit_4, .digit_5 => {
+                        if (free) app.setMetric(switch (k.key) {
+                            .digit_1 => .cpu,
+                            .digit_2 => .mem,
+                            .digit_3 => .gpu,
+                            .digit_4 => .disk,
+                            else => .net,
+                        });
+                        return;
+                    },
+                    else => if (std.mem.eql(u8, k.text(), "/")) .find else if (std.mem.eql(u8, k.text(), "?")) .help else if (k.isKey(.l)) .look else return,
                 };
             },
         };
-        m.app.key(what);
-        m.ui.refresh();
-    }
-
-    fn tab(m: *Main, metric: @import("model.zig").Metric) void {
-        m.app.setMetric(metric);
-        m.ui.refresh();
+        app.key(what);
     }
 
     /// Ends what the person asked to be ended.
@@ -171,6 +202,11 @@ const Main = struct {
             m.built = .{ size[0], size[1], scale.per120 };
         }
         m.end();
+        if (m.app.settings_changed) {
+            m.app.settings_changed = false;
+            settings.save(m.env, m.app.settings);
+        }
+        m.worker.sampler.extras.store(m.app.wantsExtra(), .monotonic);
         if (m.app.move_asked) {
             m.app.move_asked = false;
             try m.window.move(m.seat.id, m.seat.lastSerial());
@@ -215,7 +251,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     var names_arena: std.heap.ArenaAllocator = .init(gpa);
     defer names_arena.deinit();
-    var worker: read.Worker = try .init(gpa, .{ .folders = try names.Folders.fromEnv(names_arena.allocator(), env) });
+    var worker: read.Worker = try .init(gpa, .{ .folders = try names.Folders.fromEnv(names_arena.allocator(), env), .home = env.folder("HOME") orelse "/" });
     defer worker.deinit();
     try worker.start();
 
@@ -225,9 +261,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
     defer cache.deinit();
     var icons: Icons = try .init(gpa, env);
     defer icons.deinit();
-    var app: view.App = .init(gpa);
+    var app: app_mod.App = try .init(gpa);
     defer app.deinit();
     app.icons = &icons;
+    app.settings = settings.load(env);
     app.twelve = words.twelveHours();
 
     var display: surface.Display = undefined;
@@ -239,6 +276,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     var m: Main = .{
         .gpa = gpa,
+        .env = env,
         .display = &display,
         .seat = &seat,
         .ui = .init(gpa, .{ .fonts = &fonts, .theme = &zui.ui.Theme.dark }),
@@ -278,4 +316,10 @@ test {
     _ = @import("icons.zig");
     _ = @import("glow.zig");
     _ = @import("scenes.zig");
+    _ = @import("facts.zig");
+    _ = @import("net.zig");
+    _ = @import("gpu.zig");
+    _ = @import("columns.zig");
+    _ = @import("symbols.zig");
+    _ = settings;
 }

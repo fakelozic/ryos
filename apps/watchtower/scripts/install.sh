@@ -10,7 +10,7 @@ bin=$HOME/.local/bin/watchtower
 entry=$data/applications/watchtower.desktop
 icons=$data/icons/hicolor
 icon=$icons/scalable/apps/watchtower.svg
-small_sizes="16 22 24 32"  # these get a simpler drawing: the panel, menus and title bars
+small_sizes="16 22 24"  # these get a simpler drawing: the panel, menus and title bars
 
 small_icon() { echo "$icons/$1x$1/apps/watchtower.svg"; }
 
@@ -27,7 +27,7 @@ refresh() {
 case ${1-} in
 --uninstall)
   rm -f "$bin" "$entry" "$icon"
-  for size in $small_sizes; do rm -f "$(small_icon "$size")"; done
+  for size in $small_sizes 32; do rm -f "$(small_icon "$size")"; done
   refresh
   echo "Removed watchtower. Its kept icons in ~/.cache/watchtower are left."
   exit 0 ;;
@@ -37,7 +37,7 @@ esac
 
 built=zig-out/bin/watchtower
 [ -x "$built" ] || { echo "Not built yet: run scripts/check.sh" >&2; exit 1; }
-if [ -n "$(find src build.zig build.zig.zon -type f -newer "$built" -print -quit)" ]; then
+if [ -n "$(find src build.zig build.zig.zon packaging/watchtower.svg -type f -newer "$built" -print -quit)" ]; then
   echo "The build is older than the source: run scripts/check.sh" >&2
   exit 1
 fi
@@ -63,6 +63,7 @@ put() {
 }
 put 755 "$built" "$bin"
 put 644 packaging/watchtower.svg "$icon"
+rm -f "$(small_icon 32)"  # the first version had one
 for size in $small_sizes; do put 644 packaging/watchtower-small.svg "$(small_icon "$size")"; done
 put 644 "$stage/watchtower.desktop" "$entry"
 refresh

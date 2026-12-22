@@ -2,3 +2,5 @@ zig-out/
 .zig-cache/
 zig-pkg/
 shots/
+# The design pictures stay on this PC.
+design/

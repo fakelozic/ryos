@@ -48,7 +48,7 @@ pub fn tell(p: *const Item, force: bool) sys.Error!void {
 }
 
 test "an app is closed by its first process, a boxed one by what is in the box" {
-    var m: model.Model = .init(std.testing.allocator);
+    var m: model.Model = try .init(std.testing.allocator);
     defer m.deinit();
     const app = try m.add(&m.apps, .{ .id = 1, .name = "Notes" });
     _ = try m.add(&m.procs, .{ .id = 2, .name = "bwrap", .pid = 10, .parent = 1, .app = app, .wrapper = true });

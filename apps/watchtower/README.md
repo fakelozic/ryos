@@ -1,33 +1,38 @@
 # Watchtower
 
-What your PC is doing, in plain words and one picture. Alpha.
+What your PC is doing, in one picture and one list. Alpha.
 
-- **One line at the top** says it: all calm, an app is working hard, memory is nearly full, or it is too hot.
-- **The glow** is the last minute. Blue is everything together, pink is the app you look at. Point at it to
-  read any second; it holds still while you do.
-- **Five tabs:** processor, memory, graphics, disk, internet.
-- **The list:** apps with their own icon and all their processes inside, or every process by itself, with what
-  each does, its process ID and when it started.
-- **Close** asks an app to close, **Force stop** ends it at once. Both ask you first. The desktop and the
-  background work can't be closed from here.
+- **The graph** shows the last minute, 5 or 15 minutes, or hour. Blue is everything together, orange (or pink) is
+  one app: the one you picked, or the one that uses most. Click it to see everything as it was at that second,
+  even apps that have closed since. The arrow keys step through time, Space goes back to live.
+- **Five numbers:** processor, memory, graphics, disk, network. Pick one for its graph and to sort the list by it.
+- **The list:** apps with all their processes inside, every process by itself, or as a tree. Choose from 22 columns.
+- **Search** finds names, commands and users, and numbers too: `cpu>5`, `mem>1 firefox`, `user:root`.
+- **End task** asks an app to close, **Force stop** (right click) ends it at once. Both ask you first. The desktop
+  can't be ended from here.
+- **Resource pressure** shows how often work had to wait for the processor, the memory or a disk.
 
 ## Keys
 
 | Key | Does |
 |---|---|
-| 1 to 5 | The tabs |
-| Up, Down | Pick an app or a process |
-| Right, Left | Show or hide an app's processes |
-| A | Apps or all processes |
-| Delete | Close the picked one (asks first) |
-| Enter, Escape | Yes, no |
-| L | Light or dark, until you close the window |
+| / or Ctrl+F | Search |
+| 1 to 5 | The five numbers |
+| Space | Pause, or go live |
+| Left, Right | Step through time; with a row picked, fold or unfold it |
+| Up, Down, Page Up, Page Down, Home, End | Move through the list |
+| Delete | End the picked task (asks first) |
+| L | Light or dark |
+| ? | All of this, in the app |
+| Escape | Clear the search, go live, let go of the picked row |
 | Ctrl+Q, Ctrl+W | Close Watchtower |
 
-## What it can't do yet
+## What it can't do
 
-- Internet for each app: Linux only gives the total.
-- The names of the websites in a browser: Linux doesn't know them.
+- Read what other users' processes (root's too) do with the disk and the network: Linux keeps that from you. They
+  show a dash.
+- Count network use that isn't TCP for each app. What is left over goes to the one app it can belong to, or to
+  "System services".
 - Each app's part of the graphics card on AMD, and anything of it on Intel. NVIDIA works.
 
 ## Build

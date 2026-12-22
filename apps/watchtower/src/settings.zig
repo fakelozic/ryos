@@ -1,0 +1,52 @@
+//! What the person chose, kept in ~/.config/watchtower/settings: one `name=value` a line.
+
+const std = @import("std");
+const zui = @import("zui");
+const Warm = @import("look.zig").Warm;
+const sys = zui.os.sys;
+
+pub const Settings = struct {
+    warm: Warm = .orange,
+    /// Dark or light whatever the desktop is, or null: as the desktop.
+    dark: ?bool = null,
+    compact: bool = false,
+
+    pub fn parse(t: []const u8) Settings {
+        var s: Settings = .{};
+        var lines = std.mem.tokenizeAny(u8, t, "\r\n");
+        while (lines.next()) |l| {
+            const k, const v = std.mem.cutScalar(u8, l, '=') orelse continue;
+            if (std.mem.eql(u8, k, "colour")) s.warm = std.meta.stringToEnum(Warm, v) orelse s.warm;
+            if (std.mem.eql(u8, k, "look")) s.dark = if (std.mem.eql(u8, v, "dark")) true else if (std.mem.eql(u8, v, "light")) false else null;
+            if (std.mem.eql(u8, k, "rows")) s.compact = std.mem.eql(u8, v, "compact");
+        }
+        return s;
+    }
+
+    pub fn write(s: Settings, buf: []u8) []const u8 {
+        return std.fmt.bufPrint(buf, "colour={t}\nlook={s}\nrows={s}\n", .{ s.warm, if (s.dark) |d| (if (d) "dark" else "light") else "desktop", if (s.compact) "compact" else "normal" }) catch unreachable;
+    }
+};
+
+pub fn load(env: sys.Environ) Settings {
+    const folder = (sys.appFolder(env, "XDG_CONFIG_HOME", ".config", "watchtower") catch return .{}) orelse return .{};
+    const p = sys.Path.join(&.{ folder.slice(), "settings" }) catch return .{};
+    var buf: [1024]u8 = undefined;
+    return .parse(zui.os.private_file.read(p.z(), &buf) catch return .{});
+}
+
+pub fn save(env: sys.Environ, s: Settings) void {
+    const folder = (sys.appFolder(env, "XDG_CONFIG_HOME", ".config", "watchtower") catch return) orelse return;
+    sys.makePath(folder.slice(), 0o700) catch return;
+    const p = sys.Path.join(&.{ folder.slice(), "settings" }) catch return;
+    var buf: [128]u8 = undefined;
+    zui.os.private_file.replaceQuick(p.slice(), s.write(&buf)) catch {};
+}
+
+test "settings survive being written and read, and rubbish is left out" {
+    var b: [128]u8 = undefined;
+    const s: Settings = .{ .warm = .pink, .dark = false, .compact = true };
+    try std.testing.expectEqual(s, Settings.parse(s.write(&b)));
+    try std.testing.expectEqual(Settings{}, Settings.parse((Settings{}).write(&b)));
+    try std.testing.expectEqual(Settings{}, Settings.parse("colour=green\nlook\n=\nrows=9"));
+}

@@ -134,6 +134,21 @@ pub const Icons = struct {
         return i;
     }
 
+    /// Watchtower's own, from the program itself.
+    pub fn own(s: *Icons, px: u32) ?Image {
+        if (px > 512) return null;
+        var buf: [16]u8 = undefined;
+        const key = std.fmt.bufPrint(&buf, "\x00own@{d}", .{px}) catch return null;
+        if (s.have.get(key)) |i| return i;
+        const a = s.arena.allocator();
+        const pixels = a.alloc(u32, px * px) catch return null;
+        const good = renderSvg(@embedFile("watchtower.svg"), px, pixels);
+        s.count += 1;
+        const i: ?Image = if (good) .{ .pixels = pixels, .width = px, .height = px, .id = s.count } else null;
+        s.have.put(s.gpa, a.dupe(u8, key) catch return i, i) catch {};
+        return i;
+    }
+
     fn make(s: *Icons, name: []const u8, px: u32) ?Image {
         const found: theme.Found = if (name[0] == '/') .{
             .path = sys.Path.from(name) catch return null,
