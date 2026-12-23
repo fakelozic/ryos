@@ -481,6 +481,8 @@ pub fn main(gpa: std.mem.Allocator, env: sys.Environ, folder: ?sys.Path, program
 
     var app: app_mod.App = .init(gpa, folder);
     defer app.deinit();
+    // Nobody waits for this one to draw, and an alarm that was stopped must not ring again.
+    app.store.patience_ms = 3000;
     app.wall = wallMs();
     _ = app.findHome();
     app.desk_twelve = words.twelveHours();

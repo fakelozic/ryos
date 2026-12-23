@@ -35,6 +35,8 @@ const settle_ns = 400 * std.time.ns_per_ms;
 const patience_ns = 1500 * std.time.ns_per_ms;
 /// What went wrong is tried again.
 const again_save_ns = 5 * std.time.ns_per_s;
+/// When only the other program was in the way.
+const again_busy_ns = std.time.ns_per_s / 2;
 const again_plan_ns = 60 * std.time.ns_per_s;
 /// The most of a paste that is looked at.
 const most_pasted = 1 << 16;
@@ -290,7 +292,7 @@ const Main = struct {
                 app.end(true);
                 m.ui.refresh();
             }
-        } else m.save_again = now + again_save_ns;
+        } else m.save_again = now + @as(u64, if (app.store.busy) again_busy_ns else again_save_ns);
         loop.wakeAt(m.save_again);
         if (loop.ready(m.clipboard_slot) != 0) m.clipboard.step(now);
         if (m.late_fonts.count > 0) _ = m.late_fonts.reap();

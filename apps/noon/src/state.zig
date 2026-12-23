@@ -1,6 +1,7 @@
 //! Everything the clock knows, in one file that the window and the ringing program share:
 //! ~/.local/share/noon/clock, a `name=value` a line. Whoever changes something takes the lock,
-//! reads the file anew if the other has written it, changes that and writes it again.
+//! reads the file anew if the other has written it, changes that and writes it again. Without the
+//! lock nothing is written: the change waits, and is put into what the other wrote meanwhile.
 
 const std = @import("std");
 const zui = @import("zui");
@@ -145,6 +146,43 @@ pub const State = struct {
         for (s.alarms.items()) |*a| if (a.id == id) return a;
         return null;
     }
+    fn find(s: *const State, id: u32) ?*const Alarm {
+        for (s.alarms.all()) |*a| if (a.id == id) return a;
+        return null;
+    }
+
+    /// `theirs` with what was changed from `base` to `mine`: both began with `base`.
+    fn merged(base: *const State, mine: *const State, theirs: *const State) State {
+        var s = theirs.*;
+        inline for (.{ "warm", "dark", "twelve", "wake", "timer" }) |f| {
+            if (!std.meta.eql(@field(mine, f), @field(base, f))) @field(s, f) = @field(mine, f);
+        }
+        if (!std.mem.eql(u32, mine.cities.all(), base.cities.all())) s.cities = mine.cities;
+        const w = &mine.watch;
+        if (w.since != base.watch.since or w.sum != base.watch.sum or !std.mem.eql(i64, w.laps.all(), base.watch.laps.all())) s.watch = w.*;
+        for (base.alarms.all()) |*b| {
+            if (mine.find(b.id) != null) continue;
+            for (s.alarms.all(), 0..) |*a, i| if (a.id == b.id) {
+                s.alarms.remove(i);
+                break;
+            };
+        }
+        for (mine.alarms.all()) |*m| {
+            const b = base.find(m.id) orelse {
+                var new = m.*;
+                if (s.find(new.id) != null) new.id = s.freeId();
+                _ = s.alarms.add(new);
+                continue;
+            };
+            // The other deleted it: it stays deleted.
+            const a = s.alarm(m.id) orelse continue;
+            inline for (@typeInfo(Alarm).@"struct".field_names) |f| {
+                if (!std.meta.eql(@field(m, f), @field(b, f))) @field(a, f) = @field(m, f);
+            }
+        }
+        return s;
+    }
+
     pub fn freeId(s: *State) u32 {
         var id: u32 = 1;
         while (s.alarm(id) != null) id += 1;
@@ -289,11 +327,19 @@ pub const Store = struct {
     /// Its folder, or null: nothing is kept.
     folder: ?sys.Path = null,
     state: State = .{},
+    /// What the file held when it was last read or written. `state` is that and what couldn't be
+    /// saved yet.
+    base: State = .{},
     seen: sys.Version = .absent,
     lock: sys.fd_t = -1,
+    /// The other has the lock, and didn't let go of it in time.
+    busy: bool = false,
+    /// So long it waits for the lock. The other holds it until the disk has the file, which a busy
+    /// disk can take its time for. The window stands still meanwhile.
+    patience_ms: u32 = 200,
     /// Tells when the other program has written the file.
     notify: sys.fd_t = -1,
-    /// The last write went wrong. The change is kept here, and only here.
+    /// The last change couldn't be written. It is kept here, and only here, until a later one is.
     failed: bool = false,
     /// There is a file, and it couldn't be read. It is never written over.
     unread: bool = false,
@@ -311,6 +357,15 @@ pub const Store = struct {
         return s;
     }
     pub fn deinit(s: *Store) void {
+        // The last chance for what isn't saved.
+        if (s.failed) {
+            s.patience_ms = @max(s.patience_ms, 3000);
+            _ = s.begin();
+            s.commit();
+        }
+        s.quiet();
+    }
+    fn quiet(s: *Store) void {
         if (s.notify >= 0) sys.close(s.notify);
         s.notify = -1;
     }
@@ -320,7 +375,7 @@ pub const Store = struct {
         const f = &(s.folder orelse return);
         const fd = sys.check(linux.inotify_init1(linux.IN.NONBLOCK | linux.IN.CLOEXEC)) catch return;
         s.notify = @intCast(fd);
-        _ = sys.check(linux.inotify_add_watch(s.notify, f.z(), linux.IN.MOVED_TO | linux.IN.CLOSE_WRITE | linux.IN.ONLYDIR)) catch s.deinit();
+        _ = sys.check(linux.inotify_add_watch(s.notify, f.z(), linux.IN.MOVED_TO | linux.IN.CLOSE_WRITE | linux.IN.ONLYDIR)) catch s.quiet();
     }
     /// Something happened in the folder. True if the file is another one now.
     pub fn heard(s: *Store) bool {
@@ -345,27 +400,44 @@ pub const Store = struct {
             return false;
         };
         defer s.gpa.free(bytes);
-        s.state = .parse(bytes);
+        const mine = s.state;
+        const base = s.base;
+        s.base = .parse(bytes);
+        s.state = s.base;
         s.seen = seen;
         s.unread = false;
         s.mend();
+        if (s.failed) {
+            var was: [2]State = .{ base, mine };
+            for (&was) |*w| s.mendOne(w);
+            s.state = .merged(&was[0], &was[1], &s.base);
+        }
         return true;
     }
     fn mend(s: *Store) void {
-        if (s.boot != 0) s.state.mend(s.boot, @intCast(@divFloor(@as(i128, sys.wallNs()) - bootNs(), std.time.ns_per_ms)));
+        s.mendOne(&s.state);
+        s.mendOne(&s.base);
+    }
+    fn mendOne(s: *const Store, state: *State) void {
+        if (s.boot != 0) state.mend(s.boot, @intCast(@divFloor(@as(i128, sys.wallNs()) - bootNs(), std.time.ns_per_ms)));
     }
 
-    /// Before a change: nobody else changes the file until `commit`, and `state` is what is in it.
+    /// Before a change: nobody else changes the file until `commit`, and `state` is what is in it,
+    /// with what couldn't be saved before.
     pub fn begin(s: *Store) *State {
         std.debug.assert(s.lock < 0);
+        s.busy = false;
         // Somebody may have deleted the folder meanwhile.
         if (s.folder) |*f| if (sys.versionAt(f.z()) == .absent) sys.makePath(f.slice(), 0o700) catch {};
         if (s.path("lock")) |p| if (zui.os.private_file.forLock(p.z())) |fd| {
             s.lock = fd;
-            // The other holds it for a moment only.
-            var tries: usize = 0;
-            while (tries < 200) : (tries += 1) {
-                if (sys.tryLock(fd) catch break) break;
+            const until = sys.monoNs() + @as(u64, s.patience_ms) * std.time.ns_per_ms;
+            // Where files can't be locked it does without.
+            while (!(sys.tryLock(fd) catch true)) {
+                if (sys.monoNs() >= until) {
+                    s.busy = true;
+                    break;
+                }
                 sys.sleepNs(std.time.ns_per_ms);
             }
         } else |_| {};
@@ -399,6 +471,14 @@ pub const Store = struct {
             s.failed = true;
             return;
         };
+        if (s.busy) {
+            // The other may be writing right now, and one of the two would be lost.
+            var had: std.Io.Writer.Allocating = .init(s.gpa);
+            defer had.deinit();
+            const same = if (s.base.write(&had.writer)) |_| std.mem.eql(u8, w.written(), had.written()) else |_| false;
+            s.failed = !same;
+            return;
+        }
         if (s.unread and !s.putAside()) {
             s.failed = true;
             return;
@@ -407,7 +487,10 @@ pub const Store = struct {
         // the change.
         var seen: sys.Version = .unknown;
         s.failed = if (zui.os.private_file.replaceSeen(p.slice(), w.written(), &seen)) |_| false else |_| true;
-        if (!s.failed) s.seen = seen;
+        if (!s.failed) {
+            s.seen = seen;
+            s.base = s.state;
+        }
     }
 };
 
@@ -637,4 +720,110 @@ test "timer and stopwatch: stopping, going on, and never below nothing" {
     try testing.expectEqualSlices(i64, &.{ 2000, 2000 }, w.laps.all());
     // Someone set the PC's clock back.
     try testing.expectEqual(@as(i64, 3000), w.at(5));
+}
+
+test "a change made while the other has the file waits, and both are kept" {
+    const dir = try testing_dir.make("noon-busy");
+    defer testing_dir.removeTree(dir.slice()) catch {};
+    var a: Store = .init(testing.allocator, dir);
+    defer a.deinit();
+    var b: Store = .init(testing.allocator, dir);
+    defer b.deinit();
+    for ([_]*Store{ &a, &b }) |s| s.patience_ms = 5;
+    {
+        const s = a.begin();
+        s.timer.set(60_000);
+        for (1..5) |i| _ = s.alarms.add(.{ .id = @intCast(i), .hour = 7, .min = @intCast(i), .days = 1, .name = .from("Up") });
+        a.commit();
+    }
+    // a is writing: an alarm rang and was stopped, and another one was deleted.
+    {
+        const s = a.begin();
+        s.alarm(1).?.done = 50;
+        s.alarm(1).?.on = false;
+        s.alarms.remove(3);
+        s.timer.start(5000);
+    }
+    {
+        const s = b.begin();
+        s.warm = .pink;
+        s.alarm(1).?.name = .from("Later");
+        s.alarm(4).?.min = 40;
+        s.alarms.remove(1);
+        _ = s.alarms.add(.{ .id = 5, .hour = 9, .min = 0, .days = 2, .name = .from("New") });
+        b.commit();
+        try testing.expect(b.failed and b.busy);
+        // Looking changes nothing, and is no reason to say that something isn't saved.
+        var c: Store = .init(testing.allocator, dir);
+        defer c.deinit();
+        c.patience_ms = 5;
+        _ = c.begin();
+        c.commit();
+        try testing.expect(c.busy and !c.failed);
+    }
+    a.commit();
+    try testing.expect(!a.failed);
+    // What the other wrote comes in without what waits going out.
+    try testing.expect(b.refresh() and b.failed);
+    try testing.expect(b.state.warm == .pink and b.state.timer.end != 0);
+    _ = b.begin();
+    b.commit();
+    try testing.expect(!b.failed and !b.busy);
+    try testing.expect(a.refresh());
+    const s = &a.state;
+    try testing.expect(s.warm == .pink and s.timer.end != 0);
+    try testing.expectEqual(3, s.alarms.len);
+    try testing.expectEqualStrings("Later", s.alarm(1).?.name.slice());
+    try testing.expect(s.alarm(1).?.done == 50 and !s.alarm(1).?.on);
+    try testing.expect(s.alarm(2) == null and s.alarm(3) != null and s.alarm(4) == null);
+    try testing.expectEqualStrings("New", s.alarm(5).?.name.slice());
+}
+
+test "what is still waiting is saved at the end" {
+    const dir = try testing_dir.make("noon-end");
+    defer testing_dir.removeTree(dir.slice()) catch {};
+    var a: Store = .init(testing.allocator, dir);
+    defer a.deinit();
+    {
+        var b: Store = .init(testing.allocator, dir);
+        defer b.deinit();
+        b.patience_ms = 5;
+        a.begin().wake = false;
+        b.begin().warm = .pink;
+        b.commit();
+        try testing.expect(b.failed);
+        a.commit();
+    }
+    try testing.expect(a.refresh());
+    try testing.expect(a.state.warm == .pink and !a.state.wake);
+}
+
+test "two programs that change the file all the time lose nothing" {
+    const dir = try testing_dir.make("noon-both");
+    defer testing_dir.removeTree(dir.slice()) catch {};
+    const each = 60;
+    const work = struct {
+        fn f(d: sys.Path, first: u32) void {
+            var s: Store = .init(std.heap.page_allocator, d);
+            defer s.deinit();
+            // Less than a write takes: often it has to wait for the next one.
+            s.patience_ms = 1;
+            for (0..each) |i| {
+                const st = s.begin();
+                if (first == 0) st.warm = if (i % 2 == 0) .pink else .orange else st.wake = i % 2 == 0;
+                if (i < 20) _ = st.alarms.add(.{ .id = first + @as(u32, @intCast(i)) + 1, .hour = 1, .min = 1, .days = 1 }) else if (i < 40) {
+                    if (st.alarm(first + @as(u32, @intCast(i)) - 19)) |a| a.min = 30;
+                }
+                s.commit();
+            }
+        }
+    }.f;
+    const t = try std.Thread.spawn(.{}, work, .{ dir, 0 });
+    work(dir, 100);
+    t.join();
+    var s: Store = .init(testing.allocator, dir);
+    defer s.deinit();
+    try testing.expectEqual(40, s.state.alarms.len);
+    for (s.state.alarms.all()) |*a| try testing.expectEqual(30, a.min);
+    try testing.expect(s.state.warm == .orange and !s.state.wake);
 }
