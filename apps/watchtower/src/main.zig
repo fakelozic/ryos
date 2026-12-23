@@ -412,6 +412,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     var fonts: text.Fonts = .{};
     const loaded = try fonts_mod.desktop(&fonts, env);
+    fonts.emoji = text.desktop.emoji(env);
     var cache: text.GlyphCache = try .init(gpa, .{});
     defer cache.deinit();
     var icons: Icons = try .init(gpa, env);

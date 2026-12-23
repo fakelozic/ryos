@@ -27,7 +27,7 @@ const outlines = .{
     .disk = "M2 14l4-9h12l4 9v5H2zM2 14h20M6 16.5h.25m3 0h.25",
     .net = "M2 8a16 16 0 0 1 20 0M5 12a11 11 0 0 1 14 0m-11 4a6 6 0 0 1 8 0M12 20h.1",
     .inspect = "M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M12 2v4m0 12v4M2 12h4m12 0h4m-10 0h.1",
-    .info = "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5m0-9v.4",
+    .info = "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 10.3v6.8m0-10.25v.05",
     .line = "M1 17h6V9h6v4h5V6h5",
     .tree = "M4 4h5v5H4zM6 9v9h8m0-3h6v6h-6zM6 12h5l3-5m0-3h6v6h-6z",
     .download = "M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
@@ -88,9 +88,14 @@ pub fn add(list: *draw.List, s: draw.Scale, n: Name, box: draw.Rect, color: draw
         .pause => 3,
         else => if (heavy) 2.4 else 1.7,
     };
-    const r: draw.Rect = .{ .x = s.snap(box.x) / s.factor(), .y = s.snap(box.y) / s.factor(), .w = box.w, .h = box.h };
+    var r: draw.Rect = .{ .x = s.snap(box.x) / s.factor(), .y = s.snap(box.y) / s.factor(), .w = box.w, .h = box.h };
     var points = o.points;
-    sharpen(points[0..o.count], o.straight[0..o.count], width, r.w * s.factor() / field);
+    if (n == .info) {
+        // The ring goes where the "i" is sharp, in the middle of a pixel: moved alone, the "i" would
+        // stand beside the ring's middle. Capitals and digits have theirs in the middle of one too.
+        r.x = onMiddle(s, box.x + box.w / 2) - box.w / 2;
+        r.y = onMiddle(s, box.y + box.h / 2) - box.h / 2;
+    } else sharpen(points[0..o.count], o.straight[0..o.count], width, r.w * s.factor() / field);
     var contours: [16][]const [2]f32 = undefined;
     var from: usize = 0;
     for (o.ends[0..o.strokes], contours[0..o.strokes]) |end, *c| {
@@ -98,6 +103,11 @@ pub fn add(list: *draw.List, s: draw.Scale, n: Name, box: draw.Rect, color: draw
         from = end;
     }
     try list.path(r, .{ field, field }, contours[0..o.strokes], .{ .stroke = color, .stroke_width = width * r.w / field });
+}
+
+/// The middle of the device pixel that `at` is in.
+fn onMiddle(s: draw.Scale, at: f32) f32 {
+    return (@floor(at * s.factor()) + 0.5) / s.factor();
 }
 
 /// Moves straight lines `width` thick to the nearest whole pixels, of which there are `k` to one of
@@ -244,3 +254,28 @@ test "every symbol stays on its field" {
         for (o.points[0..o.count]) |p| for (p) |v| try std.testing.expect(v > 0 and v < field);
     }
 }
+
+test "the i stands in the middle of its ring, at any place and scale" {
+    const Canvas = draw.Canvas;
+    const n = 64;
+    for ([_]u32{ 120, 150, 180, 240 }) |per| for ([_]f32{ 14, 15 }) |size| for ([_]f32{ 8, 8.3, 8.5, 8.8 }) |at| {
+        const s: draw.Scale = .{ .per120 = per };
+        var l: draw.List = .init(std.testing.allocator);
+        defer l.deinit();
+        try add(&l, s, .info, .{ .x = at, .y = at, .w = size, .h = size }, .white, false);
+        var pixels: [n * n]u32 = @splat(0);
+        var c: Canvas = .init(&pixels, n, n, .argb8888, s);
+        var text: u8 = 0;
+        draw.replay(&c, &l, &.{.whole(n, n)}, .{ .text = .{ .ctx = &text, .drawRun = noText } });
+        // Left and right are alike, about the pixel the "i" is in.
+        const middle: usize = @intFromFloat(@floor((at + size / 2) * s.factor()));
+        for (0..n) |y| for (1..13) |d| {
+            const a: i32 = @intCast(pixels[y * n + middle - d] >> 24);
+            const b: i32 = @intCast(pixels[y * n + middle + d] >> 24);
+            try std.testing.expect(@abs(a - b) <= 3);
+        };
+        try std.testing.expect(pixels[middle * n + middle] >> 24 > 150);
+    };
+}
+
+fn noText(_: *anyopaque, _: *draw.Canvas, _: *const draw.list.Text, _: []const u8) void {}
