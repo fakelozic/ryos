@@ -248,9 +248,10 @@ const Page = struct {
         const k = &p.app.model.machine;
         const used = p.total(.mem);
         const swap = p.fact(.swap);
+        const free = p.app.model.available(p.t);
         b.specs(&.{
             .{ "In use", p.amount(.mem, used) },
-            .{ "Available", p.amount(.mem, k.memory - used) },
+            .{ "Available", p.amount(.mem, free) },
             .{ "Swap used", p.amount(.mem, swap) },
             .{ "Speed", if (k.memory_speed > 0) p.app.fmt("{d} MT/s", .{k.memory_speed}) else "—" },
             .{ "Slots used", if (k.slots > 0) p.app.fmt("{d} of {d}", .{ k.slots_used, k.slots }) else "—" },
@@ -270,7 +271,7 @@ const Page = struct {
         }
         b.line("Apps", p.amount(.mem, apps));
         b.line("Desktop and system services", p.amount(.mem, rest));
-        b.line("Available", p.amount(.mem, k.memory - used));
+        b.line("Available", p.amount(.mem, free));
         b.line("Memory stalls · 10 s", p.plain("{d:.2}%", p.fact(.stall_mem)));
         p.lower("Virtual memory");
         b.line("Page cache", p.amount(.mem, p.now.cached));

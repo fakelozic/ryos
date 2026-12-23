@@ -309,7 +309,7 @@ fn facts(ui: *Ui, app: *App, pal: *const Pal, W: f32, edge: f32, mid: f32) void 
             .{ "Power", plain(app, "{d:.0} W", m.fact(.cpu_watts, t)) },
         },
         .mem => .{
-            .{ "Available", known(app, .mem, k.memory - m.total(.mem, t)) },
+            .{ "Available", known(app, .mem, m.available(t)) },
             .{ "Installed", plain(app, "{d:.0} GB", k.installed) },
             .{ "Swap", known(app, .mem, m.fact(.swap, t)) },
             .{ "Speed", if (k.memory_speed > 0) app.fmt("{d} MT/s", .{k.memory_speed}) else null },

@@ -468,6 +468,12 @@ pub const Model = struct {
     }
 
     /// The wall clock at second `t`.
+    /// GB of memory not in use. In a virtual PC all there is may shrink, and what is in use is of a
+    /// second that may be long gone: never less than nothing.
+    pub fn available(m: *const Model, t: u64) f32 {
+        const used = m.total(.mem, t);
+        return if (std.math.isNan(used)) used else @max(0, m.machine.memory - used);
+    }
     pub fn wall(m: *const Model, t: u64) i64 {
         return m.walls[t % keep];
     }
@@ -640,6 +646,22 @@ test "without memory a second is lost, not the app, and the ones after it are ri
         if (lost == 0) return;
     }
     return error.NeverEnough;
+}
+
+test "memory that was there and is gone leaves none, never less" {
+    var m: Model = try .init(testing.allocator);
+    defer m.deinit();
+    var s: read.Sample = .{ .arena = .init(testing.allocator) };
+    defer s.arena.deinit();
+    s.machine.memory = 16;
+    s.fact(.mem).* = 12;
+    try m.take(&s);
+    try testing.expectEqual(@as(f32, 4), m.available(1));
+    s.machine.memory = 8;
+    s.fact(.mem).* = std.math.nan(f32);
+    try m.take(&s);
+    try testing.expectEqual(@as(f32, 0), m.available(1));
+    try testing.expect(std.math.isNan(m.available(2)));
 }
 
 test "a build that starts thousands of processes doesn't fill the memory" {
