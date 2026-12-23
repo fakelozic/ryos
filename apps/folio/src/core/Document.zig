@@ -431,6 +431,19 @@ pub fn isBoundary(d: *const Document, offset: usize) bool {
     return grapheme.isBoundary(d, offset);
 }
 
+/// How many ASCII bytes `r` begins with, or at least that many when it is in two pieces.
+pub fn asciiRun(d: *const Document, r: Range) usize {
+    const piece = d.bytes(r)[0];
+    const n = 32;
+    var i: usize = 0;
+    while (i + n <= piece.len) : (i += n) {
+        const v: @Vector(n, u8) = piece[i..][0..n].*;
+        if (@reduce(.Or, v) >= 0x80) break;
+    }
+    while (i < piece.len and piece[i] < 0x80) i += 1;
+    return i;
+}
+
 /// The grapheme clusters of `r` in order, each as its byte range. `r` starts on a boundary.
 pub fn clusters(d: *const Document, r: Range) Clusters {
     return .{ .doc = d, .at = r.start, .end = r.end };

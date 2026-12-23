@@ -16,6 +16,8 @@ inside scripts/window-sandbox.sh only (desk.py refuses elsewhere). The binary is
   folder   open a folder, click two files in the tree, type in both, save; `folio` alone brings the
            tabs back with the last one in front, and Ctrl+Tab goes to the other
   find     Ctrl+P, a word of a file nobody opened, Enter, type there, save
+  reading  Alt+R, Tab and Enter follow a link to a second note; its web address is given to the desktop
+           only after a question; back in the first note nothing has changed
   outside  another program changes the open file: it is loaded again by itself, and shown
   theme    Alt+T changes the colours at once, and the next start keeps them
   idle     with a folder open and nothing happening: no wakeups and no CPU for 5 s
@@ -375,6 +377,51 @@ def find():
     check("find", got == "one\ntwo\nthe small needle here\n" and status == 0, f"exit {status}, the file is {got!r}")
 
 
+def reading():
+    base = f"{work}/read"
+    os.makedirs(f"{base}/days", exist_ok=True)
+    first = "# One\n\nSee [the other](days/two.md).\n\n- [ ] task\n"
+    second = "# Two\n\nA [page](https://example.org/a?b=1&c=$HOME;x).\n"
+    for name, words in (("one.md", first), ("days/two.md", second)):
+        with open(f"{base}/{name}", "w") as f:
+            f.write(words)
+    # What a desktop opens addresses with, here: a file that notes them.
+    os.makedirs("/sandbox/bin", exist_ok=True)
+    noted = f"{work}/opened"
+    with open("/sandbox/bin/xdg-open", "w") as f:
+        f.write(f'#!/bin/sh\nprintf "%s\\n" "$#" "$1" >> {noted}\n')
+    os.chmod("/sandbox/bin/xdg-open", 0o755)
+    os.environ["PATH"] = "/sandbox/bin:/usr/bin"
+    app, _ = start(f"{base}/one.md", "reading")
+    held(ALT, CODES["r"])
+    time.sleep(0.3)
+    save_png(desk.shot(), f"/out/reading-{which}.png")
+    desk.key(TAB)
+    desk.key(ENTER)
+    time.sleep(0.3)
+    desk.key(TAB)
+    desk.key(ENTER)
+    time.sleep(0.5)
+    save_png(desk.shot(), f"/out/reading-asks-{which}.png")
+    early = os.path.exists(noted)
+    desk.key(ENTER)
+    time.sleep(1)
+    got = open(noted).read() if os.path.exists(noted) else ""
+    # Nothing is typed into a note that is read.
+    type_text("ix")
+    held(ALT, CODES["r"])
+    # The other note is there to be written in.
+    held(SHIFT, CODES["a"])
+    type_text(" more")
+    desk.key(ESC)
+    command("wqa")
+    status = finish(app)
+    texts = [open(f"{base}/{n}").read() for n in ("one.md", "days/two.md")]
+    changed = [line for line in texts[1].splitlines() if line not in second.splitlines()]
+    right = not early and got == "1\nhttps://example.org/a?b=1&c=$HOME;x\n" and texts[0] == first and len(changed) == 1 and changed[0].endswith(" more")
+    check("reading", right and status == 0, f"exit {status}, opened {got!r}{' before it asked' if early else ''}, notes {texts}")
+
+
 def outside():
     path = f"{work}/outside.md"
     with open(path, "w") as f:
@@ -443,7 +490,7 @@ def idle():
     check("idle", a == b, f"in 5 s {b[0] - a[0]} ticks of CPU, {b[1] - a[1]} wakeups")
 
 
-for test in (typing, click, wheel, title, killed, stopped, select, folder, find, outside, theme, idle):
+for test in (typing, click, wheel, title, killed, stopped, select, folder, find, reading, outside, theme, idle):
     try:
         test()
     except Exception as e:  # one broken check mustn't hide the others

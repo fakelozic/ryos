@@ -477,7 +477,16 @@ pub fn column(e: *const Editor) usize {
 fn columnOf(e: *const Editor, offset: usize) usize {
     var at = e.doc.lineStart(e.doc.lineOf(offset));
     var n: usize = 0;
-    while (at < offset) : (n += 1) at = e.doc.clusterEnd(at);
+    while (at < offset) : (n += 1) {
+        // Letter after letter of ASCII, each a character of its own: a line can be megabytes long, and the
+        // status bar asks this for every frame. The last one could have an accent after it.
+        const plain = e.doc.asciiRun(.{ .start = at, .end = offset });
+        if (plain > 1) {
+            at += plain - 1;
+            n += plain - 1;
+        }
+        at = e.doc.clusterEnd(at);
+    }
     return n;
 }
 

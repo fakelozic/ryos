@@ -73,6 +73,30 @@ test "reading and going back changes nothing at all" {
     try w.expectText(bytes);
 }
 
+test "the file gets shorter while it is read" {
+    for ([_][]const u8{ "n/a.txt", "n/a.md" }) |name| {
+        const bytes = try long(60);
+        defer gpa.free(bytes);
+        var w: World = undefined;
+        try w.init(&.{.{ name, bytes }});
+        defer w.deinit();
+        try w.start(.{ .files = &.{name} });
+        w.alt('r');
+        w.keys("G");
+        try w.frame();
+        try testing.expect(w.app.reader.top.unit > 100);
+        try w.write(name, "one\n\ntwo\n");
+        w.app.lookAround();
+        try w.frame();
+        try w.expectText("one\n\ntwo\n");
+        try testing.expect(w.app.tab.reading);
+        try testing.expect(w.app.reader.place() == null);
+        w.alt('r');
+        try w.frame();
+        try w.expectText("one\n\ntwo\n");
+    }
+}
+
 /// The number of the part at the top of a view, by the place in the source it shows there.
 fn partAt(bytes: []const u8, at: usize) usize {
     const head = std.mem.findLast(u8, bytes[0..@min(at + 3, bytes.len)], "## Part ") orelse return 0;
@@ -378,8 +402,18 @@ test "anything can be read: whatever is laid out comes from the text, and places
         const markdown = r.uintLessThan(u8, 5) != 0;
         rd.sync(&v, &doc, 1, markdown);
         for (0..12) |_| {
-            _ = switch (r.uintLessThan(u8, 5)) {
+            _ = switch (r.uintLessThan(u8, 6)) {
                 0 => rd.scrollTo(r.boolean()),
+                // Another program changed the file.
+                5 => v: {
+                    const from = doc.floorBoundary(r.uintAtMost(usize, doc.len()));
+                    const to = doc.floorBoundary(r.intRangeAtMost(usize, from, doc.len()));
+                    doc.begin(0);
+                    try doc.replace(.{ .start = from, .end = to }, if (r.boolean()) "" else "- new\n\n> text\n");
+                    try doc.commit();
+                    rd.sync(&v, &doc, 1, markdown);
+                    break :v true;
+                },
                 1 => v: {
                     rd.stepLink(r.boolean());
                     break :v true;

@@ -433,6 +433,26 @@ test "the wheel scrolls by rows, a touchpad by pixels, and neither moves the cur
     try testing.expect(f.app.view.top_line <= 1);
 }
 
+test "the column shown is the count of characters, in a very long line too" {
+    var prng: std.Random.DefaultPrng = .init(5);
+    const r = prng.random();
+    const parts = [_][]const u8{ "words ", "a", "e\u{301}", "\u{65E5}\u{672C}", "\u{1F468}\u{200D}\u{1F469}", "\u{1F1EE}\u{1F1F3}", "\t", "  ", "\u{628}\u{64E}", "**x**", "\u{1F44D}\u{1F3FD}", "\u{915}\u{94D}\u{937}", "x\u{200B}y", "\u{7F}\u{85}" };
+    var line: std.ArrayList(u8) = .empty;
+    defer line.deinit(std.testing.allocator);
+    while (line.items.len < 150_000) try line.appendSlice(std.testing.allocator, parts[r.uintLessThan(usize, parts.len)]);
+    var f: Fixture = undefined;
+    try f.init(line.items);
+    defer f.deinit();
+    const t = f.app.tab;
+    for (0..80) |i| {
+        t.ed.place(r.uintAtMost(usize, t.doc.len()));
+        if (i % 9 == 8) f.app.typed("ie\u{301}x", 0);
+        f.app.after(true);
+        try testing.expectEqual(t.ed.column(), f.app.columnShown());
+        if (t.ed.mode == .insert) _ = try t.ed.input(.named(.escape));
+    }
+}
+
 test "a click places the cursor where the view drew that character" {
     var f: Fixture = undefined;
     try f.init("first line\nsecond line\n");

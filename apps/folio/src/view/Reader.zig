@@ -168,6 +168,8 @@ cache: std.AutoHashMapUnmanaged(u32, *Laid) = .empty,
 columns: std.AutoHashMapUnmanaged(u32, []f32) = .empty,
 top: Anchor = .{},
 painted: ?Anchor = null,
+/// `place` of then. When the text changed under it, the units can't tell any more.
+last: ?Place = null,
 shown: ?Anchor = null,
 /// What is marked, from where it began to where it is now.
 marked: ?[2]Pos = null,
@@ -239,7 +241,10 @@ pub fn sync(r: *Reader, view: *const View, doc: *Document, tab: u32, markdown: b
         }
         return;
     }
-    const kept = if (r.doc != null and r.tab == tab and r.markdown == markdown and r.made.width > 0) r.place() else null;
+    const kept = if (r.doc != null and r.tab == tab and r.markdown == markdown and r.made.width > 0)
+        (if (same) r.place() else r.last)
+    else
+        null;
     r.forget();
     r.area_h = high;
     r.made = made;
@@ -252,6 +257,7 @@ pub fn sync(r: *Reader, view: *const View, doc: *Document, tab: u32, markdown: b
         r.focus = null;
         r.clicked = null;
         r.painted = null;
+        r.last = null;
         r.shown = null;
         r.read() catch {
             // Not even the memory for its parts: as plain text it needs none.
@@ -1012,6 +1018,7 @@ pub fn place(r: *Reader) ?Place {
 pub fn show(r: *Reader, p: Place) void {
     const i = r.unitAt(p.at);
     const l = r.laid(i);
+    r.last = p;
     r.top = .{ .unit = i, .y = p.y - l.above - rowTop(l, l.placeOf(p.at)) };
     r.settle();
 }
@@ -1172,6 +1179,7 @@ pub fn toHeading(r: *Reader, name: []const u8) bool {
     for (r.units.items, 0..) |u, i| {
         const b = r.blockOf(u) orelse continue;
         if (b.kind != .heading) continue;
+        if (r.cache.count() > max_cached) r.forgetFar();
         const l = r.laid(@intCast(i));
         if (!std.mem.eql(u8, slug(l.text.items, &buf), name)) continue;
         r.top = .{ .unit = @intCast(i), .y = 0 };
@@ -1310,6 +1318,7 @@ pub fn paint(r: *Reader, view: *const View, list: *draw.List) error{OutOfMemory}
         y += l.whole();
     }
     r.painted = r.top;
+    r.last = r.place();
 }
 
 fn paintUnit(r: *Reader, view: *const View, list: *draw.List, c: Rect, i: u32, l: *const Laid, unit_y: f32) !void {

@@ -60,6 +60,8 @@ painter: source.Painter = .{},
 theme: *const theme_mod.Theme = &theme_mod.gruvbox,
 m: metrics.Metrics = metrics.Metrics.forSize(0, 0, .{}),
 gutter: metrics.Gutter = .{ .width = 0, .numbers_right = 0 },
+/// It was told its size. Before, nothing is laid out (a long line takes a while), and nothing scrolls.
+sized: bool = false,
 /// The first line on screen, and where its top is, in pixels from the editor's top. Only line
 /// 0 can sit below the top (by its padding, `pad_top`).
 top_line: usize = 0,
@@ -128,18 +130,24 @@ fn docStyle(v: *const View) text.Style {
 
 /// Sets the window's logical size and what is shown in it. Wrapping and the sizes follow it.
 pub fn resize(v: *View, doc: *const Document, cursor: usize, width: f32, height: f32, parts: metrics.Parts) void {
-    const kept = v.keep(doc, cursor);
+    const first = !v.sized;
+    const kept = if (first) null else v.keep(doc, cursor);
+    v.sized = true;
     v.m = .forSize(width, height, parts);
     v.digits = 0;
     // The font's size may be another: nothing laid out holds.
     v.staleAll();
     v.sync(doc);
-    v.keepAt(doc, kept);
+    if (!first) v.keepAt(doc, kept);
 }
 
 /// Changes what the text is written in. The same text stays in the same place.
 pub fn setFamily(v: *View, doc: *const Document, cursor: usize, family: Family) void {
     if (family == v.family) return;
+    if (!v.sized) {
+        v.family = family;
+        return;
+    }
     const kept = v.keep(doc, cursor);
     v.family = family;
     v.staleAll();
@@ -150,6 +158,10 @@ pub fn setFamily(v: *View, doc: *const Document, cursor: usize, family: Family) 
 /// Reads the text as Markdown, or not (its file got another name).
 pub fn setMarkdown(v: *View, doc: *const Document, cursor: usize, markdown: bool) void {
     if (markdown == v.markdown) return;
+    if (!v.sized) {
+        v.markdown = markdown;
+        return;
+    }
     const kept = v.keep(doc, cursor);
     v.markdown = markdown;
     v.staleAll();
@@ -273,7 +285,7 @@ pub fn sync(v: *View, doc: *const Document) void {
         pl.top_line = last;
         pl.top_y = 0;
     };
-    v.settle(doc);
+    if (v.sized) v.settle(doc);
 }
 
 fn forgetAll(v: *View) void {
@@ -371,6 +383,7 @@ fn lineBytes(v: *View, doc: *const Document, line: usize) []const u8 {
 
 /// Line `line` laid out (cached). Out of memory gives an empty line, so drawing goes on.
 pub fn lineLayout(v: *View, doc: *const Document, line: usize) *const LineLayout {
+    if (!v.sized) return v.emptyLayout();
     const cached = v.cache.get(line);
     // An edit far above can begin or end the code this line is in.
     const in_code = v.markdown and v.fences.has(v.gpa, doc, line);
@@ -478,6 +491,7 @@ fn lowest(v: *View, doc: *const Document) Anchor {
 
 /// Scrolls as little as needed to show the row the cursor is on.
 pub fn reveal(v: *View, doc: *const Document, cursor: usize) void {
+    if (!v.sized) return;
     const line = doc.lineOf(cursor);
     const at: u32 = @intCast(cursor - doc.lineRange(line).start);
     const row: f32 = @floatFromInt(v.lineLayout(doc, line).caret(at).row);
@@ -506,6 +520,7 @@ pub fn reveal(v: *View, doc: *const Document, cursor: usize) void {
 
 /// Scrolls the row the cursor is on to the top, the middle or the bottom (`zt`, `zz`, `zb`).
 pub fn placeRow(v: *View, doc: *const Document, cursor: usize, where: core.vim.PlaceRow) void {
+    if (!v.sized) return;
     const line = doc.lineOf(cursor);
     const row: f32 = @floatFromInt(v.lineLayout(doc, line).caret(@intCast(cursor - doc.lineStart(line))).row);
     const spare = @max(v.m.editorHeight() - v.m.line_h, 0);

@@ -72,7 +72,9 @@ const shots = [_]Shot{
     .{ .name = "read-1280x800", .size = .{ 1280, 800 }, .setup = read, .folder = true },
     .{ .name = "read-920x724", .size = .{ 920, 724 }, .setup = read },
     .{ .name = "read-500x724", .size = .{ 500, 724 }, .setup = read, .folder = true },
+    .{ .name = "read-728x724", .size = .{ 728, 724 }, .setup = read },
     .{ .name = "kinds-1280x1500", .size = .{ 1280, 1500 }, .setup = kinds },
+    .{ .name = "light-1280x1500", .size = .{ 1280, 1500 }, .setup = kindsLight },
     .{ .name = "source-1280x1500", .size = .{ 1280, 1500 }, .setup = kindsSource },
     .{ .name = "focus-1280x800", .size = .{ 1280, 800 }, .setup = focus, .folder = true },
 };
@@ -276,6 +278,13 @@ const every_kind =
     \\![a picture](pines.png) stays as it is written.
     \\
 ;
+
+fn kindsLight(a: *App) !void {
+    try kindsSource(a);
+    try enter(a, ":colo dawn");
+    try enter(a, ":font ubuntu");
+    try read(a);
+}
 
 fn kindsSource(a: *App) !void {
     const d = &a.tab.doc;

@@ -209,6 +209,9 @@ search: Search,
 /// The link the button went down on, and the one under the pointer.
 link: ?Reader.LinkRef = null,
 over_link: ?Reader.LinkRef = null,
+/// The column last shown, and of what.
+column: usize = 0,
+column_of: struct { tab: u32 = 0, version: u64 = 0, cursor: usize = std.math.maxInt(usize) } = .{},
 /// The link a question is about.
 asked_link: ?reading.Asked = null,
 /// Opens an address in another program. Null in tests: nothing does.
@@ -484,6 +487,19 @@ pub fn note(a: *App, t: *Tab) void {
     if (a.recovery) |*rec| rec.note(&t.copy, &t.doc, sys.monoNs());
 }
 
+/// `Editor.column` of the cursor, for the status bar. A long line isn't counted from its start for every
+/// frame: its layout knows.
+pub fn columnShown(a: *App) usize {
+    const t = a.tab;
+    const now: @TypeOf(a.column_of) = .{ .tab = t.id, .version = t.doc.version, .cursor = t.ed.cursor };
+    if (std.meta.eql(now, a.column_of)) return a.column;
+    const line = t.doc.lineOf(t.ed.cursor);
+    const at = t.ed.cursor - t.doc.lineStart(line);
+    a.column = if (at < 1 << 15 or t.reading) t.ed.column() else a.view.lineLayout(&t.doc, line).column(@intCast(at));
+    a.column_of = now;
+    return a.column;
+}
+
 /// Fills `list` with the window.
 pub fn paint(a: *App, list: *draw.List) !void {
     const t = a.tab;
@@ -520,7 +536,7 @@ pub fn paint(a: *App, list: *draw.List) !void {
         .words = t.words.count(),
         .kind = t.kind,
         .line = t.doc.lineOf(ed.cursor) + 1,
-        .column = ed.column() + 1,
+        .column = a.columnShown() + 1,
         .lines = t.doc.lineCount(),
         .over = switch (a.over) {
             .none => .none,

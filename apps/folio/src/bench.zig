@@ -1,6 +1,6 @@
 //! `zig build bench -Doptimize=ReleaseSafe`: what each input costs Folio's own code while writing
-//! (PLAN §6 "Typical writing": a warm 100 KiB note at 1080p, edits, cursor travel and scrolling
-//! measured apart). One sample is one input as the window handles it: the app takes it, the view
+//! (PLAN §6 "Typical writing": a warm 100 KiB note at 1080p, edits, cursor travel scrolling
+//! and reading measured apart). One sample is one input as the window handles it: the app takes it, the view
 //! is painted into the draw list, zui's damage tracker compares it with the last list, and the
 //! damaged pixels are drawn again, all at 1920×1080, 1×. Not measured here: the compositor, the
 //! frame callback wait and the commit (a window test's work), so these are not displayed frames.
@@ -35,12 +35,14 @@ const Workload = enum {
     edits,
     cursor,
     scroll,
+    read,
 
     fn label(w: Workload) []const u8 {
         return switch (w) {
             .edits => "edits (Insert mode: letters, spaces, Enter)",
             .cursor => "cursor (j, l, k, h, on screen)",
             .scroll => "scroll (one wheel notch, down then up)",
+            .read => "scroll in the reading view",
         };
     }
 };
@@ -120,6 +122,7 @@ const Screen = struct {
     pixels: []u32,
     canvas: draw.Canvas,
     renderer: zui.text.Renderer,
+    frames: usize = 0,
 
     fn frame(s: *Screen, a: *App) !void {
         if (!a.changed) return;
@@ -127,6 +130,8 @@ const Screen = struct {
         const region = try s.damage.compute(&s.list, .one, width, height);
         draw.replay(&s.canvas, &s.list, region.items(), .{ .text = s.renderer.textRenderer() });
         a.changed = false;
+        a.presented();
+        s.frames += 1;
     }
 };
 
@@ -142,7 +147,7 @@ fn input(a: *App, w: Workload, i: usize) void {
             2 => "k",
             else => "h",
         }, 0),
-        .scroll => {
+        .scroll, .read => {
             const r = a.view.editorRect();
             a.wheel(r.x + r.w / 2, r.y + r.h / 2, if (i / 20 % 2 == 0) 120 else -120, 0);
         },
@@ -157,6 +162,7 @@ fn begin(a: *App, w: Workload) void {
     a.tab.ed.place(a.tab.doc.lineRange(a.view.top_line + 3).start);
     a.after(true);
     if (w == .edits) a.typed("i", 0);
+    if (w == .read) a.key(&.{ .key = .r, .state = .pressed, .sym = 'r', .mods = .{ .alt = true } });
 }
 
 const Run = struct { p50: f64, p95: f64, p99: f64, max: f64, allocs: f64 };
@@ -262,7 +268,10 @@ pub fn main(init: std.process.Init) !void {
     for (std.enums.values(Workload)) |w| {
         begin(&app, w);
         try screen.frame(&app);
+        const frames = screen.frames;
         _ = try measure(&app, &screen, &counting, w, times[0..warmup]);
+        // An input that draws nothing measures nothing.
+        if (screen.frames - frames < warmup / 2) return error.NothingDrawn;
         var p95: [runs]f64 = @splat(0);
         for (0..runs) |r| {
             const got = try measure(&app, &screen, &counting, w, times);

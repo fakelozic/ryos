@@ -124,6 +124,30 @@ test "place: onto a boundary, off the line's end in Normal mode, anywhere in Ins
     try testing.expectEqual(@as(usize, 2), e.column());
 }
 
+test "the column is the count of characters before the cursor, whatever they are" {
+    var prng: std.Random.DefaultPrng = .init(31);
+    const r = prng.random();
+    const parts = [_][]const u8{ "a", "plain words that go on for more than one step of the count, ", "\t", "\r", "e\u{301}", "\u{301}", "\u{65E5}", "\u{1F468}\u{200D}\u{1F469}", "\u{1F1EE}\u{1F1F3}" };
+    for (0..300) |_| {
+        var f: Fixture = try .init("first\n");
+        defer f.deinit();
+        const d = f.doc;
+        for (0..r.uintLessThan(usize, 25)) |_| {
+            // Anywhere, so that the gap is anywhere too.
+            const at = @max(6, d.floorBoundary(r.uintAtMost(usize, d.len())));
+            try d.replace(.{ .start = at, .end = at }, parts[r.uintLessThan(usize, parts.len)]);
+        }
+        var n: usize = 0;
+        var at: usize = 6;
+        while (true) : (n += 1) {
+            f.ed.cursor = at;
+            try testing.expectEqual(n, f.ed.column());
+            if (at == d.len()) break;
+            at = d.clusterEnd(at);
+        }
+    }
+}
+
 test "command line: what it shows, and Backspace by characters" {
     var f: Fixture = try .init("");
     defer f.deinit();
