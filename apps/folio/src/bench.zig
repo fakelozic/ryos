@@ -154,7 +154,7 @@ fn input(a: *App, w: Workload, i: usize) void {
 fn begin(a: *App, w: Workload) void {
     const esc: zui.input.KeyEvent = .{ .key = .escape, .state = .pressed, .sym = zui.input.keys.keysym.escape };
     a.key(&esc);
-    a.ed.place(a.doc.lineRange(a.view.top_line + 3).start);
+    a.tab.ed.place(a.tab.doc.lineRange(a.view.top_line + 3).start);
     a.after(true);
     if (w == .edits) a.typed("i", 0);
 }
@@ -238,7 +238,7 @@ pub fn main(init: std.process.Init) !void {
     try app.init(gpa, io, std.Io.Dir.cwd(), "bench.md", note, null, &fonts, "JetBrains Mono");
     defer app.deinit();
     app.resize(width, height);
-    try out.print("note: {d:.1} KiB, {d} lines, seed 0x{x}; {d}x{d} at 1x, the embedded JetBrains Mono\n", .{ @as(f64, @floatFromInt(note.len)) / 1024, app.doc.lineCount(), seed, width, height });
+    try out.print("note: {d:.1} KiB, {d} lines, seed 0x{x}; {d}x{d} at 1x, the embedded JetBrains Mono\n", .{ @as(f64, @floatFromInt(note.len)) / 1024, app.tab.doc.lineCount(), seed, width, height });
     try out.writeAll("one input: the app takes it, paints the view, zui finds the damage, the damaged pixels are drawn\n" ++
         "(Folio's CPU work only: no compositor, no frame wait, no commit; not displayed frames)\n\n");
 

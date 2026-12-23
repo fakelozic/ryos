@@ -184,9 +184,9 @@ fn run(io: Io, environ: std.process.Environ, path: []const u8, started: u64) u8 
     openDocument(&app, gpa, io, dir, path, &held, identity, &fonts, font.name()) catch return oom(io);
     defer app.deinit();
     // Before the rescue note, which matters more and so is the one left showing.
-    if (font.unsure) app.ed.say(.info, "fontconfig's fc-match didn't answer within a second, so the font is {s} for now", .{font.name()});
+    if (font.unsure) app.tab.ed.say(.info, "fontconfig's fc-match didn't answer within a second, so the font is {s} for now", .{font.name()});
     var found_copy: rescue.Copy = .{};
-    sayRescued(&app.ed, rescue.find(io, path, env, &found_copy), found_copy.path());
+    sayRescued(&app.tab.ed, rescue.find(io, path, env, &found_copy), found_copy.path());
 
     // From here a stop signal waits for the loop, which rescues unsaved changes first. (After
     // the font lookup: a child started with these blocked would keep them blocked.)
@@ -207,6 +207,10 @@ fn run(io: Io, environ: std.process.Environ, path: []const u8, started: u64) u8 
     defer window.deinit();
     var loop: surface.Loop = .init(&display.conn);
     if (stops) |fd| window.watchStops(&loop, fd) catch {};
+    // Without a clipboard folio still works: only pasting says there is nothing.
+    var clipboard: ?input.Clipboard = input.Clipboard.init(gpa, &display.conn, &display.globals, seat.id) catch null;
+    defer if (clipboard) |*c| c.deinit();
+    if (clipboard) |*c| window.useClipboard(&loop, c) catch {};
     window.trace = if (trace) started else null;
     const ran = loop.run(&window);
     if (window.stopped_by) |sig| {
@@ -226,7 +230,7 @@ fn run(io: Io, environ: std.process.Environ, path: []const u8, started: u64) u8 
 /// folio must stop now, saying `why` on stderr: unsaved changes go to a rescue copy first.
 /// Returns `status`.
 fn stopNow(io: Io, env: sys.Environ, app: *const App, why: []const u8, status: u8) u8 {
-    say(io, .stderr(), rescueLine(io, env, app.path, &app.doc, why).slice());
+    say(io, .stderr(), rescueLine(io, env, app.tab.path, &app.tab.doc, why).slice());
     return status;
 }
 
@@ -356,7 +360,9 @@ test "stopping: a clean file says why; unsaved changes go to a rescue copy, name
 test "the note on opening a file with rescue copies names the newest and counts them" {
     var doc: core.Document = try .init(std.testing.allocator, "");
     defer doc.deinit();
-    var ed: core.Editor = .init(std.testing.allocator, &doc);
+    var shared: core.Shared = .init(std.testing.allocator);
+    defer shared.deinit();
+    var ed: core.Editor = .init(std.testing.allocator, &doc, &shared);
     defer ed.deinit();
     sayRescued(&ed, 0, "/n/#a.md#");
     try std.testing.expectEqualStrings("", ed.message.text());
@@ -389,7 +395,7 @@ test "an opened file is held once, by its document, not twice for the session (r
         try openDocument(&app, gpa, io, tmp.dir, "big.md", &held, found.file.identity, &fonts, "JetBrains Mono");
         defer app.deinit();
         try std.testing.expect(held == null);
-        const whole = try app.doc.copy(std.testing.allocator, .{ .start = 0, .end = app.doc.len() });
+        const whole = try app.tab.doc.copy(std.testing.allocator, .{ .start = 0, .end = app.tab.doc.len() });
         defer std.testing.allocator.free(whole);
         try std.testing.expectEqualSlices(u8, text, whole);
         // The document: the text with its gap (1/16 more) and the line starts (1/8 more here).

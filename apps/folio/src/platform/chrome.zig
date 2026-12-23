@@ -350,7 +350,7 @@ fn viewBands(w: f32, h: f32, scale: draw.Scale) ![2]Band {
     view.resize(&doc, w, h);
     const window = draw.canvas.Shape.init((draw.Rect{ .w = w, .h = h }).snap(scale), scale.px(radius), exponent);
     const tab = draw.canvas.Shape.init(view.tabRect("notes.md").snap(scale), scale.px(view.m.tab_radius), View.curve_exponent);
-    const badge = draw.canvas.Shape.init(view.badgeRect(.insert).snap(scale), scale.px(view.m.badge_radius), View.badge_exponent);
+    const badge = draw.canvas.Shape.init(view.badgeRect(.insert, true).snap(scale), scale.px(view.m.badge_radius), View.badge_exponent);
     return .{ band(window, tab, .top_left), band(window, badge, .bottom_left) };
 }
 

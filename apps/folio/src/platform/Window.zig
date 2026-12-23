@@ -28,6 +28,7 @@ const std = @import("std");
 const zui = @import("zui");
 const App = @import("../App.zig");
 const chrome = @import("chrome.zig");
+const core = @import("core");
 
 const draw = zui.draw;
 const text = zui.text;
@@ -43,6 +44,9 @@ pub const first_size: [2]u32 = .{ 1280, 800 };
 pub const least_size: [2]u32 = .{ 420, 280 };
 /// After a failed frame, the next try (unless a message comes first).
 pub const retry_ns: u64 = 100 * std.time.ns_per_ms;
+/// Presses this close in time and place are a double or a triple click (GTK's and Qt's 400 ms).
+const multi_ms: u32 = 400;
+const multi_px: f32 = 4;
 /// Frames failing this long end the loop.
 pub const give_up_ns: u64 = 5 * std.time.ns_per_s;
 
@@ -92,6 +96,10 @@ give_up_after: u64 = give_up_ns,
 stops: ?struct { fd: sys.fd_t, slot: usize } = null,
 /// The stop signal that ended the loop.
 stopped_by: ?u32 = null,
+/// The clipboard, and the text on its way from another app (`useClipboard`).
+clip: ?struct { it: *input.Clipboard, loop: *surface.Loop, slot: usize, reading: ?struct { it: input.clipboard.Reading, slot: usize } = null } = null,
+/// The last left press, to count the clicks in one place.
+last_press: ?struct { time: u32, x: f32, y: f32, count: u8 } = null,
 
 pub const Options = struct {
     size: [2]u32 = first_size,
@@ -109,7 +117,7 @@ pub fn init(w: *Window, gpa: std.mem.Allocator, display: *surface.Display, seat:
         .damage = .init(gpa),
         .renderer = .{ .fonts = app.view.fonts, .cache = cache },
         .started_ns = sys.monoNs(),
-        .titled_dirty = app.doc.dirty(),
+        .titled_dirty = app.tab.doc.dirty(),
     };
     errdefer w.list.deinit();
     errdefer w.damage.deinit();
@@ -125,6 +133,8 @@ pub fn init(w: *Window, gpa: std.mem.Allocator, display: *surface.Display, seat:
 }
 
 pub fn deinit(w: *Window) void {
+    w.dropReading();
+    w.app.clip = null;
     w.toplevel.deinit();
     w.damage.deinit();
     w.list.deinit();
@@ -133,6 +143,68 @@ pub fn deinit(w: *Window) void {
 /// Ends the loop when a stop signal comes: `fd` is from `zui.os.signals.block`.
 pub fn watchStops(w: *Window, loop: *surface.Loop, fd: sys.fd_t) !void {
     w.stops = .{ .fd = fd, .slot = try loop.add(fd, std.os.linux.POLL.IN) };
+}
+
+/// Copies to and pastes from `clipboard`, which is on the seat's connection.
+pub fn useClipboard(w: *Window, loop: *surface.Loop, clipboard: *input.Clipboard) !void {
+    w.clip = .{ .it = clipboard, .loop = loop, .slot = try loop.add(clipboard.fd, std.os.linux.POLL.IN) };
+    w.app.clip = .{ .ctx = w, .copy = copyText, .paste = pasteText, .drop = dropPaste };
+}
+
+fn copyText(ctx: *anyopaque, words: []const u8) anyerror!void {
+    const w: *Window = @ptrCast(@alignCast(ctx));
+    try w.clip.?.it.copy(.{ .text = words }, w.seat.lastSerial());
+}
+
+fn pasteText(ctx: *anyopaque) anyerror!App.Clip.Pasted {
+    const w: *Window = @ptrCast(@alignCast(ctx));
+    const c = &w.clip.?;
+    w.dropReading();
+    switch (try c.it.paste(.text, core.disk.max_bytes)) {
+        .none => return .none,
+        // It is from `gpa`, the app's too.
+        .now => |words| return .{ .now = words },
+        .reading => |got| {
+            var reading = got;
+            errdefer reading.deinit();
+            const slot = try c.loop.add(reading.fd, std.os.linux.POLL.IN);
+            c.reading = .{ .it = reading, .slot = slot };
+            return .later;
+        },
+    }
+}
+
+fn dropPaste(ctx: *anyopaque) void {
+    const w: *Window = @ptrCast(@alignCast(ctx));
+    w.dropReading();
+}
+
+fn dropReading(w: *Window) void {
+    const c = if (w.clip) |*c| c else return;
+    if (c.reading) |*reading| {
+        c.loop.remove(reading.slot);
+        reading.it.deinit();
+        c.reading = null;
+    }
+}
+
+/// What the clipboard has to do now: bytes for other apps, and the text coming in.
+fn stepClipboard(w: *Window, now: u64) void {
+    const c = if (w.clip) |*c| c else return;
+    c.it.step(now);
+    c.loop.wakeAt(c.it.deadline());
+    const reading = if (c.reading) |*r| r else return;
+    const whole = reading.it.step(now) catch |err| {
+        w.dropReading();
+        return w.app.pasteFailed(err);
+    };
+    if (!whole) return c.loop.wakeAt(reading.it.until);
+    // What was typed since may paste again, so this one ends first.
+    var it = reading.it;
+    c.loop.remove(reading.slot);
+    c.reading = null;
+    defer it.deinit();
+    w.app.pasteArrived(it.got.items);
 }
 
 /// One Wayland message, on the one connection both the window and the seat use.
@@ -152,6 +224,7 @@ pub fn handleDisplay(w: *Window, m: zui.wl.Message) !void {
 
 /// A message for the seat, then the text it committed.
 pub fn handleSeat(w: *Window, m: zui.wl.Message) !void {
+    if (w.clip) |c| try c.it.handle(m);
     if (try w.seat.handle(m)) |event| try w.take(event);
     w.takeCommits();
 }
@@ -192,14 +265,20 @@ fn pointer(w: *Window, f: *const input.pointer.Frame) !void {
     if (f.target() != window) return;
     // The edges resize before anything inside sees the press.
     for (f.buttons()) |b| {
-        if (!b.pressed or b.code != input.pointer.button.left) continue;
+        if (b.code != input.pointer.button.left) continue;
+        if (!b.pressed) {
+            w.app.release();
+            continue;
+        }
         if (w.edge != 0) return w.toplevel.resize(w.seat.id, b.serial, w.edge);
-        switch (w.app.press(b.x, b.y)) {
+        switch (w.app.press(b.x, b.y, .{ .count = w.clicks(f.time, b.x, b.y), .shift = w.seat.keyboard.mods.shift })) {
             .none => {},
             .move => try w.toplevel.move(w.seat.id, b.serial),
         }
     }
+    if (f.cancelled) w.app.release();
     if (f.moved or f.entered) w.app.hover(f.x, f.y);
+    if (f.moved) w.app.dragTo(f.x, f.y);
     if (f.surface == window) {
         // The I-beam only where a click places the cursor.
         const want: input.cursor.Shape = chrome.cursor(w.edge) orelse
@@ -216,6 +295,16 @@ fn pointer(w: *Window, f: *const input.pointer.Frame) !void {
     if (s.steps120[1] != 0 or s.dy != 0) w.app.wheel(f.x, f.y, s.steps120[1], s.dy);
 }
 
+/// The how manieth press in one place this is: 1, 2, 3, then 1 again.
+fn clicks(w: *Window, time: u32, x: f32, y: f32) u8 {
+    var count: u8 = 1;
+    if (w.last_press) |l| {
+        if (time -% l.time <= multi_ms and @abs(x - l.x) <= multi_px and @abs(y - l.y) <= multi_px and l.count < 3) count = l.count + 1;
+    }
+    w.last_press = .{ .time = time, .x = x, .y = y, .count = count };
+    return count;
+}
+
 /// After every pass's messages: a stop signal, key repeats, then a frame if one is due and
 /// something changed.
 pub fn update(w: *Window, loop: *surface.Loop) !void {
@@ -230,7 +319,9 @@ pub fn update(w: *Window, loop: *surface.Loop) !void {
         try w.take(event);
         w.takeCommits();
     }
+    w.stepClipboard(now);
     if (w.app.quit) return loop.stop();
+    loop.wakeAt(w.app.tick(now));
     try w.retitle();
     const s = &w.toplevel.surface;
     _ = s.check(now);
@@ -253,7 +344,7 @@ pub fn update(w: *Window, loop: *surface.Loop) !void {
 /// Sets the title again when the text became saved or unsaved since it was last set (review
 /// A13): once a change, not once a key. A request that fails is tried again on the next pass.
 fn retitle(w: *Window) !void {
-    const dirty = w.app.doc.dirty();
+    const dirty = w.app.tab.doc.dirty();
     if (dirty == w.titled_dirty) return;
     var buf: [300]u8 = undefined;
     try w.toplevel.setTitle(w.app.title(&buf));
@@ -329,7 +420,6 @@ fn build(w: *Window) !void {
 // ── Tests ──
 
 const testing = std.testing;
-const core = @import("core");
 const test_fonts = @import("../test_fonts.zig");
 const p = zui.wl.protocol;
 
@@ -442,7 +532,7 @@ const Rig = struct {
     }
 
     fn docText(r: *Rig) ![]u8 {
-        return r.app.doc.copy(testing.allocator, .{ .start = 0, .end = r.app.doc.len() });
+        return r.app.tab.doc.copy(testing.allocator, .{ .start = 0, .end = r.app.tab.doc.len() });
     }
 
     /// The compositor shows exactly the list drawn whole into fresh pixels: whatever was redrawn
@@ -502,7 +592,7 @@ test "typing through the seat, :w, and the file has exactly the new bytes" {
     const back = try r.onDisk();
     defer testing.allocator.free(back);
     try testing.expectEqualStrings("tall pines\n", back);
-    try testing.expect(!r.app.doc.dirty());
+    try testing.expect(!r.app.tab.doc.dirty());
     try testing.expectEqual(@as(usize, 0), r.comp.problem_count);
 }
 
@@ -575,7 +665,7 @@ test "a click on a wrapped line, and the wheel, go where the drawing says" {
     try r.start(bytes.items, .on_commit);
     defer r.stop();
     const v = &r.app.view;
-    const l = v.lineLayout(&r.app.doc, 1);
+    const l = v.lineLayout(&r.app.tab.doc, 1);
     try testing.expect(l.rows.items.len >= 2);
     // The second row's fourth cluster, by the layout the view draws.
     const row = l.rows.items[1];
@@ -593,17 +683,17 @@ test "a click on a wrapped line, and the wheel, go where the drawing says" {
     try r.seat_h.send(post, .{Ev{ .button = .{ .serial = r.next(), .time = 2, .button = input.pointer.button.left, .state = p.wl_pointer.ButtonState.released } }});
     try r.seat_h.send(post, .{Ev{ .frame = .{} }});
     try r.pumpSeat();
-    const start = r.app.doc.lineRange(1).start;
-    try testing.expectEqual(start + l.rowBytes(row)[0] + 3, r.app.ed.cursor);
+    const start = r.app.tab.doc.lineRange(1).start;
+    try testing.expectEqual(start + l.rowBytes(row)[0] + 3, r.app.tab.ed.cursor);
     // One wheel notch down: three rows, the cursor stays.
-    const cursor = r.app.ed.cursor;
+    const cursor = r.app.tab.ed.cursor;
     const top_before = v.top_y;
     try r.seat_h.send(post, .{Ev{ .axis_source = .{ .axis_source = p.wl_pointer.AxisSource.wheel } }});
     try r.seat_h.send(post, .{Ev{ .axis_value120 = .{ .axis = p.wl_pointer.Axis.vertical_scroll, .value120 = 120 } }});
     try r.seat_h.send(post, .{Ev{ .axis = .{ .time = 3, .axis = p.wl_pointer.Axis.vertical_scroll, .value = .fromFloat(15) } }});
     try r.seat_h.send(post, .{Ev{ .frame = .{} }});
     try r.pumpSeat();
-    try testing.expectEqual(cursor, r.app.ed.cursor);
+    try testing.expectEqual(cursor, r.app.tab.ed.cursor);
     try testing.expect(v.top_line > 0 or v.top_y < top_before);
     try r.pump();
 }
@@ -768,7 +858,7 @@ test "a held key repeats at the deadline the window asks for, and stops on relea
 
 fn countA(r: *Rig) usize {
     var n: usize = 0;
-    for (0..r.app.doc.len()) |i| n += @intFromBool(r.app.doc.byteAt(i) == 'a');
+    for (0..r.app.tab.doc.len()) |i| n += @intFromBool(r.app.tab.doc.byteAt(i) == 'a');
     return n;
 }
 
@@ -995,7 +1085,7 @@ test "a click goes by the frame presented: not a scroll still waiting, nor a fra
     const y4 = v.m.editorTop() + v.top_y + v.m.line_h * 4.5;
     const line = struct {
         fn of(rig: *Rig) usize {
-            return rig.app.doc.lineOf(rig.app.ed.cursor);
+            return rig.app.tab.doc.lineOf(rig.app.tab.ed.cursor);
         }
     }.of;
 
@@ -1032,7 +1122,7 @@ test "a click goes by the frame presented: not a scroll still waiting, nor a fra
     try wheelDown(&r, 10);
     try r.pump();
     try testing.expectEqual(frames + 1, r.window.frames);
-    const want = r.app.doc.lineOf(v.hit(&r.app.doc, x, y4));
+    const want = r.app.tab.doc.lineOf(v.hit(&r.app.tab.doc, x, y4));
     try testing.expect(want > 20);
     try clickAt(&r, x, y4);
     try testing.expectEqual(want, line(&r));
@@ -1094,7 +1184,7 @@ test "the title is set again when the text becomes unsaved or saved, not on ever
     try r.tap(28);
     try r.pumpSeat();
     try r.pump();
-    try testing.expect(!r.app.doc.dirty());
+    try testing.expect(!r.app.tab.doc.dirty());
     try testing.expectEqual(2, r.window.retitles);
     try testing.expect(!r.window.titled_dirty);
     // Undo: unsaved again.
@@ -1102,4 +1192,95 @@ test "the title is set again when the text becomes unsaved or saved, not on ever
     try r.pump();
     try testing.expectEqual(3, r.window.retitles);
     try testing.expect(r.window.titled_dirty);
+}
+
+test "the clipboard over the wire: another app's text comes in pieces while typing goes on, and ours goes out" {
+    var r: Rig = .{};
+    try r.start("[]\n", .on_commit);
+    defer r.stop();
+    const gpa = testing.allocator;
+    const C = input.testing.Compositor;
+    var clipboard: input.Clipboard = try .init(gpa, &r.seat_h.conn, &r.seat_h.globals, r.seat_h.seat.id);
+    defer clipboard.deinit();
+    try r.window.useClipboard(&r.loop, &clipboard);
+    defer {
+        r.window.dropReading();
+        r.window.clip = null;
+        r.app.clip = null;
+    }
+    try r.pumpSeat();
+    try r.seat_h.send(C.offerSelection, .{&[_][]const u8{"text/plain;charset=utf-8"}});
+    try r.pumpSeat();
+    try r.typeAscii("a");
+    try r.mods(ctrl_mask);
+    try r.tap(codeOf('v'));
+    try r.mods(0);
+    try r.pumpSeat();
+    try testing.expect(r.app.waiting != null);
+    try r.seat_h.comp.sync(&r.seat_h.conn);
+    const other = r.seat_h.comp.takeAsked() orelse return error.NothingAsked;
+    try sys.writeAll(other, "from ");
+    try r.typeAscii("xy");
+    try r.pump();
+    try testing.expect(r.app.waiting != null);
+    try sys.writeAll(other, "afar ");
+    sys.close(other);
+    try r.pump();
+    try testing.expect(r.app.waiting == null);
+    const got = try r.docText();
+    defer gpa.free(got);
+    try testing.expectEqualStrings("[from afar xy]\n", got);
+    // Copied here, another app reads it.
+    try r.tap(codeOf(0x1b));
+    try r.pumpSeat();
+    r.app.typed("\"+yy", 0);
+    var ends: [2]sys.fd_t = undefined;
+    _ = try sys.check(std.os.linux.pipe2(&ends, .{ .CLOEXEC = true }));
+    defer sys.close(ends[0]);
+    try r.seat_h.send(C.askSource, .{ "text/plain;charset=utf-8", ends[1] });
+    try r.pumpSeat();
+    try r.pump();
+    var buf: [64]u8 = undefined;
+    try testing.expectEqualStrings("[from afar xy]\n", buf[0..try sys.read(ends[0], &buf)]);
+}
+
+test "a drag through the seat selects, and a double click takes a word" {
+    var r: Rig = .{};
+    try r.start("one two three\nfour\n", .on_commit);
+    defer r.stop();
+    const v = &r.app.view;
+    const Ev = p.wl_pointer.Event;
+    const post = input.testing.Compositor.postPointer;
+    const id = r.window.toplevel.surface.id;
+    const l = v.lineLayout(&r.app.tab.doc, 0);
+    const x4 = v.gutter.width + l.caret(4).x + 1;
+    const x9 = v.gutter.width + l.caret(9).x + 1;
+    const y = v.m.editorTop() + v.top_y + v.m.line_h * 0.5;
+    try r.seat_h.send(post, .{Ev{ .enter = .{ .serial = r.next(), .surface = id, .surface_x = .fromFloat(x4), .surface_y = .fromFloat(y) } }});
+    try r.seat_h.send(post, .{Ev{ .frame = .{} }});
+    const button = struct {
+        fn send(rig: *Rig, down: bool, time: u32) !void {
+            try rig.seat_h.send(post, .{Ev{ .button = .{ .serial = rig.next(), .time = time, .button = input.pointer.button.left, .state = if (down) p.wl_pointer.ButtonState.pressed else p.wl_pointer.ButtonState.released } }});
+            try rig.seat_h.send(post, .{Ev{ .frame = .{} }});
+        }
+    }.send;
+    try button(&r, true, 1);
+    try r.seat_h.send(post, .{Ev{ .motion = .{ .time = 5, .surface_x = .fromFloat(x9), .surface_y = .fromFloat(y) } }});
+    try r.seat_h.send(post, .{Ev{ .frame = .{} }});
+    try button(&r, false, 9);
+    try r.pumpSeat();
+    const doc = &r.app.tab.doc;
+    try testing.expectEqualStrings("two th", doc.slice(r.app.tab.ed.selection().?));
+    try testing.expect(r.app.drag == null);
+    // Two quick presses; a third long after is a plain click.
+    try button(&r, true, 1000);
+    try button(&r, false, 1050);
+    try button(&r, true, 1200);
+    try button(&r, false, 1250);
+    try r.pumpSeat();
+    try testing.expectEqualStrings("three", doc.slice(r.app.tab.ed.selection().?));
+    try button(&r, true, 3000);
+    try button(&r, false, 3050);
+    try r.pumpSeat();
+    try testing.expect(r.app.tab.ed.selection() == null);
 }

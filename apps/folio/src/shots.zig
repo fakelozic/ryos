@@ -48,12 +48,16 @@ const shots = [_]Shot{
     .{ .name = "wrap-920x724", .size = .{ 920, 724 }, .setup = wrap },
     .{ .name = "insert-920x724", .size = .{ 920, 724 }, .setup = insert },
     .{ .name = "command-920x724", .size = .{ 920, 724 }, .setup = command },
+    .{ .name = "visual-920x724", .size = .{ 920, 724 }, .setup = visual },
+    .{ .name = "lines-920x724", .size = .{ 920, 724 }, .setup = visualLines },
+    .{ .name = "find-920x724", .size = .{ 920, 724 }, .setup = find },
+    .{ .name = "edit-920x724", .size = .{ 920, 724 }, .setup = editing },
     .{ .name = "prompt-920x724", .size = .{ 920, 724 }, .setup = prompt },
 };
 
 /// Line `line` (0-based) column `col` (bytes, ASCII lines), as the reference's `cur=` puts it.
 fn at(a: *App, line: usize, col: usize) void {
-    a.ed.place(a.doc.lineRange(line).start + col);
+    a.tab.ed.place(a.tab.doc.lineRange(line).start + col);
     a.after(true);
 }
 
@@ -62,12 +66,36 @@ fn start(a: *App) !void {
 }
 
 fn wrap(a: *App) !void {
-    try a.doc.replace(a.doc.lineRange(12), long_line);
+    try a.tab.doc.replace(a.tab.doc.lineRange(12), long_line);
     a.after(false);
     at(a, 12, 30);
     // The reference was measured before any edit: the file is as on disk there.
-    a.doc.markSaved(a.doc.state);
+    a.tab.doc.markSaved(a.tab.doc.state);
     a.after(false);
+}
+
+fn visual(a: *App) !void {
+    try wrap(a);
+    a.typed("v3je", 0);
+}
+
+fn visualLines(a: *App) !void {
+    at(a, 4, 3);
+    a.typed("V5j", 0);
+}
+
+fn find(a: *App) !void {
+    at(a, 0, 0);
+    a.typed("/the", 0);
+    a.key(&.{ .key = .enter, .state = .pressed, .sym = zui.input.keys.keysym.enter, .serial = 1 });
+    a.typed("/pines", 0);
+}
+
+fn editing(a: *App) !void {
+    a.toggleVim();
+    at(a, 4, 6);
+    a.tab.ed.dragTo(a.tab.doc.lineRange(6).start + 9);
+    a.after(true);
 }
 
 fn insert(a: *App) !void {
@@ -304,8 +332,8 @@ fn floating(gpa: std.mem.Allocator, io: Io, out: Io.Dir, dir_name: []const u8, n
         const t = v.theme;
         const window = draw.canvas.Shape.init((draw.Rect{ .w = @floatFromInt(size[0]), .h = @floatFromInt(size[1]) }).snap(sc.scale), sc.scale.px(chrome.radius), chrome.exponent);
         const parts = [_]struct { name: []const u8, rect: draw.Rect, r: f32, e: f32, fill: draw.Color, corner: chrome.Corner }{
-            .{ .name = "tab  ", .rect = v.tabRect(app.name), .r = v.m.tab_radius, .e = View.curve_exponent, .fill = t.current, .corner = .top_left },
-            .{ .name = "badge", .rect = v.badgeRect(app.ed.mode), .r = v.m.badge_radius, .e = View.badge_exponent, .fill = t.badgeFor(true), .corner = .bottom_left },
+            .{ .name = "tab  ", .rect = v.tabRect(app.tab.name), .r = v.m.tab_radius, .e = View.curve_exponent, .fill = t.current, .corner = .top_left },
+            .{ .name = "badge", .rect = v.badgeRect(app.tab.ed.mode, true), .r = v.m.badge_radius, .e = View.badge_exponent, .fill = t.badgeFor(.insert), .corner = .bottom_left },
         };
         for (parts) |part| {
             const box = part.rect.snap(sc.scale);

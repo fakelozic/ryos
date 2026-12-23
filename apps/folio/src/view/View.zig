@@ -403,6 +403,77 @@ pub fn reveal(v: *View, doc: *const Document, cursor: usize) void {
     v.settle(doc);
 }
 
+/// Scrolls the row the cursor is on to the top, the middle or the bottom (`zt`, `zz`, `zb`).
+pub fn placeRow(v: *View, doc: *const Document, cursor: usize, where: core.vim.PlaceRow) void {
+    const line = doc.lineOf(cursor);
+    const row: f32 = @floatFromInt(v.lineLayout(doc, line).caret(@intCast(cursor - doc.lineStart(line))).row);
+    const spare = @max(v.m.editorHeight() - v.m.line_h, 0);
+    v.top_line = line;
+    v.top_y = switch (where) {
+        .top => 0,
+        .middle => @round(spare / 2),
+        .bottom => spare,
+    } - row * v.m.line_h;
+    v.settle(doc);
+}
+
+// ── Moving by rows ──
+
+/// `by` rows from `at`, as near `x` as there is text (null: where `at` is, which is then kept in
+/// it). Stops at the first and the last row.
+pub fn rowMove(v: *View, doc: *const Document, at: usize, by: isize, x: *?f32) usize {
+    var line = doc.lineOf(at);
+    var l = v.lineLayout(doc, line);
+    const c = l.caret(@intCast(at - doc.lineStart(line)));
+    if (x.* == null) x.* = c.x;
+    var row = c.row;
+    var left = @abs(by);
+    while (left > 0) {
+        if (by > 0) {
+            const below = l.rows.items.len - 1 - row;
+            if (left <= below) {
+                row += left;
+                break;
+            }
+            if (line + 1 == doc.lineCount()) {
+                if (left == @abs(by) and below == 0) return at;
+                row += below;
+                break;
+            }
+            left -= below + 1;
+            line += 1;
+            l = v.lineLayout(doc, line);
+            row = 0;
+        } else {
+            if (left <= row) {
+                row -= left;
+                break;
+            }
+            if (line == 0) {
+                if (left == @abs(by) and row == 0) return at;
+                row = 0;
+                break;
+            }
+            left -= row + 1;
+            line -= 1;
+            l = v.lineLayout(doc, line);
+            row = l.rows.items.len - 1;
+        }
+    }
+    return doc.floorBoundary(doc.lineStart(line) + l.hit(row, x.*.?));
+}
+
+/// The first or the last place in the row `at` is in. At the end of a row that goes on in the next
+/// one that is before its last character (a space, mostly): the place after it is the next row's.
+pub fn rowEdge(v: *View, doc: *const Document, at: usize, end: bool) usize {
+    const line = doc.lineOf(at);
+    const start = doc.lineStart(line);
+    const l = v.lineLayout(doc, line);
+    const row = l.rowOf(@intCast(at - start));
+    if (!end) return start + l.rowBytes(l.rows.items[row])[0];
+    return start + l.hit(row, std.math.inf(f32));
+}
+
 // ── Clicks ──
 
 /// The document offset a click at window point (`x`, `y`) puts the cursor at: the nearest
@@ -561,6 +632,7 @@ fn paintRows(v: *View, list: *draw.List, s: Scene) !void {
             try list.pushClip(area);
             const box: Rect = .{ .x = 0, .y = y, .w = m.width, .h = m.line_h };
             if (active) try list.box(box, .{ .fill = t.current }, null);
+            try v.paintMarks(list, s, start, l, row, ri, y);
             if (ri == 0) {
                 var buf: [24]u8 = undefined;
                 const num = std.fmt.bufPrint(&buf, "{d}", .{line + 1}) catch unreachable;
@@ -597,6 +669,59 @@ fn paintRows(v: *View, list: *draw.List, s: Scene) !void {
     }
 }
 
+/// What is marked behind row `ri` of the line at `start`: the matches of the last search, the one
+/// being typed for, and the selection.
+fn paintMarks(v: *View, list: *draw.List, s: Scene, start: usize, l: *const LineLayout, row: layout.Row, ri: usize, y: f32) !void {
+    const t = v.theme;
+    const bytes = l.rowBytes(row);
+    const from = start + bytes[0];
+    const to = start + bytes[1];
+    const last = ri + 1 == l.rows.items.len;
+    if (s.ed.shared.marked) if (s.ed.shared.query()) |q| {
+        // One that began in a row above can reach into this one.
+        var at = @max(start, from -| (q.needle.len - 1));
+        while (core.search.inDocument(s.doc, q, .{ .start = at, .end = to })) |i| {
+            const end = i + q.needle.len;
+            if (end > from) try v.mark(list, l, row, i -| start, end - start, y, t.amber.withAlpha(match_alpha));
+            at = end;
+        }
+    };
+    if (s.ed.preview) |p| if (p.start < to and p.end > from) {
+        try v.mark(list, l, row, p.start -| start, p.end - start, y, t.amber.withAlpha(preview_alpha));
+    };
+    const r = s.ed.selection() orelse return;
+    const lines = s.ed.mode == .visual_line or (s.ed.mode == .command and s.ed.before_prompt == .visual_line);
+    if (lines) {
+        // Whole lines are marked over the full width, empty ones too.
+        if (r.start > start + l.len or r.end < start) return;
+        return v.markBox(list, 0, v.wrap_w, y, t.blue.withAlpha(selection_alpha));
+    }
+    if (r.start > to or r.end <= from or r.start == r.end) return;
+    if (r.start == to and !last) return;
+    const x0 = l.xIn(row, @intCast(r.start -| start));
+    var x1 = l.xIn(row, @intCast(@min(r.end, to) - start));
+    // The line break is in it: show that, also on an empty line.
+    if (last and r.end > to) x1 += 0.4 * v.m.doc;
+    try v.markBox(list, x0, @min(x1, v.wrap_w + 0.4 * v.m.doc), y, t.blue.withAlpha(selection_alpha));
+}
+
+/// The reference's selection: blue at 26%.
+const selection_alpha: f32 = 0.26;
+const match_alpha: f32 = 0.24;
+const preview_alpha: f32 = 0.5;
+
+fn mark(v: *View, list: *draw.List, l: *const LineLayout, row: layout.Row, from: usize, to: usize, y: f32, color: Color) !void {
+    const x0 = l.xIn(row, @intCast(from));
+    const x1 = l.xIn(row, @intCast(@min(to, l.len)));
+    if (x1 > x0) try v.markBox(list, x0, x1, y, color);
+}
+
+/// A box behind the text from `x0` to `x1` (from the text's left edge). It leaves the row's first and
+/// last pixel free, so the boxes of two rows never touch.
+fn markBox(v: *View, list: *draw.List, x0: f32, x1: f32, y: f32, color: Color) !void {
+    try list.box(.{ .x = v.gutter.width + x0, .y = y + 1, .w = x1 - x0, .h = v.m.line_h - 2 }, .{ .radius = 2, .fill = color }, null);
+}
+
 /// Draws stops `first` to `end` of piece `p` (a row; `bytes` are the piece's), as runs between
 /// tabs, shifted by `x0`.
 fn addRun(v: *View, list: *draw.List, p: *const layout.Piece, bytes: []const u8, first: u32, end: u32, x0: f32, top: f32, color: Color) !void {
@@ -627,28 +752,42 @@ fn paintCommand(v: *View, list: *draw.List, ed: *const Editor) !void {
     try list.box(.{ .x = 0, .y = y, .w = m.width, .h = 1 }, .{ .fill = t.line }, null);
     const top = v.centredTop(face_regular, m.doc, y + 1 + m.cmd_pad_v, m.line_h);
     const style = v.docStyle();
-    const colon_w = try text.addText(list, v.fonts, style, m.cmd_pad_h, top, t.text, ":", null);
-    const x = m.cmd_pad_h + colon_w;
-    const w = try text.addText(list, v.fonts, style, x, top, t.text, ed.command.items, m.width - x - m.cmd_pad_h);
+    const sign = switch (ed.prompt) {
+        .ex => ":",
+        .forward => "/",
+        .back => "?",
+    };
+    const sign_w = try text.addText(list, v.fonts, style, m.cmd_pad_h, top, t.text, sign, null);
+    const x = m.cmd_pad_h + sign_w;
+    const room = @max(m.width - x - m.cmd_pad_h, 1);
+    // The end of a long one stays in view: that is where typing goes on.
+    const w = text.measure(v.fonts, style, ed.command.items);
+    const over = @max(w - room, 0);
+    try list.pushClip(.{ .x = x, .y = y, .w = room + 1, .h = h });
+    _ = try text.render.addMeasured(list, v.fonts, style, x - over, top, t.text, ed.command.items, w, null);
     // The input's caret.
-    try list.box(.{ .x = x + w, .y = y + 1 + m.cmd_pad_v + (m.line_h - m.doc * 1.2) / 2, .w = 1, .h = m.doc * 1.2 }, .{ .fill = t.text }, null);
+    try list.box(.{ .x = x + w - over, .y = y + 1 + m.cmd_pad_v + (m.line_h - m.doc * 1.2) / 2, .w = 1, .h = m.doc * 1.2 }, .{ .fill = t.text }, null);
+    try list.popClip();
 }
 
 const BadgeGeometry = struct { badge: Rect, icon: Rect, name: []const u8, name_x: f32, name_w: f32 };
 
 /// The status bar's mode badge: `1.75em` high, centred in the bar, `--inset` from the left;
 /// padded `.76em` each side, then the icon (`1.26em`), a gap (`.55em`) and the mode's name.
-fn badgeGeometry(v: *const View, mode: Editor.Mode) BadgeGeometry {
+fn badgeGeometry(v: *const View, mode: Editor.Mode, vim_keys: bool) BadgeGeometry {
     const m = &v.m;
-    const name = switch (mode) {
+    const name = if (!vim_keys) "EDIT" else switch (mode) {
         .normal => "NORMAL",
         .insert => "INSERT",
         .command => "COMMAND",
+        .visual => "VISUAL",
+        .visual_line => "VISUAL LINE",
     };
     const bh = m.badgeH();
     const pad = 0.76 * m.foot;
-    const icon = 1.26 * m.foot;
-    const gap = 0.55 * m.foot;
+    // The Vim sign only while the Vim keys are on.
+    const icon = if (vim_keys) 1.26 * m.foot else 0;
+    const gap = if (vim_keys) 0.55 * m.foot else 0;
     const name_w = text.measure(v.fonts, .{ .face = face_bold, .size = m.foot }, name);
     const badge: Rect = .{ .x = m.inset, .y = m.footerTop() + (m.footer_h - bh) / 2, .w = 2 * pad + icon + gap + name_w, .h = bh };
     return .{
@@ -666,8 +805,8 @@ pub fn tabRect(v: *const View, name: []const u8) Rect {
 }
 
 /// The mode badge in the status bar, as drawn (before snapping).
-pub fn badgeRect(v: *const View, mode: Editor.Mode) Rect {
-    return v.badgeGeometry(mode).badge;
+pub fn badgeRect(v: *const View, mode: Editor.Mode, vim_keys: bool) Rect {
+    return v.badgeGeometry(mode, vim_keys).badge;
 }
 
 fn paintStatus(v: *View, list: *draw.List, s: Scene) !void {
@@ -679,11 +818,16 @@ fn paintStatus(v: *View, list: *draw.List, s: Scene) !void {
     const bold: text.Style = .{ .face = face_bold, .size = m.foot };
 
     // The mode badge.
-    const g = v.badgeGeometry(ed.mode);
+    const vim_keys = ed.shared.vim_keys;
+    const g = v.badgeGeometry(ed.mode, vim_keys);
     const badge = g.badge;
     try list.element(@backingInt(Key.badge));
-    try list.box(badge, .{ .radius = m.badge_radius, .exponent = badge_exponent, .fill = t.badgeFor(ed.mode == .insert) }, null);
-    try icons.add(list, .vim, g.icon, t.on);
+    try list.box(badge, .{ .radius = m.badge_radius, .exponent = badge_exponent, .fill = t.badgeFor(if (!vim_keys) .edit else switch (ed.mode) {
+        .insert => .insert,
+        .visual, .visual_line => .visual,
+        .normal, .command => .edit,
+    }) }, null);
+    if (vim_keys) try icons.add(list, .vim, g.icon, t.on);
     _ = try text.render.addMeasured(list, v.fonts, bold, g.name_x, v.buttonTop(face_bold, m.foot, badge.y, badge.h), t.on, g.name, g.name_w, null);
 
     // The position and font on the right, laid out first so the left side can stop short of them.
@@ -806,6 +950,7 @@ fn repeat(comptime s: []const u8, comptime n: usize) *const [s.len * n]u8 {
 const Fixture = struct {
     fonts: text.Fonts,
     doc: Document,
+    shared: core.Shared,
     ed: Editor,
     view: View,
 
@@ -813,7 +958,8 @@ const Fixture = struct {
         const gpa = std.testing.allocator;
         f.fonts = test_fonts.fonts();
         f.doc = try .init(gpa, bytes);
-        f.ed = .init(gpa, &f.doc);
+        f.shared = .init(gpa);
+        f.ed = .init(gpa, &f.doc, &f.shared);
         f.view = .init(gpa, &f.fonts, "JetBrains Mono");
         f.view.resize(&f.doc, w, h);
     }
@@ -821,6 +967,7 @@ const Fixture = struct {
     fn deinit(f: *Fixture) void {
         f.view.deinit();
         f.ed.deinit();
+        f.shared.deinit();
         f.doc.deinit();
     }
 

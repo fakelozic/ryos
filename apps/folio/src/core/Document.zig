@@ -338,6 +338,32 @@ pub fn markSaved(d: *Document, state: u64) void {
     d.saved_state = state;
 }
 
+/// Opens the last undo step again, so the next edits join it. Its end is `commit`, as after `begin`.
+/// False (and nothing is open) when there is none to go on with: something was undone, or the step
+/// isn't what made this content.
+pub fn reopen(d: *Document) bool {
+    if (d.depth > 0 or d.redo_stack.items.len > 0) return false;
+    const n = d.undo_stack.items.len;
+    if (n == 0 or d.undo_stack.items[n - 1].after != d.state) return false;
+    var g = d.undo_stack.pop().?;
+    d.history_bytes -= g.cost;
+    g.cost = 0;
+    d.open = g;
+    d.depth = 1;
+    return true;
+}
+
+/// An undo step is open and nothing was done in it yet.
+pub fn openIsEmpty(d: *const Document) bool {
+    return if (d.open) |g| g.edits.items.len == 0 else false;
+}
+
+/// Where the cursor was before the change `redo` would make again.
+pub fn redoCursor(d: *const Document) ?usize {
+    const n = d.redo_stack.items.len;
+    return if (n == 0) null else d.redo_stack.items[n - 1].cursor;
+}
+
 /// Undo groups that `undo` can still take back.
 pub fn canUndo(d: *const Document) bool {
     return d.undo_stack.items.len > 0;

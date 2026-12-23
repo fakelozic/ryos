@@ -11,7 +11,7 @@ input j <End> a <Del> <Del> <Tab> "!" <Esc>
 expect text "a\nend\t!"
 expect pos 2:5
 # Keys Normal mode doesn't know (yet) are dropped, and change nothing.
-input Q Z 3 <Enter> <Tab> <BS> <C-q> <A-x>
+input Q <Enter> <Tab> <C-q> <A-x>
 expect text "a\nend\t!"
 expect pos 2:5
 expect dirty true

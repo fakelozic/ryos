@@ -348,6 +348,21 @@ pub const LineLayout = struct {
         return .{ .row = ri, .x = p.xAt(r.end) - x0, .w = l.space_w };
     }
 
+    /// Where byte `at` is drawn in row `r`, from the row's start: 0 before the row, its width past it.
+    pub fn xIn(l: *const LineLayout, r: Row, at: u32) f32 {
+        const p = l.pieceOf(r);
+        if (at < p.start) return 0;
+        const local = at - p.start;
+        const stops = p.stops.items[r.first..r.end];
+        var a: usize = 0;
+        var b: usize = stops.len;
+        while (a < b) {
+            const mid = (a + b) / 2;
+            if (stops[mid].at < local) a = mid + 1 else b = mid;
+        }
+        return p.xAt(r.first + a) - p.xAt(r.first);
+    }
+
     /// The byte (from the line's start) a click at `x` (from the row's start) in row `ri` lands
     /// on: the boundary nearest to it. Past the end of a row that wraps, the start of its last
     /// cluster (so the cursor stays in the row clicked); past the line's end, the end.

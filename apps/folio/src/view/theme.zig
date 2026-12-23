@@ -60,10 +60,14 @@ pub const Theme = struct {
         };
     }
 
-    /// The badge's fill in `mode` (the reference's `--mode`, blue in Insert).
-    pub fn badgeFor(t: *const Theme, insert: bool) Color {
+    /// The badge's fill (the reference's `--mode`; blue in Insert, pink in Visual).
+    pub fn badgeFor(t: *const Theme, mode: enum { edit, insert, visual }) Color {
         if (t.badge) |b| return b;
-        return if (insert) t.blue else t.mode;
+        return switch (mode) {
+            .edit => t.mode,
+            .insert => t.blue,
+            .visual => t.pink,
+        };
     }
 
     /// The dialog's border: `color-mix(in srgb, var(--text) 16%, var(--bg))`.

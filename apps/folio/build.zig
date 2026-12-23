@@ -82,6 +82,23 @@ pub fn build(b: *std.Build) void {
         const replay_step = b.step("replay", "Run the replay scripts in tests/replay");
         replay_step.dependOn(&replay.step);
         step.dependOn(&replay.step);
+
+        // zig build vim-compare -- SEED CASES: random keys against a real nvim (compare_main.zig).
+        const compare_exe = b.addExecutable(.{ .name = "vim-compare", .root_module = b.createModule(.{
+            .root_source_file = b.path("src/core/compare_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "zui", .module = zui }},
+        }) });
+        const compare = b.addRunArtifact(compare_exe);
+        compare.has_side_effects = true;
+        compare.addFileArg(b.path("tests/nvim/run.lua"));
+        compare.setCwd(b.path("."));
+        compare.addArg(".zig-cache/vim-compare");
+        compare.addPassthruArgs();
+        b.step("vim-compare", "Compare random keys with a real nvim: zig build vim-compare -- SEED CASES").dependOn(&compare.step);
+        // It must keep compiling.
+        step.dependOn(&compare_exe.step);
     }
 
     // --- app (owner: app agent) ---------------------------------------------------------------
