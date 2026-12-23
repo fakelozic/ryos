@@ -62,6 +62,7 @@ fn options(ui: *Ui, app: *App, pal: *const Pal, W: f32) void {
     };
     const row = 30;
     const step = 32;
+    const mark = 16;
     const head = 27;
     var tall: f32 = 11;
     for (list) |c| tall += if (c.head.len > 0) head else step;
@@ -95,9 +96,11 @@ fn options(ui: *Ui, app: *App, pal: *const Pal, W: f32) void {
         }
         look.elementN(ui, "option", i);
         const lit = h.hovered or h.held;
+        if (c.on) look.box(ui, line, .{ .radius = 6, .fill = pal.sel });
         if (lit) look.box(ui, line, .{ .radius = 6, .fill = if (h.held) pal.track.withAlpha(0.55) else pal.fade });
+        // The line in front says which one it is. The words stay where they are.
+        if (c.on) look.box(ui, .{ .x = line.x, .y = y + (row - mark) / 2, .w = 2, .h = mark }, .{ .radius = 1, .fill = pal.hot });
         _ = put(ui, style(.text, 13), c.words, line.x + 9, y + row / 2, .left, null, if (lit or c.on) pal.ink else pal.txt);
-        if (c.on) look.symbol(ui, .check, line.right() - 23, y + row / 2, 14, pal.hot);
         y += step;
     }
 }

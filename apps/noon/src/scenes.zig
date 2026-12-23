@@ -50,6 +50,9 @@ pub const scenes = [_]Scene{
     .{ .name = "city-none-light", .dark = false, .run = findNothing },
     .{ .name = "options", .run = options },
     .{ .name = "options-light", .dark = false, .run = options },
+    .{ .name = "options-pink", .pink = true, .run = options },
+    .{ .name = "options-pink-light", .pink = true, .dark = false, .run = options },
+    .{ .name = "options-on-1.25x", .scale = .{ .per120 = 150 }, .run = optionsOn },
     .{ .name = "alarms", .page = .alarms },
     .{ .name = "alarms-light", .page = .alarms, .dark = false },
     .{ .name = "alarms-24", .page = .alarms, .twelve = false },
@@ -189,6 +192,11 @@ fn findNothing(p: *Play) !void {
 fn options(p: *Play) !void {
     try p.click("Options");
     _ = try p.over("option2");
+}
+/// The pointer on the one that is chosen.
+fn optionsOn(p: *Play) !void {
+    try p.click("Options");
+    _ = try p.over("option1");
 }
 fn edit(p: *Play) !void {
     try p.click("change1");

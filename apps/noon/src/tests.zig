@@ -244,6 +244,40 @@ test "a press beside a menu closes it and does nothing else" {
     try t.expect(p.app.isDark());
 }
 
+test "the chosen options have a line in front, and no words move when another is chosen" {
+    var w: Window = undefined;
+    var p = try w.open(.{ .name = "" });
+    defer w.deinit();
+    try p.click("Options");
+    const rows = [_]u8{ 1, 2, 3, 5, 6, 8, 9, 10 };
+    var first: [rows.len][2]f32 = undefined;
+    // Each pick, and the three that are chosen after it.
+    const picks = [_]struct { u8, [3]u8 }{
+        .{ 1, .{ 1, 5, 8 } }, .{ 2, .{ 2, 5, 8 } },   .{ 3, .{ 3, 5, 8 } },
+        .{ 6, .{ 3, 6, 8 } }, .{ 10, .{ 3, 6, 10 } }, .{ 9, .{ 3, 6, 9 } },
+    };
+    for (picks, 0..) |pick, turn| {
+        try click(&p, "option", pick[0]);
+        for (rows, &first) |n, *at| {
+            var b: [40]u8 = undefined;
+            const r = (try p.h.handle(try std.fmt.bufPrint(&b, "option{x}", .{n}))).rect;
+            var text: ?[2]f32 = null;
+            var line = false;
+            for (p.h.ui.list.commands.items) |c| switch (c) {
+                .text => |x| if (x.x > r.x and x.x < r.right() and x.baseline > r.y and x.baseline < r.bottom()) {
+                    // The page's own words lie under the menu; the menu's come last.
+                    text = .{ x.x, x.baseline };
+                },
+                .box => |x| line = line or (x.rect.x == r.x and x.rect.w == 2 and x.rect.y - r.y == r.bottom() - x.rect.bottom()),
+                else => {},
+            };
+            if (turn == 0) at.* = text.?;
+            try t.expectEqual(at.*, text.?);
+            try t.expectEqual(std.mem.findScalar(u8, &pick[1], n) != null, line);
+        }
+    }
+}
+
 test "the timer: started, paused, given a minute, begun anew, and what it says once time is up" {
     var w: Window = undefined;
     var p = try w.open(.{ .name = "", .page = .timer });

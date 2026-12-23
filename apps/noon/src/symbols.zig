@@ -8,7 +8,6 @@ const draw = zui.draw;
 const outlines = .{
     .more = "M5 12h.1M12 12h.1M19 12h.1",
     .close = "m6 6 12 12M6 18 18 6",
-    .check = "m4 12 5 5L20 6",
     .search = "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6",
 };
 
