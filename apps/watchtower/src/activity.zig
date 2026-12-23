@@ -398,9 +398,7 @@ fn tip(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, r: Rect, s
     // What everybody had then, put back after.
     const was = m.then;
     m.lookAt(t);
-    defer if (was != 0) m.lookAt(was) else {
-        m.then = 0;
-    };
+    defer if (was != 0) m.lookAt(was) else m.lookNow();
     const l: @import("columns.zig").Look = .{ .back = true, .gpu = m.gpu_shares, .net = m.net_shares };
     var best: [3]?*model_mod.Item = @splat(null);
     var n: usize = 0;

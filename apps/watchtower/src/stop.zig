@@ -28,9 +28,9 @@ pub fn targets(m: *const model.Model, item: *const Item, force: bool, a: std.mem
 pub fn leads(m: *const model.Model, p: *const Item) bool {
     if (p.wrapper) return false;
     const by = for (m.procs.items) |q| {
-        if (q.alive and q.pid == p.parent) break q;
+        if (q.alive and q.pid == p.now.parent) break q;
     } else return true;
-    return by.app != p.app or (by.wrapper and !std.mem.eql(u8, p.name, "xdg-dbus-proxy"));
+    return by.app != p.app or (by.wrapper and !std.mem.eql(u8, p.now.name, "xdg-dbus-proxy"));
 }
 
 /// Tells one process, if it is still the one it was.

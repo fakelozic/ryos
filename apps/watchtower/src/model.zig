@@ -92,7 +92,45 @@ pub const State = enum(u8) {
     }
 };
 
-/// An app, or one process.
+/// What an app or a process is called, and what it is. All of it may change while it lives: a
+/// shell becomes what it starts, and who loses its parent gets another.
+pub const Known = struct {
+    name: []const u8 = "",
+    words: []const u8 = "",
+    cmd: []const u8 = "",
+    user: []const u8 = "",
+    group: []const u8 = "",
+    pid: u32 = 0,
+    parent: u32 = 0,
+    started: i64 = 0,
+
+    /// These it owns. The others are lent, and stay.
+    const own = .{ "name", "cmd", "group" };
+
+    fn same(a: *const Known, b: *const Known) bool {
+        inline for (@typeInfo(Known).@"struct".field_names) |f| {
+            const x = @field(a, f);
+            const y = @field(b, f);
+            if (!(if (@TypeOf(x) == []const u8) std.mem.eql(u8, x, y) else x == y)) return false;
+        }
+        return true;
+    }
+    fn dupe(k: Known, gpa: std.mem.Allocator) error{OutOfMemory}!Known {
+        var out = k;
+        out.name = try gpa.dupe(u8, k.name);
+        errdefer gpa.free(out.name);
+        out.cmd = try gpa.dupe(u8, k.cmd);
+        errdefer gpa.free(out.cmd);
+        out.group = try gpa.dupe(u8, k.group);
+        return out;
+    }
+    fn free(k: *const Known, gpa: std.mem.Allocator) void {
+        inline for (own) |f| gpa.free(@field(k, f));
+    }
+};
+
+/// An app, or one process. What `Known` has too is of the second that is looked at: now, or the one
+/// given to `Model.lookAt`.
 pub const Item = struct {
     /// Stays the same while it lives, and is never another's.
     id: u64,
@@ -137,10 +175,26 @@ pub const Item = struct {
     then: Values = @splat(0),
     /// `v`, slower: lists don't jump about.
     calm: Values = @splat(0),
+    now: Known = .{},
+    /// What it was before, oldest first.
+    past: std.ArrayList(Past) = .empty,
     /// What it was last sorted by (`app.zig`).
     rank: f32 = 0,
     /// Only read when someone looks (`read.Extra`).
     extra: read.Extra = .{},
+
+    /// `until` is the last second it was so.
+    const Past = struct { until: u64, k: Known };
+    /// One that is something else all the time is remembered only so far.
+    const most_past = 16;
+
+    fn at(i: *const Item, t: u64) *const Known {
+        for (i.past.items) |*was| if (t <= was.until) return &was.k;
+        return &i.now;
+    }
+    fn show(i: *Item, k: *const Known) void {
+        inline for (@typeInfo(Known).@"struct".field_names) |f| @field(i, f) = @field(k, f);
+    }
 
     pub fn metric(i: *const Item, m: Metric) f32 {
         return i.v[@backingInt(m)];
@@ -213,7 +267,10 @@ pub const Model = struct {
     fn drop(m: *Model, i: *Item) void {
         _ = m.byNo.remove(i.no);
         _ = m.ids.remove(i.id);
-        for ([_][]const u8{ i.name, i.icon, i.cmd, i.group }) |s| m.gpa.free(s);
+        m.gpa.free(i.icon);
+        i.now.free(m.gpa);
+        for (i.past.items) |*was| was.k.free(m.gpa);
+        i.past.deinit(m.gpa);
         m.gpa.destroy(i);
         m.dropped += 1;
     }
@@ -226,13 +283,11 @@ pub const Model = struct {
         const i = try m.gpa.create(Item);
         errdefer m.gpa.destroy(i);
         i.* = item;
-        i.name = try m.gpa.dupe(u8, item.name);
-        errdefer m.gpa.free(i.name);
         i.icon = try m.gpa.dupe(u8, item.icon);
         errdefer m.gpa.free(i.icon);
-        i.cmd = try m.gpa.dupe(u8, item.cmd);
-        errdefer m.gpa.free(i.cmd);
-        i.group = try m.gpa.dupe(u8, item.group);
+        inline for (@typeInfo(Known).@"struct".field_names) |f| @field(i.now, f) = @field(item, f);
+        i.now = try i.now.dupe(m.gpa);
+        i.show(&i.now);
         i.no = m.next_no;
         m.next_no += 1;
         i.from = m.now;
@@ -257,30 +312,24 @@ pub const Model = struct {
         m.pressure = s.pressure;
         m.gpu_shares = s.gpu_shares;
         m.net_shares = s.net_shares;
-        const places = try m.gpa.alloc(*Item, s.apps.len);
+        const Place = struct { app: *Item, k: Known };
+        const places = try m.gpa.alloc(Place, s.apps.len);
         defer m.gpa.free(places);
         for (s.apps, places) |a, *place| {
             const i = m.ids.get(a.id) orelse try m.add(&m.apps, .{ .id = a.id, .name = a.name, .icon = a.icon, .sys = a.kind != .app, .desktop = a.kind == .desktop });
-            try m.rename(&i.name, a.name);
             i.parts = a.parts;
-            i.started = std.math.maxInt(i64);
             i.state = .stopped;
-            i.user = "";
-            i.pid = 0;
             i.extra = .{};
             i.v = a.v;
             i.seen = m.now;
-            place.* = i;
+            place.* = .{ .app = i, .k = .{ .name = a.name, .group = i.now.group, .started = std.math.maxInt(i64) } };
         }
         for (s.procs) |p| {
-            const app = places[p.app];
-            const i = m.ids.get(p.id) orelse try m.add(&m.procs, .{ .id = p.id, .name = p.name, .cmd = p.cmd, .group = p.group, .pid = p.pid, .started = p.started });
-            try m.rename(&i.name, p.name);
-            try m.rename(&i.cmd, p.cmd);
-            try m.rename(&i.group, p.group);
-            i.words = p.words;
-            i.user = p.user;
-            i.parent = p.parent;
+            const place = &places[p.app];
+            const app = place.app;
+            const known: Known = .{ .name = p.name, .words = p.words, .cmd = p.cmd, .user = p.user, .group = p.group, .pid = p.pid, .parent = p.parent, .started = p.started };
+            const i = m.ids.get(p.id) orelse try m.add(&m.procs, .{ .id = p.id, .name = known.name, .words = known.words, .cmd = known.cmd, .user = known.user, .group = known.group, .pid = known.pid, .parent = known.parent, .started = known.started });
+            try m.learn(i, known);
             i.app = app;
             i.state = p.state;
             i.nice = p.nice;
@@ -293,16 +342,16 @@ pub const Model = struct {
             i.seen = m.now;
             // An app is as awake as its most awake process, and known by its oldest.
             if (@backingInt(p.state) < @backingInt(app.state)) app.state = p.state;
-            if (p.started < app.started or (p.started == app.started and p.pid < app.pid)) {
-                app.started = p.started;
-                app.pid = p.pid;
-                app.user = p.user;
+            if (p.started < place.k.started or (p.started == place.k.started and p.pid < place.k.pid)) {
+                place.k.started = p.started;
+                place.k.pid = p.pid;
+                place.k.user = p.user;
+                place.k.group = p.group;
                 app.nice = p.nice;
             }
             app.extra.add(&p.extra);
         }
-        // Of its own, as its name is: the process may be forgotten first.
-        for (s.procs) |p| if (places[p.app].pid == p.pid) try m.rename(&places[p.app].group, p.group);
+        for (places) |*p| try m.learn(p.app, p.k);
         for ([_][]const *Item{ m.apps.items, m.procs.items }) |l| for (l) |i| {
             i.alive = i.seen == m.now;
             if (!i.alive) i.v = @splat(0);
@@ -332,11 +381,21 @@ pub const Model = struct {
         return if (v == unknown) std.math.nan(f32) else @floatFromInt(v);
     }
 
-    fn rename(m: *Model, at_: *[]const u8, name: []const u8) error{OutOfMemory}!void {
-        if (std.mem.eql(u8, at_.*, name)) return;
-        const new = try m.gpa.dupe(u8, name);
-        m.gpa.free(at_.*);
-        at_.* = new;
+    /// Now `i` is `k`. What it was until now is kept, for whoever looks back.
+    fn learn(m: *Model, i: *Item, k: Known) error{OutOfMemory}!void {
+        if (i.now.same(&k)) return;
+        try i.past.ensureUnusedCapacity(m.gpa, 1);
+        const new = try k.dupe(m.gpa);
+        // Nobody can look at what it was before all that is kept, or in no second at all.
+        var gone: usize = 0;
+        for (i.past.items) |*was| gone += @intFromBool(was.until < m.oldest());
+        gone = @max(gone, (i.past.items.len + 1) -| Item.most_past);
+        for (i.past.items[0..gone]) |*was| was.k.free(m.gpa);
+        i.past.replaceRangeAssumeCapacity(0, gone, &.{});
+        if (i.from < m.now) i.past.appendAssumeCapacity(.{ .until = m.now - 1, .k = i.now }) else i.now.free(m.gpa);
+        i.now = new;
+        // While a second is looked back at, `take` ends with that one.
+        i.show(&i.now);
     }
 
     /// Writes this second down: for each item its number, which values changed, and those.
@@ -404,11 +463,12 @@ pub const Model = struct {
         return @max(1, m.now -| (keep - 2));
     }
 
-    /// Puts what everybody used at second `t` into their `then`.
+    /// Puts what everybody used at second `t` into their `then`, and shows what they were.
     pub fn lookAt(m: *Model, t: u64) void {
         m.then = t;
         for ([_][]const *Item{ m.apps.items, m.procs.items }) |l| for (l) |i| {
             i.then = @splat(0);
+            i.show(i.at(t));
         };
         const b = m.blockOf(t) orelse return;
         const end = b.ends[t % Block.seconds];
@@ -421,6 +481,12 @@ pub const Model = struct {
         for ([_][]const *Item{ m.apps.items, m.procs.items }) |l| for (l) |it| {
             if (!wasThere(it, t)) it.then = @splat(0);
         };
+    }
+
+    /// No longer looks back.
+    pub fn lookNow(m: *Model) void {
+        m.then = 0;
+        for ([_][]const *Item{ m.apps.items, m.procs.items }) |l| for (l) |i| i.show(&i.now);
     }
 
     fn apply(c: Change, v: *Values) void {
@@ -729,4 +795,53 @@ test "a build that starts thousands of processes doesn't fill the memory" {
     // Nor does finding one of them take longer and longer.
     const marks = @import("tidy.zig").marks;
     try testing.expect(marks(&m.byNo) <= m.byNo.capacity() / 4 and marks(&m.ids) <= m.ids.capacity() / 4);
+}
+
+test "whoever looks back sees what everybody was called and did then" {
+    const Look = @import("columns.zig").Look;
+    var m: Model = try .init(testing.allocator);
+    defer m.deinit();
+    var s: read.Sample = .{ .arena = .init(testing.allocator) };
+    defer s.arena.deinit();
+    const cmds = [_][]const u8{ "sh", "sh", "sleep 60", "sleep 60", "sh again" };
+    for (cmds, 1..) |cmd, t| {
+        try second(&s, 2, t);
+        s.apps[0].name = if (t < 4) "Shell" else "Sleeper";
+        s.procs[0].cmd = cmd;
+        s.procs[0].name = cmd[0..2];
+        s.procs[0].group = if (t < 3) "/a.slice/a.scope" else "/b.slice/b.scope";
+        s.procs[0].parent = if (t < 5) 40 else 1;
+        // The app's oldest process ends, and another is its first.
+        s.procs[1].started = if (t < 5) 4 else 6;
+        try m.take(&s);
+    }
+    const p = m.procs.items[0];
+    const app = m.apps.items[0];
+    const eyes: Look = .{ .back = true };
+    // Now and then in any order, and a second that comes meanwhile.
+    for ([_]usize{ 5, 1, 3, 2, 4, 1 }, 0..) |t, n| {
+        m.lookAt(t);
+        if (n == 3) {
+            try m.take(&s);
+            try testing.expectEqual(2, m.then);
+        }
+        try testing.expectEqualStrings(cmds[t - 1], eyes.text(p, .cmd));
+        try testing.expectEqualStrings(cmds[t - 1][0..2], p.name);
+        try testing.expectEqualStrings(if (t < 3) "a.slice/a.scope" else "b.slice/b.scope", eyes.text(p, .group));
+        try testing.expectEqual(@as(f32, if (t < 5) 40 else 1), eyes.number(p, .ppid));
+        try testing.expectEqualStrings(if (t < 4) "Shell" else "Sleeper", app.name);
+        try testing.expectEqual(@as(u32, if (t < 5) 2 else 1), app.pid);
+    }
+    m.lookNow();
+    try testing.expectEqualStrings("sh again", p.cmd);
+    try testing.expectEqualStrings("Sleeper", app.name);
+    // One that is another each second doesn't fill the memory; the last ones are known.
+    var b: [16]u8 = undefined;
+    for (0..100) |t| {
+        s.procs[0].cmd = try std.fmt.bufPrint(&b, "now {d}", .{t});
+        try m.take(&s);
+    }
+    try testing.expectEqual(Item.most_past, p.past.items.len);
+    m.lookAt(m.now - 3);
+    try testing.expectEqualStrings("now 96", p.cmd);
 }

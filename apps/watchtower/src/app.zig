@@ -667,7 +667,7 @@ pub const App = struct {
         } else {
             app.pin = null;
             app.held = null;
-            m.then = 0;
+            m.lookNow();
         }
         if (app.item()) |i| if (!app.there(i)) {
             app.picked = null;

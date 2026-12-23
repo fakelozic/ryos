@@ -1647,8 +1647,10 @@ test "hardware: long names, and names that end in numbers, are no two things of 
     r.app.goTo(.hardware);
     try r.p.second();
     const m = &r.app.model;
-    m.gpa.free(m.apps.items[2].name);
-    m.apps.items[2].name = try m.gpa.dupe(u8, "A web browser with a really long name");
+    const browser = m.apps.items[2];
+    m.gpa.free(browser.now.name);
+    browser.now.name = try m.gpa.dupe(u8, "A web browser with a really long name");
+    browser.name = browser.now.name;
     const pid = for (m.procs.items) |p| {
         if (p.app == m.apps.items[2]) break p.pid;
     } else unreachable;
