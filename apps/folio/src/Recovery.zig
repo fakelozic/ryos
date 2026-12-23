@@ -43,8 +43,10 @@ pub fn delay(len: usize) u64 {
 pub const Slot = struct {
     /// Names the copy; 0: there has been none.
     id: u32 = 0,
-    /// The document's version in the copy (written, or on its way).
+    /// The document's version in the copy (written, or on its way); null: it has to be written again.
     version: ?u64 = null,
+    /// There may be a copy on the disk, of whatever version and name.
+    there: bool = false,
     /// Since when there are edits the copy lacks (monotonic ns).
     since: ?u64 = null,
     /// The worker is done with this slot once it has done this many jobs.
@@ -134,6 +136,10 @@ pub fn note(r: *Recovery, s: *Slot, doc: *const Document, now: u64) void {
 /// or empty for a text that has none yet.
 pub fn tick(r: *Recovery, s: *Slot, doc: *const Document, path: []const u8, now: u64) ?u64 {
     const since = s.since orelse return null;
+    if (!doc.dirty()) {
+        s.since = null;
+        return null;
+    }
     const due = since +| delay(doc.len());
     if (now < due) return due;
     // One at a time: a slow disk gets the newest text next, not every one between.
@@ -172,8 +178,10 @@ pub fn busy(r: *const Recovery, s: *const Slot) bool {
 /// The text is safe elsewhere, or not wanted: its copy goes.
 pub fn forget(r: *Recovery, s: *Slot) void {
     s.since = null;
-    if (s.version == null) return;
     s.version = null;
+    // Also one with the file's old name, or older than a write that failed.
+    if (!s.there) return;
+    s.there = false;
     if (r.busy(s)) {
         r.push(.{ .remove = s.id });
         s.ticket = r.given;
@@ -222,6 +230,7 @@ fn store(r: *Recovery, s: *Slot, doc: *const Document, path: []const u8) !void {
     r.push(.{ .write = .{ .id = s.id, .head = head, .text = text } });
     s.ticket = r.given;
     s.version = doc.version;
+    s.there = true;
     s.since = null;
 }
 
@@ -432,6 +441,7 @@ pub fn adopt(r: *Recovery, left: *Left, i: usize, s: *Slot, version: u64) void {
     const to = copyPath(r.folder.?.slice(), s.id) catch return;
     sys.rename(from.z(), to.z()) catch return;
     s.version = version;
+    s.there = true;
     s.since = null;
     left.freeItem(left.items.orderedRemove(i));
 }
@@ -670,6 +680,32 @@ test "saving, undoing and leaving take the copy away; nothing stays behind" {
     try testing.expectEqual(1, try b.folders());
     b.r.deinit();
     try testing.expectEqual(0, try b.folders());
+}
+
+test "a text saved right after its file got another name, or after a copy failed, leaves no copy behind" {
+    for (0..2) |n| {
+        var b: Bench = undefined;
+        try b.init();
+        defer b.deinit();
+        var doc: Document = try .init(testing.allocator, "one\n");
+        defer doc.deinit();
+        var s: Slot = .{};
+        try doc.replace(.{ .start = 0, .end = 0 }, "new ");
+        b.r.note(&s, &doc, 5);
+        try testing.expect(b.r.keepNow(&s, &doc, "/a.md"));
+        if (n == 0) renamed(&s, 6) else {
+            try doc.replace(.{ .start = 0, .end = 0 }, "more ");
+            b.r.note(&s, &doc, 6);
+            retry(&s, .{ .ticket = s.ticket, .name = "NOSPC" }, 7);
+        }
+        doc.markSaved(doc.state);
+        b.r.note(&s, &doc, 8);
+        try testing.expectEqual(null, b.r.tick(&s, &doc, "/b.md", 1000 * std.time.ns_per_s));
+        b.die();
+        var left = b.r.scan();
+        defer left.deinit();
+        try testing.expectEqual(0, left.items.items.len);
+    }
 }
 
 test "restored text keeps its copy until it is saved" {

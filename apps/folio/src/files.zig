@@ -179,6 +179,8 @@ pub fn bring(a: *App, id: u32) bool {
             if (old.ed.idle()) break;
             _ = old.ed.input(.named(.escape)) catch break;
         }
+        // That may have changed its text.
+        a.note(old);
         a.drag = null;
         a.tab = t;
         a.view.show(&t.doc, t.family, t.scrolled);
@@ -822,7 +824,7 @@ pub fn openBeside(a: *App) void {
     tellRescued(a, t);
 }
 
-/// Opens the folder used last. Without one, asks for a folder.
+/// Opens the folder used last. Without one, asks for a folder, once `offer` has nothing to ask.
 pub fn openLast(a: *App) void {
     if (isFolder(a.state.settings.folder)) {
         // The settings let go of it when it is set again.
@@ -830,7 +832,7 @@ pub fn openLast(a: *App) void {
         defer a.gpa.free(mine);
         return enterFolder(a, mine);
     }
-    a.browse(.folder);
+    a.asks_folder = true;
 }
 
 fn isFolder(path: []const u8) bool {
@@ -1068,14 +1070,13 @@ fn look(a: *App, t: *Tab) void {
         // Nothing to load, or not yet. A save looks again.
         if (found == .new or found == .failed or t.told_changed) return;
         t.told_changed = true;
+        // What was saved is only here now.
+        t.doc.markLost();
+        a.note(t);
         a.changed = true;
-        return t.ed.say(.err, "{s} was changed by another program into something that isn't text", .{t.name});
+        return t.ed.say(.err, "{s} was changed by another program into something that isn't text. Your text is still here", .{t.name});
     }
     const o = &found.file;
-    if (t.identity) |id| if (id.hash == o.identity.hash and id.size == o.identity.size) {
-        t.identity = o.identity;
-        return;
-    };
     // Untouched since it was the same as the file, or since there was no file.
     const untouched = if (t.identity != null) !t.doc.dirty() else t.doc.state == t.absent;
     const body = t.doc.bytes(.{ .start = 0, .end = t.doc.len() });
@@ -1086,6 +1087,10 @@ fn look(a: *App, t: *Tab) void {
         t.doc.markSaved(t.doc.state);
         a.note(t);
         a.changed = true;
+    } else if (if (t.identity) |id| id.hash == o.identity.hash and id.size == o.identity.size else false) {
+        // It is again what it was when the changes here began.
+        t.identity = o.identity;
+        t.told_changed = false;
     } else if (untouched) {
         if (takeTheirs(a, t, o)) t.ed.say(.info, "{s} was changed by another program and is loaded again", .{t.name});
     } else if (!t.told_changed) {
@@ -1097,7 +1102,8 @@ fn look(a: *App, t: *Tab) void {
 
 // ── Unsaved text of an earlier folio ──
 
-/// Asks about the next copy that was left, unless it holds just what its file does.
+/// Asks about the next copy that was left, unless it holds just what its file does. Unsaved text goes
+/// before anything else there is to ask at the start.
 pub fn offer(a: *App) void {
     const left = if (a.left) |*l| l else return;
     if (a.over != .none) return;
@@ -1105,7 +1111,7 @@ pub fn offer(a: *App) void {
         const i = i: {
             if (a.tab.full.len > 0) if (left.of(a.tab.full)) |i| if (!left.items.items[i].asked) break :i i;
             for (left.items.items, 0..) |f, i| if (!f.asked) break :i if (f.path.len > 0) left.of(f.path).? else i;
-            return;
+            break;
         };
         const f = &left.items.items[i];
         if (f.path.len > 0) if (disk.identify(a.io, a.gpa, a.dir, f.path)) |id| {
@@ -1116,6 +1122,10 @@ pub fn offer(a: *App) void {
         } else |_| {};
         return a.askQuestion(.{ .restore = i });
     }
+    if (!a.asks_folder) return;
+    a.asks_folder = false;
+    // Not over a text that just came back.
+    if (a.tab.blank()) a.browse(.folder);
 }
 
 /// Copy `i` was asked about, and with it older ones of the same file.

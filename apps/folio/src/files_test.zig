@@ -585,6 +585,105 @@ test "after a crash every unsaved text is offered, one after the other, also one
     try testing.expectEqual(3, w.app.left.?.items.items.len);
 }
 
+test "a file another program ruined: its text counts as unsaved until the file is whole again" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .folder = "one" });
+    try w.clickFile("notes.md");
+    try testing.expect(!w.app.tab.doc.dirty());
+    try w.write("one/notes.md", "\x00\x01");
+    w.app.lookAround();
+    try testing.expect(w.app.tab.doc.dirty());
+    try w.expectSaid("notes.md was changed by another program into something that isn't text. Your text is still here");
+    try w.expectText("# One\n\nfirst folder\n");
+    try w.write("one/notes.md", "# One\n\nfirst folder\n");
+    w.app.lookAround();
+    try testing.expect(!w.app.tab.doc.dirty());
+    // Closing asks, and a crash brings it back, in a tab of its own: its file can't be opened.
+    try w.write("one/notes.md", "\x00\x01");
+    w.app.lookAround();
+    w.app.closeAsked();
+    try testing.expect(w.app.asked() != null);
+    w.keys("\x1b");
+    w.wait();
+    try w.start(.last);
+    try testing.expect(w.app.asked() != null);
+    w.keys("r");
+    try w.expectText("# One\n\nfirst folder\n");
+    try testing.expect(w.app.tab.doc.dirty() and w.app.tab.path.len == 0);
+}
+
+test "switching tabs in Insert keeps the copy of what that changed" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .folder = "one" });
+    try w.clickFile("todo.txt");
+    try w.clickFile("notes.md");
+    // The count's other two come when Insert ends.
+    w.keys("3ix");
+    w.wait();
+    const t = w.app.tab;
+    const before = t.doc.version;
+    try w.clickFile("todo.txt");
+    if (t.doc.version == before) return error.NothingChanged;
+    w.wait();
+    try testing.expectEqual(t.doc.version, t.copy.version.?);
+}
+
+test "what is typed after :q while a paste is on its way is never carried out" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .folder = "one" });
+    try w.clickFile("todo.txt");
+    var nothing: u8 = 0;
+    w.app.clip = .{ .ctx = &nothing, .copy = undefined, .paste = Later.paste, .drop = Later.drop };
+    w.keys("\"+p:q!\r:e notes.md\rdd:w\r");
+    try testing.expect(!w.app.quit);
+    w.app.pasteFailed(error.TimedOut);
+    try testing.expect(w.app.quit);
+    w.keys(":e notes.md\rdd:w\r");
+    const got = try w.tmp.dir.readFileAlloc(testing.io, "home/one/notes.md", gpa, .unlimited);
+    defer gpa.free(got);
+    try testing.expectEqualStrings("# One\n\nfirst folder\n", got);
+}
+
+const Later = struct {
+    fn paste(_: *anyopaque) anyerror!App.Clip.Pasted {
+        return .later;
+    }
+    fn drop(_: *anyopaque) void {}
+};
+
+test "unsaved text is offered before a folder is asked for" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .folder = "one" });
+    try w.clickFile("notes.md");
+    w.keys("iA\x1b");
+    w.wait();
+    // The folder of the last time is gone.
+    w.stop();
+    try w.tmp.dir.rename("home/one", w.tmp.dir, "home/moved", testing.io);
+    try w.start(.last);
+    try testing.expect(w.app.over == .question);
+    w.keys("r");
+    try w.expectText("A# One\n\nfirst folder\n");
+    try testing.expect(w.app.over == .none and w.app.tab.doc.dirty());
+    // Kept for later, the folder is asked for next; and again when there is nothing to offer.
+    w.wait();
+    try w.start(.last);
+    try testing.expect(w.app.over == .question);
+    w.keys("l");
+    try testing.expect(w.app.over == .browse);
+    try w.start(.last);
+    w.keys("d");
+    try testing.expect(w.app.over == .browse);
+}
+
 test "tabs of the last time: a file that is gone is left out and named, one that can't be read goes when it is looked at" {
     var w: World = undefined;
     try w.init(&two);

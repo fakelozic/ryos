@@ -180,6 +180,8 @@ look_due: ?u64 = null,
 /// Copies of unsaved text (`useRecovery`), and the ones a folio before this left.
 recovery: ?Recovery = null,
 left: ?Recovery.Left = null,
+/// There is no folder to show: one is asked for once nothing is left to offer.
+asks_folder: bool = false,
 /// A copy couldn't be written, and the person was told.
 troubled: bool = false,
 
@@ -209,7 +211,7 @@ hover: Shell.Target = .none,
 tip_due: ?u64 = null,
 tip: bool = false,
 
-/// Set when the window should close.
+/// Set when the window should close. Nothing typed or clicked counts after that.
 quit: bool = false,
 /// Set when the view must be drawn again; the window clears it.
 changed: bool = true,
@@ -524,6 +526,7 @@ pub fn presented(a: *App) void {
 /// Text the seat committed (typed, composed or repeated), with the serial of the key that typed
 /// it.
 pub fn typed(a: *App, words: []const u8, serial: u32) void {
+    if (a.quit) return;
     a.serial = serial;
     if (a.over != .none) {
         if (a.opener != serial) a.overText(words);
@@ -535,7 +538,7 @@ pub fn typed(a: *App, words: []const u8, serial: u32) void {
 
 /// A key pressed, repeated or released.
 pub fn key(a: *App, k: *const input.KeyEvent) void {
-    if (!k.down()) return;
+    if (!k.down() or a.quit) return;
     a.serial = k.serial;
     a.hideTip();
     if (a.over != .none) return a.overKey(k);
@@ -609,7 +612,7 @@ fn dropQueue(a: *App) void {
 
 /// What was typed while a paste was on its way, up to the next one that has to wait.
 fn goOn(a: *App) void {
-    while (a.waiting == null and a.queue.items.len > 0) {
+    while (a.waiting == null and !a.quit and a.queue.items.len > 0) {
         const in = a.queue.orderedRemove(0);
         defer if (in == .text) a.gpa.free(in.text);
         if (a.over == .none) {
@@ -1179,6 +1182,7 @@ fn target(a: *const App, x: f32, y: f32) Shell.Target {
 
 /// The left button went down at window point (`x`, `y`).
 pub fn press(a: *App, x: f32, y: f32, how: How) Press {
+    if (a.quit) return .none;
     a.drag = null;
     a.hideTip();
     // Not a key's: no key's repeats belong to what this opens.

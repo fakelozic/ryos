@@ -438,19 +438,22 @@ fn kindColor(t: *const Theme, kind: Kind) Color {
 
 // ── The files ──
 
+const over_radius = 8;
+
 fn paintSide(p: *const Pen) !void {
     const m = p.m;
     const t = p.t;
     const s = p.s;
     const w = m.side_w;
-    const h = m.height - m.footer_h;
     const over = m.overlay();
+    const h = if (over) m.height else m.height - m.footer_h;
     try element(p.list, .side, 0);
     if (over) {
         // Over the text, which is dimmed: a click there puts the files away.
         try p.list.box(.{ .x = 0, .y = 0, .w = m.width, .h = m.height }, .{ .fill = Color.black.withAlpha(0.4) }, null);
-        try s.zone(.outside, .{ .x = 0, .y = 0, .w = m.width, .h = m.height });
-        try p.list.box(.{ .x = 0, .y = 0, .w = w, .h = m.height }, .{ .fill = t.strip }, null);
+        try s.zone(.outside, everywhere);
+        // Round on the right only: the other corners lie outside the window.
+        try p.curved(.{ .x = -over_radius, .y = 0, .w = w + over_radius, .h = m.height }, over_radius, t.strip);
     }
     try s.zone(.files, .{ .x = 0, .y = 0, .w = w, .h = h });
     try s.zone(.bar, .{ .x = 0, .y = 0, .w = w, .h = m.bar_h });
@@ -482,7 +485,7 @@ fn paintSide(p: *const Pen) !void {
         const bw = icon_w + 18;
         _ = try p.button(.open, .open, m.inset, by, 9);
         _ = try p.button(.new, .new, m.inset + bw, by, 9);
-        _ = try p.button(.help, .help, w - m.inset - bw, by, 9);
+        _ = try p.button(.help, .help, m.inset + 2 * bw, by, 9);
     }
 
     const area: Rect = .{ .x = 0, .y = m.bar_h, .w = w, .h = h - base_h - m.bar_h };
@@ -694,9 +697,12 @@ fn paintStatus(p: *const Pen) !void {
 
 // ── Menus ──
 
+/// What an overlay covers: also what sticks out of a window too small for it.
+const everywhere: Rect = .{ .x = -1e6, .y = -1e6, .w = 2e6, .h = 2e6 };
+
 /// A box over the window with the shape all of them share.
 fn sheet(p: *const Pen, r: Rect, shadow: draw.canvas.Shadow) !void {
-    try p.s.zone(.outside, .{ .x = 0, .y = 0, .w = p.m.width, .h = p.m.height });
+    try p.s.zone(.outside, everywhere);
     try p.s.zone(.inside, r);
     try element(p.list, .over, 0);
     try p.list.box(r, .{

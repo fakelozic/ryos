@@ -230,6 +230,8 @@ pub fn main(init: std.process.Init) !void {
             _ = app.openFile(args[1]);
         }
         try shot.setup(&app);
+        // The words are counted between frames.
+        for (0..100) |_| _ = app.tick(1);
         var list: draw.List = .init(gpa);
         defer list.deinit();
         try app.paint(&list);
