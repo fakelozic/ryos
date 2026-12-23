@@ -43,13 +43,30 @@ const usage =
     \\saving creates it. F1 in the window shows the keys.
     \\
     \\  --version   show folio's and zui's versions
+    \\  --licenses  show the licences of the fonts in it
     \\  --help      show this
     \\
 ;
 
+const commit = @embedFile("commit");
+const version_line = "folio " ++ build_options.version ++ (if (commit.len > 0) " (commit " ++ commit ++ ", zui " else " (zui ") ++ build_options.zui[0..7] ++ ")\n";
+
+/// The fonts are in the program: so are the words that have to go with them.
+const licenses = l: {
+    var s: []const u8 = "The fonts in folio, unchanged from their releases, and their licences.\n";
+    for ([_][2][]const u8{
+        .{ "JetBrains Mono", @embedFile("OFL-JetBrainsMono") },
+        .{ "Inter", @embedFile("OFL-Inter") },
+        .{ "Geist", @embedFile("OFL-Geist") },
+        .{ "Ubuntu", @embedFile("UFL-Ubuntu-copyright") ++ "\n" ++ @embedFile("UFL-Ubuntu") },
+    }) |f| s = s ++ "\n==== " ++ f[0] ++ " ====\n\n" ++ f[1];
+    break :l s;
+};
+
 /// What the command line asks for.
 pub const Ask = union(enum) {
     version,
+    licenses,
     help,
     /// The paths given. None: the last folder.
     open: []const []const u8,
@@ -67,6 +84,7 @@ pub fn parseArgs(args: []const []const u8, room: [][]const u8) Ask {
             continue;
         }
         if (!only_files and (std.mem.eql(u8, a, "--version") or std.mem.eql(u8, a, "-V"))) return .version;
+        if (!only_files and std.mem.eql(u8, a, "--licenses")) return .licenses;
         if (!only_files and (std.mem.eql(u8, a, "--help") or std.mem.eql(u8, a, "-h"))) return .help;
         if (!only_files and a.len > 1 and a[0] == '-') return .{ .wrong = "folio: unknown option (see folio --help)\n" };
         if (a.len == 0) return .{ .wrong = "folio: an empty name opens nothing\n" };
@@ -95,7 +113,8 @@ pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     switch (parseArgs(args, try init.arena.allocator().alloc([]const u8, args.len))) {
-        .version => return say(io, .stdout(), "folio " ++ build_options.version ++ " (zui " ++ build_options.zui[0..7] ++ ")\n"),
+        .version => return say(io, .stdout(), version_line),
+        .licenses => return say(io, .stdout(), licenses),
         .help => return say(io, .stdout(), usage),
         .wrong => |line| {
             say(io, .stderr(), line);
@@ -209,6 +228,8 @@ fn run(io: Io, environ: std.process.Environ, paths: []const []const u8, started:
         const why = std.fmt.bufPrint(&why_buf, "the window failed: {s}", .{@errorName(err)}) catch "the window failed";
         return stopNow(io, env, &app, why, 1);
     };
+    const times = &window.times;
+    if (trace) std.debug.print("folio: from the wake to the commit, {d} frames: p50 {d:.2}, p95 {d:.2}, p99 {d:.2}, max {d:.2} ms\n", .{ times.n, times.within(0.5), times.within(0.95), times.within(0.99), @as(f64, @floatFromInt(times.max)) / 1e6 });
     if (trace) std.debug.print("folio: {d} frames, {d} builds, {d} sleeps ({d} without a deadline), {d} keys, {d} commits, focused {}, keyboard {s}\n", .{ window.frames, window.builds, loop.sleeps, loop.endless_sleeps, window.keys_seen, window.commits_seen, window.focused, @tagName(seat.keyMode()) });
     return 0;
 }
@@ -254,7 +275,7 @@ fn failed(io: Io, what: []const u8, err: anyerror) u8 {
     return 1;
 }
 
-test "the command line: files, a folder, nothing, --version, --help, and mistakes" {
+test "the command line: files, a folder, nothing, --version, --licenses, --help, and mistakes" {
     var room: [5][]const u8 = undefined;
     const files_given = parseArgs(&.{ "folio", "a.md", "b.md" }, &room).open;
     try std.testing.expectEqual(2, files_given.len);
@@ -262,10 +283,19 @@ test "the command line: files, a folder, nothing, --version, --help, and mistake
     try std.testing.expectEqual(0, parseArgs(&.{"folio"}, &room).open.len);
     try std.testing.expectEqual(0, parseArgs(&.{}, &room).open.len);
     try std.testing.expect(parseArgs(&.{ "folio", "--version" }, &room) == .version);
+    try std.testing.expect(parseArgs(&.{ "folio", "--licenses" }, &room) == .licenses);
     try std.testing.expect(parseArgs(&.{ "folio", "-h" }, &room) == .help);
     try std.testing.expect(parseArgs(&.{ "folio", "--frobnicate" }, &room) == .wrong);
     try std.testing.expect(parseArgs(&.{ "folio", "" }, &room) == .wrong);
     try std.testing.expectEqualStrings("-odd.md", parseArgs(&.{ "folio", "--", "-odd.md" }, &room).open[0]);
+}
+
+test "--version names both versions, --licenses every font" {
+    try std.testing.expect(std.mem.startsWith(u8, version_line, "folio " ++ build_options.version ++ " ("));
+    try std.testing.expect(std.mem.endsWith(u8, version_line, "zui " ++ build_options.zui[0..7] ++ ")\n"));
+    for ([_][]const u8{ "JetBrains Mono Project Authors", "Inter Project Authors", "Geist Project Authors", "Canonical Ltd", "UBUNTU FONT LICENCE", "SIL OPEN FONT LICENSE" }) |s| {
+        try std.testing.expect(std.mem.find(u8, licenses, s) != null);
+    }
 }
 
 test "opening: a missing file is new; a folder among files, a binary file and one that isn't UTF-8 are refused" {
@@ -448,6 +478,7 @@ test {
     _ = @import("platform/keys.zig");
     _ = @import("platform/chrome.zig");
     _ = @import("platform/Window.zig");
+    _ = @import("platform/Times.zig");
     _ = @import("App.zig");
     _ = @import("rescue.zig");
     _ = @import("Tab.zig");

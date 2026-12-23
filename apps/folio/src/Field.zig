@@ -6,11 +6,13 @@ const core = @import("core");
 const Field = @This();
 
 /// As long as a path can be.
-const most = 4096;
+pub const most = 4096;
 
 text: std.ArrayList(u8) = .empty,
 /// Where the next character goes, in bytes. Always between characters.
 caret: usize = 0,
+/// How far the text is moved to the left so that the caret is in view, in pixels. The drawing keeps it.
+scroll: f32 = 0,
 
 pub fn deinit(f: *Field, gpa: std.mem.Allocator) void {
     f.text.deinit(gpa);

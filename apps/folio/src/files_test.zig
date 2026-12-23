@@ -1308,6 +1308,85 @@ test "what was typed while a paste is on its way goes into the text, not into a 
     try w.expectAsked("todo.txt was changed by another program.");
 }
 
+test "a dialog that comes from what was typed during a paste is for the text it was typed in" {
+    var w: World = undefined;
+    try w.init(&pines);
+    defer w.deinit();
+    try w.start(.{ .folder = "" });
+    _ = w.app.openFile("home/todo.txt");
+    var nothing: u8 = 0;
+    w.app.clip = .{ .ctx = &nothing, .copy = undefined, .paste = Later.paste, .drop = Later.drop };
+    // Not to be read under the list of tags: the one picked would go into a text that is only read.
+    w.keys("\"+p:tag\r");
+    w.alt('r');
+    try testing.expect(!w.app.tab.reading);
+    try testing.expect(w.app.over.find.what == .tag);
+    w.keys("\x1b");
+    // And another text doesn't come under the question what this one is called.
+    w.alt('n');
+    w.keys("\r");
+    const mine = w.app.tab.id;
+    try testing.expectEqualStrings("", w.app.tab.path);
+    w.keys("new\x1b\"+p:w\r");
+    w.down(zui.input.keys.keysym.tab, .tab, .{ .ctrl = true });
+    try testing.expectEqual(mine, w.app.tab.id);
+    try testing.expect(w.app.over == .ask);
+    w.keys("mine.md\r");
+    try w.expectFile("mine.md", "new");
+    try w.expectFile("todo.txt", "nothing yet\n");
+}
+
+test "a click in the line of a dialog puts its caret there, and moves nothing" {
+    var w: World = undefined;
+    try w.init(&pines);
+    defer w.deinit();
+    try w.start(.{ .folder = "" });
+    w.ctrl('p');
+    w.keys("red lb");
+    try w.frame();
+    const f = w.app.shell.rectOf(.field).?;
+    const y = f.y + f.h / 2;
+    const at = struct {
+        fn at(world: *World, words: []const u8) f32 {
+            return world.app.shell.field_x + zui.text.measure(world.app.shell.fonts, .{ .face = @import("view/fonts.zig").Family.jb.face(.regular), .size = world.app.view.m.small }, words);
+        }
+    }.at;
+    try testing.expect(w.app.placesCursor(f.x + 5, y));
+    _ = w.app.press(at(&w, "red "), y, .{});
+    w.keys("bu");
+    try testing.expectEqualStrings("red bulb", w.app.over.find.words());
+    // Right of a letter's middle is behind it; beside the text is an end of it.
+    try w.frame();
+    _ = w.app.press(at(&w, "re") - 1, y, .{});
+    try testing.expectEqual(2, w.app.over.find.field.caret);
+    _ = w.app.press(f.right() - 2, y, .{});
+    try testing.expectEqual(8, w.app.over.find.field.caret);
+    // One that is longer than the line: a click in it doesn't scroll it.
+    for (0..40) |_| w.keys(" and more");
+    try w.frame();
+    const x = w.app.shell.field_x;
+    try testing.expect(x < f.x);
+    _ = w.app.press(f.x + f.w / 2, y, .{});
+    const caret = w.app.over.find.field.caret;
+    try testing.expect(caret > 300 and caret < 366);
+    try w.frame();
+    try testing.expectEqual(x, w.app.shell.field_x);
+    // A caret that leaves on the left takes the text along, only as far as it has to.
+    w.down(ks.home, .home, .{});
+    try w.frame();
+    try testing.expectEqual(f.x, w.app.shell.field_x);
+    w.keys("\x1b");
+    // And the same in a dialog that asks for a name.
+    w.alt('n');
+    w.keys("one.md");
+    try w.frame();
+    const g = w.app.shell.rectOf(.field).?;
+    _ = w.app.press(g.x, g.y + g.h / 2, .{});
+    w.keys("no-");
+    w.keys("\r");
+    try testing.expectEqualStrings("no-one.md", w.app.tab.name);
+}
+
 test "a window that closes by what was typed during a paste makes no new note" {
     var w: World = undefined;
     try w.init(&pines);

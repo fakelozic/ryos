@@ -387,34 +387,71 @@ fn dropEmpty(e: *Editor) void {
     if (e.mode == .insert and e.anchor == e.cursor) e.anchor = null;
 }
 
+/// What a double and a triple click select, and a drag after them.
+pub const Unit = enum { word, line };
+
 /// Selects the word at `offset` (a double click) or its line (a triple one).
-pub fn selectAt(e: *Editor, offset: usize, what: enum { word, line }) void {
+pub fn selectAt(e: *Editor, offset: usize, what: Unit) void {
     const in_prompt = e.mode == .command;
     const before = e.doc.len();
     e.click(offset, false);
     // Where the press was, also past a line's end (Normal mode takes the cursor off that).
     const at = if (in_prompt or before != e.doc.len()) e.cursor else e.doc.floorBoundary(@min(offset, before));
     e.visual_from = e.cursor;
-    const l = e.doc.lineOf(at);
-    const r = e.doc.lineRange(l);
+    const u = e.unitAt(at, what);
     if (what == .line) {
-        e.anchor = r.start;
-        if (e.mode == .normal) {
-            e.mode = .visual_line;
-        } else e.cursor = if (l + 1 < e.doc.lineCount()) e.doc.lineStart(l + 1) else r.end;
+        e.anchor = u.start;
+        if (e.mode == .normal) e.mode = .visual_line else e.cursor = u.end;
         e.dropEmpty();
         return;
     }
-    // The run of one kind the click is in; at a line's end, the one before.
-    var from = at;
-    if (from == r.end and from > r.start) from = e.doc.prevBoundary(from);
-    if (from == r.end) return;
-    const f = object.find(e.doc, from, .{ .kind = .{ .word = .{ .big = false } }, .around = false }, 1, false) orelse return;
-    e.anchor = f.start;
+    if (u.start == u.end) return;
+    e.anchor = u.start;
     if (e.mode == .normal) {
         e.mode = .visual;
-        e.cursor = f.end;
-    } else e.cursor = @min(e.doc.clusterEnd(f.end), r.end);
+        e.cursor = e.doc.prevBoundary(u.end);
+    } else e.cursor = u.end;
+}
+
+/// The word at `at`, or its line with the break. The word is the run of one kind of characters there; at a line's
+/// end, the one before. An empty line has none.
+fn unitAt(e: *const Editor, at: usize, what: Unit) Range {
+    const l = e.doc.lineOf(at);
+    const r = e.doc.lineRange(l);
+    if (what == .line) return .{ .start = r.start, .end = if (l + 1 < e.doc.lineCount()) e.doc.lineStart(l + 1) else r.end };
+    var from = at;
+    if (from == r.end and from > r.start) from = e.doc.prevBoundary(from);
+    const none: Range = .{ .start = at, .end = at };
+    if (from == r.end) return none;
+    const f = object.find(e.doc, from, .{ .kind = .{ .word = .{ .big = false } }, .around = false }, 1, false) orelse return none;
+    return .{ .start = f.start, .end = @min(e.doc.clusterEnd(f.end), r.end) };
+}
+
+/// Selects from `first`, the word or line a double or triple click selected, to the one at `offset`, both whole.
+/// `first` stays selected on either side.
+pub fn dragUnits(e: *Editor, first: Range, offset: usize, what: Unit) void {
+    if (e.mode == .command) e.closePrompt();
+    const at = e.doc.floorBoundary(@min(offset, e.doc.len()));
+    const u = e.unitAt(at, what);
+    const back = u.start < first.start;
+    const lo = @min(u.start, first.start);
+    const hi = @max(u.end, first.end);
+    if (e.mode == .normal) {
+        e.mode = if (what == .line) .visual_line else .visual;
+        e.visual_from = lo;
+    }
+    defer e.forget();
+    if (e.mode == .visual_line) {
+        // Lines are whole wherever the cursor is in them.
+        e.anchor = first.start;
+        e.cursor = at;
+        return;
+    }
+    // In Visual the last character is selected too, so the far end is on it.
+    const last = if (e.mode == .insert or hi == lo) hi else e.doc.prevBoundary(hi);
+    e.anchor = if (back) last else lo;
+    e.cursor = if (back) lo else last;
+    e.dropEmpty();
 }
 
 /// The selected bytes. In Visual the last character is in it, and a line break the cursor is on.

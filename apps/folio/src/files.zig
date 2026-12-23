@@ -169,7 +169,12 @@ fn relabel(a: *App, t: *Tab) void {
 /// Brings tab `id` in front. False when its file can't be read any more: then it is gone, and why is
 /// said.
 pub fn bring(a: *App, id: u32) bool {
-    a.finishPaste();
+    return a.finishPaste() and front(a, id);
+}
+
+/// `bring`, also when a dialog came up: the tab in front goes, or the caller asked already.
+fn front(a: *App, id: u32) bool {
+    _ = a.finishPaste();
     const t = tabOf(a, id) orelse return false;
     if (t.asleep and !wake(a, t)) return false;
     if (t != a.tab) {
@@ -237,11 +242,11 @@ fn removeTab(a: *App, t: *Tab) void {
         while (t == a.tab and a.tabs.items.len > 1) {
             const i = indexOf(a, t);
             // One that can't be read goes by this too.
-            _ = bring(a, a.tabs.items[if (i + 1 < a.tabs.items.len) i + 1 else i - 1].id);
+            _ = front(a, a.tabs.items[if (i + 1 < a.tabs.items.len) i + 1 else i - 1].id);
         }
         if (t == a.tab) {
             const blank = addTab(a, "", "", null) catch return;
-            _ = bring(a, blank.id);
+            _ = front(a, blank.id);
         }
     }
     if (a.recovery) |*rec| rec.forget(&t.copy);
@@ -268,8 +273,7 @@ pub fn openOrNew(a: *App, path: []const u8) bool {
 
 /// `may_be_new`: a file that doesn't exist opens empty, and saving makes it.
 fn openAs(a: *App, path: []const u8, may_be_new: bool) bool {
-    a.finishPaste();
-    if (a.quit) return false;
+    if (!a.finishPaste()) return false;
     var buf: [4096]u8 = undefined;
     const full = std.fs.path.resolvePosix(a.gpa, &.{ base(a, &buf), path }) catch return noMemory(a);
     defer a.gpa.free(full);
@@ -290,7 +294,7 @@ fn openAs(a: *App, path: []const u8, may_be_new: bool) bool {
     }
     const old = a.tab;
     const t = addTab(a, full, if (found == .file) found.file.bytes else "", if (found == .file) found.file.identity else null) catch return noMemory(a);
-    if (!bring(a, t.id)) return false;
+    if (!front(a, t.id)) return false;
     if (old.blank()) removeTab(a, old);
     if (found == .new) a.say(.info, "\"{s}\" [New]", .{t.name});
     tellRescued(a, t);
@@ -452,16 +456,14 @@ pub fn named(a: *App, what: App.Ask.What, words: []const u8) !void {
 /// no file yet.
 pub fn newNote(a: *App, words: []const u8) !void {
     if (words.len == 0) {
-        a.finishPaste();
-        if (a.quit) return;
+        if (!a.finishPaste()) return;
         if (!a.tab.blank()) {
             const t = try addTab(a, "", "", null);
             _ = bring(a, t.id);
         }
         return startWriting(a);
     }
-    a.finishPaste();
-    if (a.quit) return;
+    if (!a.finishPaste()) return;
     const full = try resolveNote(a, words);
     defer a.gpa.free(full);
     if (byPath(a, full)) |t| {
@@ -744,7 +746,7 @@ fn setClosing(a: *App, c: Closing) void {
 }
 
 fn startClosing(a: *App, c: Closing, force: bool) void {
-    a.finishPaste();
+    _ = a.finishPaste();
     // A picker shows what it would do: back to what is.
     if (a.over != .none) a.dismiss();
     setClosing(a, c);
@@ -777,7 +779,7 @@ fn closeOn(a: *App) void {
     if (a.closing == null) return;
     while (toAsk(a, &a.closing.?)) |t| {
         if (t != a.tab) {
-            _ = bring(a, t.id);
+            _ = front(a, t.id);
             // Coming in front it was looked at, and may have been loaded again.
             if (!t.doc.dirty()) continue;
         }
@@ -930,7 +932,7 @@ fn enterFolder(a: *App, path: []const u8) void {
         _ = noMemory(a);
         return;
     };
-    _ = bring(a, blank.id);
+    _ = front(a, blank.id);
     while (a.tabs.items.len > 1) removeTab(a, a.tabs.items[if (a.tabs.items[0] == a.tab) 1 else 0]);
     setRoot(a, path, true) catch {
         _ = noMemory(a);
@@ -940,7 +942,7 @@ fn enterFolder(a: *App, path: []const u8) void {
     // The tabs of the last time. Only the one in front is read now.
     var missing: usize = 0;
     var missing_name: []const u8 = "";
-    var front: ?u32 = null;
+    var in_front: ?u32 = null;
     for (a.memory.tabs.items, 0..) |sub, i| {
         const full = if (sub.len > 0 and sub[0] == '/') sys.Path.from(sub) else a.tree.?.full(sub);
         const p = full catch continue;
@@ -952,11 +954,11 @@ fn enterFolder(a: *App, path: []const u8) void {
         if (byPath(a, p.slice()) != null) continue;
         const t = addTab(a, p.slice(), "", null) catch break;
         t.asleep = true;
-        if (i == a.memory.front or front == null) front = t.id;
+        if (i == a.memory.front or in_front == null) in_front = t.id;
     }
-    if (front) |id| _ = bring(a, id);
+    if (in_front) |id| _ = front(a, id);
     // It can't be read: another then.
-    while (a.tab == blank and a.tabs.items.len > 1) _ = bring(a, a.tabs.items[1].id);
+    while (a.tab == blank and a.tabs.items.len > 1) _ = front(a, a.tabs.items[1].id);
     if (a.tab != blank) removeTab(a, blank);
     if (missing == 1) a.say(.info, "{s} isn't there any more", .{missing_name}) else if (missing > 1) a.say(.info, "{d} files of the last time aren't there any more", .{missing});
     a.shell.show_file = true;
@@ -978,13 +980,13 @@ pub fn saveSession(a: *App) void {
     tree.openFolders(a.gpa, &open) catch return;
     var tabs: std.ArrayList([]const u8) = .empty;
     defer tabs.deinit(a.gpa);
-    var front: usize = 0;
+    var in_front: usize = 0;
     for (a.tabs.items) |t| {
         if (t.full.len == 0) continue;
-        if (t == a.tab) front = tabs.items.len;
+        if (t == a.tab) in_front = tabs.items.len;
         tabs.append(a.gpa, keyOf(a, t)) catch return;
     }
-    a.state.putFolder(tree.root, &a.memory, .{ .tabs = tabs.items, .front = front, .open = open.items });
+    a.state.putFolder(tree.root, &a.memory, .{ .tabs = tabs.items, .front = in_front, .open = open.items });
 }
 
 /// Writes the session down a little after it changed.

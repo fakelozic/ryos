@@ -1,6 +1,6 @@
 # Folio · Native Linux editor
 
-**15 December 2026 · Design approved · Implementation pending**
+**15 December 2026 · Design approved · F1 to F5 built (23 December 2026), F6 in part: see §4**
 
 Open a directory, pick a file, type, find a passage anywhere in the directory and get back to the same cursor. Folio should feel as direct as a terminal editor, with a comfortable reading view one key away.
 
@@ -90,48 +90,48 @@ These are proposed engineering choices. Resolve them with the first fixtures and
 
 ## 4. Milestones and exit checks
 
-Work in order. A milestone closes when its user workflow and failure cases pass. Keep the sample notes as test fixtures only. All implementation boxes are open.
+Work in order. A milestone closes when its user workflow and failure cases pass. Keep the sample notes as test fixtures only. A ticked box is built and tested; what is open in F6 says so.
 
 ### F1 · One real note, end to end
 
-- [ ] Set up a separate Folio project, proposed version `0.1.0-dev`. Pin Zig and zui. Scaffold headless tests, a temporary fixture directory and a native Linux window.
-- [ ] Open the sample file by path. Use JetBrains Mono, Gruvbox Hard, line numbers, a steady cursor and the approved top and bottom geometry. Render the viewport through zui.
-- [ ] Implement the first buffer, mouse positioning, wheel and trackpad scroll, `hjkl`, `i`, Escape, Enter, Backspace, undo, `:w` and guarded quit. Use real disk writes only against disposable fixtures during testing.
-- [ ] **Exit** — edit, undo, save, close and reopen. Verify exact bytes. Simulate short writes, disk full, permission failure and external modification. The original survives every pre-replacement failure. Replay a burst larger than 4 KiB while callbacks are withheld and verify every accepted character arrives exactly once.
-- [ ] **Review** — show the native window beside the approved reference and report initial latency, idle and memory numbers. Resolve caret placement or typing issues before adding more controls.
+- [x] Set up a separate Folio project, proposed version `0.1.0-dev`. Pin Zig and zui. Scaffold headless tests, a temporary fixture directory and a native Linux window.
+- [x] Open the sample file by path. Use JetBrains Mono, Gruvbox Hard, line numbers, a steady cursor and the approved top and bottom geometry. Render the viewport through zui.
+- [x] Implement the first buffer, mouse positioning, wheel and trackpad scroll, `hjkl`, `i`, Escape, Enter, Backspace, undo, `:w` and guarded quit. Use real disk writes only against disposable fixtures during testing.
+- [x] **Exit** — edit, undo, save, close and reopen. Verify exact bytes. Simulate short writes, disk full, permission failure and external modification. The original survives every pre-replacement failure. Replay a burst larger than 4 KiB while callbacks are withheld and verify every accepted character arrives exactly once.
+- [x] **Review** — show the native window beside the approved reference and report initial latency, idle and memory numbers. Resolve caret placement or typing issues before adding more controls.
 
 ### F2 · Comfortable daily editing
 
-- [ ] Complete selection, word and line edits, drag selection with autoscroll, double-click word selection, Home/End, Page Up/Down, undo/redo grouping, dirty status and recovery. Include a conventional editing mode with the Vim toggle off.
-- [ ] Build the Vim subset in §5 as a command parser over the same transaction API. Keep partial commands out of the document. Test count, operator, motion, repeat and cancellation together.
-- [ ] Implement asynchronous Wayland clipboard ownership and transfer. Keep the internal yank register usable without a clipboard owner. Handle owner loss, oversized paste, stale destinations and cancellation. Reject or confirm a size limit before modifying text. Never truncate a paste.
-- [ ] **Exit** — replay normal, insert, visual and conventional editing against shared expected bytes, caret, selection, undo and mode. Include US, German, AltGr, Compose, key repeat, focus loss, scaled pointer input, a 1 MiB paste and recovery after a forced exit.
+- [x] Complete selection, word and line edits, drag selection with autoscroll, double-click word selection, Home/End, Page Up/Down, undo/redo grouping, dirty status and recovery. Include a conventional editing mode with the Vim toggle off.
+- [x] Build the Vim subset in §5 as a command parser over the same transaction API. Keep partial commands out of the document. Test count, operator, motion, repeat and cancellation together.
+- [x] Implement asynchronous Wayland clipboard ownership and transfer. Keep the internal yank register usable without a clipboard owner. Handle owner loss, oversized paste, stale destinations and cancellation. Reject or confirm a size limit before modifying text. Never truncate a paste.
+- [x] **Exit** — replay normal, insert, visual and conventional editing against shared expected bytes, caret, selection, undo and mode. Include US, German, AltGr, Compose, key repeat, focus loss, scaled pointer input, a 1 MiB paste and recovery after a forced exit.
 
 ### F3 · Workspace and the approved shell
 
-- [ ] Add directory and multi-file opening, a folder picker, tree expansion, nested file creation, tabs, tab close, navigation, session restore and the complete status bar. Opening the same path twice focuses its existing buffer.
-- [ ] Match the reference with the sidebar open, hidden and under narrow widths. Add focus mode, help, all six themes and four per-file fonts with live preview and cancellation. Keep menus out of document input.
-- [ ] **Exit** — use two folders containing the same basename, assign different fonts, switch tabs, restart and verify both. Include a dirty tab and a deleted file. Change font while wrapped and confirm the same source character stays selected. Check the theme and font pickers with keyboard alone.
+- [x] Add directory and multi-file opening, a folder picker, tree expansion, nested file creation, tabs, tab close, navigation, session restore and the complete status bar. Opening the same path twice focuses its existing buffer.
+- [x] Match the reference with the sidebar open, hidden and under narrow widths. Add focus mode, help, all six themes and four per-file fonts with live preview and cancellation. Keep menus out of document input.
+- [x] **Exit** — use two folders containing the same basename, assign different fonts, switch tabs, restart and verify both. Include a dirty tab and a deleted file. Change font while wrapped and confirm the same source character stays selected. Check the theme and font pickers with keyboard alone.
 
 ### F4 · Search and tags
 
-- [ ] Ctrl+P opens search from any note or reading view. Match relative paths, filenames, text and `#tags`. Rank exact file and tag matches first, then path and content matches. Show paths, line numbers and snippets. Enter jumps to the actual match. Escape restores the original view and focus.
-- [ ] Start with a path catalog and cancellable streaming text scans. Include open unsaved buffers once in place of their disk contents. Search only the selected root and explicitly opened files. Skip hidden directories and symlink traversal by default. Show skipped or unreadable files. Add a persistent index only if measurements justify its cost.
-- [ ] Recognize inline tags in Markdown and plain text. Exclude Markdown heading markers, fenced and inline code, escaped hashes and URL fragments. Offer a tag command to insert or select a tag. Tag changes edit visible text and can be undone. Removing a tag from one note leaves other notes alone.
-- [ ] **Exit** — find a word in an unopened file, two matches in the same file, an unsaved edit and a tag in a different directory. Change the query while results arrive. Rename, remove or edit a hit before opening it. Revalidate its range or rerun the query. A stale result can never jump to an unrelated line.
+- [x] Ctrl+P opens search from any note or reading view. Match relative paths, filenames, text and `#tags`. Rank exact file and tag matches first, then path and content matches. Show paths, line numbers and snippets. Enter jumps to the actual match. Escape restores the original view and focus.
+- [x] Start with a path catalog and cancellable streaming text scans. Include open unsaved buffers once in place of their disk contents. Search only the selected root and explicitly opened files. Skip hidden directories and symlink traversal by default. Show skipped or unreadable files. Add a persistent index only if measurements justify its cost.
+- [x] Recognize inline tags in Markdown and plain text. Exclude Markdown heading markers, fenced and inline code, escaped hashes and URL fragments. Offer a tag command to insert or select a tag. Tag changes edit visible text and can be undone. Removing a tag from one note leaves other notes alone.
+- [x] **Exit** — find a word in an unopened file, two matches in the same file, an unsaved edit and a tag in a different directory. Change the query while results arrive. Rename, remove or edit a hit before opening it. Revalidate its range or rerun the query. A stale result can never jump to an unrelated line.
 
 ### F5 · Markdown and reading
 
-- [ ] Highlight source and render headings, emphasis, strong text, quotes, lists, task boxes, inline and fenced code, thematic breaks and local links. Treat raw HTML as inert text. Do not load remote content. Plain text always stays literal.
-- [ ] Preserve a mapping from formatted blocks to source byte ranges. Alt+R should keep the reader near the same passage in both directions. Support selection and copy in reading mode. Resolve relative links from the current file with explicit handling for paths outside the workspace.
-- [ ] Add keyboard commands for bold, italic, code and task toggles on Markdown selections. Apply reversible source edits. Keep formatting controls out of the permanent toolbar.
-- [ ] **Exit** — verify nested Markdown, malformed constructs, long code blocks and incomplete fences while typing. Repeatedly enter and leave reading mode without changing a single byte. Opening `first-light.md` from `binsar.md` and returning restores the original position.
+- [x] Highlight source and render headings, emphasis, strong text, quotes, lists, task boxes, inline and fenced code, thematic breaks and local links. Treat raw HTML as inert text. Do not load remote content. Plain text always stays literal.
+- [x] Preserve a mapping from formatted blocks to source byte ranges. Alt+R should keep the reader near the same passage in both directions. Support selection and copy in reading mode. Resolve relative links from the current file with explicit handling for paths outside the workspace.
+- [x] Add keyboard commands for bold, italic, code and task toggles on Markdown selections. Apply reversible source edits. Keep formatting controls out of the permanent toolbar.
+- [x] **Exit** — verify nested Markdown, malformed constructs, long code blocks and incomplete fences while typing. Repeatedly enter and leave reading mode without changing a single byte. Opening `first-light.md` from `binsar.md` and returning restores the original position.
 
 ### F6 · Performance, packaging and release
 
 - [ ] Finish the measurements in §6. Fix demonstrated bottlenecks, rerun identical inputs and record before/after results. Check visible, idle, minimized and restored windows.
-- [ ] Test on an isolated compositor and a real KDE session. Include closing with unsaved tabs, resizing, fractional scale, clipboard interoperability and opening paths with spaces and non-ASCII names. Exercise a Linux 6.0.x guest separately for the kernel floor.
-- [ ] Package one native executable with icon, desktop entry, font notices, documented shortcuts and explicit support limits. Offer Markdown and plain-text associations without taking over defaults. Test install, upgrade and uninstall in a disposable home. Preserve notes and private state on uninstall.
+- [ ] *(Done on isolated Mutter and KWin, `zig build test-window`; the real session, a 144 Hz screen and Linux 6.0 are open.)* Test on an isolated compositor and a real KDE session. Include closing with unsaved tabs, resizing, fractional scale, clipboard interoperability and opening paths with spaces and non-ASCII names. Exercise a Linux 6.0.x guest separately for the kernel floor.
+- [ ] *(Icon, desktop entry, font notices, README and `--version` are here; installing and associations are open.)* Package one native executable with icon, desktop entry, font notices, documented shortcuts and explicit support limits. Offer Markdown and plain-text associations without taking over defaults. Test install, upgrade and uninstall in a disposable home. Preserve notes and private state on uninstall.
 - [ ] **Exit** — repeat the F1 workflow from a clean install. Confirm `folio --version` identifies the app and zui revision. Record working, installed and published versions independently. Obtain approval for the release candidate before installation or publication.
 
 ## 5. Keyboard contract

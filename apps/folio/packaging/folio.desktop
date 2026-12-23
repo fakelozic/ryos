@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Folio
+GenericName=Text Editor
+Comment=Write notes in Markdown or plain text
+Exec=folio %F
+Icon=folio
+Terminal=false
+Categories=Utility;TextEditor;
+Keywords=folio;notes;markdown;text;vim;write;
+StartupWMClass=folio

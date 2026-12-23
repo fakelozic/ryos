@@ -10,6 +10,8 @@
 
 const std = @import("std");
 const zui = @import("zui");
+const core = @import("core");
+const Field = @import("../Field.zig");
 const Tree = @import("../workspace/Tree.zig");
 const Kind = @import("../workspace/entries.zig").Kind;
 const metrics = @import("metrics.zig");
@@ -147,6 +149,8 @@ pub const Over = union(enum) {
     pub const List = struct {
         text: []const u8,
         caret: usize,
+        /// How far the text is moved to the left; the drawing changes it to keep the caret in view.
+        scroll: *f32,
         placeholder: []const u8,
         rows: []const Line = &.{},
         /// Of `rows`.
@@ -183,6 +187,9 @@ tabs_most: f32 = 0,
 /// Bring the file in front, or its tab, into view with the next frame.
 show_file: bool = true,
 show_tab: bool = true,
+/// Where the text of a dialog's line begins, in the frame drawn last and in the one on screen.
+field_drawn: f32 = 0,
+field_x: f32 = 0,
 
 pub fn init(gpa: std.mem.Allocator, fonts: *const text.Fonts) Shell {
     return .{ .gpa = gpa, .fonts = fonts };
@@ -198,6 +205,32 @@ pub fn deinit(s: *Shell) void {
 /// The frame drawn last is on screen: clicks go by it from now on.
 pub fn presented(s: *Shell) void {
     std.mem.swap(std.ArrayList(Zone), &s.zones, &s.painted);
+    s.field_x = s.field_drawn;
+}
+
+/// The place in `words`, a dialog's line, nearest to `x` in the frame on screen.
+pub fn placeInField(s: *const Shell, m: *const Metrics, words: []const u8, x: f32) usize {
+    const style: text.Style = .{ .face = regular, .size = m.small };
+    // Every place a caret can be.
+    var stops: [Field.most + 1]u16 = undefined;
+    var n: usize = 0;
+    var i: usize = 0;
+    while (i < words.len) : (n += 1) {
+        stops[n] = @intCast(i);
+        i = core.grapheme.next(core.grapheme.Flat{ .text = words }, i);
+    }
+    stops[n] = @intCast(words.len);
+    var lo: usize = 0;
+    var hi = n;
+    // The last one that isn't right of `x`.
+    while (lo < hi) {
+        const mid = (lo + hi + 1) / 2;
+        if (s.field_x + text.measure(s.fonts, style, words[0..stops[mid]]) <= x) lo = mid else hi = mid - 1;
+    }
+    if (lo == n) return words.len;
+    const left = s.field_x + text.measure(s.fonts, style, words[0..stops[lo]]);
+    const right = s.field_x + text.measure(s.fonts, style, words[0..stops[lo + 1]]);
+    return stops[if (x - left < right - x) lo else lo + 1];
 }
 
 /// What is at window point (`x`, `y`) in the frame on screen.
@@ -905,8 +938,10 @@ fn paintList(p: *const Pen, l: *const Over.List) !void {
         const w = box.right() - pad - 1.1 * em - 0.35 * em - tx;
         try p.list.box(.{ .x = box.x + pad, .y = y + h + 0.5 * em, .w = box.w - 2 * pad, .h = 1 }, .{ .fill = t.line }, null);
         const before = p.width(regular, em, l.text[0..l.caret]);
-        // The caret stays in view.
-        const over = @max(before - w + 1, 0);
+        // The caret stays in view, and the text moves only for that.
+        const over = @max(@min(l.scroll.*, before, p.width(regular, em, l.text) - w + 1), before - w + 1, 0);
+        l.scroll.* = over;
+        p.s.field_drawn = tx - over;
         const field: Rect = .{ .x = tx, .y = y, .w = w + 1, .h = h };
         try p.list.pushClip(field);
         if (l.text.len == 0) {

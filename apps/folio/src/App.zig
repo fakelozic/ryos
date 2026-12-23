@@ -262,8 +262,7 @@ queue: std.ArrayList(core.Input) = .empty,
 going_on: bool = false,
 /// The last overlay the person opened, not something in `queue`: that isn't for it.
 own_over: u32 = 0,
-/// A selection being dragged: where the pointer is, and when the text scrolls on.
-drag: ?struct { x: f32, y: f32, due: ?u64 = null } = null,
+drag: ?Drag = null,
 /// The tabs as the shell draws them.
 drawn_tabs: std.ArrayList(Shell.Tab) = .empty,
 
@@ -548,12 +547,14 @@ pub fn paint(a: *App, list: *draw.List) !void {
             .ask => |*x| .{ .list = .{
                 .text = x.field.text.items,
                 .caret = x.field.caret,
+                .scroll = &x.field.scroll,
                 .placeholder = askPlaceholder(x.what),
                 .note = if (x.problem.len > 0) x.problem else askNote(x.what),
             } },
             .browse => |*b| .{ .list = .{
                 .text = b.field.text.items,
                 .caret = b.field.caret,
+                .scroll = &b.field.scroll,
                 .placeholder = "Path",
                 .rows = b.rows.items.items,
                 .picked = b.rows.picked,
@@ -563,6 +564,7 @@ pub fn paint(a: *App, list: *draw.List) !void {
             .find => |*f| .{ .list = .{
                 .text = f.field.text.items,
                 .caret = f.field.caret,
+                .scroll = &f.field.scroll,
                 .placeholder = if (f.what == .notes) "Find a file, phrase or #tag" else "Insert a tag",
                 .rows = f.rows.items.items,
                 .picked = f.rows.picked,
@@ -730,11 +732,15 @@ fn dropPaste(a: *App) void {
 }
 
 /// Gives up the paste that is on its way and does what was typed since: another text comes in front.
-pub fn finishPaste(a: *App) void {
+/// False when that closed the window or opened a dialog: then the caller doesn't go on, as if it had been
+/// asked for with the dialog open. The dialog is about the text in front now.
+pub fn finishPaste(a: *App) bool {
+    const opened = a.seen_now.opened;
     while (a.waiting != null) {
         a.dropPaste();
         a.goOn();
     }
+    return !a.quit and (a.over == .none or a.seen_now.opened == opened);
 }
 
 fn noMemory(a: *App) void {
@@ -1183,7 +1189,7 @@ fn moveRows(a: *App, rows: *Rows, in: core.Input.Key) bool {
 }
 
 fn pasteField(a: *App) void {
-    a.finishPaste();
+    if (!a.finishPaste()) return;
     a.paste(.{ .field = a.seen_now.opened });
 }
 
@@ -1202,14 +1208,20 @@ fn stepped(a: *App, k: *const input.KeyEvent, in: core.Input.Key, from: usize, n
     return null;
 }
 
+/// The line of the dialog that is up.
+fn typedIn(a: *App) ?*Field {
+    return switch (a.over) {
+        .ask => |*x| &x.field,
+        .browse => |*b| &b.field,
+        .find => |*f| &f.field,
+        else => null,
+    };
+}
+
 /// Text typed or pasted while something is over the window.
 fn overText(a: *App, words: []const u8) void {
-    switch (a.over) {
-        .ask => |*x| x.field.insert(a.gpa, words) catch return a.noMemory(),
-        .browse => |*b| b.field.insert(a.gpa, words) catch return a.noMemory(),
-        .find => |*f| f.field.insert(a.gpa, words) catch return a.noMemory(),
-        else => return,
-    }
+    const f = a.typedIn() orelse return;
+    f.insert(a.gpa, words) catch return a.noMemory();
     a.fieldChanged();
 }
 
@@ -1302,7 +1314,7 @@ fn submit(a: *App) void {
     // What was typed before the dialog comes first. It may close the window or go to another text: the name was
     // not meant for that.
     const about = a.tab.id;
-    a.finishPaste();
+    _ = a.finishPaste();
     if (a.quit or a.over != .ask) return;
     if (a.tab.id != about) return a.dismiss();
     const x = &a.over.ask;
@@ -1380,6 +1392,16 @@ const help = [_][2][]const u8{
 /// What a press asks of the window.
 pub const Press = enum { none, move };
 
+/// A selection being dragged.
+const Drag = struct {
+    x: f32,
+    y: f32,
+    /// When the text scrolls on.
+    due: ?u64 = null,
+    /// After a double or triple click: what that selected. The drag goes on by words or lines.
+    first: ?struct { range: core.Document.Range, by: core.Editor.Unit, version: u64 } = null,
+};
+
 /// How it was pressed: 2 for a double click, 3 for a triple one, and whether Shift was held.
 pub const How = struct { count: u8 = 1, shift: bool = false };
 
@@ -1410,7 +1432,10 @@ pub fn press(a: *App, x: f32, y: f32, how: How) Press {
             a.relay();
         } else if (a.over != .question) a.dismiss(), // A stray click is no answer.
         .item => |i| a.pick(i),
-        .field => {},
+        .field => if (a.typedIn()) |f| {
+            f.caret = a.shell.placeInField(&a.view.m, f.text.items, x);
+            a.changed = true;
+        },
         .panel => a.toggleFiles(),
         .home => a.browse(.folder),
         .find => a.openFinder(.notes),
@@ -1442,6 +1467,11 @@ fn pressText(a: *App, x: f32, y: f32, how: How) void {
         else => ed.selectAt(at, .line),
     }
     a.drag = .{ .x = x, .y = y };
+    if (how.count > 1) a.drag.?.first = .{
+        .range = ed.selection() orelse .{ .start = ed.cursor, .end = ed.cursor },
+        .by = if (how.count == 2) .word else .line,
+        .version = a.tab.doc.version,
+    };
     // A click doesn't scroll: what was clicked is in view.
     a.after(false);
 }
@@ -1484,7 +1514,11 @@ fn selectToPointer(a: *App) void {
     if (a.tab.reading) return reading.drag(a, d.x, y);
     const at = a.view.hit(&a.tab.doc, d.x, y);
     const before = .{ a.tab.ed.cursor, a.tab.ed.anchor };
-    a.tab.ed.dragTo(at);
+    // What was typed with the button down may have changed the word: then letter by letter.
+    if (d.first) |f| if (f.version == a.tab.doc.version) a.tab.ed.dragUnits(f.range, at, f.by) else {
+        a.drag.?.first = null;
+        a.tab.ed.dragTo(at);
+    } else a.tab.ed.dragTo(at);
     if (before[0] != a.tab.ed.cursor or !std.meta.eql(before[1], a.tab.ed.anchor)) a.after(false);
 }
 
@@ -1502,9 +1536,13 @@ pub fn dropPress(a: *App) void {
 }
 
 /// Whether a click at window point (`x`, `y`) places the cursor, in the frame on screen: on the
-/// text, with nothing over it and no `:` command being typed.
+/// text, with nothing over it and no `:` command being typed, or in the line of a dialog.
 pub fn placesCursor(a: *App, x: f32, y: f32) bool {
-    return a.tab.ed.mode != .command and a.target(x, y) == .text and a.linkUnder(x, y) == null;
+    return switch (a.target(x, y)) {
+        .text => a.tab.ed.mode != .command and a.linkUnder(x, y) == null,
+        .field => true,
+        else => false,
+    };
 }
 
 /// Whether a click there opens a link.

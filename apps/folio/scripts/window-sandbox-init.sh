@@ -32,7 +32,7 @@ if [ "$FOLIO_COMPOSITOR" = kwin ]; then
   # Its screenshot service answers anyone here, and anyone may be its mouse and keyboard
   # (tests/window/kwin_desk.py): this KWin is nobody's desktop.
   export KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 KWIN_WAYLAND_NO_PERMISSION_CHECKS=1
-  kwin_wayland --virtual --socket folio-wayland --width "${FOLIO_SCREEN%x*}" --height "${FOLIO_SCREEN#*x}" \
+  kwin_wayland --virtual --socket folio-wayland --width "${FOLIO_SCREEN%x*}" --height "${FOLIO_SCREEN#*x}" --scale "${FOLIO_SCALE:-1}" \
     --no-lockscreen --no-global-shortcuts --no-kactivities > /out/kwin.log 2>&1 &
 else
   mutter --headless --wayland --no-x11 --wayland-display folio-wayland --virtual-monitor "$FOLIO_SCREEN" > /out/mutter.log 2>&1 &

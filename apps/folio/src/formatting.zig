@@ -24,8 +24,7 @@ pub fn toggleTask(a: *App) void {
 }
 
 fn ready(a: *App) bool {
-    a.finishPaste();
-    if (a.quit) return false;
+    if (!a.finishPaste()) return false;
     if (a.tab.reading) {
         a.say(.info, "Alt R goes back to writing", .{});
         return false;

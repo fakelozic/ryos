@@ -49,6 +49,15 @@ pub fn build(b: *std.Build) void {
     app.addImport("zui", zui);
     app.addImport("core", core);
     app.addOptions("build_options", version);
+    // The commit it was built from, for `--version` (git, when it is there).
+    const git = b.addSystemCommand(&.{ "sh", "-c", "c=$(git rev-parse --short=7 HEAD 2>/dev/null) || exit 0; " ++
+        "[ -z \"$(git status --porcelain -- . 2>/dev/null)\" ] || c=\"$c with changes\"; printf %s \"$c\"" });
+    git.setCwd(b.path("."));
+    git.has_side_effects = true;
+    app.addAnonymousImport("commit", .{ .root_source_file = git.captureStdOut(.{}) });
+    for ([_][]const u8{ "OFL-JetBrainsMono", "OFL-Inter", "OFL-Geist", "UFL-Ubuntu-copyright", "UFL-Ubuntu" }) |name| {
+        app.addAnonymousImport(name, .{ .root_source_file = b.path(b.fmt("assets/fonts/{s}.txt", .{name})) });
+    }
 
     const exe = b.addExecutable(.{ .name = "folio", .root_module = app });
     exe.pie = true;

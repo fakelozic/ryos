@@ -20,9 +20,9 @@ pub fn toggle(a: *App) void {
 
 /// Shows the file in front to be read, at the passage the writing view shows.
 pub fn enter(a: *App) void {
-    a.finishPaste();
+    if (!a.finishPaste()) return;
     const t = a.tab;
-    if (a.quit or t.reading) return;
+    if (t.reading) return;
     // What is half typed doesn't wait there.
     for (0..3) |_| {
         if (t.ed.idle()) break;

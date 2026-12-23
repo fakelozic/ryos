@@ -451,3 +451,31 @@ test "anything can be read: whatever is laid out comes from the text, and places
         }
     }
 }
+
+test "a drag in the reading view goes on by words after a double click, and by whole parts after a triple one" {
+    var w: World = undefined;
+    try w.init(&.{.{ "a.md", "One *two* three four.\n\nFive six seven.\n" }});
+    defer w.deinit();
+    try w.start(.{ .files = &.{"a.md"} });
+    w.alt('r');
+    try w.frame();
+    const r = &w.app.reader;
+    r.press(.{ .unit = 0, .at = 9 }, 2, false);
+    for ([_]struct { Reader.Pos, []const u8 }{
+        .{ .{ .unit = 0, .at = 10 }, "three" },
+        .{ .{ .unit = 0, .at = 16 }, "three four" },
+        .{ .{ .unit = 1, .at = 6 }, "three four.\n\nFive six" },
+        .{ .{ .unit = 0, .at = 5 }, "two three" },
+        .{ .{ .unit = 0, .at = 9 }, "three" },
+    }) |d| {
+        _ = r.dragTo(d[0]);
+        const got = (try r.copy()).?;
+        defer gpa.free(got);
+        try testing.expectEqualStrings(d[1], got);
+    }
+    r.press(.{ .unit = 1, .at = 6 }, 3, false);
+    _ = r.dragTo(.{ .unit = 0, .at = 6 });
+    const got = (try r.copy()).?;
+    defer gpa.free(got);
+    try testing.expectEqualStrings("One two three four.\n\nFive six seven.", got);
+}

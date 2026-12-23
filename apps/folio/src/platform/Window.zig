@@ -26,6 +26,7 @@
 
 const std = @import("std");
 const zui = @import("zui");
+const Times = @import("Times.zig");
 const App = @import("../App.zig");
 const chrome = @import("chrome.zig");
 const core = @import("core");
@@ -74,6 +75,8 @@ frames: u64 = 0,
 /// With `FOLIO_TRACE`: when the process started (monotonic ns), to say when the first frame
 /// went out.
 trace: ?u64 = null,
+/// With `FOLIO_TRACE` too.
+times: Times = .{},
 /// Measuring: keys, commits and keyboard focus the window was given.
 keys_seen: u32 = 0,
 commits_seen: u32 = 0,
@@ -247,6 +250,7 @@ fn takeCommits(w: *Window) void {
 }
 
 fn take(w: *Window, event: input.Event) !void {
+    if (w.trace != null) w.times.wake(sys.monoNs());
     switch (event) {
         .key => |*k| {
             w.keys_seen += 1;
@@ -330,6 +334,8 @@ pub fn update(w: *Window, loop: *surface.Loop) !void {
         }
     };
     const now = sys.monoNs();
+    w.times.wake(now);
+    defer w.times.began = 0;
     while (w.seat.repeat(now)) |event| {
         try w.take(event);
         w.takeCommits();
@@ -388,6 +394,7 @@ fn drawFrame(w: *Window) !void {
         chrome.finish(&w.toplevel, frame.pixels, frame.width, frame.height, frame.scale, redraw);
         for (redraw) |r| w.painted += r.area();
         try w.toplevel.present(&frame);
+        if (w.trace != null) w.times.done(sys.monoNs());
         // Clicks now go by this frame (review A10); a failed one leaves the last good layout.
         w.app.presented();
         w.frames += 1;

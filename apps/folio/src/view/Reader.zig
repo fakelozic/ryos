@@ -173,6 +173,9 @@ last: ?Place = null,
 shown: ?Anchor = null,
 /// What is marked, from where it began to where it is now.
 marked: ?[2]Pos = null,
+/// What the last press marked, and what a drag from it goes by.
+grab: [2]Pos = undefined,
+grabbed: Grabbed = .letter,
 /// The link Tab went to.
 focus: ?LinkRef = null,
 /// The source of the last place clicked.
@@ -1204,33 +1207,45 @@ fn slug(s: []const u8, buf: *[256]u8) []const u8 {
 
 // ── What is marked ──
 
+const Grabbed = enum { letter, word, unit };
+
 /// A press at `at`: `count` times, or `on` from where the mark began.
 pub fn press(r: *Reader, at: Pos, times: u8, on: bool) void {
     r.focus = null;
     r.clicked = @min(r.laid(at.unit).sourceOf(at.at) orelse r.begins(at.unit), r.doc.?.len());
     r.moved = true;
     if (on and r.marked != null) {
+        r.grab = .{ r.marked.?[0], r.marked.?[0] };
+        r.grabbed = .letter;
         r.marked.?[1] = at;
         return;
     }
-    const t = r.laid(at.unit).text.items;
-    r.marked = switch (times) {
-        0, 1 => .{ at, at },
-        2 => w: {
-            const w = wordAt(t, at.at);
-            break :w .{ .{ .unit = at.unit, .at = w[0] }, .{ .unit = at.unit, .at = w[1] } };
-        },
-        else => .{ .{ .unit = at.unit, .at = 0 }, .{ .unit = at.unit, .at = @intCast(t.len) } },
+    r.grabbed = switch (times) {
+        0, 1 => .letter,
+        2 => .word,
+        else => .unit,
     };
+    r.grab = r.around(at, r.grabbed);
+    r.marked = r.grab;
 }
 
-/// The pointer was dragged to `at`.
+/// The word at `at`, or everything in its unit.
+fn around(r: *Reader, at: Pos, what: Grabbed) [2]Pos {
+    if (what == .letter) return .{ at, at };
+    const t = r.laid(at.unit).text.items;
+    const w: [2]u32 = if (what == .word) wordAt(t, at.at) else .{ 0, @intCast(t.len) };
+    return .{ .{ .unit = at.unit, .at = w[0] }, .{ .unit = at.unit, .at = w[1] } };
+}
+
+/// The pointer was dragged to `at`: after a double click word by word, after a triple one unit by unit. What was
+/// clicked stays marked.
 pub fn dragTo(r: *Reader, at: Pos) bool {
-    if (r.marked) |*m| if (!std.meta.eql(m[1], at)) {
-        m[1] = at;
-        return true;
-    };
-    return false;
+    if (r.marked == null) return false;
+    const to = r.around(at, r.grabbed);
+    const new: [2]Pos = if (to[0].before(r.grab[0])) .{ r.grab[1], to[0] } else .{ r.grab[0], if (to[1].before(r.grab[1])) r.grab[1] else to[1] };
+    if (std.meta.eql(r.marked.?, new)) return false;
+    r.marked = new;
+    return true;
 }
 
 pub fn markAll(r: *Reader) void {

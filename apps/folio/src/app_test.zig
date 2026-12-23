@@ -864,6 +864,50 @@ test "dragging selects, two clicks take a word, three a line, Shift goes on from
     try testing.expectEqualStrings("two three\nfour", selected(&f));
 }
 
+test "a drag goes on by words after a double click and by lines after a triple one, to both sides" {
+    for ([_]bool{ true, false }) |vim| {
+        var f: Fixture = undefined;
+        try f.init("one two, three\n\nfour five\nsix\n");
+        defer f.deinit();
+        if (!vim) f.app.toggleVim();
+        // In "two".
+        const a = pointAt(&f, 0, 5);
+        _ = f.app.press(a[0], a[1], .{ .count = 2 });
+        const Drag = struct { usize, u32, []const u8 };
+        for ([_]Drag{
+            .{ 0, 5, "two" },
+            .{ 0, 11, "two, three" },
+            .{ 2, 6, "two, three\n\nfour five" },
+            .{ 1, 0, "two, three\n" },
+            .{ 0, 1, "one two" },
+            .{ 0, 6, "two" },
+        }) |d| {
+            const to = pointAt(&f, d[0], d[1]);
+            f.app.dragTo(to[0], to[1]);
+            try testing.expectEqualStrings(d[2], selected(&f));
+        }
+        const end = if (vim) "" else "\n";
+        const b = pointAt(&f, 2, 5);
+        _ = f.app.press(b[0], b[1], .{ .count = 3 });
+        for ([_]struct { usize, u32, []const u8, bool }{
+            .{ 2, 7, "four five", true },
+            .{ 3, 1, "four five\nsix", true },
+            .{ 0, 9, "one two, three\n\nfour five", true },
+        }) |d| {
+            const to = pointAt(&f, d[0], d[1]);
+            f.app.dragTo(to[0], to[1]);
+            const got = selected(&f);
+            try testing.expect(std.mem.endsWith(u8, got, end));
+            try testing.expectEqualStrings(d[2], got[0 .. got.len - end.len]);
+        }
+        // Text typed with the button still down took the line away: letters from there.
+        f.app.typed(if (vim) "d" else "x", 0);
+        f.app.dragTo(a[0], a[1]);
+        try testing.expect(f.app.tab.ed.cursor <= f.app.tab.doc.len());
+        f.app.release();
+    }
+}
+
 test "a selection dragged past the edge scrolls on by the clock, and stops with the button" {
     var f: Fixture = undefined;
     const bytes = numbered();
