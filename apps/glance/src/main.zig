@@ -467,13 +467,12 @@ pub const App = struct {
         try app.measure();
 
         if (app.pic) |*p| if (p.picture.frames.len > 1 and app.window.visible()) {
-            if (app.still_until == 0) app.still_until = at + p.picture.frames[0].delay * ms;
+            if (app.still_until == 0) app.still_until = at + stays(&p.picture.frames[0]);
             if (at >= app.still_until) {
                 app.still = (app.still + 1) % p.picture.frames.len;
-                const f = p.picture.frames[app.still];
+                const f = &p.picture.frames[app.still];
                 p.pyramid.set(f.pixels);
-                // On time for the next one, unless it is already late.
-                app.still_until = @max(app.still_until, at -| f.delay * ms) + f.delay * ms;
+                app.still_until = after(app.still_until, at, f);
                 app.base_is = .stale;
                 app.window.surface.damageAll();
             }
@@ -902,4 +901,32 @@ test {
     _ = @import("gif.zig");
     _ = @import("exif.zig");
     _ = @import("key_tests.zig");
+}
+
+/// How long a picture of a film stays, in ns: past four seconds that is more than a u32 holds.
+fn stays(f: *const decode.Frame) u64 {
+    return @as(u64, f.delay) * ms;
+}
+
+/// When the picture after `f` is due, if `f` was due at `due` and it is `at` now: on time, unless
+/// that is already past.
+fn after(due: u64, at: u64, f: *const decode.Frame) u64 {
+    return @max(due, at -| stays(f)) + stays(f);
+}
+
+test "a film whose pictures stay for five seconds each" {
+    const pause = "\x21\xf9\x04\x00\xf4\x01\x00\x00";
+    const picture = "\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00";
+    var pic = try @import("gif.zig").decode("GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff" ++ pause ++ picture ++ pause ++ picture ++ "\x3b");
+    defer pic.deinit();
+    const f = &pic.frames[1];
+    try std.testing.expectEqual(5000, f.delay);
+    try std.testing.expectEqual(5000 * ms, stays(f));
+    const at = 40_000_000 * ms;
+    try std.testing.expectEqual(at + 5000 * ms, after(at, at, f));
+    // A little late: the next one is still on time. Very late (it was hidden): from now on.
+    try std.testing.expectEqual(at + 5000 * ms, after(at, at + 100 * ms, f));
+    try std.testing.expectEqual(at + 60_000 * ms, after(at, at + 60_000 * ms, f));
+    // The first that a u32 can't hold, the last it can, and the longest there is.
+    for ([_]u32{ 4294, 4295, std.math.maxInt(u32) }) |d| try std.testing.expectEqual(@as(u64, d) * 1_000_000, stays(&.{ .pixels = &.{}, .delay = d }));
 }
