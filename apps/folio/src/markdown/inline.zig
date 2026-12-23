@@ -126,8 +126,8 @@ pub const Parser = struct {
                     }
                     var a = s.start + s.ticks;
                     var b = s.end - s.ticks;
-                    // One blank at both ends is for ` beside them.
-                    if (b - a > 2 and blankAt(text, a) and blankAt(text, b - 1) and !code.blank(text[a..b])) {
+                    // One space (or line end, no tab) at both ends is for ` beside them.
+                    if (b - a > 2 and spaceAt(text, a) and spaceAt(text, b - 1) and std.mem.findNone(u8, text[a..b], " \r\n") != null) {
                         a += 1;
                         b -= 1;
                     }
@@ -305,6 +305,10 @@ pub const Parser = struct {
 
 fn blankAt(text: []const u8, i: usize) bool {
     return text[i] == ' ' or text[i] == '\n' or text[i] == '\r' or text[i] == '\t';
+}
+
+fn spaceAt(text: []const u8, i: usize) bool {
+    return text[i] != '\t' and blankAt(text, i);
 }
 
 const Side = enum { blank, sign, word };
@@ -576,6 +580,8 @@ test "code and escapes keep their signs to themselves" {
     try expect("\\*a\\* \\`b` \\a \\\\", "{\\:*}a{\\:*} {\\:`}b` \\a {\\:\\}");
     try expect("`` a`b `` ` `` `", "{c:a`b} {c:``}");
     try expect("*a `b* c`", "*a {c:b* c}");
+    // A tab is code, and belongs to it.
+    try expect("`\ta ` ` a ` ` \t `", "{c:\ta } {c:a} {c:\t}");
 }
 
 test "links, images and addresses" {
