@@ -2,7 +2,7 @@
 Type=Application
 Name=Watchtower
 GenericName=System Monitor
-Comment=See what your PC is doing, and close what is in the way
+Comment=Monitor resource usage, inspect processes and manage services
 Exec=@BIN@
 Icon=watchtower
 Terminal=false

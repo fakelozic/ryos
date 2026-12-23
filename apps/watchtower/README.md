@@ -1,65 +1,77 @@
 # Watchtower
 
-What your PC is doing, in one picture and one list. Version 0.0.1: young, but it works.
+Watchtower is a Linux system monitor for Wayland. Track CPU, memory, GPU, disk
+and network activity, then select a point on the graph to find out which app was
+busy at that moment. This guide covers the native app, version 0.0.1.
 
-- **The graph** shows the last minute, 5 or 15 minutes, or hour. Blue is everything together, orange (or pink) is
-  one app: the one you picked, or the one that uses most. Click it to see everything as it was at that second,
-  even apps that have closed since. The arrow keys step through time, Space goes back to live.
-- **Five numbers:** processor, memory, graphics, disk, network. Pick one for its graph and to sort the list by it.
-- **The list:** apps with all their processes inside, every process by itself, or as a tree. Choose from 22 columns.
-- **Search** finds names, commands and users, and numbers too: `cpu>5`, `mem>1 firefox`, `user:root`.
-- **Inspect** (double click, or Enter) shows one app or process from close by: its command line, processes and
-  threads, open files, connections, and what Linux counts of it. Its **Control** tab suspends it, resumes it, or gives it
-  another priority. A click on a path, an address or the command line copies it.
-- **End task** asks an app to close, **Force stop** (right click) ends it at once. Both ask you first. The desktop
-  can't be ended from here.
-- **Hardware** goes into each of the five: every thread of the processor, what fills the memory, the graphics card's
-  engines, the disks' health and space, and which app is connected to where.
-- **Services** lists what runs in the background, for the whole PC and for you, and stops or starts it. For the PC's
-  own services your desktop asks for your password. What the PC can't do without has no button.
-- **Startup** lists the apps that open when you sign in, with a switch for each. Only your own
-  `~/.config/autostart` is changed.
-- **Export activity as CSV** (in the ⋯ menu) saves every process with all its numbers to your downloads, for a
-  spreadsheet: as it is now, or as it was at the second you picked.
-- **Resource pressure** shows how often work had to wait for the processor, the memory or a disk.
+## Investigate a spike
+
+1. Choose a resource and a time range of 1, 5, 15 or 60 minutes. Blue shows total
+   usage. Orange or pink shows the selected app, or the busiest app if you haven't
+   selected one.
+2. Click the spike. The list shows the recorded sample for that second, including
+   processes that have since exited. Use the arrow keys to step through time with
+   no row selected. Press Space to return to live data.
+3. Switch between **Apps**, **Processes** and **Tree**. Choose from 22 columns.
+   Search by name, command or user, or combine terms such as `mem>1 firefox`.
+   Try `cpu>5` or `user:root` to narrow the list.
+4. Double-click a row or press **Enter** to inspect its command line, processes,
+   threads, open files and connections. Click a path, address or command line to copy it.
+5. To keep a snapshot, choose **Export activity as CSV** from the ⋯ menu. Watchtower
+   saves all processes from the selected sample to your downloads folder.
+
+## Manage the system
+
+- **Control** in the inspector lets you suspend or resume a process and adjust its priority.
+  **End task** requests a normal shutdown. **Force stop** in the context menu stops
+  the task immediately and can lose unsaved work. Both actions ask for confirmation.
+- **Hardware** shows CPU threads, memory use, GPU engines, disk health and capacity,
+  and network connections. **Resource pressure** shows how often work had to wait
+  for CPU time, memory or disk access.
+- **Services** lists system and user services. You can start or stop supported
+  services. System changes may require authentication.
+- **Startup** controls which apps launch when you sign in. Changes are limited to
+  your own `~/.config/autostart` directory.
 
 ## Keys
 
-| Key | Does |
+| Key | Action |
 |---|---|
 | / or Ctrl+F | Search |
 | Ctrl+V, Ctrl+C, Ctrl+X | Paste into the search; copy or cut what is selected there |
-| 1 to 5 | The five numbers |
+| 1 to 5 | Select CPU, memory, GPU, disk or network |
 | Space | Pause, or go live |
 | Left, Right | Step through time; with a row picked, fold or unfold it |
 | Up, Down, Page Up, Page Down, Home, End | Move through the list |
-| Enter | Inspect the picked row; there, Left and Right go to another tab |
-| Delete | End the picked task (asks first) |
+| Enter | Inspect the selected row. Use Left and Right to change tabs. |
+| Delete | Request confirmation to end the selected task |
 | L | Light or dark |
-| ? | All of this, in the app |
-| Escape | Close what is open, clear the search, go live, let go of the picked row |
+| ? | Show keyboard shortcuts |
+| Escape | Dismiss the current panel, clear search, return to live data or clear the selection |
 | Ctrl+Q, Ctrl+W | Close Watchtower |
 
-## What needs your password
+## Why some values show a dash
 
-Linux keeps some numbers of other users' processes (root's too) from you: what they do with the disk and the network,
-their open files and connections, and some of their memory. It also hides how much power the processor uses. Until you
-unlock them they show a dash.
+Linux may restrict access to CPU power readings and details of processes owned by
+other users, including root. This can affect open files, connections, disk activity
+and some memory readings.
 
-Press **Some numbers are locked** at the bottom, or **Show with password** while inspecting. Your desktop asks for the
-password (with `pkexec`); Watchtower never sees it. It then starts itself a second time as a helper without a window.
-The helper gives up being root before it reads anything, and keeps only the two rights it needs to look into other
-processes. It only reads: nothing is changed or ended through it. It stops when you close Watchtower, and you are asked
-again next time.
+Choose **Some numbers are locked** in the footer or **Show with password** in the
+inspector. Your desktop handles authentication through `pkexec`. Watchtower starts
+a [read-only helper](src/keeper.zig) that drops root privileges and retains the two
+capabilities it needs to read the restricted data. It exits with the window.
+Unlocking readings doesn't grant permission to control other users' processes.
 
-## What it can't do
+## Measurement and control limits
 
-- Give an app a higher priority than it has: Linux allows only admins to. A lower one stays until the app is started
-  again.
-- Slow an app down against other apps with its priority: Linux compares priorities only inside one app.
-- Count network use that isn't TCP for each app. What is left over goes to the one app it can belong to, or to
-  "System services".
-- Each app's part of the graphics card on AMD, and anything of it on Intel. NVIDIA works.
+- Increasing priority may require additional privileges. Lowering a process's
+  priority can last until it restarts. Scheduling groups also affect how CPU time
+  is shared between apps.
+- Per-app [network counters](src/net.zig) cover TCP. Watchtower attributes remaining
+  traffic to a single candidate when possible and otherwise groups it under
+  **System services**.
+- GPU reporting depends on the driver. NVIDIA supports per-app readings. AMD
+  lacks per-app breakdowns here, and Intel GPU reporting is unavailable.
 
 ## Build
 
@@ -70,5 +82,5 @@ scripts/check.sh     # every test, then the app
 scripts/install.sh   # for you only: the app, its menu entry and its icon (--uninstall takes them away)
 ```
 
-`zig build shots -- DIR [NAMES]` draws the window with made-up apps. How it reads things is at the top of
-`src/read.zig`.
+`zig build shots -- DIR [NAMES]` renders sample data without a live session. See
+[how Watchtower collects a sample](src/read.zig).
