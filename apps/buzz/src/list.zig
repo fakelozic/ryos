@@ -288,40 +288,49 @@ fn at(name: []const u8, word: []const u8) ?usize {
 /// looked for before the ones that only have it somewhere.
 pub fn arrange(gpa: std.mem.Allocator, out: *std.ArrayList(u32), items: []const Item, find: []const u8, sort: Sort, hidden: bool) !void {
     out.clearRetainingCapacity();
-    for (items, 0..) |i, n| {
-        if (!hidden and i.ref == null and i.name[0] == '.' and !(find.len > 0 and find[0] == '.')) continue;
-        if (fits(i.shown, find)) try out.append(gpa, @intCast(n));
+    var words = std.mem.tokenizeScalar(u8, find, ' ');
+    const word = words.next() orelse "";
+    // Those that begin with the first word, then the others.
+    var start: usize = 0;
+    for ([_]bool{ true, false }) |begins| {
+        for (items, 0..) |i, n| {
+            if (!hidden and i.ref == null and i.name[0] == '.' and !(word.len > 0 and word[0] == '.')) continue;
+            if (beginsWith(i.shown, word) == begins and fits(i.shown, find)) try out.append(gpa, @intCast(n));
+        }
+        std.mem.sort(u32, out.items[start..], By{ .items = items, .sort = sort }, By.less);
+        start = out.items.len;
     }
-    const By = struct {
-        items: []const Item,
-        find: []const u8,
-        sort: Sort,
-        fn less(by: @This(), x: u32, y: u32) bool {
-            const a = &by.items[x];
-            const b = &by.items[y];
-            if (by.find.len > 0) {
-                const p = at(a.shown, by.find) == 0;
-                const q = at(b.shown, by.find) == 0;
-                if (p != q) return p;
-            }
-            if (a.folder != b.folder) return a.folder;
-            return if (by.sort.back) by.first(b, a) else by.first(a, b);
-        }
-        fn first(by: @This(), a: *const Item, b: *const Item) bool {
-            switch (by.sort.key) {
-                .name => {},
-                .size => if (a.size != b.size and !a.folder) return a.size > b.size,
-                .when => if (a.when != b.when) return a.when > b.when,
-            }
-            // Without their endings first: "notes.txt" before "notes (2).txt".
-            const x_stem = a.shown[0..if (a.folder) a.shown.len else fs.stemEnd(a.shown)];
-            const y_stem = b.shown[0..if (b.folder) b.shown.len else fs.stemEnd(b.shown)];
-            if (!std.mem.eql(u8, x_stem, y_stem)) return before(x_stem, y_stem);
-            return before(a.shown, b.shown);
-        }
-    };
-    std.mem.sort(u32, out.items, By{ .items = items, .find = find, .sort = sort }, By.less);
 }
+
+fn beginsWith(name: []const u8, word: []const u8) bool {
+    var x: Letters = .{ .s = name };
+    var y: Letters = .{ .s = word };
+    while (y.next()) |c| if ((x.next() orelse return false) != c) return false;
+    return true;
+}
+
+const By = struct {
+    items: []const Item,
+    sort: Sort,
+    fn less(by: @This(), x: u32, y: u32) bool {
+        const a = &by.items[x];
+        const b = &by.items[y];
+        if (a.folder != b.folder) return a.folder;
+        return if (by.sort.back) by.first(b, a) else by.first(a, b);
+    }
+    fn first(by: @This(), a: *const Item, b: *const Item) bool {
+        switch (by.sort.key) {
+            .name => {},
+            .size => if (a.size != b.size and !a.folder) return a.size > b.size,
+            .when => if (a.when != b.when) return a.when > b.when,
+        }
+        // Without their endings first: "notes.txt" before "notes (2).txt".
+        const x_stem = a.shown[0..if (a.folder) a.shown.len else fs.stemEnd(a.shown)];
+        const y_stem = b.shown[0..if (b.folder) b.shown.len else fs.stemEnd(b.shown)];
+        if (!std.mem.eql(u8, x_stem, y_stem)) return before(x_stem, y_stem);
+        return before(a.shown, b.shown);
+    }
+};
 
 /// "248 KB", "4.2 MB", "31.2 MB"
 pub fn size(buf: []u8, n: u64) []const u8 {
@@ -383,5 +392,18 @@ test "each way of sorting, and back; folders stay first" {
         var got: [5]u8 = undefined;
         for (&got, out.items) |*g, o| g.* = items[o].name[0];
         try testing.expectEqualStrings(c[1], &got);
+    }
+}
+
+test "what begins with the first word comes first, also with a space or a second word" {
+    var items: [4]Item = undefined;
+    for (&items, [_][:0]const u8{ "meeting notes.txt", "big report may 2026.pdf", "notes.txt", "report 3 may 2026.pdf" }) |*i, n|
+        i.* = .{ .name = n, .shown = n, .folder = false, .link = false, .plain = true, .runs = false, .size = 1, .when = 1, .mtime = 1, .kind = null };
+    var out: std.ArrayList(u32) = .empty;
+    defer out.deinit(testing.allocator);
+    for ([_]struct { []const u8, u32, usize }{ .{ "notes", 2, 2 }, .{ "notes ", 2, 2 }, .{ " Notes", 2, 2 }, .{ "report 2026", 3, 2 }, .{ "2026 report", 1, 2 }, .{ "may", 1, 2 } }) |c| {
+        try arrange(testing.allocator, &out, &items, c[0], .{}, false);
+        try testing.expectEqual(c[2], out.items.len);
+        try testing.expectEqual(c[1], out.items[0]);
     }
 }

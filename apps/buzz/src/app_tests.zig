@@ -121,6 +121,33 @@ test "throwing away, bringing back" {
     try testing.expectEqual(2, mine);
 }
 
+test "while a name is being looked for, keys leave the file it found and the folder alone" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    b.app.pasteText("photo");
+    const found = "[photo 2.jpg]|photo 10.jpg";
+    try r.shows(found);
+    for ([_]zui.input.Key{ .delete, .left, .right }) |k| b.key(k, false);
+    b.key(.a, true);
+    b.settle();
+    try r.shows(found);
+    try testing.expect(r.has("photo 2.jpg") and std.mem.eql(u8, b.app.listing.path, r.home));
+    // Gone to with a key it is theirs, until more is typed.
+    b.key(.down, false);
+    try r.shows("photo 2.jpg|[photo 10.jpg]");
+    b.app.seek(" 1");
+    try r.shows("[photo 10.jpg]");
+    b.key(.delete, false);
+    b.settle();
+    try testing.expect(r.has("photo 10.jpg"));
+    _ = b.clickRow(0x110, 0);
+    b.key(.delete, false);
+    b.settle();
+    try testing.expect(!r.has("photo 10.jpg"));
+}
+
 test "copy, cut, rename, new folder" {
     var r: Room = undefined;
     try r.init();

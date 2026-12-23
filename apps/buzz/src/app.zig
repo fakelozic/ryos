@@ -218,6 +218,9 @@ pub const App = struct {
     find: std.ArrayList(u8) = .empty,
     /// The search field is open, though nothing may be in it.
     searching: bool = false,
+    /// The picked item is the search's own guess: nobody pointed at it or went to it. Keys that would
+    /// change it, or leave the folder, wait until somebody does.
+    guessed: bool = false,
     /// How folders are shown: kept for the next window.
     view: layout_mod.View = .list,
     sort: list.Sort = .{},
@@ -670,6 +673,7 @@ pub const App = struct {
     }
     /// The same, where nothing may move yet: the button is still down.
     fn pickAlone(app: *App, row: usize) void {
+        app.guessed = false;
         app.pickNone();
         app.item(row).picked = true;
         app.info_top = 0;
@@ -757,6 +761,7 @@ pub const App = struct {
     }
 
     fn pickTo(app: *App, row: usize) void {
+        app.guessed = false;
         app.pickNone();
         for (@min(app.anchor, row)..@max(app.anchor, row) + 1) |r| if (r < app.order.items.len) {
             app.item(r).picked = true;
@@ -1321,7 +1326,11 @@ pub const App = struct {
     pub fn seeking(app: *const App) bool {
         return app.searching or app.find.items.len > 0;
     }
-    fn seek(app: *App, s: []const u8) void {
+    /// The search is being typed, and nothing it found has been chosen yet.
+    fn typingFind(app: *const App) bool {
+        return app.guessed and app.seeking();
+    }
+    pub fn seek(app: *App, s: []const u8) void {
         app.find.appendSlice(app.gpa, s) catch {};
         app.found();
     }
@@ -1331,6 +1340,7 @@ pub const App = struct {
         app.arrange();
         app.cursor = null;
         if (app.find.items.len > 0 and app.order.items.len > 0) app.pickOnly(0);
+        app.guessed = true;
         app.point();
     }
 
@@ -1429,7 +1439,7 @@ pub const App = struct {
             if (e.isKey(.x)) return app.act(.cut);
             if (e.isKey(.v)) return .paste;
             if (e.isKey(.a)) {
-                if (app.oneOnly()) return .nothing;
+                if (app.oneOnly() or app.typingFind()) return .nothing;
                 for (app.order.items) |o| app.listing.items[o].picked = true;
                 return .nothing;
             }
@@ -1466,9 +1476,9 @@ pub const App = struct {
             .f9 => if (!held) return app.act(.panes),
             .f11 => if (!held and app.panes() == .places) return app.act(.preview),
             // Up and down in a list; in a grid these two only move.
-            .left => if (!held) app.up(),
-            .right => if (!held) if (app.looked()) |i| if (opens(i)) app.enter(i),
-            .delete => if (!held) app.discard(),
+            .left => if (!held and !app.typingFind()) app.up(),
+            .right => if (!held and !app.typingFind()) if (app.looked()) |i| if (opens(i)) app.enter(i),
+            .delete => if (!held) if (app.typingFind()) app.say("Click a file or press Down to choose it first", .{}, false) else app.discard(),
             .backspace => if (app.find.items.len > 0) {
                 var n = app.find.items.len - 1;
                 while (n > 0 and app.find.items[n] & 0xc0 == 0x80) n -= 1;
@@ -1991,6 +2001,7 @@ pub const App = struct {
             app.sweep = .{ p[0], p[1] + app.top() };
             return .nothing;
         };
+        app.guessed = false;
         if (right) {
             if (!app.item(row).picked) app.pickOnly(row);
             app.cursor = row;
