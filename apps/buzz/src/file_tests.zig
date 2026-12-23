@@ -479,6 +479,7 @@ test "anything at all, then undone step by step" {
             };
             try before.append(gpa, try both(&b, &c));
             try done.append(gpa, b.do(job));
+            for (done.items[0 .. done.items.len - 1]) |*o| jobs.Step.follow(o.steps, done.last().?.steps);
         }
         try before.append(gpa, try both(&b, &c));
         var i = done.items.len;
@@ -487,15 +488,19 @@ test "anything at all, then undone step by step" {
             var u = b.do(.{ .undo = .{ .steps = done.items[i].steps, .again = false } });
             defer u.deinit();
             try testing.expectEqual(0, u.trouble.count);
+            try testing.expect(!u.unsure);
+            for (done.items) |*o| jobs.Step.follow(o.steps, u.steps);
             try same(before.items[i], try both(&b, &c));
             // Done again and undone again, now and then.
             if (rng.uintLessThan(u8, 3) == 0) {
                 var again = b.do(.{ .undo = .{ .steps = u.steps, .again = true } });
                 defer again.deinit();
                 try testing.expectEqual(0, again.trouble.count);
+                for (done.items) |*o| jobs.Step.follow(o.steps, again.steps);
                 try same(before.items[i + 1], try both(&b, &c));
                 var off = b.do(.{ .undo = .{ .steps = again.steps, .again = false } });
                 defer off.deinit();
+                for (done.items) |*o| jobs.Step.follow(o.steps, off.steps);
                 try same(before.items[i], try both(&b, &c));
             }
         }
@@ -520,4 +525,113 @@ fn gather(a: std.mem.Allocator, path: [:0]const u8, folder: bool, all: *std.Arra
         if (d or !folder) try all.append(a, p);
         if (d) try gather(a, p, folder, all);
     }
+}
+
+/// What Folio, Vim and others do to save: a new file takes the old one's name.
+fn saveOver(b: *Box, name: []const u8, data: []const u8) !void {
+    try b.file("saving", data);
+    _ = try fs.ok(linux.renameat(cwd, try b.at("saving"), cwd, try b.at(name)));
+}
+
+test "an undo asks before it touches another thing under the same name, and then does it" {
+    var b: Box = undefined;
+    try b.init("");
+    defer b.deinit();
+    try b.file("x", "original");
+    try b.dir("sub");
+    const jobs_: [3]jobs.Job = .{
+        .{ .rename = .{ .path = try b.at("x"), .name = "y" } },
+        .{ .copy = .{ .from = &.{try b.at("x")}, .to = try b.at("sub") } },
+        .{ .move = .{ .from = &.{try b.at("x")}, .to = try b.at("sub") } },
+    };
+    for (jobs_, [_][]const u8{ "y", "sub/x", "sub/x" }, 0..) |job, new, n| {
+        var r = b.do(job);
+        defer r.deinit();
+        try testing.expectEqual(0, r.trouble.count);
+        // The one it was goes elsewhere, and another comes.
+        try fs.rename(cwd, try b.at(new), cwd, try b.at("away"));
+        try b.file(new, "unrelated");
+        const before = try b.picture(".");
+        defer gpa.free(before);
+        var u = b.do(.{ .undo = .{ .steps = r.steps, .again = false } });
+        defer u.deinit();
+        try testing.expect(u.unsure and u.trouble.count == 0 and u.worked == 0 and u.places.len == 0);
+        try testing.expectEqualStrings(fs.baseName(new), u.name);
+        try same(before, try b.picture("."));
+        // Asked again, it goes ahead.
+        var sure = b.do(.{ .undo = .{ .steps = u.steps, .again = false } });
+        defer sure.deinit();
+        try testing.expect(!sure.unsure and sure.trouble.count == 0 and sure.worked == 1);
+        try testing.expect(!fs.exists(cwd, try b.at(new)));
+        // As it was, for the next.
+        if (n != 1) _ = try fs.ok(linux.renameat(cwd, try b.at("away"), cwd, try b.at("x"))) else _ = try fs.ok(linux.unlinkat(cwd, try b.at("away"), 0));
+    }
+}
+
+test "an undo of two things that took one name in turn asks nothing" {
+    var b: Box = undefined;
+    try b.init("");
+    defer b.deinit();
+    for ([_][]const u8{ "p", "q", "to" }) |n| try b.dir(n);
+    try b.file("p/x", "one");
+    try b.file("q/x", "two");
+    var r = b.do(.{ .move = .{ .from = &.{ try b.at("p/x"), try b.at("q/x") }, .to = try b.at("to"), .clash = .replace } });
+    defer r.deinit();
+    try testing.expectEqual(3, r.steps.len);
+    var u = b.do(.{ .undo = .{ .steps = r.steps, .again = false } });
+    defer u.deinit();
+    try testing.expect(!u.unsure and u.trouble.count == 0);
+    for ([_][]const u8{ "p/x", "q/x" }) |n| try testing.expect(fs.exists(cwd, try b.at(n)));
+}
+
+test "an undo goes ahead when the thing was only written to, or is gone" {
+    var b: Box = undefined;
+    try b.init("");
+    defer b.deinit();
+    try b.file("x", "original");
+    var r = b.do(.{ .rename = .{ .path = try b.at("x"), .name = "y" } });
+    defer r.deinit();
+    try b.file("y", "written in place");
+    var u = b.do(.{ .undo = .{ .steps = r.steps, .again = false } });
+    defer u.deinit();
+    try testing.expect(!u.unsure and u.worked == 1 and fs.exists(cwd, try b.at("x")));
+    _ = try fs.ok(linux.unlinkat(cwd, try b.at("x"), 0));
+    var again = b.do(.{ .undo = .{ .steps = u.steps, .again = true } });
+    defer again.deinit();
+    try testing.expect(!again.unsure and again.trouble.count == 1 and again.trouble.err == error.NotFound);
+}
+
+test "an undo knows a thing that went to another disk and back" {
+    var b: Box = undefined;
+    try b.init("");
+    defer b.deinit();
+    var c: Box = undefined;
+    try c.init(other_disk);
+    defer c.deinit();
+    try b.file("x", "original");
+    try b.dir("d");
+    try b.file("d/in", "inside");
+    var first = b.do(.{ .rename = .{ .path = try b.at("x"), .name = "y" } });
+    defer first.deinit();
+    var inside = b.do(.{ .rename = .{ .path = try b.at("d/in"), .name = "out" } });
+    defer inside.deinit();
+    var away = b.do(.{ .move = .{ .from = &.{ try b.at("y"), try b.at("d") }, .to = c.path } });
+    defer away.deinit();
+    for ([_]*jobs.Result{ &first, &inside }) |k| jobs.Step.follow(k.steps, away.steps);
+    var home = b.do(.{ .undo = .{ .steps = away.steps, .again = false } });
+    defer home.deinit();
+    try testing.expect(!home.unsure and home.trouble.count == 0 and home.worked == 2);
+    for ([_]*jobs.Result{ &first, &inside }) |k| jobs.Step.follow(k.steps, home.steps);
+    for ([_]*jobs.Result{ &inside, &first }, [_][]const u8{ "d/in", "x" }) |k, was| {
+        var u = b.do(.{ .undo = .{ .steps = k.steps, .again = false } });
+        defer u.deinit();
+        try testing.expect(!u.unsure and u.trouble.count == 0 and fs.exists(cwd, try b.at(was)));
+    }
+    // It still knows it from another.
+    var r = b.do(.{ .rename = .{ .path = try b.at("x"), .name = "y" } });
+    defer r.deinit();
+    try saveOver(&b, "y", "saved");
+    var u = b.do(.{ .undo = .{ .steps = r.steps, .again = false } });
+    defer u.deinit();
+    try testing.expect(u.unsure and fs.exists(cwd, try b.at("y")));
 }

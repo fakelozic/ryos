@@ -1146,7 +1146,14 @@ pub const App = struct {
         while (app.worker.take()) |r_in| {
             var r = r_in;
             app.tell(&r);
+            if (r.unsure) {
+                // Nothing happened. It stays the next to undo, or to do again.
+                app.keep(if (r.again) &app.redo else &app.undo, r);
+                app.reload();
+                continue;
+            }
             for (r.steps) |s| if (s == .moved) app.extras.moved(s.moved.from, s.moved.to);
+            for ([_]*std.ArrayList(Kept){ &app.undo, &app.redo }) |l| for (l.items) |*k| jobs.Step.follow(k.r.steps, r.steps);
             if (r.places.len > 0) {
                 app.dropComing();
                 var arena: std.heap.ArenaAllocator = .init(app.gpa);
@@ -1197,6 +1204,10 @@ pub const App = struct {
             };
             if (r.trouble.count == 1) return app.say("Couldn't {s} {s}: {s}", .{ what, brief(&name, r.trouble.name()), fs.say(r.trouble.err) }, r.steps.len > 0);
             return app.say("Couldn't {s} {s} and {d} more: {s}", .{ what, brief(&name, r.trouble.name()), r.trouble.count - 1, fs.say(r.trouble.err) }, r.steps.len > 0);
+        }
+        if (r.unsure) {
+            const n = brief(&name, r.name);
+            return if (r.again) app.say("{s} is another item now. Ctrl+Y does it again anyway", .{n}, false) else app.say("{s} is another item now. Undo anyway?", .{n}, true);
         }
         if (r.stopped) return app.say("Stopped", .{}, r.steps.len > 0);
         // The folder they are all in now.

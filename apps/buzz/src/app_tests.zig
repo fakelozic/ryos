@@ -122,6 +122,42 @@ test "throwing away, bringing back" {
     try testing.expectEqual(2, mine);
 }
 
+test "an undo asks once when an app has saved over the file" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    b.app.do(.{ .rename = .{ .path = try r.at("notes.txt"), .name = "list.txt" } });
+    b.settle();
+    const saveOver = struct {
+        fn f(room: *Room, name: []const u8) !void {
+            try room.file("saving", "saved");
+            _ = try fs.ok(linux.renameat(cwd, try room.at("saving"), cwd, try room.at(name)));
+        }
+    }.f;
+    try saveOver(&r, "list.txt");
+    b.key(.z, true);
+    b.settle();
+    try testing.expectEqualStrings("list.txt is another item now. Undo anyway?", b.app.note[0..b.app.note_len]);
+    try testing.expect(r.has("list.txt") and !r.has("notes.txt"));
+    // The word Undo beside it.
+    _ = b.clickOn(.undo);
+    b.settle();
+    try testing.expectEqualStrings("Undone", b.app.note[0..b.app.note_len]);
+    try testing.expect(!r.has("list.txt") and r.has("notes.txt"));
+    // Doing it again asks the same way.
+    try saveOver(&r, "notes.txt");
+    for ([_][]const u8{ "notes.txt is another item now. Ctrl+Y does it again anyway", "Done again" }, 0..) |say, n| {
+        b.key(.y, true);
+        b.settle();
+        try testing.expectEqualStrings(say, b.app.note[0..b.app.note_len]);
+        try testing.expect(r.has("list.txt") == (n == 1));
+    }
+    b.key(.z, true);
+    b.settle();
+    try testing.expect(r.has("notes.txt") and b.app.undo.items.len == 0);
+}
+
 test "while a name is being looked for, keys leave the file it found and the folder alone" {
     var r: Room = undefined;
     try r.init();

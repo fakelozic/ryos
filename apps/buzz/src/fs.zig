@@ -2,8 +2,9 @@
 //!   - a copy is made under a hidden temporary name beside its place and only then gets its real
 //!     one, so something stopped halfway never looks finished;
 //!   - nothing is ever written over: a taken name gives `error.Exists`, or a free name is found;
-//!   - a move to another disk deletes a file only after its copy is on that disk, whole, and the
-//!     same size and age as the original is now.
+//!   - a move to another disk deletes a file only after its copy is on that disk, whole, and only
+//!     if the original is still just as it was when it was copied: its size, and to the
+//!     nanosecond when it was last written and changed.
 
 const std = @import("std");
 const zui = @import("zui");
@@ -88,6 +89,11 @@ pub const Info = struct {
     size: u64,
     mtime: linux.statx_timestamp,
     atime: linux.statx_timestamp,
+    /// When anything about it changed. Unlike `mtime`, no program can set it.
+    ctime: linux.statx_timestamp,
+    /// When it was made, or 0 where the disk doesn't say.
+    btime: linux.statx_timestamp,
+    nlink: u32,
     dev: u64,
     ino: u64,
     mnt: u64,
@@ -102,9 +108,25 @@ pub const Info = struct {
     fn same(a: Info, b: Info) bool {
         return a.dev == b.dev and a.ino == b.ino;
     }
+    pub fn id(i: Info) Id {
+        return .{ .dev = i.dev, .ino = i.ino, .sec = i.btime.sec, .nsec = i.btime.nsec };
+    }
 };
 
-const everything: linux.STATX = .{ .TYPE = true, .MODE = true, .SIZE = true, .MTIME = true, .ATIME = true, .INO = true, .UID = true, .MNT_ID = true };
+/// Which file it is, whatever it is called. Disks give a deleted file's number to a new one, so
+/// when it was made counts too.
+pub const Id = struct {
+    dev: u64,
+    ino: u64,
+    sec: i64,
+    nsec: u32,
+
+    pub fn eql(a: Id, b: Id) bool {
+        return std.meta.eql(a, b);
+    }
+};
+
+const everything: linux.STATX = .{ .TYPE = true, .MODE = true, .SIZE = true, .MTIME = true, .ATIME = true, .CTIME = true, .BTIME = true, .NLINK = true, .INO = true, .UID = true, .MNT_ID = true };
 
 pub fn infoAt(dir: fd_t, name: [*:0]const u8, flags: u32) Error!Info {
     var s: linux.Statx = undefined;
@@ -114,6 +136,9 @@ pub fn infoAt(dir: fd_t, name: [*:0]const u8, flags: u32) Error!Info {
         .size = s.size,
         .mtime = s.mtime,
         .atime = s.atime,
+        .ctime = s.ctime,
+        .btime = if (s.mask.BTIME) s.btime else std.mem.zeroes(linux.statx_timestamp),
+        .nlink = s.nlink,
         .dev = @as(u64, s.dev_major) << 32 | s.dev_minor,
         .ino = s.ino,
         .mnt = s.mnt_id,
@@ -204,6 +229,17 @@ pub const Work = struct {
     progress: *Progress,
     trouble: *Trouble,
     buffer: []u8,
+    /// A move to another disk notes here what it copies.
+    seen: ?*Seen = null,
+    /// Where `copyTree` and `takeAway` are, below what is moved: a hash of the path.
+    at: u64 = 0,
+
+    /// Goes to `name` in the folder it is at. Returns where it was, to go back there.
+    fn enter(w: *Work, name: [*:0]const u8) u64 {
+        const up = w.at;
+        w.at = std.hash.Wyhash.hash(up, std.mem.span(name));
+        return up;
+    }
 
     /// Stopping and a full disk end the whole job; anything else only that file.
     fn ends(err: Error) bool {
@@ -423,20 +459,63 @@ fn copyPlain(w: *Work, from: fd_t, to: fd_t, start: u64, end: u64) Error!u64 {
     return at;
 }
 
+/// Linux lets neither one note nor the list of all their names be longer (XATTR_SIZE_MAX,
+/// XATTR_LIST_MAX).
+const max_note = 64 << 10;
+
 /// Notes other programs left on the file (where it was downloaded from, tags). Not every disk
 /// keeps them, and a copy without them is still the file.
 fn copyNotes(from: fd_t, to: fd_t) void {
-    var list: [4096]u8 = undefined;
+    var list: [max_note]u8 = undefined;
     const n = ok(linux.flistxattr(from, &list, list.len)) catch return;
+    var value: [max_note]u8 = undefined;
     var names = std.mem.tokenizeScalar(u8, list[0..n], 0);
     while (names.next()) |name| {
         if (!std.mem.startsWith(u8, name, "user.")) continue;
-        var value: [4096]u8 = undefined;
         const z: [*:0]const u8 = @ptrCast(name.ptr);
         const len = ok(linux.fgetxattr(from, z, &value, value.len)) catch continue;
         _ = linux.fsetxattr(to, z, &value, len, 0);
     }
 }
+
+/// What was copied, as it was then: a move deletes only that.
+const Seen = struct {
+    /// By `Work.at`.
+    marks: std.AutoHashMapUnmanaged(u64, u64) = .empty,
+    /// Files with more names, one of which is deleted. That changed their `ctime`.
+    links: std.AutoHashMapUnmanaged([2]u64, Link) = .empty,
+
+    const Link = struct { was: linux.statx_timestamp, now: linux.statx_timestamp };
+    const gpa = std.heap.page_allocator;
+
+    fn deinit(s: *Seen) void {
+        s.marks.deinit(gpa);
+        s.links.deinit(gpa);
+    }
+    fn mark(i: Info, ctime: linux.statx_timestamp) u64 {
+        const all = [_]i64{ i.mode & linux.S.IFMT, @bitCast(i.size), i.mtime.sec, i.mtime.nsec, ctime.sec, ctime.nsec };
+        return std.hash.Wyhash.hash(0, std.mem.asBytes(&all));
+    }
+    fn note(s: *Seen, at: u64, i: Info) Error!void {
+        try s.marks.put(gpa, at, mark(i, i.ctime));
+    }
+    /// Whether nothing touched it since it was copied.
+    fn still(s: *const Seen, at: u64, i: Info) bool {
+        const m = s.marks.get(at) orelse return false;
+        if (m == mark(i, i.ctime)) return true;
+        const l = s.links.get(.{ i.dev, i.ino }) orelse return false;
+        return std.meta.eql(l.now, i.ctime) and m == mark(i, l.was);
+    }
+    /// Deletes one name of `i`, which has others.
+    fn unlink(s: *Seen, dir: fd_t, name: [*:0]const u8, i: Info) Error!void {
+        const fd: fd_t = @intCast(try ok(linux.openat(dir, name, .{ .PATH = true, .NOFOLLOW = true, .CLOEXEC = true }, 0)));
+        defer close(fd);
+        const l = try s.links.getOrPut(gpa, .{ i.dev, i.ino });
+        if (!l.found_existing) l.value_ptr.* = .{ .was = i.ctime, .now = i.ctime };
+        _ = try ok(linux.unlinkat(dir, name, 0));
+        l.value_ptr.now = (try infoOf(fd)).ctime;
+    }
+};
 
 fn times(i: Info) [2]linux.timespec {
     return .{ .{ .sec = @intCast(i.atime.sec), .nsec = @intCast(i.atime.nsec) }, .{ .sec = @intCast(i.mtime.sec), .nsec = @intCast(i.mtime.nsec) } };
@@ -446,6 +525,8 @@ fn times(i: Info) [2]linux.timespec {
 /// copied; an error means `name` itself couldn't be, or that the job ends.
 fn copyTree(w: *Work, from: fd_t, name: [*:0]const u8, to: fd_t, new: [*:0]const u8) Error!void {
     try w.progress.check();
+    const up = w.enter(name);
+    defer w.at = up;
     const i = try info(from, name);
     switch (i.mode & linux.S.IFMT) {
         linux.S.IFREG => {
@@ -462,6 +543,7 @@ fn copyTree(w: *Work, from: fd_t, name: [*:0]const u8, to: fd_t, new: [*:0]const
             // Some disks know nothing of permissions or keep coarser times.
             _ = linux.fchmod(out, before.mode & 0o777);
             _ = linux.futimens(out, &times(before));
+            if (w.seen) |s| try s.note(w.at, before);
         },
         linux.S.IFDIR => {
             const in = try openDir(from, name, false);
@@ -486,10 +568,12 @@ fn copyTree(w: *Work, from: fd_t, name: [*:0]const u8, to: fd_t, new: [*:0]const
             target[n] = 0;
             _ = try ok(linux.symlinkat(target[0..n :0], to, new));
             _ = linux.utimensat(to, new, &times(i), linux.AT.SYMLINK_NOFOLLOW);
+            if (w.seen) |s| try s.note(w.at, i);
         },
         linux.S.IFIFO => {
             _ = try ok(linux.mknodat(to, new, linux.S.IFIFO | @as(u32, i.mode & 0o777), 0));
             _ = linux.utimensat(to, new, &times(i), linux.AT.SYMLINK_NOFOLLOW);
+            if (w.seen) |s| try s.note(w.at, i);
         },
         else => return error.Special,
     }
@@ -557,6 +641,10 @@ pub fn move(w: *Work, from: fd_t, name: [*:0]const u8, to: fd_t, want: []const u
         var buf: [32]u8 = undefined;
         const temp = tempName(&buf);
         errdefer dropTemp(to, temp);
+        var seen: Seen = .{};
+        defer seen.deinit();
+        w.seen = &seen;
+        defer w.seen = null;
         try copyTree(w, from, name, to, temp);
         // Something inside couldn't be copied (and is noted): then all of it stays where it was.
         if (w.trouble.count != had) return error.Failed;
@@ -567,18 +655,17 @@ pub fn move(w: *Work, from: fd_t, name: [*:0]const u8, to: fd_t, want: []const u
     };
 }
 
-fn sameAge(a: Info, b: Info) bool {
-    // Disks round times: FAT to two seconds.
-    return @abs(a.mtime.sec - b.mtime.sec) <= 2;
-}
-
 /// Deletes what `copied` has a true copy of, and leaves anything that came or changed since.
 fn takeAway(w: *Work, dir: fd_t, name: [*:0]const u8, copied: fd_t, new: [*:0]const u8) Error!void {
+    const up = w.enter(name);
+    defer w.at = up;
     const a = try info(dir, name);
     const b = info(copied, new) catch return error.Changed;
     if (a.mode & linux.S.IFMT != b.mode & linux.S.IFMT) return error.Changed;
     if (!a.isDir()) {
-        if (a.is(linux.S.IFREG) and (a.size != b.size or !sameAge(a, b))) return error.Changed;
+        const seen = w.seen orelse return error.Changed;
+        if (!seen.still(w.at, a) or (a.is(linux.S.IFREG) and a.size != b.size)) return error.Changed;
+        if (a.nlink > 1) return seen.unlink(dir, name, a);
         _ = try ok(linux.unlinkat(dir, name, 0));
         return;
     }
@@ -631,4 +718,145 @@ fn eraseOn(w: *Work, dir: fd_t, name: [*:0]const u8, i: Info, mnt: u64) Error!vo
         }
     }
     _ = try ok(linux.unlinkat(dir, name, linux.AT.REMOVEDIR));
+}
+
+const testing = std.testing;
+
+/// A folder here and one on another disk, for a move whose two halves the tests run themselves:
+/// what happens between them is what counts.
+const Halves = struct {
+    here: testing.TmpDir,
+    there: fd_t,
+    name: [32]u8,
+    progress: Progress = .{},
+    trouble: Trouble = .{},
+    buffer: [4096]u8 = undefined,
+    seen: Seen = .{},
+    w: Work = undefined,
+
+    const other_disk = "/dev/shm";
+
+    fn init(h: *Halves) !void {
+        h.* = .{ .here = testing.tmpDir(.{}), .there = undefined, .name = undefined };
+        errdefer h.here.cleanup();
+        const z = tempName(&h.name);
+        _ = ok(linux.mkdirat(linux.AT.FDCWD, try h.path(z), 0o700)) catch return error.SkipZigTest;
+        h.there = try openDir(linux.AT.FDCWD, try h.path(z), false);
+        if ((try infoOf(h.there)).dev == (try infoOf(h.dir())).dev) return error.SkipZigTest;
+        h.w = .{ .progress = &h.progress, .trouble = &h.trouble, .buffer = &h.buffer, .seen = &h.seen };
+    }
+    fn path(h: *Halves, z: Z) ![:0]const u8 {
+        return std.fmt.bufPrintSentinel(&h.buffer, other_disk ++ "/{s}", .{z}, 0);
+    }
+    fn deinit(h: *Halves) void {
+        close(h.there);
+        h.seen.deinit();
+        dropTemp(linux.AT.FDCWD, h.path(std.mem.span(@as([*:0]const u8, @ptrCast(&h.name)))) catch unreachable);
+        h.here.cleanup();
+    }
+    fn dir(h: *const Halves) fd_t {
+        return h.here.dir.handle;
+    }
+    fn write(h: *Halves, name: []const u8, data: []const u8) !void {
+        try h.here.dir.writeFile(testing.io, .{ .sub_path = name, .data = data });
+    }
+    fn holds(h: *Halves, name: []const u8, want: []const u8) !void {
+        var buf: [64]u8 = undefined;
+        try testing.expectEqualStrings(want, try h.here.dir.readFile(testing.io, name, &buf));
+    }
+    fn copyIt(h: *Halves, name: Z) !void {
+        try copyTree(&h.w, h.dir(), name, h.there, name);
+    }
+    fn takeIt(h: *Halves, name: Z) !void {
+        try takeAway(&h.w, h.dir(), name, h.there, name);
+    }
+};
+
+test "a move leaves a file that was written after it was copied, however soon and however alike" {
+    var h: Halves = undefined;
+    try h.init();
+    defer h.deinit();
+    // As long as before, and within the same second.
+    try h.write("f", "version 1");
+    try h.copyIt("f");
+    try h.write("f", "version 2");
+    try testing.expectError(error.Changed, h.takeIt("f"));
+    try h.holds("f", "version 2");
+    // Another file took its name, with the old one's time.
+    try h.write("g", "version 1");
+    const old = try info(h.dir(), "g");
+    try h.copyIt("g");
+    try h.write("new", "version 2");
+    _ = try ok(linux.utimensat(h.dir(), "new", &times(old), 0));
+    try rename(h.dir(), "g", h.dir(), "was");
+    try rename(h.dir(), "new", h.dir(), "g");
+    try testing.expectError(error.Changed, h.takeIt("g"));
+    try h.holds("g", "version 2");
+    // Nothing was noted: nothing goes.
+    try h.write("k", "x");
+    h.w.seen = null;
+    try h.copyIt("k");
+    try testing.expectError(error.Changed, h.takeIt("k"));
+    try h.holds("k", "x");
+}
+
+test "a move leaves what came or changed in a folder, and takes the rest" {
+    var h: Halves = undefined;
+    try h.init();
+    defer h.deinit();
+    try h.here.dir.createDirPath(testing.io, "d/in/deep");
+    for ([_][]const u8{ "d/a", "d/in/a", "d/in/deep/a", "d/in/deep/b" }) |n| try h.write(n, "12345");
+    _ = try ok(linux.symlinkat("a", h.dir(), "d/link"));
+    _ = try ok(linux.mknodat(h.dir(), "d/pipe", linux.S.IFIFO | 0o600, 0));
+    // One file under three names.
+    for ([_]Z{ "d/one", "d/in/two", "d/in/three" }) |n| {
+        if (exists(h.dir(), "d/one")) _ = try ok(linux.linkat(h.dir(), "d/one", h.dir(), n, 0)) else try h.write(n, "linked");
+    }
+    try h.copyIt("d");
+    try h.write("d/in/deep/b", "54321");
+    try h.write("d/in/new", "came");
+    try testing.expectError(error.Changed, h.takeIt("d"));
+    try h.holds("d/in/deep/b", "54321");
+    try h.holds("d/in/new", "came");
+    for ([_]Z{ "d/a", "d/in/a", "d/in/deep/a", "d/link", "d/pipe", "d/one", "d/in/two", "d/in/three" }) |n| try testing.expect(!exists(h.dir(), n));
+}
+
+test "a move leaves a file with more names that was written after it was copied" {
+    var h: Halves = undefined;
+    try h.init();
+    defer h.deinit();
+    try h.here.dir.createDirPath(testing.io, "d");
+    try h.write("d/one", "version 1");
+    _ = try ok(linux.linkat(h.dir(), "d/one", h.dir(), "d/two", 0));
+    try h.copyIt("d");
+    try h.write("d/two", "version 2");
+    try testing.expectError(error.Changed, h.takeIt("d"));
+    try h.holds("d/one", "version 2");
+    try h.holds("d/two", "version 2");
+}
+
+test "a copy keeps long notes, and many" {
+    var box = testing.tmpDir(.{});
+    defer box.cleanup();
+    const dir = box.dir.handle;
+    try box.dir.writeFile(testing.io, .{ .sub_path = "f", .data = "x" });
+    const f: fd_t = @intCast(try ok(linux.openat(dir, "f", .{ .ACCMODE = .RDWR }, 0)));
+    defer close(f);
+    const long: [8192]u8 = @splat('a');
+    // Not every disk takes them.
+    if (linux.errno(linux.fsetxattr(f, "user.long", &long, long.len, 0)) != .SUCCESS) return error.SkipZigTest;
+    var key: [200]u8 = undefined;
+    for (0..30) |n| _ = try ok(linux.fsetxattr(f, try std.fmt.bufPrintSentinel(&key, "user.{d:0>180}", .{n}, 0), &.{@intCast(n)}, 1, 0));
+    var p: Progress = .{};
+    var t: Trouble = .{};
+    var w: Work = .{ .progress = &p, .trouble = &t, .buffer = &.{} };
+    var out: [256]u8 = undefined;
+    const g: fd_t = @intCast(try ok(linux.openat(dir, try copy(&w, dir, "f", dir, "g", false, &out), .{}, 0)));
+    defer close(g);
+    var back: [max_note]u8 = undefined;
+    try testing.expectEqualSlices(u8, &long, back[0..try ok(linux.fgetxattr(g, "user.long", &back, back.len))]);
+    for (0..30) |n| {
+        try testing.expectEqual(1, try ok(linux.fgetxattr(g, try std.fmt.bufPrintSentinel(&key, "user.{d:0>180}", .{n}, 0), &back, back.len)));
+        try testing.expectEqual(n, back[0]);
+    }
 }

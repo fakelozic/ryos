@@ -42,16 +42,71 @@ pub const Job = union(enum) {
 
 /// One thing that was done.
 pub const Step = union(enum) {
-    made: [:0]const u8,
-    moved: struct { from: [:0]const u8, to: [:0]const u8 },
+    made: struct { path: [:0]const u8, id: ?fs.Id = null },
+    /// `was`: which file it was before. On another disk it is a new one.
+    moved: struct { from: [:0]const u8, to: [:0]const u8, id: ?fs.Id = null, was: ?fs.Id = null, folder: bool = false },
     discarded: struct { path: [:0]const u8, ref: Ref },
+
+    /// Where the thing is now, if it isn't in the trash.
+    fn place(s: *const Step) ?[:0]const u8 {
+        return switch (s.*) {
+            .made => |m| m.path,
+            .moved => |m| m.to,
+            .discarded => null,
+        };
+    }
+    fn id(s: *Step) ?*?fs.Id {
+        return switch (s.*) {
+            .made => |*m| &m.id,
+            .moved => |*m| &m.id,
+            .discarded => null,
+        };
+    }
+    /// Whether something else has the name of what it made or moved.
+    fn taken(s: *const Step) bool {
+        const want = switch (s.*) {
+            .made => |m| m.id,
+            .moved => |m| m.id,
+            .discarded => null,
+        } orelse return false;
+        const now = fs.info(cwd, s.place().?) catch return false;
+        return !now.id().eql(want);
+    }
+
+    fn dupe(a: Gpa, steps: []const Step) error{OutOfMemory}![]Step {
+        const out = try a.alloc(Step, steps.len);
+        for (out, steps) |*o, s| o.* = switch (s) {
+            .made => |m| .{ .made = .{ .path = try a.dupeSentinel(u8, m.path, 0), .id = m.id } },
+            .moved => |m| .{ .moved = .{ .from = try a.dupeSentinel(u8, m.from, 0), .to = try a.dupeSentinel(u8, m.to, 0), .id = m.id, .was = m.was, .folder = m.folder } },
+            .discarded => |x| .{ .discarded = .{ .path = try a.dupeSentinel(u8, x.path, 0), .ref = try x.ref.dupe(a) } },
+        };
+        return out;
+    }
+
+    /// `done` made new files of some by moving them between disks. `steps`, from before, still
+    /// mean those.
+    pub fn follow(steps: []Step, done: []const Step) void {
+        for (done) |d| {
+            if (d != .moved) continue;
+            const was = d.moved.was orelse continue;
+            const now = d.moved.id orelse continue;
+            if (was.eql(now)) continue;
+            for (steps) |*s| {
+                const have = s.id() orelse continue;
+                const i = have.* orelse continue;
+                if (i.eql(was)) have.* = now
+                // What was in the folder is new too, and any on that disk may have been in it.
+                else if (d.moved.folder and i.dev == was.dev) have.* = null;
+            }
+        }
+    }
 };
 
 pub const Result = struct {
     kind: std.meta.Tag(Job),
     /// Everything in here lives until `deinit`.
     arena: std.heap.ArenaAllocator,
-    steps: []const Step = &.{},
+    steps: []Step = &.{},
     /// How many things were asked for, and how many worked.
     asked: usize = 0,
     worked: usize = 0,
@@ -63,6 +118,10 @@ pub const Result = struct {
     stopped: bool = false,
     /// An undo: this was the undo of an undo.
     again: bool = false,
+    /// An undo that did nothing yet: something else has the name of what it would take back
+    /// (`name`), and only they know if it is still the same thing to them, as after an app saved
+    /// it. `steps` are the same steps, and asked for once more they are done.
+    unsure: bool = false,
 
     pub fn deinit(r: *Result) void {
         r.arena.deinit();
@@ -134,18 +193,50 @@ const Doing = struct {
             .undo => |u| {
                 d.r.asked = u.steps.len;
                 d.r.again = u.again;
+                if (d.stranger(u.steps)) |path| return d.hold(u.steps, path) catch |err| d.r.trouble.add(path, err);
                 var i = u.steps.len;
                 while (i > 0) {
                     i -= 1;
-                    const path = switch (u.steps[i]) {
-                        .made => |p| p,
-                        .moved => |m| m.to,
-                        .discarded => |x| x.path,
-                    };
-                    if (!d.one(path, d.back(u.steps[i]))) return;
+                    const s = &u.steps[i];
+                    if (!d.one(s.place() orelse s.discarded.path, d.back(s))) return;
                 }
             },
         }
+    }
+
+    /// The first of what `steps` would take back that has something else in its place.
+    fn stranger(d: *Doing, steps: []const Step) ?[]const u8 {
+        // One job may use a name more than once: only the last thing under it is there now.
+        var used: std.StringHashMapUnmanaged(void) = .empty;
+        var i = steps.len;
+        while (i > 0) {
+            i -= 1;
+            const s = &steps[i];
+            const path = s.place() orelse s.discarded.path;
+            const known = used.getOrPut(d.a, path) catch return null;
+            if (!known.found_existing and s.taken()) return path;
+        }
+        return null;
+    }
+
+    /// Gives the steps of an undo back undone, because of what is at `path` now.
+    fn hold(d: *Doing, steps: []const Step, path: []const u8) fs.Error!void {
+        d.r.name = try d.a.dupe(u8, fs.baseName(path));
+        const mine = try Step.dupe(d.a, steps);
+        // They are asked once.
+        for (mine) |*s| if (s.id()) |id| {
+            id.* = null;
+        };
+        d.steps = .fromOwnedSlice(mine);
+        d.r.unsure = true;
+    }
+
+    /// Which file is at `path`.
+    fn idOf(path: [:0]const u8) ?fs.Id {
+        return (fs.info(cwd, path) catch return null).id();
+    }
+    fn isFolder(path: [:0]const u8) bool {
+        return (fs.info(cwd, path) catch return false).isDir();
     }
 
     /// Notes how `path` went. False: the job ends here.
@@ -189,6 +280,7 @@ const Doing = struct {
             // Not a folder that the thing itself is in.
             if (there.isDir() and try fs.within(from.dir, there)) return error.IntoItself;
         }
+        const was = idOf(path);
         var buf: [256]u8 = undefined;
         var got: []const u8 = if (moving)
             try fs.move(&d.work, from.dir, from.name, to, from.name, true, &buf)
@@ -203,7 +295,7 @@ const Doing = struct {
             } else |err| d.r.trouble.add(from.name, err);
         }
         const new = try fs.joinPath(d.a, t.to, got);
-        try d.steps.append(d.a, if (moving) .{ .moved = .{ .from = try d.a.dupeSentinel(u8, path, 0), .to = new } } else .{ .made = new });
+        try d.steps.append(d.a, if (moving) .{ .moved = .{ .from = try d.a.dupeSentinel(u8, path, 0), .to = new, .id = idOf(new), .was = was, .folder = isFolder(new) } } else .{ .made = .{ .path = new, .id = idOf(new) } });
         try d.places.append(d.a, new);
     }
 
@@ -225,7 +317,7 @@ const Doing = struct {
         defer d.trash.gpa.free(new);
         const kept = try d.a.dupeSentinel(u8, new, 0);
         // Undoing it puts it back in the trash, as if it had just been made.
-        try d.steps.append(d.a, .{ .made = kept });
+        try d.steps.append(d.a, .{ .made = .{ .path = kept, .id = idOf(kept) } });
         try d.places.append(d.a, kept);
     }
 
@@ -244,7 +336,7 @@ const Doing = struct {
         const z = try d.a.dupeSentinel(u8, name, 0);
         try fs.rename(at.dir, at.name, at.dir, z);
         const new = try fs.joinPath(d.a, at.parent, name);
-        try d.steps.append(d.a, .{ .moved = .{ .from = try d.a.dupeSentinel(u8, path, 0), .to = new } });
+        try d.steps.append(d.a, .{ .moved = .{ .from = try d.a.dupeSentinel(u8, path, 0), .to = new, .id = idOf(new) } });
         try d.places.append(d.a, new);
     }
 
@@ -259,23 +351,25 @@ const Doing = struct {
             want = try d.a.dupeSentinel(u8, fs.nextName(&buf, want, true), 0);
         }
         const new = try fs.joinPath(d.a, in, want);
-        try d.steps.append(d.a, .{ .made = new });
+        try d.steps.append(d.a, .{ .made = .{ .path = new, .id = idOf(new) } });
         try d.places.append(d.a, new);
     }
 
-    fn back(d: *Doing, step: Step) fs.Error!void {
-        switch (step) {
-            .made => |p| try d.discard(p),
+    fn back(d: *Doing, step: *const Step) fs.Error!void {
+        if (step.taken()) return error.Changed;
+        switch (step.*) {
+            .made => |m| try d.discard(m.path),
             .discarded => |x| try d.restore(.{ .ref = x.ref, .path = x.path }),
             .moved => |m| {
                 const from = try d.place(m.to);
                 defer fs.close(from.dir);
                 const to = try d.place(m.from);
                 defer fs.close(to.dir);
+                const was = idOf(m.to);
                 var buf: [256]u8 = undefined;
                 const got = try fs.move(&d.work, from.dir, from.name, to.dir, to.name, true, &buf);
                 const new = try fs.joinPath(d.a, to.parent, got);
-                try d.steps.append(d.a, .{ .moved = .{ .from = try d.a.dupeSentinel(u8, m.to, 0), .to = new } });
+                try d.steps.append(d.a, .{ .moved = .{ .from = try d.a.dupeSentinel(u8, m.to, 0), .to = new, .id = idOf(new), .was = was, .folder = isFolder(new) } });
                 try d.places.append(d.a, new);
             },
         }
@@ -307,15 +401,7 @@ fn dupeJob(a: Gpa, job: Job) error{OutOfMemory}!Job {
         },
         .rename => |x| return .{ .rename = .{ .path = try a.dupeSentinel(u8, x.path, 0), .name = try a.dupe(u8, x.name) } },
         .folder => |x| return .{ .folder = .{ .in = try a.dupeSentinel(u8, x.in, 0), .name = try a.dupe(u8, x.name) } },
-        .undo => |u| {
-            const out = try a.alloc(Step, u.steps.len);
-            for (out, u.steps) |*o, s| o.* = switch (s) {
-                .made => |p| .{ .made = try a.dupeSentinel(u8, p, 0) },
-                .moved => |m| .{ .moved = .{ .from = try a.dupeSentinel(u8, m.from, 0), .to = try a.dupeSentinel(u8, m.to, 0) } },
-                .discarded => |x| .{ .discarded = .{ .path = try a.dupeSentinel(u8, x.path, 0), .ref = try x.ref.dupe(a) } },
-            };
-            return .{ .undo = .{ .steps = out, .again = u.again } };
-        },
+        .undo => |u| return .{ .undo = .{ .steps = try Step.dupe(a, u.steps), .again = u.again } },
     }
 }
 
