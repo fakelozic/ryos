@@ -59,6 +59,9 @@ const shots = [_]Shot{
     .{ .name = "files-920x724", .size = .{ 920, 724 }, .setup = tabs, .folder = true },
     .{ .name = "files-728x724", .size = .{ 728, 724 }, .setup = tabs, .folder = true },
     .{ .name = "files-500x724", .size = .{ 500, 724 }, .setup = sideOver, .folder = true },
+    .{ .name = "hover-forest-900x500", .size = .{ 900, 500 }, .setup = hoverIn("forest"), .folder = true },
+    .{ .name = "hover-dawn-900x500", .size = .{ 900, 500 }, .setup = hoverIn("dawn"), .folder = true },
+    .{ .name = "hover-night-900x500", .size = .{ 900, 500 }, .setup = hoverIn("night"), .folder = true },
     .{ .name = "menu-1280x800", .size = .{ 1280, 800 }, .setup = menu, .folder = true },
     .{ .name = "themes-1280x800", .size = .{ 1280, 800 }, .setup = pickTheme, .folder = true },
     .{ .name = "fonts-1280x800", .size = .{ 1280, 800 }, .setup = pickFont, .folder = true },
@@ -148,6 +151,18 @@ fn tabs(a: *App) !void {
     a.typed("ix", 0);
     a.key(&.{ .key = .escape, .state = .pressed, .sym = zui.input.keys.keysym.escape });
     try rest(a, .{ .tab = a.tabs.items[1].id });
+}
+
+/// In a scheme, the pointer on the file under the one in front.
+fn hoverIn(comptime scheme: []const u8) *const fn (*App) anyerror!void {
+    return struct {
+        fn setup(a: *App) !void {
+            try enter(a, ":colo " ++ scheme);
+            for ([_][]const u8{ ":e journal/monsoon.md", ":e todo.md", ":e README.md" }) |line| try enter(a, line);
+            const tree = &a.tree.?;
+            try rest(a, .{ .row = .{ .version = tree.version, .index = @intCast(tree.rowOf("scratch.txt").?) } });
+        }
+    }.setup;
 }
 
 fn enter(a: *App, line: []const u8) !void {

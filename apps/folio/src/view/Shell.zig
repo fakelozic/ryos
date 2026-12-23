@@ -322,7 +322,7 @@ const Pen = struct {
         const size = icon_em * p.m.small;
         const r: Rect = .{ .x = x, .y = y, .w = size + 2 * pad, .h = p.m.slot };
         const on = p.hot(target);
-        if (on) try p.curved(r, p.m.tab_radius, p.t.current);
+        if (on) try p.curved(r, p.m.tab_radius, p.t.picked);
         try p.icon(which, x + pad, y, r.h, size, if (on) p.t.accent else p.t.muted);
         try p.s.zone(target, r);
         return r.w;
@@ -398,7 +398,7 @@ fn paintBar(p: *const Pen) !void {
         const r: Rect = .{ .x = right, .y = y, .w = w, .h = m.slot };
         try element(p.list, .theme, 0);
         const on = p.hot(.theme) or p.scene.over == .themes;
-        if (on) try p.curved(r, m.tab_radius, t.current);
+        if (on) try p.curved(r, m.tab_radius, t.picked);
         const sun = t == &theme_mod.gruvbox or t.light;
         try p.icon(if (sun) .sun else .moon, r.x + pad2, y, r.h, icon_w2, t.accent);
         if (!thin) {
@@ -475,7 +475,7 @@ fn paintTab(p: *const Pen, tab: *const Tab, i: usize, r: Rect, clip: Rect) !void
     const on = on_close or p.hot(.{ .tab = tab.id });
     try element(p.list, .tab, tab.id);
     try p.list.pushClip(clip);
-    if (front or on) try p.curved(r, m.tab_radius, t.current);
+    if (front or on) try p.curved(r, m.tab_radius, if (front) t.picked else t.hover);
     const color = if (front) t.text else t.muted;
     try p.icon(kindIcon(tab.kind), r.x + m.tab_pad, r.y, r.h, m.tab_icon, if (front) t.accent else kindColor(t, tab.kind));
     const name_x = r.x + m.tab_pad + m.tab_icon + m.tab_gap_in;
@@ -535,7 +535,7 @@ fn paintSide(p: *const Pen) !void {
         const name_w = @min(p.width(bold, m.small, words), most - 2 * pad - icon_w - gap);
         const r: Rect = .{ .x = m.inset, .y = y, .w = 2 * pad + icon_w + gap + name_w, .h = m.slot };
         const on = p.hot(.home);
-        if (on) try p.curved(r, m.tab_radius, t.current);
+        if (on) try p.curved(r, m.tab_radius, t.picked);
         try p.icon(.opened, r.x + pad, y, r.h, icon_w, t.accent);
         _ = try p.put(bold, m.small, r.x + pad + icon_w + gap, y, r.h, if (on) t.accent else t.text, words, name_w + 0.5);
         try s.zone(.home, r);
@@ -617,6 +617,8 @@ fn paintRows(p: *const Pen, tree: *const Tree, area: Rect) !void {
         // By their place on screen: scrolling moves rows through the same elements.
         try element(p.list, .row, i);
         try p.list.pushClip(area);
+        // Not up to the rows above and below, so that no two marks touch.
+        if (on) try p.curved((Rect{ .x = m.inset, .y = y, .w = area.w - 2 * m.inset, .h = row_h }).inset(1), m.tab_radius, t.hover);
         const depth = @min(row.depth, deepest);
         const beyond = @min(@as(f32, @floatFromInt(row.depth - depth)) * 3, 2 * em);
         for (0..depth) |d| {

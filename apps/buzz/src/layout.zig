@@ -268,7 +268,8 @@ pub fn of(a: Ask) Layout {
     const columns = a.panes == .columns;
     const view: View = if (columns) .list else a.view;
 
-    const top = 34;
+    // The same in every app: the window's buttons will go here.
+    const top = 36;
     const foot = at(wide, .{ 36, 35, 35, 36, 36 });
     const rail = at(wide, .{ 192, 161, 144, 120, 105 });
     const small = wide == .w520 or wide == .w345;
@@ -397,14 +398,14 @@ const expectEqual = testing.expectEqual;
 
 test "the design's boxes at 958 × 600" {
     const l = of(.{ .size = .{ 958, 600 } });
-    try expectEqual(Rect{ .x = 0, .y = 34, .w = 192, .h = 530 }, l.side);
-    try expectEqual(Rect{ .x = 192, .y = 69, .w = 766, .h = 495 }, l.items);
+    try expectEqual(Rect{ .x = 0, .y = 36, .w = 192, .h = 528 }, l.side);
+    try expectEqual(Rect{ .x = 192, .y = 71, .w = 766, .h = 493 }, l.items);
     // The line in the bar is right above the side pane's.
     try expectEqual(192, l.rule.?);
     try expectEqual(154, l.toggle.x);
     try expectEqual(201, l.path.x);
     const r = l.item(0);
-    try expectEqual(Rect{ .x = 199, .y = 75, .w = 752, .h = 40 }, r);
+    try expectEqual(Rect{ .x = 199, .y = 77, .w = 752, .h = 40 }, r);
     try expectEqual(210, l.iconIn(r).x);
     try expectEqual(247, l.nameIn(r).x);
     try expectEqual(937, l.whenEnd(r));
@@ -413,7 +414,7 @@ test "the design's boxes at 958 × 600" {
     const g = of(.{ .size = .{ 958, 600 }, .view = .grid });
     try expectEqual(5, g.across);
     try testing.expectApproxEqAbs(144.4, g.cell[0], 0.01);
-    try expectEqual(34, g.items.y);
+    try expectEqual(36, g.items.y);
 }
 
 test "what gives way as the window narrows" {
@@ -474,11 +475,11 @@ test "an item is found where it is drawn, scrolled or not" {
 test "places: a line between groups, disks at the bottom, scrolled when short" {
     const groups = [_]Group{ .mine, .mine, .mine, .folders, .folders, .folders, .folders, .folders, .folders, .work, .work, .disks };
     const l = of(.{ .size = .{ 958, 600 } });
-    try expectEqual(44, l.placeAt(&groups, 0).y);
+    try expectEqual(46, l.placeAt(&groups, 0).y);
     // ref/downloads.png: Desktop is 19 further down than a place without a line above it.
-    try expectEqual(44 + 3 * 36 + 19, l.placeAt(&groups, 3).y);
+    try expectEqual(46 + 3 * 36 + 19, l.placeAt(&groups, 3).y);
     try expectEqual(564 - 9 - 36, l.placeAt(&groups, 11).y);
-    try expectEqual(530, l.placesTall(&groups));
+    try expectEqual(528, l.placesTall(&groups));
     const low = of(.{ .size = .{ 958, 300 } });
     try testing.expect(low.placesTall(&groups) > low.side.h);
     try expectEqual(low.placeAt(&groups, 10).bottom() + 10, low.placeAt(&groups, 11).y);

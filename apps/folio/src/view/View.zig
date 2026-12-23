@@ -998,8 +998,8 @@ test "a resize wraps every line again at the new width, without laying out its g
     list.reset();
     try f.view.paint(&list, f.scene());
     const wide = f.view.lineLayout(&f.doc, 1).rows.items.len;
-    // Narrower, at the same font size (it steps down below 800).
-    f.view.resize(&f.doc, 0, 820, 724, .{});
+    // Narrower, at the same font size.
+    f.view.resize(&f.doc, 0, 700, 724, .{});
     list.reset();
     try f.view.paint(&list, f.scene());
     const l = f.view.lineLayout(&f.doc, 1);

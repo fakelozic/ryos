@@ -322,7 +322,7 @@ const Main = struct {
                 m.ui.beginFrame(.{ .size = size, .scale = scale, .now = now });
                 view.view(&m.ui, app);
                 const out = try m.ui.endFrame();
-                s.damageRegion(&out.damage);
+                s.damageChange(&out.change, if (m.floats) .{} else m.chrome.edges(&m.window));
                 if (!m.ui.needs) break;
             }
             m.built = .{ size[0], size[1], scale.per120 };

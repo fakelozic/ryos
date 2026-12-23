@@ -12,7 +12,8 @@
 //!
 //! **Drawing.** When the app says something changed, the view is drawn into a draw list again
 //! and zui's damage tracker compares it with the last one by element; only what changed is
-//! painted into the buffer and sent to the compositor as damage.
+//! painted into the buffer and sent to the compositor as damage. When the text scrolls, its pixels
+//! are moved instead (`Surface.damageChange`).
 //!
 //! **A frame that fails is skipped, not fatal.** Out of memory while drawing, or a buffer the
 //! compositor's memory can't give, skips the frame: the next one draws everything again, retried
@@ -427,6 +428,7 @@ fn build(w: *Window) !void {
     const scale = s.wanted();
     const fresh = size[0] != w.built[0] or size[1] != w.built[1] or scale.per120 != w.built[2];
     if (fresh) {
+        w.app.scale = scale;
         w.app.resize(@floatFromInt(size[0]), @floatFromInt(size[1]));
         w.damage.invalidate();
         s.damageAll();
@@ -435,8 +437,8 @@ fn build(w: *Window) !void {
     w.builds += 1;
     try w.app.paint(&w.list);
     const device = try s.bufferSize();
-    const region = try w.damage.compute(&w.list, scale, device[0], device[1]);
-    s.damageRegion(&region);
+    const change = try w.damage.changes(&w.list, scale, device[0], device[1]);
+    s.damageChange(&change, chrome.edges(&w.toplevel));
     // Only now: a failure above leaves the view to be drawn again.
     w.app.changed = false;
     w.built = .{ size[0], size[1], scale.per120 };

@@ -253,6 +253,9 @@ tip: bool = false,
 quit: bool = false,
 /// Set when the view must be drawn again; the window clears it.
 changed: bool = true,
+/// The window's scale, and what the text still has to scroll: less than a device pixel.
+scale: draw.Scale = .one,
+scroll_rest: f32 = 0,
 clip: ?Clip = null,
 /// A paste whose text is on its way.
 waiting: ?Waiting = null,
@@ -1652,7 +1655,7 @@ pub fn wheel(a: *App, x: f32, y: f32, steps120: i32, dy: f32) void {
     a.hideTip();
     switch (a.target(x, y)) {
         .text => {
-            const px = if (steps120 != 0) notches * rows_per_notch * m.line_h else dy;
+            const px = a.wholePixels(if (steps120 != 0) notches * rows_per_notch * m.line_h else dy);
             if (px == 0) return;
             if (a.tab.reading) {
                 reading.sync(a);
@@ -1681,6 +1684,15 @@ pub fn wheel(a: *App, x: f32, y: f32, steps120: i32, dy: f32) void {
         },
         else => {},
     }
+}
+
+/// How much of a scroll by `dy` is done now: whole device pixels, so that every line moves by as
+/// many and zui can move the picture (`draw.shift`). The rest waits for the next one.
+fn wholePixels(a: *App, dy: f32) f32 {
+    const all = dy + a.scroll_rest;
+    const now = a.scale.snap(all) / a.scale.factor();
+    a.scroll_rest = all - now;
+    return now;
 }
 
 // ── The clock ──

@@ -422,11 +422,19 @@ test "the wheel scrolls by rows, a touchpad by pixels, and neither moves the cur
     const cursor = f.app.tab.ed.cursor;
     f.wheel(120, 0);
     const lh = f.app.view.m.line_h;
+    const down = struct {
+        fn of(v: anytype) f32 {
+            return v.m.pad_top + @as(f32, @floatFromInt(v.top_line)) * v.m.line_h - v.top_y;
+        }
+    }.of;
     // Three rows down from the top's padding.
-    try testing.expectEqual(@as(usize, 2), f.app.view.top_line);
-    try testing.expectApproxEqAbs(f.app.view.m.pad_top - 3 * lh + 2 * lh, f.app.view.top_y, 0.01);
-    f.wheel(0, lh / 2);
-    try testing.expectApproxEqAbs(f.app.view.m.pad_top - 3.5 * lh + 2 * lh, f.app.view.top_y, 0.01);
+    try testing.expectEqual(3 * lh, down(&f.app.view));
+    // To a whole pixel, so that every line moves by as many.
+    f.wheel(0, 12.4);
+    try testing.expectEqual(3 * lh + 12, down(&f.app.view));
+    // What is left of a pixel isn't lost: a slow finger gets there too.
+    for (0..40) |_| f.wheel(0, 0.3);
+    try testing.expectApproxEqAbs(3 * lh + 24, down(&f.app.view), 1.01);
     try testing.expectEqual(cursor, f.app.tab.ed.cursor);
     // A key move brings the cursor's row back into view.
     f.typeText("j");
@@ -1249,7 +1257,7 @@ test "a cursor move redraws only the rows it left and entered and the status bar
     try testing.expect(b.y1 > @as(i32, @intFromFloat(f.app.view.m.footerTop())));
 }
 
-test "the tab's name is drawn on the rows the reference's is: 12 to 20 at 920 wide (review A15)" {
+test "the tab's name is drawn in the middle of the bar" {
     var f: Fixture = undefined;
     try f.init("abc\n");
     defer f.deinit();
@@ -1286,7 +1294,7 @@ test "the tab's name is drawn on the rows the reference's is: 12 to 20 at 920 wi
         }
     }
     try testing.expectEqual(@as(?usize, 12), first);
-    try testing.expectEqual(@as(usize, 20), last);
+    try testing.expectEqual(@as(usize, 21), last);
 }
 
 test "the close prompt has the reference's --curve corners; its buttons stay round (review A16)" {

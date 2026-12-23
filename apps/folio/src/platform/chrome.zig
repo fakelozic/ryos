@@ -111,6 +111,16 @@ pub fn blur(t: *surface.Toplevel, last: *Shown) !bool {
     return true;
 }
 
+/// What `finish` paints over, which stays where it is when the text scrolls (`Surface.damageChange`).
+pub fn edges(t: *const surface.Toplevel) draw.Edges {
+    if (!rounded(t)) return .{};
+    const scale = t.surface.wanted();
+    return .{
+        .corner = @intFromFloat(@ceil(scale.px(radius)) + 1),
+        .line = @intFromFloat(@ceil(scale.line(1))),
+    };
+}
+
 /// After the app has painted: clears what lies outside the corners, smooths the curve, and draws
 /// the outline. Only inside `redraw`, the pixels painted this frame, so none is cut twice.
 /// `scale` is the window's own scale (not an app's zoom).

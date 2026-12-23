@@ -322,7 +322,7 @@ const Main = struct {
                     if (err == error.DuplicateId) std.log.err("two things have the id of \"{s}\"", .{m.ui.duplicate()});
                     return err;
                 };
-                m.window.surface.damageRegion(&out.damage);
+                m.window.surface.damageChange(&out.change, m.chrome.edges(&m.window));
                 if (!m.ui.needs) break;
             }
             m.built = .{ size[0], size[1], scale.per120 };

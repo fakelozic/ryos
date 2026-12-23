@@ -23,7 +23,8 @@ const style = look.style;
 
 pub const start_size: [2]u32 = .{ 700, 694 };
 pub const min_size: [2]u32 = .{ 480, 420 };
-pub const bar_height = 52;
+/// The same in every app: the window's buttons will go here.
+pub const bar_height = 36;
 
 pub fn edgeOf(W: f32) f32 {
     return if (W < 600) 20 else 30;
@@ -78,7 +79,7 @@ fn bar(ui: *Ui, app: *App, pal: *const Pal, W: f32) void {
     for (std.enums.values(app_mod.Page)) |p| {
         const s = style(.medium, 13);
         const w = @ceil(look.wide(ui, s, p.title())) + 2 * pad;
-        const r: Rect = .{ .x = x, .y = mid - 15, .w = w, .h = 30 };
+        const r: Rect = .{ .x = x, .y = mid - 14, .w = w, .h = 28 };
         const h = ui.handle(p.title(), r);
         if (look.clicked(ui, h, r) and app.page != p) {
             app.goTo(p);
@@ -92,7 +93,7 @@ fn bar(ui: *Ui, app: *App, pal: *const Pal, W: f32) void {
         if (on) look.box(ui, .{ .x = x + pad, .y = bar_height - 2, .w = w - 2 * pad, .h = 2 }, .{ .radius = 1, .fill = pal.hot });
         x += w + 3;
     }
-    const r: Rect = .{ .x = W - edgeOf(W) - 25, .y = mid - 15, .w = 31, .h = 30 };
+    const r: Rect = .{ .x = W - edgeOf(W) - 25, .y = mid - 14, .w = 31, .h = 28 };
     const h = ui.handle("Options", r);
     if (look.clicked(ui, h, r)) {
         app.menu = if (app.menu == .options) null else .options;
@@ -187,7 +188,7 @@ pub const Body = struct {
     pub fn button(b: *Body, id: []const u8, name: []const u8, right: f32, mid: f32, how: How) struct { hit: bool, left: f32 } {
         const s = style(.medium, 12.5);
         const w = @max(how.wide, @ceil(look.wide(b.ui, s, name)) + 26);
-        const r: Rect = .{ .x = right - w, .y = mid - 15, .w = w, .h = 30 };
+        const r: Rect = .{ .x = right - w, .y = mid - 14, .w = w, .h = 28 };
         const t: Touch = if (how.off) .{} else b.touch(id, how.n, r);
         look.elementN(b.ui, id, how.n);
         const p = b.pal;

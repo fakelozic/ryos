@@ -226,7 +226,7 @@ test "a preview whose edge is dragged always shows its picture, made in a few si
         const box = pictureIn(rows, g.scale);
         const l = app.layout();
         // Wider, it is higher too, as long as the words under it have room.
-        const high = @min((l.info.w - 31) / 1.5, 300);
+        const high = @min((l.info.w - 31) / 1.5, 298);
         try testing.expectApproxEqAbs(high, @as(f32, @floatFromInt(box[1] - box[0])), 1.5);
         // Black and white, not the ground that stands there while there is none.
         const row = rows[(box[0] + box[1]) / 2];

@@ -35,8 +35,13 @@ pub const Theme = struct {
     aqua: Color,
     /// A selection.
     sel: Color,
-    /// The active line, the selected tab, hovered rows.
+    /// The active line.
     current: Color,
+    /// The tab in front, and a button of the bar under the pointer. The scheme's `current` where that is
+    /// clear enough on `strip`, else a mix of `strip` and `text` that is (the test below).
+    picked: Color,
+    /// A tab or a file under the pointer: clearly there, and less than `picked`.
+    hover: Color,
     accent: Color,
     /// Text on the mode badge.
     on: Color,
@@ -134,6 +139,8 @@ pub const gruvbox: Theme = .{
     .aqua = hex(0x8ec07c),
     .sel = hex(0x393832),
     .current = hex(0x292b2a),
+    .picked = hex(0x33322e),
+    .hover = hex(0x2b2c28),
     .accent = hex(0xfabd2f),
     .on = hex(0x1d2021),
     .mode = hex(0xb8bb26),
@@ -160,6 +167,8 @@ pub const night: Theme = .{
     .aqua = hex(0x73daca),
     .sel = hex(0x283457),
     .current = hex(0x232538),
+    .picked = hex(0x2b2e3c),
+    .hover = hex(0x262835),
     .accent = hex(0x7aa2f7),
     .on = hex(0x1d2021),
     .mode = hex(0x7aa2f7),
@@ -185,6 +194,8 @@ pub const nord: Theme = .{
     .aqua = hex(0xa3be8c),
     .sel = hex(0x434c5e),
     .current = hex(0x3b4252),
+    .picked = hex(0x3b4252),
+    .hover = hex(0x343a44),
     .accent = hex(0x88c0d0),
     .on = hex(0x242933),
     .mode = hex(0x8fbcbb),
@@ -211,6 +222,8 @@ pub const forest: Theme = .{
     .aqua = hex(0xa7c080),
     .sel = hex(0x475258),
     .current = hex(0x323c41),
+    .picked = hex(0x323c41),
+    .hover = hex(0x313636),
     .accent = hex(0xa7c080),
     .on = hex(0x232a2e),
     .mode = hex(0xa7c080),
@@ -237,6 +250,8 @@ pub const mocha: Theme = .{
     .aqua = hex(0x94e2d5),
     .sel = hex(0x45475a),
     .current = hex(0x2b2b40),
+    .picked = hex(0x2b2b40),
+    .hover = hex(0x262733),
     .accent = hex(0xcba6f7),
     .on = hex(0x181825),
     .mode = hex(0xcba6f7),
@@ -263,6 +278,8 @@ pub const dawn: Theme = .{
     .aqua = hex(0x397875),
     .sel = hex(0xdfd6df),
     .current = hex(0xede4df),
+    .picked = hex(0xcec7ca),
+    .hover = hex(0xdcd4d3),
     .accent = hex(0x904365),
     .on = hex(0xfffaf3),
     .mode = hex(0x907aa9),
@@ -296,4 +313,14 @@ test "the letter under the block cursor can be read in every scheme" {
         errdefer std.debug.print("{s}, {s}\n", .{ t.id, @tagName(which) });
         try std.testing.expect(contrast(letter, t.blockOver(t.current)) >= readable);
     };
+}
+
+test "what is picked and what the pointer is over can be told apart in every scheme" {
+    // Everforest's tab, 1.37 to 1, is the one that was found good; Rosé Pine Dawn's was 1.03.
+    for (all) |t| {
+        try std.testing.expect(contrast(t.picked, t.strip) >= 1.35);
+        try std.testing.expect(contrast(t.hover, t.strip) >= 1.19);
+        try std.testing.expect(contrast(t.picked, t.strip) > contrast(t.hover, t.strip) + 0.08);
+        try std.testing.expect(contrast(t.text, t.picked) >= 4);
+    }
 }
