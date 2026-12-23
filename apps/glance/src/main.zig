@@ -828,6 +828,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     var fonts: text.Fonts = .{};
     const loaded = try text.desktop.load(&fonts, env, &.{ .{}, .{ .kind = .mono } }, text.desktop.limit_ns);
+    fonts.emoji = text.desktop.emoji(env);
     var cache: text.GlyphCache = try .init(gpa, .{});
     var renderer: text.Renderer = .{ .fonts = &fonts, .cache = &cache };
 

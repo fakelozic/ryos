@@ -1039,6 +1039,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var fonts: text.Fonts = .{};
     // A lookup too slow to wait for is collected with the programs we start (`Main.update`).
     _ = try text.desktop.load(&fonts, env, if (shows) &about.roles else &draw_mod.roles, text.desktop.limit_ns);
+    fonts.emoji = text.desktop.emoji(env);
     var cache: text.GlyphCache = try .init(gpa, .{});
     var renderer: text.Renderer = .{ .fonts = &fonts, .cache = &cache };
     // Read while the window is being made ready.

@@ -27,7 +27,6 @@ pub const Icon = enum {
     moon,
     zen,
     check,
-    vim,
 };
 
 /// The box the SVGs are drawn in.
@@ -57,7 +56,6 @@ fn source(comptime icon: Icon) []const u8 {
         .moon => "M21.5 14A10 10 0 0 1 10 2.5a10 10 0 1 0 11.5 11.5Z",
         .zen => "M9 4H4v5m0 6v5h5m6 0h5v-5m0-6V4h-5",
         .check => "M5 12l4 4L19 6",
-        .vim => "M3 18V6l3-3v12zm4-15 10 17v-6L10 3zm14 3-3-3v10l3 5z",
     };
 }
 
@@ -69,7 +67,7 @@ pub fn add(list: *draw.List, icon: Icon, rect: draw.Rect, color: draw.Color) err
             const k = rect.w / box;
             const width: f32 = if (i == .more) stroke_more else stroke;
             try list.path(rect, .{ box, box }, &shape, .{
-                .fill = if (i == .vim) color else .transparent,
+                .fill = .transparent,
                 .stroke = color,
                 .stroke_width = width * k,
             });

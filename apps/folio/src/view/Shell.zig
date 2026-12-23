@@ -693,21 +693,19 @@ fn paintStatus(p: *const Pen) !void {
     const thin = m.width <= metrics.narrow;
     const icon_w = icon_em * f;
 
-    // The mode: `1.75em` high, padded `.76em`, the Vim sign only while the Vim keys are read.
-    const signed = sc.mode != .edit and sc.mode != .read;
+    // The mode: only its name, with as much room on the left as on the right.
     const name = modeName(sc.mode);
-    const pad = 0.76 * f;
-    const sign_w = if (signed) icon_w + 0.55 * f else 0;
+    const pad = @round(0.76 * f);
     const bh = m.badgeH();
-    const badge: Rect = .{ .x = m.inset, .y = y + (h - bh) / 2, .w = 2 * pad + sign_w + p.width(bold, f, name), .h = bh };
+    const badge: Rect = .{ .x = m.inset, .y = y + (h - bh) / 2, .w = 2 * pad + @round(p.width(bold, f, name)), .h = bh };
     try element(p.list, .mode, 0);
     try p.curved(badge, m.badge_radius, t.badgeFor(switch (sc.mode) {
         .insert => .insert,
         .visual, .visual_line => .visual,
         .edit, .normal, .command, .read => .edit,
     }));
-    if (signed) try p.icon(.vim, badge.x + pad, badge.y, bh, icon_w, t.on);
-    _ = try p.put(bold, f, badge.x + pad + sign_w, badge.y, bh, t.on, name, null);
+    // Capitals alone: their middle is a pixel above that of a line of small letters.
+    _ = try p.put(bold, f, badge.x + pad, badge.y + 1, bh, t.on, name, null);
     try s.zone(.mode, badge);
 
     // From the right: focus mode, the position, the kind of file, the words, the font.

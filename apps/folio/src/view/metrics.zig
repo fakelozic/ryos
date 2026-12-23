@@ -167,7 +167,7 @@ pub const Metrics = struct {
         return 2 * m.cmd_pad_v + m.line_h + 1;
     }
 
-    /// The mode badge: as far from the bar's edges as a tab, side padding (`.76em`), icon (`1.26em`), gap (`.55em`).
+    /// The mode badge: as far from the bar's edges as a tab, with only its name in it.
     pub fn badgeH(m: *const Metrics) f32 {
         _ = m;
         return status_height - 10;

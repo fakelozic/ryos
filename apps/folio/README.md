@@ -50,7 +50,8 @@ other apps have.
 
 - Only `.md`, `.markdown` and `.txt` files, UTF-8, up to 64 MiB each.
 - Arabic, Hebrew and Indic text is kept safe, but not shaped or drawn from right to left. Characters the
-  fonts don't have (emoji, Chinese) show as boxes and are saved as they were.
+  fonts don't have (Chinese, for one) show as boxes and are saved as they were.
+- Emoji need a colour font of the newer kind (COLRv1), as Fedora has. Without one they show as boxes.
 - Input methods that compose text in a window of their own don't work yet.
 - Lines of several megabytes work, but slowly.
 

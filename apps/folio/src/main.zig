@@ -171,6 +171,7 @@ fn run(io: Io, environ: std.process.Environ, paths: []const []const u8, started:
     const identity: ?disk.Identity = if (found == .file) found.file.identity else null;
 
     var fonts = fonts_mod.load();
+    fonts.emoji = zui.text.desktop.emoji(env);
     var cache: zui.text.GlyphCache = zui.text.GlyphCache.init(gpa, .{}) catch return oom(io);
     defer cache.deinit();
 
