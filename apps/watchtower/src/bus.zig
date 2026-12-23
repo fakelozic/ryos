@@ -35,7 +35,14 @@ pub const Bus = struct {
     /// How long an answer may take.
     patience: u64 = 3 * std.time.ns_per_s,
 
+    /// So often a wait looks whether it is still wanted.
+    const slice = 200 * std.time.ns_per_ms;
+
     pub const Error = error{ NoBus, Refused };
+
+    fn stopped(b: *const Bus) bool {
+        return if (b.stop) |s| s.load(.acquire) else false;
+    }
 
     pub fn close(b: *Bus) void {
         if (b.conn) |*c| {
@@ -64,7 +71,9 @@ pub const Bus = struct {
                 c.connect(a catch return error.NoBus) catch return error.NoBus;
             },
         }
-        c.waitReady(b.patience) catch {
+        const until = sys.monoNs() + b.patience;
+        while (!c.ready()) c.waitReady(slice) catch |e| {
+            if (e == error.Timeout and sys.monoNs() < until and !b.stopped()) continue;
             c.close();
             return error.NoBus;
         };
@@ -90,8 +99,8 @@ pub const Bus = struct {
         if (!c.send(&w)) return error.NoBus;
         const until = sys.monoNs() + @as(u64, if (what.asks) 10 * std.time.ns_per_min else b.patience);
         while (true) {
-            const m = c.waitReply(serial, 200 * std.time.ns_per_ms) catch |e| {
-                if (e == error.Timeout and sys.monoNs() < until and !(b.stop != null and b.stop.?.load(.acquire))) continue;
+            const m = c.waitReply(serial, slice) catch |e| {
+                if (e == error.Timeout and sys.monoNs() < until and !b.stopped()) continue;
                 // An answer that comes later would be taken for another's.
                 c.close();
                 return error.NoBus;
@@ -155,4 +164,16 @@ test "without a bus nothing waits, and it isn't looked for each time" {
     defer b.close();
     for (0..2) |_| try testing.expectError(error.NoBus, b.call(.{ .to = "x.y", .path = "/x", .interface = "x.y", .member = "Do" }, "", .{}));
     try testing.expect(b.failed != 0);
+}
+
+test "a bus that takes the line and says nothing holds nobody back who is stopped" {
+    const s = try Systemd.start(testing.allocator, "SYSTEM");
+    defer s.deinit();
+    const env = [_:null]?[*:0]const u8{s.variable()};
+    var stop: std.atomic.Value(bool) = .init(true);
+    var b: Bus = .{ .gpa = testing.allocator, .env = .{ .block = &env }, .which = .system, .stop = &stop };
+    defer b.close();
+    const from = sys.monoNs();
+    try testing.expectError(error.NoBus, b.call(.{ .to = "x.y", .path = "/x", .interface = "x.y", .member = "Do" }, "", .{}));
+    try testing.expect(sys.monoNs() - from < 2 * std.time.ns_per_s);
 }
