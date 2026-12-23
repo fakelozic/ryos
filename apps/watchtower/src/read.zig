@@ -200,6 +200,8 @@ pub const Sampler = struct {
         told: bool = false,
         /// The last look at its memory and disk use, and what that gave.
         looked: u64 = 0,
+        /// It read or wrote something then.
+        moving: bool = false,
         mem: f32 = 0,
         rss: f32 = nan,
         born: u64,
@@ -670,8 +672,9 @@ pub const Sampler = struct {
         // All of what a process did that wasn't there a second ago is new; at the first look it isn't.
         const count = !first and (!new or st.start / hz + 3 > s.upNow());
         if (count) v[@backingInt(Part.cpu)] = @min(100, @as(f32, @floatFromInt(st.ticks -| p.ticks)) / hz / secs / s.cores * 100);
-        // One that did nothing needs its memory and files looked at only now and then: most don't.
-        const idle = st.ticks == p.ticks and !new and (s.round + pid) % 5 != 0;
+        // One that did nothing needs its memory and files looked at only now and then: most don't. One can
+        // write a lot in less processor time than Linux counts, so not one that did just now.
+        const idle = st.ticks == p.ticks and !new and !p.moving and (s.round + pid) % 5 != 0;
         p.ticks = st.ticks;
         v[@backingInt(Part.threads)] = @floatFromInt(st.threads);
         var extra: Extra = .{};
@@ -684,6 +687,7 @@ pub const Sampler = struct {
                 p.mem = @floatCast(@as(f64, @floatFromInt(resident -| shared)) * s.page / gib);
                 p.rss = @floatCast(@as(f64, @floatFromInt(resident)) * s.page / gib);
             }
+            p.moving = false;
             if (!p.foreign and !p.closed) {
                 if (slurp(buf, "{s}/{d}/io", .{ proc, pid })) |t| {
                     const got = field(t, "read_bytes:");
@@ -694,6 +698,7 @@ pub const Sampler = struct {
                         v[@backingInt(Part.read)] = rate(got -| p.read, since);
                         v[@backingInt(Part.disk)] = v[@backingInt(Part.read)] + rate(put -| p.wrote, since);
                     }
+                    p.moving = got > p.read or put > p.wrote;
                     p.read = @max(got, p.read);
                     p.wrote = @max(put, p.wrote);
                     p.looked = s.round;
@@ -1543,4 +1548,24 @@ test "an app whose numbers can't be read for want of a file handle isn't gone" {
     try std.posix.setrlimit(.NOFILE, was);
     try got;
     try testing.expectEqual(units, p.s.units.count());
+}
+
+test "one that writes steadily shows it each second, though it takes next to no processor time" {
+    var p: Pc = undefined;
+    try p.start("watchtower-steady");
+    defer p.end();
+    var buf: [120]u8 = undefined;
+    var shown: usize = 0;
+    for (0..20) |t| {
+        try p.f.put("proc/10/io", try std.fmt.bufPrint(&buf, "read_bytes: 0\nwrite_bytes: {d}\ncancelled_write_bytes: 0\n", .{t * 40_000_000}));
+        try p.look();
+        // It is found out within five seconds; from then on none is left out.
+        if (t < 7) continue;
+        try testing.expectApproxEqAbs(@as(f32, 40), p.out.procs[0].v[3], 0.01);
+        shown += 1;
+    }
+    try testing.expectEqual(@as(usize, 13), shown);
+    // Once it has stopped it is nothing, and it is looked at seldom again.
+    for (0..2) |_| try p.look();
+    try testing.expectEqual(@as(f32, 0), p.out.procs[0].v[3]);
 }
