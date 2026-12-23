@@ -270,6 +270,11 @@ fn forgetOldest(d: *Document) void {
     d.undo_stack.replaceRangeAssumeCapacity(0, n, &.{});
 }
 
+/// The memory the edits of the open group take, without their texts.
+pub fn openCost(d: *const Document) usize {
+    return if (d.open) |g| g.edits.items.len * @sizeOf(Edit) else 0;
+}
+
 /// Replaces the bytes in `r` with `with`. Outside a group it is a group of its own. On error
 /// nothing changed.
 pub fn replace(d: *Document, r: Range, with: []const u8) !void {
@@ -516,6 +521,9 @@ fn reserveFor(d: *Document, g: *const Group, way: enum { undo, redo }) !void {
     try d.reserve(b, l);
 }
 
+/// Moving more than this for each change of an edit would cost more than another edit.
+const near = 256;
+
 /// Adds the edit to the open group, joining it to the last one when they touch.
 fn record(d: *Document, r: Range, with: []const u8) !void {
     const g = &d.open.?;
@@ -541,6 +549,12 @@ fn record(d: *Document, r: Range, with: []const u8) !void {
             e.removed.insertSliceAssumeCapacity(0, parts[0]);
             e.inserted.clearRetainingCapacity();
             e.start = r.start;
+            return;
+        }
+        if (r.start >= e.start and r.end <= e_end and e_end - r.end <= near) {
+            // Within what this edit put in, at its end: that is what it put in then. `9999O` between indented lines
+            // would keep an edit for every line.
+            try e.inserted.replaceRange(d.gpa, r.start - e.start, r.len(), with);
             return;
         }
         if (with.len == 0 and r.start == e_end) {

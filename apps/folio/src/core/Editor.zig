@@ -1925,12 +1925,27 @@ fn finishInsert(e: *Editor) !void {
             .insert => |at| at == .below or at == .above,
             else => false,
         } else false;
-        if (!e.fits(s.typed.bytes.items.len *| count)) return;
+        var one = s.typed.bytes.items.len + @intFromBool(opens);
+        var breaks = opens;
+        for (s.typed.keys.items) |k| {
+            one += @intFromBool(k == .enter or k == .tab);
+            breaks = breaks or k == .enter;
+        }
+        if (!e.fits(one *| count)) return;
+        var work: usize = 0;
         for (1..count) |_| {
+            const version = d.version;
             if (opens) try e.edit(.enter);
             try e.play();
-            // Past the end of what a file holds, however few bytes each round adds.
-            if (d.len() > max_text) break;
+            // No round after one that did nothing does anything.
+            if (d.version == version) break;
+            // A new line copies the indent of the one before, also when it is a megabyte and goes again.
+            if (breaks) work += e.cursor - e.line().start;
+            // Past the end of what a file holds, or of what undo may keep, however little each round adds.
+            if (d.len() > max_text or d.openCost() > d.history_limit or work > 8 * max_text) {
+                e.say(.err, "That is too much: it was not repeated as often as asked", .{});
+                break;
+            }
         }
     }
 }

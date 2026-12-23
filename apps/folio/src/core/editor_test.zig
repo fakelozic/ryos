@@ -395,6 +395,8 @@ fn editorRun(pick: Pick, steps: usize) !void {
             },
         }
         try checkRules(&e);
+        // Many steps with a huge count: nothing is dropped here, so it would fill the memory.
+        if (d.history_bytes > 256 << 20) break;
         const all = try d.copy(gpa, .{ .start = 0, .end = @min(d.len(), 4000) });
         defer gpa.free(all);
         if (all.len < 4000) try testing.expect(std.unicode.utf8ValidateSlice(all));
@@ -597,5 +599,49 @@ test "a number is a line, however big, and nothing else is" {
         _ = try e.input(.named(.enter));
         try testing.expectEqual(l[1], e.cursor);
         try testing.expectEqual(i > 1, e.message.kind == .err);
+    }
+}
+
+test "a huge count on a line with a very long indent ends" {
+    const start = try gpa.alloc(u8, 1 << 20);
+    defer gpa.free(start);
+    @memset(start, '\t');
+    start[start.len - 1] = 'a';
+    var d: Document = try .init(gpa, start);
+    defer d.deinit();
+    var shared: Shared = .init(gpa);
+    defer shared.deinit();
+    var e: Editor = .init(gpa, &d, &shared);
+    defer e.deinit();
+    // Every line's indent goes again when the next one comes, so the text hardly grows.
+    try send(&e, .{ .text = "9000000o" });
+    try send(&e, .named(.escape));
+    try testing.expect(std.mem.find(u8, e.message.text(), "too much") != null);
+    try testing.expect(d.lineCount() > 100);
+    while (try d.undo()) |_| {}
+    try testing.expectEqualStrings(start, d.slice(.{ .start = 0, .end = d.len() }));
+}
+
+test "a huge count takes no more memory than a file and its undo may, and is one step to undo" {
+    // Each repeated line of the first two takes the blanks of the one before away: once an edit of its own per line.
+    for ([_][2][]const u8{
+        .{ "  a\n", "200000Ob" }, .{ "  a\n", "200000O" },    .{ "a\n", "200000ob" }, .{ "a\n", "99999999O" },
+        .{ "a\n", "99999999i" },  .{ "a b\n", "99999999ix" },
+    }) |c| {
+        var d: Document = try .init(gpa, c[0]);
+        defer d.deinit();
+        var shared: Shared = .init(gpa);
+        defer shared.deinit();
+        var e: Editor = .init(gpa, &d, &shared);
+        defer e.deinit();
+        try send(&e, .{ .text = c[1] });
+        try send(&e, .named(.escape));
+        try testing.expect(d.len() <= Editor.max_text + 100);
+        try testing.expect(d.history_bytes < 5 * d.len() + 10_000);
+        if (std.mem.startsWith(u8, c[1], "2")) try testing.expect(d.lineCount() > 200_000);
+        while (try d.undo()) |_| {}
+        const all = try d.copy(gpa, .{ .start = 0, .end = d.len() });
+        defer gpa.free(all);
+        try testing.expectEqualStrings(c[0], all);
     }
 }

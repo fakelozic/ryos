@@ -194,6 +194,24 @@ test "typing, backspace and delete inside a group join into one edit" {
     try expectText(&d, "a-cd");
 }
 
+test "changes within what the last edit put in are part of it" {
+    var d: Document = try .init(gpa, "one two");
+    defer d.deinit();
+    d.begin(4);
+    try d.replace(.{ .start = 4, .end = 7 }, "\n  ");
+    try d.replace(.{ .start = 5, .end = 7 }, "\n  x");
+    try d.replace(.{ .start = 5, .end = 5 }, "ab");
+    try d.replace(.{ .start = 4, .end = 5 }, "");
+    try testing.expectEqual(@as(usize, 0), d.undo_stack.items.len);
+    try testing.expectEqual(@as(usize, 1), d.open.?.edits.items.len);
+    try d.commit();
+    try testing.expectEqualStrings("one ab\n  x", d.slice(.{ .start = 0, .end = d.len() }));
+    _ = try d.undo();
+    try testing.expectEqualStrings("one two", d.slice(.{ .start = 0, .end = d.len() }));
+    _ = try d.redo();
+    try testing.expectEqualStrings("one ab\n  x", d.slice(.{ .start = 0, .end = d.len() }));
+}
+
 test "Backspace past where typing began, with the gap moved inside by drawing (review C6)" {
     var d: Document = try .init(gpa, "abcdefgh");
     defer d.deinit();
