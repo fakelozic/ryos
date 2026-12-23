@@ -1590,7 +1590,14 @@ test "hardware: long names, and names that end in numbers, are no two things of 
     try r.p.frame();
 }
 
-test "the tree: everybody once, under who started it, and four times as many take about four times as long" {
+/// The processor's time this thread has had, ns: others at work don't count.
+fn busy() u64 {
+    var t: std.os.linux.timespec = undefined;
+    _ = std.os.linux.clock_gettime(.THREAD_CPUTIME_ID, &t);
+    return @as(u64, @intCast(t.sec)) * std.time.ns_per_s + @as(u64, @intCast(t.nsec));
+}
+
+test "the tree: everybody once, under who started it, and eight times as many take about eight times as long" {
     var app: App = try .init(testing.allocator);
     defer app.deinit();
     app.setMode(.tree);
@@ -1598,7 +1605,7 @@ test "the tree: everybody once, under who started it, and four times as many tak
     defer arena.deinit();
     const a = arena.allocator();
     var took: [2]u64 = undefined;
-    for (&took, [_]u32{ 2000, 8000 }) |*best, n| {
+    for (&took, [_]u32{ 1000, 8000 }) |*best, n| {
         var s: read.Sample = .{ .arena = .init(testing.allocator) };
         defer s.arena.deinit();
         const procs = try a.alloc(read.Proc, n);
@@ -1610,9 +1617,9 @@ test "the tree: everybody once, under who started it, and four times as many tak
         try app.take(&s, 0);
         best.* = std.math.maxInt(u64);
         for (0..5) |_| {
-            const from = zui.os.sys.monoNs();
+            const from = busy();
             try app.fill();
-            best.* = @min(best.*, zui.os.sys.monoNs() - from);
+            best.* = @min(best.*, busy() - from);
         }
         try testing.expectEqual(n, app.rows.items.len);
         var above: [41]u32 = undefined;
@@ -1621,8 +1628,8 @@ test "the tree: everybody once, under who started it, and four times as many tak
             above[r.depth] = r.item.pid;
         }
     }
-    // With each looking through all of them it was sixteen times.
-    try testing.expect(took[1] < 10 * took[0]);
+    // With each looking through all of them it was sixty-four times.
+    try testing.expect(took[1] < 30 * took[0]);
 }
 
 test "the tree: each started by the one before it, far down, and still found" {

@@ -208,16 +208,19 @@ test "a priority is for all threads, but not those that chose their own" {
             while (!stop.load(.acquire)) sys.sleepNs(std.time.ns_per_ms);
         }
     };
+    // From where the tests run: Linux only lets it go lower.
+    const from = try niceOf(@intCast(linux.getpid()));
+    if (from > 16) return error.SkipZigTest;
     // In a child: this test's own priority couldn't come back.
     const child: i32 = @bitCast(@as(u32, @truncate(linux.fork())));
     if (child == 0) {
         var stop: std.atomic.Value(bool) = .init(false);
         var ids: [2]std.atomic.Value(u32) = @splat(.init(0));
-        for (&ids, [_]?i8{ null, 15 }) |*id, n| _ = std.Thread.spawn(.{}, T.run, .{ id, &stop, n }) catch linux.exit_group(9);
+        for (&ids, [_]?i8{ null, from + 3 }) |*id, n| _ = std.Thread.spawn(.{}, T.run, .{ id, &stop, n }) catch linux.exit_group(9);
         for (&ids) |*id| while (id.load(.acquire) == 0) sys.sleepNs(std.time.ns_per_ms);
         const me = itself(@intCast(linux.getpid())) catch linux.exit_group(8);
-        setNice(&me, 12) catch linux.exit_group(7);
-        const good = (niceOf(me.pid) catch 0) == 12 and (niceOf(ids[0].load(.acquire)) catch 0) == 12 and (niceOf(ids[1].load(.acquire)) catch 0) == 15;
+        setNice(&me, from + 2) catch linux.exit_group(7);
+        const good = (niceOf(me.pid) catch 0) == from + 2 and (niceOf(ids[0].load(.acquire)) catch 0) == from + 2 and (niceOf(ids[1].load(.acquire)) catch 0) == from + 3;
         linux.exit_group(if (good) 0 else 1);
     }
     try std.testing.expect((try zui.os.spawn.wait(child)).success());
