@@ -1,5 +1,6 @@
-//! The six colour schemes of design/write.html, copied once into typed tokens. The names are the
-//! reference's CSS variables (`--bg`, `--strip`, ...). `Alt T` and the theme list choose among them.
+//! The six colour schemes of design/write.html, copied once into typed tokens, and Glow, dark and light, the
+//! look of our other apps (`zui.draw.glow`). The names are the reference's CSS variables (`--bg`, `--strip`,
+//! ...). `Alt T` and the theme list choose among them.
 //!
 //! The reference builds each scheme from the base `#app` values plus the scheme's own block, so a
 //! scheme that leaves a variable out keeps the base one (Tokyo Night keeps Gruvbox's `--on`).
@@ -53,6 +54,8 @@ pub const Theme = struct {
     badge: ?Color = null,
     /// A light scheme.
     light: bool = false,
+    /// With Glow's light at the foot of the files.
+    glow: bool = false,
 
     /// The block cursor as the reference draws it: `cursor` at 82% opacity, blended with
     /// `mix-blend-mode: difference` over `under`. Each channel is 0.82·|under − cursor| + 0.18·under.
@@ -288,14 +291,84 @@ pub const dawn: Theme = .{
     .light = true,
 };
 
-/// Every scheme, in the reference's menu order.
-pub const all = [_]*const Theme{ &gruvbox, &night, &nord, &forest, &mocha, &dawn };
+const glow = zui.draw.glow;
 
-test "six schemes with their reference ids, Gruvbox first" {
-    try std.testing.expectEqual(@as(usize, 6), all.len);
-    try std.testing.expectEqualStrings("gruvbox", all[0].id);
-    try std.testing.expectEqualStrings("dawn", all[5].id);
-    try std.testing.expect(all[5].light and !all[0].light);
+/// Glow: blue and one orange on a blue-grey night.
+pub const glow_dark: Theme = .{
+    .id = "glow",
+    .name = "Glow",
+    .bg = glow.dark.bg,
+    .side = glow.dark.pop,
+    .strip = hex(0x14151b),
+    .line = glow.dark.hair,
+    .text = hex(0xdcdee9),
+    .muted = hex(0xb1b5c6),
+    .dim = hex(0x7b8198),
+    .amber = glow.dark.hot,
+    .gold = hex(0xffb38a),
+    .blue = glow.dark.cool,
+    .pink = hex(0xff7ab8),
+    .green = glow.dark.good,
+    .red = glow.dark.bad,
+    .aqua = hex(0xa9b6ff),
+    .sel = hex(0x2a3058),
+    .current = hex(0x1a1c24),
+    .picked = hex(0x303242),
+    .hover = hex(0x262832),
+    .accent = glow.dark.hot,
+    .on = glow.dark.hot_ink,
+    .mode = glow.dark.hot,
+    .cursor = glow.dark.ink,
+    .glow = true,
+};
+
+/// Glow on a pale day.
+pub const glow_light: Theme = .{
+    .id = "glow-light",
+    .name = "Glow Light",
+    .bg = glow.light.bg,
+    .side = glow.light.pop,
+    .strip = hex(0xe9ecf3),
+    .line = glow.light.track,
+    .text = hex(0x232733),
+    .muted = glow.light.sub,
+    .dim = hex(0x7b8396),
+    .amber = hex(0xb93c0c),
+    .gold = hex(0x9a4a12),
+    .blue = glow.light.cool,
+    .pink = hex(0xb3186a),
+    .green = glow.light.good,
+    .red = glow.light.bad,
+    .aqua = hex(0x4353b8),
+    .sel = hex(0xccd4f7),
+    .current = hex(0xe5e8f0),
+    .picked = hex(0xc4cad8),
+    .hover = hex(0xd3d8e3),
+    .accent = hex(0xb93c0c),
+    .on = glow.light.hot_ink,
+    .mode = hex(0xb93c0c),
+    .cursor = hex(0x353945),
+    .light = true,
+    .glow = true,
+};
+
+/// Every scheme: the reference's in its menu order, then Glow.
+pub const all = [_]*const Theme{ &gruvbox, &night, &nord, &forest, &mocha, &dawn, &glow_dark, &glow_light };
+
+test "the reference's six schemes with their ids, Gruvbox first, then Glow" {
+    const ids = [_][]const u8{ "gruvbox", "night", "nord", "forest", "mocha", "dawn", "glow", "glow-light" };
+    for (all, ids) |t, id| {
+        try std.testing.expectEqualStrings(id, t.id);
+        try std.testing.expectEqual(t == &dawn or t == &glow_light, t.light);
+    }
+}
+
+test "Glow's words read at 4.5:1 or better on every ground they are on" {
+    for ([_]*const Theme{ &glow_dark, &glow_light }) |t| {
+        for ([_]Color{ t.bg, t.side, t.strip }) |under|
+            for ([_]Color{ t.text, t.muted, t.amber, t.gold, t.blue, t.pink, t.green, t.red, t.aqua, t.accent }) |over| try std.testing.expect(contrast(over, under) >= 4.5);
+        for ([_]Color{ t.mode, t.blue, t.pink, t.accent }) |under| try std.testing.expect(contrast(t.on, under) >= 4.5);
+    }
 }
 
 test "the block cursor over Gruvbox's active line is the reference's difference blend" {

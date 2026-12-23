@@ -579,6 +579,7 @@ pub fn paint(a: *App, list: *draw.List) !void {
         },
         .hover = a.hover,
         .tip = if (a.tip) a.tipText() else "",
+        .scale = a.scale,
     };
     try a.shell.paint(list, &a.view.m, &scene, a, paintText);
     a.seen_painted = a.seen_now;

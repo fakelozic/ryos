@@ -1038,17 +1038,17 @@ test "themes: the picker shows each at once, Escape takes it back, Enter keeps i
     try testing.expectEqual(themes.all[0], w.app.view.theme);
     w.keys(":colo\r");
     w.down(ks.up, .up, .{});
-    try testing.expectEqual(themes.all[5], w.app.view.theme);
+    try testing.expectEqual(themes.all[themes.all.len - 1], w.app.view.theme);
     w.keys("\r");
-    try testing.expectEqual(themes.all[5], w.app.view.theme);
+    try testing.expectEqual(themes.all[themes.all.len - 1], w.app.view.theme);
     w.alt('t');
     try testing.expectEqual(themes.all[0], w.app.view.theme);
     w.down('t', .t, .{ .alt = true, .shift = true });
-    try testing.expectEqual(themes.all[5], w.app.view.theme);
+    try testing.expectEqual(themes.all[themes.all.len - 1], w.app.view.theme);
     w.keys(":colo nope\r");
     try w.expectSaid("E185: Cannot find color scheme 'nope'");
     try w.start(.{ .files = &.{"two/notes.md"} });
-    try testing.expectEqual(themes.all[5], w.app.view.theme);
+    try testing.expectEqual(themes.all[themes.all.len - 1], w.app.view.theme);
     w.keys(":colo nord\r");
     try testing.expectEqualStrings("nord", w.app.view.theme.id);
 }
@@ -2058,4 +2058,27 @@ test "a folder called like the first line of a note is no hindrance to keeping i
     try testing.expect(w.app.over == .none);
     try w.expectTabs(">notes.md");
     try w.expectFile("one/plans 2.md", "plans");
+}
+
+test "Glow's light: only in its own themes, and only with room under the files" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .folder = "one" });
+    const looks = [_]struct { *const themes.Theme, f32, bool }{
+        .{ &themes.gruvbox, 800, false },   .{ &themes.glow_dark, 800, true }, .{ &themes.glow_dark, 150, false },
+        .{ &themes.glow_light, 800, true }, .{ &themes.nord, 800, false },
+    };
+    for (looks) |x| {
+        w.app.view.theme = x[0];
+        w.app.resize(1280, x[1]);
+        try w.frame();
+        var pictures: usize = 0;
+        for (w.list.commands.items) |c| if (c == .image) {
+            pictures += 1;
+        };
+        try testing.expectEqual(x[2], pictures == 1);
+        // Its pixels are given back when another theme is shown.
+        if (!x[0].glow) try testing.expect(w.app.shell.glow == null);
+    }
 }

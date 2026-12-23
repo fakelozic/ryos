@@ -121,6 +121,8 @@ pub const Scene = struct {
     hover: Target = .none,
     /// Told about what the pointer rests on.
     tip: []const u8 = "",
+    /// The window's scale: Glow's light is painted for it.
+    scale: draw.Scale = .one,
 };
 
 /// What lies over the window.
@@ -177,6 +179,8 @@ pub const Over = union(enum) {
 };
 
 gpa: std.mem.Allocator,
+/// Glow's light at the foot of the files; null while the theme has none.
+glow: ?draw.glow.Painter = null,
 fonts: *const text.Fonts,
 /// Where things are in the frame being drawn, and in the one on screen.
 drawing: std.ArrayList(Zone) = .empty,
@@ -205,6 +209,7 @@ pub fn deinit(s: *Shell) void {
     s.drawing.deinit(s.gpa);
     s.painted.deinit(s.gpa);
     s.zones.deinit(s.gpa);
+    if (s.glow) |*l| l.deinit();
     s.* = undefined;
 }
 
@@ -263,7 +268,7 @@ fn zone(s: *Shell, target: Target, rect: Rect) error{OutOfMemory}!void {
 // ── Elements ──
 
 /// The parts of a frame, for the damage tracker: a part with the same key is compared with its last self.
-const Part = enum(u16) { ground = 1, bar, tab, theme, side, home, base, row, mode, file, right, over, item, field, tip, message };
+const Part = enum(u16) { ground = 1, bar, tab, theme, side, light, home, base, row, mode, file, right, over, item, field, tip, message };
 
 fn element(list: *draw.List, part: Part, n: usize) error{OutOfMemory}!void {
     try list.element(@as(u64, @backingInt(part)) << 40 | @min(n, (1 << 40) - 1));
@@ -544,10 +549,13 @@ fn paintSide(p: *const Pen) !void {
     }
 
     // Open, new, help.
+    const lit = try paintLight(p, w, h);
     {
         try element(p.list, .base, 0);
         const by = h - base_h + (base_h - m.slot) / 2;
         const bw = icon_w + 18;
+        // The three share a solid plate where the light is behind them.
+        if (lit) try p.curved(.{ .x = m.inset, .y = by, .w = 3 * bw, .h = m.slot }, m.tab_radius, draw.glow.colors(!t.light).flat);
         _ = try p.button(.open, .open, m.inset, by, 9);
         _ = try p.button(.new, .new, m.inset + bw, by, 9);
         _ = try p.button(.help, .help, m.inset + 2 * bw, by, 9);
@@ -556,6 +564,32 @@ fn paintSide(p: *const Pen) !void {
     const area: Rect = .{ .x = 0, .y = m.bar_h, .w = w, .h = h - base_h - m.bar_h };
     const tree = p.scene.tree orelse return;
     try paintRows(p, tree, area);
+}
+
+/// Glow's light at the foot of the files, `w` wide and down to `h`: only below the last of them, where nothing
+/// is read. False when there is none.
+fn paintLight(p: *const Pen, w: f32, h: f32) !bool {
+    const s = p.s;
+    if (!p.t.glow) {
+        if (s.glow) |*l| l.deinit();
+        s.glow = null;
+        return false;
+    }
+    const rows: f32 = if (p.scene.tree) |tree| @floatFromInt(@max(tree.rows.items.len, 1)) else 0;
+    const left = h - base_h - p.m.bar_h - 8 - rows * rowHeight(p.m);
+    // It needs this much to look like light, and as much again to be all there.
+    const seen = @min(1, left / 24 - 1);
+    if (seen <= 0) return false;
+    if (s.glow == null) s.glow = .{ .gpa = s.gpa };
+    const painter = &s.glow.?;
+    const size = 0.5;
+    const high = draw.glow.Picture.tall * size;
+    const box = (Rect{ .x = 0, .y = h - high, .w = w, .h = high }).snapped(p.scene.scale);
+    const d = box.snap(p.scene.scale);
+    try painter.want(.{ .width = d.width(), .height = d.height(), .scale = p.scene.scale.factor(), .dark = !p.t.light, .size = size });
+    try element(p.list, .light, 0);
+    try p.list.image(.{ .rect = box, .image = painter.image(), .opacity = seen });
+    return true;
 }
 
 /// Where the frame being drawn has `target` already.
