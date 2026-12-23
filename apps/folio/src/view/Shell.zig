@@ -393,7 +393,8 @@ fn paintBar(p: *const Pen) !void {
         const pad2: f32 = if (m.width > 960) 10 else 6;
         const in = 0.6 * size;
         const name_w = p.width(regular, size, t.name);
-        const w = 2 * pad2 + icon_w2 + if (thin) 0 else 2 * in + name_w + size;
+        const short = m.width <= metrics.short_theme;
+        const w = 2 * pad2 + icon_w2 + if (short) 0 else 2 * in + name_w + size;
         right -= gap + w;
         const r: Rect = .{ .x = right, .y = y, .w = w, .h = m.slot };
         try element(p.list, .theme, 0);
@@ -401,7 +402,7 @@ fn paintBar(p: *const Pen) !void {
         if (on) try p.curved(r, m.tab_radius, t.picked);
         const sun = t == &theme_mod.gruvbox or t.light;
         try p.icon(if (sun) .sun else .moon, r.x + pad2, y, r.h, icon_w2, t.accent);
-        if (!thin) {
+        if (!short) {
             const x = r.x + pad2 + icon_w2 + in;
             const color = if (on) t.accent else t.muted;
             _ = try p.put(regular, size, x, y, r.h, color, t.name, null);

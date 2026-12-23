@@ -17,6 +17,8 @@ pub const Parts = struct {
 
 /// Up to here the window is so narrow that the files lie over the text.
 pub const narrow = 610;
+/// Up to here the theme's button is only its icon: the tabs need the room more than its name does.
+pub const short_theme = 960;
 
 pub const Metrics = struct {
     /// The window's logical size.

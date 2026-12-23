@@ -473,6 +473,9 @@ test "a click places the cursor where the view drew that character" {
     try testing.expectEqual(f.app.tab.doc.lineRange(1).start + 3, f.app.tab.ed.cursor);
     // The top bar's empty part drags the window.
     try testing.expectEqual(Press.move, f.app.press(v.m.width / 2, v.m.bar_h / 2, .{}));
+    // Twice makes the window as big as the screen, or as it was; a third press is a first one.
+    try testing.expectEqual(Press.maximize, f.app.press(v.m.width / 2, v.m.bar_h / 2, .{ .count = 2 }));
+    try testing.expectEqual(Press.move, f.app.press(v.m.width / 2, v.m.bar_h / 2, .{ .count = 3 }));
 }
 
 test "while a : command is typed, a click on it or on the text changes nothing, as in Neovim (review A5)" {

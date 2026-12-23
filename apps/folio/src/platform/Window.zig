@@ -107,6 +107,9 @@ files: ?struct { fd: sys.fd_t, slot: usize } = null,
 clip: ?struct { it: *input.Clipboard, loop: *surface.Loop, slot: usize, reading: ?struct { it: input.clipboard.Reading, slot: usize } = null } = null,
 /// The last left press, to count the clicks in one place.
 last_press: ?struct { time: u32, x: f32, y: f32, count: u8 } = null,
+/// The top bar is held: the window moves once the pointer does. At once would take the second press
+/// of a double click away from us.
+held_bar: ?struct { serial: u32, x: f32, y: f32 } = null,
 
 pub const Options = struct {
     size: [2]u32 = first_size,
@@ -278,6 +281,7 @@ fn pointer(w: *Window, f: *const input.pointer.Frame) !void {
     const window = w.toplevel.surface.id;
     if (f.left == window) {
         w.edge = 0;
+        w.held_bar = null;
         w.app.pointAway();
     }
     if (f.surface == window) w.edge = chrome.edgeAt(&w.toplevel, f.x, f.y);
@@ -286,6 +290,7 @@ fn pointer(w: *Window, f: *const input.pointer.Frame) !void {
     for (f.buttons()) |b| {
         if (b.code == input.pointer.button.middle and b.pressed and w.edge == 0) w.app.pressMiddle(b.x, b.y);
         if (b.code != input.pointer.button.left) continue;
+        w.held_bar = null;
         if (!b.pressed) {
             w.app.release();
             continue;
@@ -293,10 +298,20 @@ fn pointer(w: *Window, f: *const input.pointer.Frame) !void {
         if (w.edge != 0) return w.toplevel.resize(w.seat.id, b.serial, w.edge);
         switch (w.app.press(b.x, b.y, .{ .count = w.clicks(f.time, b.x, b.y), .shift = w.seat.keyboard.mods.shift })) {
             .none => {},
-            .move => try w.toplevel.move(w.seat.id, b.serial),
+            .move => w.held_bar = .{ .serial = b.serial, .x = b.x, .y = b.y },
+            .maximize => try w.toplevel.setMaximized(!w.toplevel.states.maximized),
         }
     }
-    if (f.cancelled) w.app.dropPress();
+    if (f.cancelled) {
+        w.held_bar = null;
+        w.app.dropPress();
+    }
+    if (w.held_bar) |h| if (f.moved and (@abs(f.x - h.x) > multi_px or @abs(f.y - h.y) > multi_px)) {
+        w.held_bar = null;
+        // The window goes along with the pointer, so the next press is at the same place in it.
+        w.last_press = null;
+        try w.toplevel.move(w.seat.id, h.serial);
+    };
     if (f.moved or f.entered) w.app.pointTo(f.x, f.y);
     if (f.moved) w.app.dragTo(f.x, f.y);
     if (f.surface == window) {

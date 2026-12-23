@@ -1400,7 +1400,7 @@ const help = [_][2][]const u8{
 // ── Pointer ──
 
 /// What a press asks of the window.
-pub const Press = enum { none, move };
+pub const Press = enum { none, move, maximize };
 
 /// A selection being dragged.
 const Drag = struct {
@@ -1435,7 +1435,7 @@ pub fn press(a: *App, x: f32, y: f32, how: How) Press {
     a.serial = null;
     switch (a.target(x, y)) {
         .none, .inside, .files => {},
-        .bar => return .move,
+        .bar => return if (how.count == 2) .maximize else .move,
         .outside => if (a.over == .none) {
             // Beside the files that lie over the text.
             a.side_over = false;

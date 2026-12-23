@@ -13,6 +13,8 @@ inside scripts/window-sandbox.sh only (desk.py refuses elsewhere). The binary is
   killed   type, SIGKILL after the recovery delay, open again: "r" puts the text back, :wq saves it
   stopped  type, SIGTERM at once: the same, and stderr says it is kept
   unnamed  the same twice with a text that has no name yet: it comes back each time
+  bar      the top bar: two quick clicks make the window as big as the screen, two more as it was, and a
+           drag moves it
   select   drag over a word, Ctrl+C, "+p after the last line
   folder   open a folder, click two files in the tree, type in both, save; `folio` alone brings the
            tabs back with the last one in front, and Ctrl+Tab goes to the other
@@ -73,20 +75,24 @@ def write_lines(path, n):
             f.write(f"L{i:03d}\n")
 
 
+def place():
+    """The window's box on the screen."""
+    if kwin:
+        g = kwin.window()
+        return g["x"], g["y"], g["w"], g["h"]
+    # Mutter's desktop is a blue gradient; Folio's window is the grey pixels.
+    s = desk.shot().astype(int)
+    grey = (np.abs(s[:, :, 0] - s[:, :, 2]) < 10) & (s.max(axis=2) < 90)
+    ys, xs = np.nonzero(grey)
+    return int(xs.min()), int(ys.min()), int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1)
+
+
 def start(path, name):
     """Opens `path` in Folio; gives the process and the window's box."""
     app = subprocess.Popen(["/out/folio", path], stderr=open(f"/out/{name}-{which}.err", "w"),
                            env=dict(os.environ, FOLIO_TRACE="1"))
     time.sleep(2)
-    if kwin:
-        g = kwin.window()
-        box = g["x"], g["y"], g["w"], g["h"]
-    else:
-        # Mutter's desktop is a blue gradient; Folio's window is the grey pixels.
-        s = desk.shot().astype(int)
-        grey = (np.abs(s[:, :, 0] - s[:, :, 2]) < 10) & (s.max(axis=2) < 90)
-        ys, xs = np.nonzero(grey)
-        box = int(xs.min()), int(ys.min()), int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1)
+    box = place()
     # Keyboard focus, by a click on the status bar (it does nothing there).
     x0, y0, w, h = box
     desk.click(x0 + w // 2, y0 + h - 10)
@@ -314,6 +320,36 @@ def unnamed():
     got = "".join(found.values())
     right = "one" in got and "two" in got and len(masks) > 1 and all(masks) and [first, second, status] == [143, 143, 0]
     check("unnamed", right, f"exits {first} {second} {status}, threads that wait {masks}, files {found}")
+
+
+def bar():
+    path = f"{work}/bar.md"
+    write_lines(path, 20)
+    app, first = start(path, "bar")
+
+    def twice():
+        x, y, w, _ = place()
+        desk.move(x + w // 2, y + 18)
+        time.sleep(0.6)
+        for pressed in (True, False, True, False):
+            desk.button(pressed)
+            time.sleep(0.06)
+        time.sleep(0.8)
+        return place()
+
+    big = twice()
+    save_png(desk.shot(), f"/out/bar-{which}.png")
+    back = twice()
+    # On from there, by the same place in the bar.
+    x, y, w, _ = back
+    desk.drag(x + w // 2, y + 18, x + w // 2 - 40, y + 18 + 30)
+    time.sleep(0.5)
+    moved = place()
+    app.terminate()
+    app.wait()
+    near = all(abs(a - b) <= 2 for a, b in zip(first, back))
+    went = moved != back and all(abs(a - b) <= 2 for a, b in zip(moved[2:], back[2:]))
+    check("bar", big[2] > first[2] and big[3] > first[3] and near and went, f"{first} -> {big} -> {back}, dragged to {moved}")
 
 
 def select():
@@ -568,7 +604,7 @@ def idle():
     check("idle", a == b, f"in 5 s {b[0] - a[0]} ticks of CPU, {b[1] - a[1]} wakeups")
 
 
-for test in (typing, click, wheel, title, killed, stopped, unnamed, select, folder, find, reading, outside, theme, keys, idle):
+for test in (typing, click, wheel, title, killed, stopped, unnamed, bar, select, folder, find, reading, outside, theme, keys, idle):
     try:
         test()
     except Exception as e:  # one broken check mustn't hide the others

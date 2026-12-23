@@ -1115,6 +1115,21 @@ test "without the Vim keys: a save that can't be done the safe way asks, Ctrl+N 
     try testing.expect(!w.app.shared.vim_keys);
 }
 
+test "the theme's name goes first when the window is made smaller, and the tabs get its room" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .files = &.{"one/notes.md"} });
+    var widths: [3]f32 = undefined;
+    for ([_]f32{ 961, 960, 611 }, &widths) |width, *got| {
+        w.app.resize(width, 700);
+        try w.frame();
+        got.* = w.app.shell.rectOf(.theme).?.w;
+    }
+    try testing.expect(widths[0] > 100);
+    try testing.expect(widths[1] < 40 and widths[2] == widths[1]);
+}
+
 test "words about what the pointer rests on come after a while, move nothing, and go with a key" {
     var w: World = undefined;
     try w.init(&two);
