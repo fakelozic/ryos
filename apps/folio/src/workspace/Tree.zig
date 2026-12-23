@@ -243,9 +243,22 @@ fn at(t: *Tree, path: []const u8) ?*Folder {
 pub fn refresh(t: *Tree, path: []const u8) error{OutOfMemory}!bool {
     const f = t.at(path) orelse return false;
     if (!f.open) return false;
+    const before = shape(f);
     try t.read(f);
+    // The rows are the same ones then: a click on one that is on its way still means it.
+    if (shape(f) == before) return false;
     try t.lay();
     return true;
+}
+
+fn shape(f: *const Folder) u64 {
+    var h: std.hash.Wyhash = .init(f.items.len);
+    for (f.items) |i| {
+        h.update(i.name);
+        h.update(&.{ 0, if (i.kind) |k| @as(u8, @backingInt(k)) + 1 else 0 });
+    }
+    if (f.problem) |err| h.update(@errorName(err));
+    return h.final();
 }
 
 /// The row of file `path` (from the root), when it is shown.

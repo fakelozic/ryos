@@ -1073,6 +1073,7 @@ test "unsaved text offered: Later asks again the next time, Discard never" {
     try l.die();
     try testing.expectEqual(App.Choice.yes, l.app.asked().?);
     l.press('d', .d);
+    l.press(input.keys.keysym.enter, .enter);
     try l.expect("one\n");
     try l.die();
     try testing.expectEqual(null, l.app.asked());

@@ -476,7 +476,7 @@ pub fn paint(a: *App, list: *draw.List) !void {
             .themes => |p| .{ .themes = .{ .initial = p.initial, .picked = p.picked } },
             .fonts => |p| .{ .fonts = .{ .initial = p.initial, .picked = p.picked } },
             .help => .{ .help = &help },
-            .question => |q| .{ .question = .{ .title = a.questionText(q, &over_buf), .labels = q.labels(), .picked = @backingInt(q.picked) } },
+            .question => |q| .{ .question = .{ .title = a.questionText(q, &over_buf), .labels = q.labels(), .picked = @backingInt(q.picked), .careful = if (q.about == .restore) @backingInt(Choice.no) else null } },
             .ask => |*x| .{ .list = .{
                 .text = x.field.text.items,
                 .caret = x.field.caret,
@@ -952,7 +952,15 @@ fn overKey(a: *App, k: *const input.KeyEvent) void {
             }
             for (q.labels(), 0..) |label, n| {
                 const letter = std.meta.stringToEnum(input.keys.Key, &.{std.ascii.toLower(label[0])}) orelse continue;
-                if (k.isKey(letter)) return a.answer(@fromBackingInt(@intCast(n)));
+                if (!k.isKey(letter)) continue;
+                // It can be there before the person has seen it, at the start: a letter on its way to the text
+                // must not throw away what was never saved. Enter does.
+                if (q.about == .restore and n == @backingInt(Choice.no)) {
+                    q.picked = .no;
+                    a.changed = true;
+                    return;
+                }
+                return a.answer(@fromBackingInt(@intCast(n)));
             }
         },
         .ask => |*x| {
@@ -1194,7 +1202,7 @@ pub fn press(a: *App, x: f32, y: f32, how: How) Press {
             // Beside the files that lie over the text.
             a.side_over = false;
             a.relay();
-        } else a.dismiss(),
+        } else if (a.over != .question) a.dismiss(), // A stray click is no answer.
         .item => |i| a.pick(i),
         .field => {},
         .panel => a.toggleFiles(),

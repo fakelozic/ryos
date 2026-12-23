@@ -13,6 +13,11 @@ inside scripts/window-sandbox.sh only (desk.py refuses elsewhere). The binary is
   killed   type, SIGKILL after the recovery delay, open again: "r" puts the text back, :wq saves it
   stopped  type, SIGTERM at once: the same, and stderr says it is kept
   select   drag over a word, Ctrl+C, "+p after the last line
+  folder   open a folder, click two files in the tree, type in both, save; `folio` alone brings the
+           tabs back with the last one in front, and Ctrl+Tab goes to the other
+  outside  another program changes the open file: it is loaded again by itself, and shown
+  theme    Alt+T changes the colours at once, and the next start keeps them
+  idle     with a folder open and nothing happening: no wakeups and no CPU for 5 s
 
 Prints PASS or FAIL per check and exits 1 if any failed. Pictures and logs go to /out."""
 import os
@@ -145,7 +150,7 @@ def click():
     time.sleep(0.8)
     before = desk.shot()
     cy = y0 + h // 5
-    desk.click(x0 + int(0.12 * w), cy)
+    desk.click(x0 + int(0.3 * w), cy)
     desk.key(CODES["i"])
     desk.key(SHIFT, True)
     for _ in range(8):
@@ -155,9 +160,10 @@ def click():
     time.sleep(0.8)
     after = desk.shot()
     save_png(after, f"/out/click-{which}.png")
-    # Rows that changed in the editor (not the bottom 60 px: the status bar).
-    diff = np.any(np.abs(after[y0:y0 + h - 60, x0:x0 + w].astype(int) - before[y0:y0 + h - 60, x0:x0 + w].astype(int)) > 30, axis=2)
-    rows = np.nonzero(diff.any(axis=1))[0]
+    # Rows that changed in the text (not the tab, which shows a dot now, nor the status bar).
+    left = x0 + int(0.23 * w)
+    diff = np.any(np.abs(after[y0 + 45:y0 + h - 60, left:x0 + w].astype(int) - before[y0 + 45:y0 + h - 60, left:x0 + w].astype(int)) > 30, axis=2)
+    rows = np.nonzero(diff.any(axis=1))[0] + 45
     on_row = len(rows) > 0 and rows.min() <= cy - y0 <= rows.max() and rows.max() - rows.min() < 60
     command("wq")
     finish(app)
@@ -220,8 +226,9 @@ def title():
     caption()
     want = ["binsar.md \u2014 folio", "binsar.md * \u2014 folio", "binsar.md \u2014 folio", "binsar.md * \u2014 folio"]
     check("title", seen == want, f"opened, typed, saved, undone: {seen}")
-    app.terminate()
-    app.wait()
+    command("w")  # Nothing unsaved for the next check to be asked about.
+    command("q")
+    finish(app)
 
 
 def back(name, path, words):
@@ -270,7 +277,7 @@ def select():
     app, (x0, y0, w, h) = start(path, "select")
     # From the middle of the sixth row or so, over some letters.
     y = y0 + h // 4
-    desk.drag(x0 + w // 10, y, x0 + w // 5, y)
+    desk.drag(x0 + int(0.25 * w), y, x0 + int(0.32 * w), y)
     time.sleep(0.3)
     save_png(desk.shot(), f"/out/select-{which}.png")
     desk.key(29, True)
@@ -289,7 +296,126 @@ def select():
     check("select", len(last) > 2 and last in "alpha beta gamma", f"pasted {last!r}")
 
 
-for test in (typing, click, wheel, title, killed, stopped, select):
+def held(*codes):
+    """The keys down in that order, up in the other."""
+    for c in codes:
+        desk.key(c, True)
+    for c in reversed(codes):
+        desk.key(c, False)
+
+
+CTRL, ALT, TAB = 29, 56, 15
+
+
+def folder():
+    base = f"{work}/ws"
+    os.makedirs(base, exist_ok=True)
+    for name in ("a.md", "b.md", "c.md"):
+        with open(f"{base}/{name}", "w") as f:
+            f.write(name + "\n")
+    app, (x0, y0, w, h) = start(base, "folder")
+    # The rows of the tree, from the top: 42 px of bar, then 26 px each, scaled with the window's width.
+    row = [y0 + 42 + 20 + 26 * i for i in range(3)]
+    for i, word in ((0, "one"), (2, "three")):
+        desk.click(x0 + int(0.05 * w), row[i])
+        time.sleep(0.3)
+        desk.key(CODES["i"])
+        type_text(word)
+        desk.key(ESC)
+        command("w")
+        time.sleep(0.2)
+    save_png(desk.shot(), f"/out/folder-{which}.png")
+    command("qa")
+    status = finish(app)
+    got = [open(f"{base}/{n}").read() for n in ("a.md", "b.md", "c.md")]
+    check("folder", got == ["onea.md\n", "b.md\n", "threec.md\n"] and status == 0, f"exit {status}, files {got}")
+    # Again, with no name: the same folder, c.md in front, a.md beside it.
+    app = subprocess.Popen(["/out/folio"], stderr=open(f"/out/folder2-{which}.err", "w"), env=dict(os.environ, FOLIO_TRACE="1"))
+    time.sleep(2)
+    desk.click(x0 + w // 2, y0 + h - 10)
+    desk.key(CODES["i"])
+    type_text("again")
+    desk.key(ESC)
+    held(CTRL, TAB)
+    desk.key(CODES["i"])
+    type_text("too")
+    desk.key(ESC)
+    command("wqa")
+    status = finish(app)
+    got = [open(f"{base}/{n}").read() for n in ("a.md", "b.md", "c.md")]
+    right = "again" in got[2] and "too" in got[0] and got[1] == "b.md\n"
+    check("folder-again", right and status == 0, f"exit {status}, files {got}")
+
+
+def outside():
+    path = f"{work}/outside.md"
+    with open(path, "w") as f:
+        f.write("mine\n")
+    app, (x0, y0, w, h) = start(path, "outside")
+    time.sleep(0.5)
+    before = desk.shot()
+    with open(path, "w") as f:
+        f.write("theirs, and longer\n" * 20)
+    time.sleep(1)
+    after = desk.shot()
+    shown = np.any(np.abs(after[y0 + 120:y0 + h - 80, x0 + int(0.3 * w):x0 + w].astype(int) - before[y0 + 120:y0 + h - 80, x0 + int(0.3 * w):x0 + w].astype(int)) > 30)
+    save_png(after, f"/out/outside-{which}.png")
+    desk.key(CODES["x"])
+    command("wq")
+    status = finish(app)
+    got = open(path).read()
+    check("outside", bool(shown) and status == 0 and got == ("theirs, and longer\n" * 20)[1:], f"exit {status}, {'shown' if shown else 'NOT SHOWN'}, file begins {got[:20]!r}")
+
+
+def theme():
+    path = f"{work}/theme.md"
+    with open(path, "w") as f:
+        f.write("colours\n")
+    app, (x0, y0, w, h) = start(path, "theme")
+
+    def ground():
+        return tuple(int(v) for v in desk.shot()[y0 + h // 2, x0 + w - 40][:3])
+
+    first = ground()
+    held(ALT, CODES["t"])
+    time.sleep(0.5)
+    second = ground()
+    command("q")
+    finish(app)
+    app, _ = start(path, "theme2")
+    third = ground()
+    # Back to the first for the checks after this one.
+    held(ALT, SHIFT, CODES["t"])
+    time.sleep(0.5)
+    fourth = ground()
+    command("q")
+    status = finish(app)
+    check("theme", first != second and second == third and fourth == first and status == 0, f"exit {status}, grounds {first} {second} {third} {fourth}")
+
+
+def idle():
+    app, _ = start(f"{work}/ws", "idle")
+    # The counting of words, the session and the tip are over by now.
+    time.sleep(3)
+
+    def used():
+        with open(f"/proc/{app.pid}/stat") as f:
+            stat = f.read().rsplit(")", 1)[1].split()
+        turns = 0
+        for t in os.listdir(f"/proc/{app.pid}/task"):
+            with open(f"/proc/{app.pid}/task/{t}/status") as f:
+                turns += sum(int(line.split()[1]) for line in f if "ctxt_switches" in line)
+        return int(stat[11]) + int(stat[12]), turns
+
+    a = used()
+    time.sleep(5)
+    b = used()
+    app.terminate()
+    app.wait()
+    check("idle", a == b, f"in 5 s {b[0] - a[0]} ticks of CPU, {b[1] - a[1]} wakeups")
+
+
+for test in (typing, click, wheel, title, killed, stopped, select, folder, outside, theme, idle):
     try:
         test()
     except Exception as e:  # one broken check mustn't hide the others

@@ -680,7 +680,10 @@ test "unsaved text is offered before a folder is asked for" {
     w.keys("l");
     try testing.expect(w.app.over == .browse);
     try w.start(.last);
+    // The letter alone doesn't throw it away: it may have been typed before the question was seen.
     w.keys("d");
+    try testing.expect(w.app.asked().? == .no and w.app.left.?.items.items.len == 1);
+    w.keys("\r");
     try testing.expect(w.app.over == .browse);
 }
 
@@ -759,6 +762,22 @@ test "opening a file by its path with the keyboard alone" {
     w.ctrl('o');
     w.ctrl('o');
     try testing.expect(w.app.over == .none);
+}
+
+test "a click beside a question is no answer" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .folder = "one" });
+    try w.clickFile("notes.md");
+    w.keys("iA\x1b");
+    w.app.closeAsked();
+    try w.frame();
+    _ = w.app.press(4, 600, .{});
+    try w.frame();
+    try testing.expect(w.app.asked() != null and w.app.closing != null);
+    w.keys("\x1b");
+    try testing.expect(w.app.asked() == null and w.app.closing == null and !w.app.quit);
 }
 
 test "a menu has the keyboard while it is up: nothing reaches the text, and a click beside it only closes it" {

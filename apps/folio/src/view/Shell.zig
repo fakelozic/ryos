@@ -140,6 +140,8 @@ pub const Over = union(enum) {
         title: []const u8,
         labels: []const []const u8,
         picked: usize,
+        /// The one its letter only picks.
+        careful: ?usize = null,
     };
     /// A line to type in, and what it finds.
     pub const List = struct {
@@ -829,8 +831,8 @@ fn paintQuestion(p: *const Pen, q: *const Over.Question) !void {
         const on = q.picked == i;
         if (on) try p.list.box(r, .{ .radius = 4, .exponent = draw.circle_exponent, .fill = t.sel }, null);
         _ = try p.put(regular, em, r.x + 0.9 * em, r.y, r.h, if (on) t.accent else t.text, label, null);
-        var buf: [8]u8 = undefined;
-        const hint = std.fmt.bufPrint(&buf, "{c}{s}", .{ std.ascii.toLower(label[0]), if (i + 1 == q.labels.len) "  Esc" else "" }) catch unreachable;
+        var buf: [12]u8 = undefined;
+        const hint = std.fmt.bufPrint(&buf, "{c}{s}", .{ std.ascii.toLower(label[0]), if (i + 1 == q.labels.len) "  Esc" else if (q.careful == i) "  Enter" else "" }) catch unreachable;
         const size = 0.93 * em;
         _ = try p.put(regular, size, r.right() - 0.9 * em - p.width(regular, size, hint), r.y, r.h, t.muted, hint, null);
         try p.s.zone(.{ .item = @intCast(i) }, r);
