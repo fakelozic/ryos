@@ -1,0 +1,89 @@
+# The Vim keys off: Kate's and VS Code's ways.
+start "one two  three\nfour\n\nfive six\n"
+vim off
+expect mode insert
+# Typing, a selection with Shift, and typing over it.
+input "x" <S-C-Right>
+expect selection "one "
+input "1"
+expect text "x1two  three\nfour\n\nfive six\n"
+expect selection none
+# One Ctrl+Z takes back the replacement, the next the typing.
+input <C-z>
+expect text "xone two  three\nfour\n\nfive six\n"
+input <C-z>
+expect text "one two  three\nfour\n\nfive six\n"
+expect dirty false
+input <C-y> <C-S-z>
+expect text "x1two  three\nfour\n\nfive six\n"
+
+new
+start "one two  three\nfour\n\nfive six\n"
+vim off
+# Words, whole lines, the ends of the text.
+input <C-Right>
+expect cursor 4
+input <C-Right>
+expect cursor 9
+input <C-Left> <C-Left>
+expect cursor 0
+input <End>
+expect cursor 14
+input <Right>
+expect pos 2:1
+input <C-End>
+expect cursor 30
+input <C-Home>
+expect cursor 0
+# Taking words away.
+input <C-Del>
+expect text "two  three\nfour\n\nfive six\n"
+input <End> <C-BS>
+expect text "two  \nfour\n\nfive six\n"
+# An arrow at a selection goes to its edge, and changes nothing.
+input <C-Home> <S-Right> <S-Right> <Left>
+expect cursor 0
+input <S-Right> <S-Right> <Right>
+expect cursor 2
+expect selection none
+
+new
+start "one\ntwo\n"
+vim off
+# The clipboard, and everything selected.
+input <C-a>
+expect selection "one\ntwo\n"
+input <C-c>
+expect clipboard "one\ntwo\n"
+input <C-x>
+expect text ""
+expect clipboard "one\ntwo\n"
+input <C-v> <C-v>
+expect text "one\ntwo\none\ntwo\n"
+input <C-z>
+expect text "one\ntwo\n"
+# A mouse selection, then Backspace.
+double-click 5
+expect selection "two"
+input <BS>
+expect text "one\n\n"
+click 0
+drag 2
+input "O"
+expect text "Oe\n\n"
+# Ctrl+S saves, and Escape changes nothing.
+input <C-s> <Esc>
+expect saves 1
+expect dirty false
+expect mode insert
+
+new
+start "a\r\nb\r\n"
+vim off
+# The file's own line ends.
+input <End> <Enter> "c"
+expect bytes "a\r\nc\r\nb\r\n"
+input <BS> <BS>
+expect bytes "a\r\nb\r\n"
+input <Del>
+expect bytes "ab\r\n"

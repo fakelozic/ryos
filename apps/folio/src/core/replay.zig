@@ -2,12 +2,14 @@
 //!
 //! A script is lines of `word arguments`. Blank lines and lines starting with `#` are skipped.
 //!
+//!   new                       a new case: everything before it is forgotten
 //!   start "one\r\ntwo\n"      the file's bytes, as a Zig string literal (several lines join)
 //!   start-file ../x/a.md      the file's bytes, read from a path beside the script (main only)
 //!   rows 5                    the view's rows, for Page Up/Down
 //!   input i "two words" <Esc> what the app sends, in order (below)
 //!   vim off                   the Vim keys off (or on)
 //!   clipboard "..."           what another program copied
+//!   register "..."            what was yanked before
 //!   click 5                   a click at byte 5; also drag, double-click, triple-click
 //!   fail-save                 the next save fails, as a full disk would
 //!   expect bytes "..."        the bytes a save would write (BOM included)
@@ -129,7 +131,11 @@ const Runner = struct {
         const word_end = std.mem.findAny(u8, l, " \t") orelse l.len;
         const word = l[0..word_end];
         const rest = std.mem.trim(u8, l[word_end..], " \t");
-        if (std.mem.eql(u8, word, "start")) {
+        if (std.mem.eql(u8, word, "new")) {
+            const fresh: Runner = .{ .gpa = r.gpa, .out = r.out, .split = r.split, .files = r.files, .line_no = r.line_no, .failed = r.failed };
+            r.deinit();
+            r.* = fresh;
+        } else if (std.mem.eql(u8, word, "start")) {
             if (r.doc != null) return r.bad("start after input", .{});
             const s = try r.string(rest);
             defer r.gpa.free(s);
@@ -155,6 +161,12 @@ const Runner = struct {
             defer r.gpa.free(s);
             r.clipboard.clearRetainingCapacity();
             try r.clipboard.appendSlice(r.gpa, s);
+        } else if (std.mem.eql(u8, word, "register")) {
+            const s = try r.string(rest);
+            defer r.gpa.free(s);
+            const yanked = &(try r.sharedState()).yanked.text;
+            yanked.clearRetainingCapacity();
+            try yanked.appendSlice(r.gpa, s);
         } else if (std.mem.eql(u8, word, "click") or std.mem.eql(u8, word, "drag") or std.mem.eql(u8, word, "double-click") or std.mem.eql(u8, word, "triple-click")) {
             const e = try r.ed();
             const at = std.fmt.parseInt(usize, rest, 10) catch return r.bad("{s}: not a number: {s}", .{ word, rest });

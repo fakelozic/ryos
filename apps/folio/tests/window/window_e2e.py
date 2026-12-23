@@ -10,6 +10,9 @@ inside scripts/window-sandbox.sh only (desk.py refuses elsewhere). The binary is
            (review A12)
   title    the title the desktop shows says "*" while unsaved (review A13; KWin only: the private
            Mutter has no way to read it)
+  killed   type, SIGKILL after the recovery delay, open again: "r" puts the text back, :wq saves it
+  stopped  type, SIGTERM at once: the same, and stderr says it is kept
+  select   drag over a word, Ctrl+C, "+p after the last line
 
 Prints PASS or FAIL per check and exits 1 if any failed. Pictures and logs go to /out."""
 import os
@@ -221,7 +224,72 @@ def title():
     app.wait()
 
 
-for test in (typing, click, wheel, title):
+def back(name, path, words):
+    """Opens `path` again and answers the question: is the unsaved text back?"""
+    app, _ = start(path, f"{name}2")
+    save_png(desk.shot(), f"/out/{name}-{which}.png")
+    disk = open(path).read()
+    desk.key(CODES["r"])
+    command("wq")
+    status = finish(app)
+    got = open(path).read()
+    check(name, disk == "note\n" and got == words + "note\n" and status == 0, f"exit {status}, the file was {disk!r}, is {got!r}")
+
+
+def killed():
+    path = f"{work}/killed.md"
+    with open(path, "w") as f:
+        f.write("note\n")
+    app, _ = start(path, "killed")
+    desk.key(CODES["i"])
+    type_text("not saved yet ")
+    time.sleep(1.5)
+    app.kill()
+    app.wait()
+    back("killed", path, "not saved yet ")
+
+
+def stopped():
+    path = f"{work}/stopped.md"
+    with open(path, "w") as f:
+        f.write("note\n")
+    app, _ = start(path, "stopped")
+    desk.key(CODES["i"])
+    type_text("not saved yet ")
+    app.terminate()
+    status = app.wait()
+    err = open(f"/out/stopped-{which}.err").read()
+    check("stopped-says", status == 143 and "Unsaved changes are kept" in err, f"exit {status}, {err.strip().splitlines()[-1:]}")
+    back("stopped", path, "not saved yet ")
+
+
+def select():
+    path = f"{work}/select.md"
+    with open(path, "w") as f:
+        f.write("alpha beta gamma\n" * 12)
+    app, (x0, y0, w, h) = start(path, "select")
+    # From the middle of the sixth row or so, over some letters.
+    y = y0 + h // 4
+    desk.drag(x0 + w // 10, y, x0 + w // 5, y)
+    time.sleep(0.3)
+    save_png(desk.shot(), f"/out/select-{which}.png")
+    desk.key(29, True)
+    desk.key(CODES["c"])
+    desk.key(29, False)
+    desk.key(SHIFT, True)
+    desk.key(CODES["g"])
+    desk.key(40)
+    desk.key(13)
+    desk.key(SHIFT, False)
+    desk.key(CODES["p"])
+    time.sleep(0.3)
+    command("wq")
+    finish(app)
+    last = open(path).read().split("\n")[-1]
+    check("select", len(last) > 2 and last in "alpha beta gamma", f"pasted {last!r}")
+
+
+for test in (typing, click, wheel, title, killed, stopped, select):
     try:
         test()
     except Exception as e:  # one broken check mustn't hide the others

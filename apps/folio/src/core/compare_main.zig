@@ -1,6 +1,7 @@
 //! `zig build vim-compare -- [SEED] [CASES]`: random keys from the supported set, in Folio's editor and
 //! in a real `nvim`, compared on text, cursor, mode, selection and register. A difference is made as
-//! short as it gets and printed as a replay. `-- TEXT KEYS` runs one case, and prints it either way.
+//! short as it gets and printed. `-- TEXT KEYS` runs one case, and prints it either way.
+//! `-- record FILE SEED CASES` writes what nvim did as a replay: tests/replay/nvim-*.replay are made so.
 //!
 //! What Folio keeps different on purpose (Editor.zig lists it) is set the same in tests/nvim/run.lua,
 //! or not generated here. What is left is about one case in ten thousand, mostly the column that Up
@@ -247,6 +248,38 @@ const Runner = struct {
         return true;
     }
 
+    fn record(r: *Runner, path: []const u8, seed: u64, count: usize) !void {
+        var prng: std.Random.DefaultPrng = .init(seed);
+        const cases = try r.arena.alloc(Case, count);
+        for (cases) |*c| c.* = try generate(r.arena, prng.random());
+        var all: std.Io.Writer.Allocating = .init(r.gpa);
+        defer all.deinit();
+        const w = &all.writer;
+        try w.print("# What a real nvim did with random keys: zig build vim-compare -- record FILE {d} {d}\n", .{ seed, count });
+        for (cases, try r.inNvim(cases)) |c, res| {
+            const n = res orelse continue;
+            const f = try inFolio(r.gpa, r.arena, c, false) orelse continue;
+            if (!n.eql(f)) continue;
+            // `u` and Ctrl+R find an undone step at first, as in the comparison.
+            try w.print("\nnew\nstart \"{f}\"\ninput ia <Esc> u0\nregister \"R-r\"\ninput", .{std.zig.fmtString(c.text)});
+            for (c.keys) |command| {
+                try w.writeAll(" ");
+                for (command) |k| {
+                    const in = try inputOf(k);
+                    if (in == .key) try w.writeAll(k) else try w.print("\"{f}\"", .{std.zig.fmtString(in.text)});
+                }
+            }
+            var at = n.column;
+            var lines = std.mem.splitScalar(u8, n.text, '\n');
+            for (0..n.row) |_| at += lines.next().?.len + 1;
+            try w.print("\ninput <Esc>\nexpect text \"{f}\"\n", .{std.zig.fmtString(n.text)});
+            // Escape out of Visual may take the cursor off a line's end.
+            if (n.mode == .n) try w.print("expect cursor {d}\n", .{at});
+            try w.print("expect register \"{f}\"\n", .{std.zig.fmtString(n.register)});
+        }
+        try std.Io.Dir.cwd().writeFile(r.io, .{ .sub_path = path, .data = all.written() });
+    }
+
     /// The shortest case that still differs, and both its results.
     fn shrink(r: *Runner, first: Case) !struct { Case, Result, Result } {
         var c = first;
@@ -295,6 +328,10 @@ pub fn main(init: std.process.Init) !u8 {
     if (args.len < 3) return error.Usage;
     var r: Runner = .{ .gpa = init.gpa, .arena = arena, .io = init.io, .script = args[1], .dir = args[2] };
     try std.Io.Dir.cwd().createDirPath(init.io, r.dir);
+    if (args.len == 7 and std.mem.eql(u8, args[3], "record")) {
+        try r.record(args[4], try std.fmt.parseInt(u64, args[5], 10), try std.fmt.parseInt(usize, args[6], 10));
+        return 0;
+    }
     const seed = if (args.len > 3) std.fmt.parseInt(u64, args[3], 10) catch null else @as(?u64, 1);
     if (seed == null) {
         const c: Case = .{

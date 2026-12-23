@@ -438,8 +438,13 @@ const Rig = struct {
     serial: u32 = 100,
 
     fn start(r: *Rig, bytes: []const u8, frames: surface.testing.Frames) !void {
+        return r.startOn(bytes, frames, .{}, .named("C"));
+    }
+
+    /// With the keyboard layout `layout` and the Compose sequences of `compose`.
+    fn startOn(r: *Rig, bytes: []const u8, frames: surface.testing.Frames, layout: input.testing.RuleNames, compose: input.compose.Source) !void {
         const gpa = testing.allocator;
-        r.keymap = try input.testing.keymapOrSkip(gpa, "us");
+        r.keymap = try input.testing.keymapNamesOrSkip(gpa, layout);
         errdefer gpa.free(r.keymap);
         r.fonts = test_fonts.fonts();
         r.cache = try .init(gpa, .{});
@@ -458,7 +463,7 @@ const Rig = struct {
         const conn = try r.comp.start();
         try r.display.initConn(conn);
         r.seat_h.comp.keymap = .{ .bytes = r.keymap };
-        try r.seat_h.start(.{ .compose = .named("C") });
+        try r.seat_h.start(.{ .compose = compose });
         try r.window.init(gpa, &r.display, &r.seat_h.seat, &r.app, &r.cache, .{ .size = .{ 920, 724 } });
         r.loop = .init(&r.display.conn);
         // The first configure, then the first frame.
@@ -1283,4 +1288,159 @@ test "a drag through the seat selects, and a double click takes a word" {
     try button(&r, false, 3050);
     try r.pumpSeat();
     try testing.expect(r.app.tab.ed.selection() == null);
+}
+
+/// Mod5: AltGr in the standard keymaps.
+const altgr_mask: u32 = 1 << 7;
+
+test "a German keyboard: AltGr and a dead key type in Insert, are commands in Normal, and chords go by the letter" {
+    var r: Rig = .{};
+    try r.startOn("a [b]\n", .on_commit, .{ .layout = "de" }, .text(
+        \\<dead_acute> <e> : "é"
+        \\<Multi_key> <o> <c> : "©"
+        \\
+    ));
+    defer r.stop();
+    const K = input.keys.Key;
+    const e_acute = @backingInt(K.equal); // the dead ´
+    try r.tap(codeOf('i'));
+    try r.mods(altgr_mask);
+    try r.tap(codeOf('q'));
+    try r.tap(codeOf('e'));
+    try r.tap(codeOf('7'));
+    try r.mods(0);
+    try r.tap(e_acute);
+    try r.tap(codeOf('e'));
+    // The keys marked Z and Y have changed places.
+    try r.tap(codeOf('y'));
+    try r.tap(@backingInt(K.left_bracket));
+    try r.tap(codeOf(0x1b));
+    try r.pumpSeat();
+    var got = try r.docText();
+    try testing.expectEqualStrings("@€{ézüa [b]\n", got);
+    testing.allocator.free(got);
+    // f[ and di[, with AltGr+8 for the bracket.
+    try r.tap(codeOf('f'));
+    try r.mods(altgr_mask);
+    try r.tap(codeOf('8'));
+    try r.mods(0);
+    try r.typeAscii("di");
+    try r.mods(altgr_mask);
+    try r.tap(codeOf('8'));
+    try r.mods(0);
+    try r.pumpSeat();
+    got = try r.docText();
+    try testing.expectEqualStrings("@€{ézüa []\n", got);
+    testing.allocator.free(got);
+    // Keys with no meaning there (ü, a composed é) change nothing.
+    try r.tap(@backingInt(K.left_bracket));
+    try r.tap(e_acute);
+    try r.tap(codeOf('e'));
+    try r.typeAscii("u");
+    try r.pumpSeat();
+    got = try r.docText();
+    try testing.expectEqualStrings("@€{ézüa [b]\n", got);
+    testing.allocator.free(got);
+    // With the Vim keys off Ctrl+Z is the key marked Z: where a US keyboard has Y.
+    r.app.toggleVim();
+    try r.tap(codeOf('b'));
+    try r.pumpSeat();
+    try r.mods(ctrl_mask);
+    try r.tap(codeOf('y'));
+    try r.mods(0);
+    try r.pumpSeat();
+    got = try r.docText();
+    defer testing.allocator.free(got);
+    try testing.expectEqualStrings("@€{ézüa [b]\n", got);
+}
+
+test "losing the keyboard's focus ends a held key, and keeps the mode and what is half typed" {
+    var r: Rig = .{};
+    try r.start("\n", .on_commit);
+    defer r.stop();
+    const Ev = p.wl_keyboard.Event;
+    const post = input.testing.Compositor.postKeyboard;
+    try r.seat_h.send(post, .{Ev{ .repeat_info = .{ .rate = 100, .delay = 20 } }});
+    try r.typeAscii("i");
+    try r.seat_h.send(post, .{Ev{ .key = .{ .serial = r.next(), .time = 0, .key = codeOf('a'), .state = 1 } }});
+    const id = r.window.toplevel.surface.id;
+    try r.seat_h.send(post, .{Ev{ .leave = .{ .serial = r.next(), .surface = id } }});
+    try r.pumpSeat();
+    sys.sleepNs(60 * std.time.ns_per_ms);
+    try r.pump();
+    try testing.expectEqual(1, countA(&r));
+    // Back, with Ctrl held from elsewhere, then let go.
+    try r.seat_h.send(post, .{Ev{ .enter = .{ .serial = r.next(), .surface = id, .keys = .{ .bytes = &.{} } } }});
+    try r.mods(ctrl_mask);
+    try r.mods(0);
+    try r.typeAscii("a");
+    try testing.expectEqual(2, countA(&r));
+    try testing.expectEqual(.insert, r.app.tab.ed.mode);
+    try r.tap(codeOf(0x1b));
+    try r.typeAscii(":w");
+    try r.seat_h.send(post, .{Ev{ .leave = .{ .serial = r.next(), .surface = id } }});
+    try r.seat_h.send(post, .{Ev{ .enter = .{ .serial = r.next(), .surface = id, .keys = .{ .bytes = &.{} } } }});
+    try r.tap(codeOf('\n'));
+    try r.pumpSeat();
+    const back = try r.onDisk();
+    defer testing.allocator.free(back);
+    try testing.expectEqualStrings("aa\n", back);
+}
+
+test "a paste of 1 MiB over the wire goes in whole, once, and one u takes it out" {
+    var r: Rig = .{};
+    try r.start("\n", .on_commit);
+    defer r.stop();
+    const gpa = testing.allocator;
+    var clipboard: input.Clipboard = try .init(gpa, &r.seat_h.conn, &r.seat_h.globals, r.seat_h.seat.id);
+    defer clipboard.deinit();
+    try r.window.useClipboard(&r.loop, &clipboard);
+    defer {
+        r.window.dropReading();
+        r.window.clip = null;
+        r.app.clip = null;
+    }
+    try r.pumpSeat();
+    try r.seat_h.send(input.testing.Compositor.offerSelection, .{&[_][]const u8{"text/plain;charset=utf-8"}});
+    try r.pumpSeat();
+    const big = try gpa.alloc(u8, 1 << 20);
+    defer gpa.free(big);
+    for (big, 0..) |*c, i| c.* = if (i % 71 == 70) '\n' else 'b' + @as(u8, @intCast(i % 23));
+    r.app.typed("\"+P", 0);
+    try r.seat_h.comp.sync(&r.seat_h.conn);
+    const other = r.seat_h.comp.takeAsked() orelse return error.NothingAsked;
+    // As much as the pipe takes at a time.
+    const flags = try sys.check(std.os.linux.fcntl(other, std.os.linux.F.GETFL, 0));
+    _ = try sys.check(std.os.linux.fcntl(other, std.os.linux.F.SETFL, flags | @as(u32, @bitCast(std.os.linux.O{ .NONBLOCK = true }))));
+    var at: usize = 0;
+    while (at < big.len) {
+        at += sys.write(other, big[at..]) catch 0;
+        try r.pump();
+    }
+    sys.close(other);
+    try r.pump();
+    const got = try r.docText();
+    defer gpa.free(got);
+    try testing.expectEqual(big.len + 1, got.len);
+    try testing.expect(std.mem.eql(u8, big, got[0..big.len]));
+    try r.typeAscii("u");
+    try testing.expectEqual(1, r.app.tab.doc.len());
+}
+
+test "at 150% a click still goes to the letter under it" {
+    var r: Rig = .{};
+    r.comp.fractional_scale = 180;
+    try r.start("one two three\nfour\n", .on_commit);
+    defer r.stop();
+    const v = &r.app.view;
+    const Ev = p.wl_pointer.Event;
+    try r.seat_h.send(input.testing.Compositor.postPointer, .{Ev{ .enter = .{ .serial = r.next(), .surface = r.window.toplevel.surface.id, .surface_x = .fromFloat(300), .surface_y = .fromFloat(300) } }});
+    try r.seat_h.send(input.testing.Compositor.postPointer, .{Ev{ .frame = .{} }});
+    for ([_]u32{ 0, 5, 12 }) |at| {
+        const c = v.lineLayout(&r.app.tab.doc, 0).caret(at);
+        try clickAt(&r, v.gutter.width + c.x + 1.5, v.m.editorTop() + v.top_y + 0.5 * v.m.line_h);
+        try testing.expectEqual(at, r.app.tab.ed.cursor);
+        try r.pump();
+    }
+    try testing.expectEqual(draw.Scale{ .per120 = 180 }, r.window.toplevel.surface.scale);
 }
