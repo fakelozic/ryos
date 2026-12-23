@@ -1,11 +1,13 @@
 # RyOS
 
-RyOS is a personal Linux desktop built on Fedora Minimal and Hyprland. The Zig shell provides
-the panel, launcher, notifications, lock screen and Settings. The [desktop apps](#desktop-apps)
-build separately and can run in an existing Wayland session.
+RyOS is a personal Linux system in the making. It will be based on Arch Linux and have its own
+window program, written in Zig. That part isn't published yet.
 
-The shell is in development. See the [desktop design](design/prototype.src.html),
-[plan](PLAN.md) and [desktop integration contracts](docs/DE_CONTRACTS.md).
+This repository holds the [desktop apps](#desktop-apps). They build separately and can run in an
+existing Wayland session.
+
+The first attempt, a shell on Fedora and Hyprland, is no longer developed. Its code is still here,
+under [the old shell](#the-old-shell).
 
 ## Desktop apps
 
@@ -38,7 +40,13 @@ Buzz, Glance, Tally, Noon and Scout use the desktop's fonts, preferring KDE sett
 and falling back to fontconfig. Folio brings its own. Every app has a desktop entry
 and icons in its `packaging/` directory. Building an app leaves it in `zig-out/bin/`.
 
-## Build the shell
+## The old shell
+
+This is the first attempt at RyOS: a panel, launcher, notifications, lock screen and Settings for
+Hyprland on Fedora. It is no longer developed, and its [design](design/prototype.src.html),
+[plan](PLAN.md) and [integration notes](docs/DE_CONTRACTS.md) don't describe the new RyOS.
+
+### Build it
 
 From the repository root, install the development packages for libxkbcommon, PAM,
 libpng, libjpeg-turbo, librsvg2 and Cairo. Then run the shell build and tests.
