@@ -131,8 +131,10 @@ pub const Options = struct {
 /// Lives as long as the window.
 pub const Sampler = struct {
     gpa: std.mem.Allocator,
-    /// Names that are kept for good: there are only as many as there are apps.
+    /// What is kept for good: the PC's own names, and those of its people.
     kept: std.heap.ArenaAllocator,
+    /// For files that may be longer than a few pages: as long as the longest so far.
+    long: std.ArrayList(u8) = .empty,
     options: Options,
     cores: f32,
     page: f32,
@@ -140,8 +142,6 @@ pub const Sampler = struct {
     boot: i64 = 0,
     known: std.ArrayList(Known) = .empty,
     units: std.StringHashMapUnmanaged(Unit) = .empty,
-    /// Control groups that aren't the person's apps, so their names are kept once.
-    groups: std.StringHashMapUnmanaged(void) = .empty,
     users: std.AutoHashMapUnmanaged(u32, []const u8) = .empty,
     me: u32,
     machine: Machine = .{},
@@ -161,8 +161,9 @@ pub const Sampler = struct {
     procs: std.AutoHashMapUnmanaged(u64, Seen) = .empty,
     /// Each process's stat file, held open: finding it by its name takes most of the time.
     stats: std.AutoHashMapUnmanaged(u32, Held) = .empty,
-    /// Linux's own threads, more than there are processes: looked at only now and then.
-    kernel: std.AutoHashMapUnmanaged(u32, void) = .empty,
+    /// Linux's own threads, more than there are processes: looked at only now and then. When each was
+    /// last there.
+    kernel: std.AutoHashMapUnmanaged(u32, u64) = .empty,
     disks: std.ArrayList(Device) = .empty,
     links: std.ArrayList(Device) = .empty,
     gpu: ?Gpu = null,
@@ -173,9 +174,6 @@ pub const Sampler = struct {
     cpu_all: u64 = 0,
     /// The same of each thread: busy and all.
     cores_used: std.ArrayList([2]u64) = .empty,
-    disk_bytes: [2]u64 = .{ 0, 0 },
-    net_bytes: [2]u64 = .{ 0, 0 },
-
     const Known = struct { id: u64, name: []const u8, icon: []const u8, kind: Kind };
     const Unit = struct { app: u32, usec: u64 = 0, read: u64 = 0, wrote: u64 = 0, round: u64 };
     const Seen = struct {
@@ -184,14 +182,19 @@ pub const Sampler = struct {
         cmd: []u8 = &.{},
         words: []const u8 = "",
         user: []const u8 = "",
-        group: []const u8 = "",
+        group: []u8 = &.{},
         /// The unit it is in, one of `units`' keys, or "".
         unit: []const u8 = "",
         wrapper: bool = false,
         ticks: u64 = 0,
         read: u64 = 0,
         wrote: u64 = 0,
+        /// Another user's.
         foreign: bool = false,
+        /// Linux keeps back what it does to the disk, though it is the person's.
+        closed: bool = false,
+        /// Its group and its user are known.
+        placed: bool = false,
         /// `Keeper` has told of it.
         told: bool = false,
         /// The last look at its memory and disk use, and what that gave.
@@ -204,11 +207,14 @@ pub const Sampler = struct {
     const Held = struct { fd: sys.fd_t, round: u64 };
     /// Of the 1024 files a program may have open.
     const most_held = 600;
-    /// A disk or a network card, and whether it is a real one.
-    const Device = struct { name: []const u8, number: []const u8, real: bool };
+    /// A disk or a network card, whether it is a real one, and what it had moved in and out when it was
+    /// last there. Each is counted for itself: one that is plugged in brings its past along.
+    const Device = struct { name: []u8, number: []u8, real: bool, was: [2]u64, round: u64 };
 
     const desktop = 0;
     const background = 1;
+    /// Those two are always there.
+    const own = 2;
 
     pub fn init(gpa: std.mem.Allocator, options: Options) error{OutOfMemory}!Sampler {
         var s: Sampler = .{
@@ -234,41 +240,47 @@ pub const Sampler = struct {
         while (it.next()) |p| {
             s.gpa.free(p.name);
             s.gpa.free(p.cmd);
+            s.gpa.free(p.group);
         }
         s.procs.deinit(s.gpa);
         var held = s.stats.valueIterator();
         while (held.next()) |h| sys.close(h.fd);
         s.stats.deinit(s.gpa);
         s.kernel.deinit(s.gpa);
-        s.groups.deinit(s.gpa);
         s.users.deinit(s.gpa);
         s.talkers.deinit(s.gpa);
         s.sockets.deinit();
         s.keeper.deinit();
+        var folders = s.units.keyIterator();
+        while (folders.next()) |k| s.gpa.free(k.*);
         s.units.deinit(s.gpa);
+        for (s.known.items[own..]) |k| s.forget(k);
         s.known.deinit(s.gpa);
-        s.disks.deinit(s.gpa);
-        s.links.deinit(s.gpa);
+        for ([_]*std.ArrayList(Device){ &s.disks, &s.links }) |l| {
+            for (l.items) |d| s.drop(d);
+            l.deinit(s.gpa);
+        }
+        s.long.deinit(s.gpa);
         if (s.gpu) |*g| g.deinit();
         s.kept.deinit();
     }
 
     /// Reads everything into `out`, whose arena is emptied first. The first call only gives
-    /// memory: how much was used in a second takes two looks.
-    pub fn take(s: *Sampler, out: *Sample, now: u64) error{OutOfMemory}!void {
+    /// memory: how much was used in a second takes two looks. An error: Linux had no memory or no file
+    /// handles to spare just now, and `out` is of no use.
+    pub fn take(s: *Sampler, out: *Sample, now: u64) Error!void {
         _ = out.arena.reset(.retain_capacity);
         out.* = .{ .arena = out.arena };
         const a = out.arena.allocator();
         s.round += 1;
         const first = s.last_ns == 0;
         const secs: f32 = if (first) 1 else @max(0.05, @as(f32, @floatFromInt(now -| s.last_ns)) / std.time.ns_per_s);
-        s.last_ns = now;
         // It reads its part while this reads the rest.
         s.keeper.ask();
         // Files here say how long they are only by ending.
         var buf: [32 << 10]u8 = undefined;
         if (first) {
-            s.machine = try facts.machine(s.options.roots(), s.kept.allocator());
+            s.machine = try facts.machine(s.options.roots(), s.kept.allocator(), &s.long, s.gpa);
             s.heat = s.findHeat();
             if (s.options.gpu) s.gpu = Gpu.init(s.options.sys);
         }
@@ -276,7 +288,7 @@ pub const Sampler = struct {
         out.wall = @intCast(sys.wallNs() / std.time.ns_per_s);
 
         // The whole PC.
-        if (slurp(&buf, "{s}/stat", .{s.options.proc})) |t| try s.processor(t, out, a, first);
+        if (try s.whole("{s}/stat", .{s.options.proc})) |t| try s.processor(t, out, a, first);
         if (slurp(&buf, "{s}/meminfo", .{s.options.proc})) |t| {
             const all = field(t, "MemTotal:");
             s.machine.memory = gbOf(all);
@@ -285,24 +297,23 @@ pub const Sampler = struct {
             out.fact(.mem).* = gbOf(all -| field(t, "MemAvailable:"));
             out.fact(.swap).* = gbOf(field(t, "SwapTotal:") -| field(t, "SwapFree:"));
         }
-        if (slurp(&buf, "{s}/diskstats", .{s.options.proc})) |t| {
+        if (try s.whole("{s}/diskstats", .{s.options.proc})) |t| {
             const n = try s.diskTotal(t);
             if (!first) {
-                out.fact(.read).* = rate(n[0] -| s.disk_bytes[0], secs);
-                out.fact(.disk).* = out.fact(.read).* + rate(n[1] -| s.disk_bytes[1], secs);
+                out.fact(.read).* = rate(n[0], secs);
+                out.fact(.disk).* = out.fact(.read).* + rate(n[1], secs);
             }
-            s.disk_bytes = n;
         }
-        if (slurp(&buf, "{s}/net/dev", .{s.options.proc})) |t| {
+        if (try s.whole("{s}/net/dev", .{s.options.proc})) |t| {
             const n = try s.netTotal(t);
             if (!first) {
-                out.fact(.down).* = rate(n[0] -| s.net_bytes[0], secs);
-                out.fact(.net).* = out.fact(.down).* + rate(n[1] -| s.net_bytes[1], secs);
+                out.fact(.down).* = rate(n[0], secs);
+                out.fact(.net).* = out.fact(.down).* + rate(n[1], secs);
             }
-            s.net_bytes = n;
         }
         if (s.heat) |*p| if (facts.number(i32, "{s}", .{p.slice()})) |v| {
-            out.fact(.heat).* = @as(f32, @floatFromInt(v)) / 1000;
+            // A sensor that is broken says anything.
+            if (v > -50_000 and v < 200_000) out.fact(.heat).* = @as(f32, @floatFromInt(v)) / 1000;
         };
         out.fact(.clock).* = facts.clock(s.options.roots(), s.machine.threads);
         for ([_][]const u8{ "cpu", "memory", "io" }, [_]Fact{ .stall_cpu, .stall_mem, .stall_io }, &out.pressure) |what, f, *p| {
@@ -330,6 +341,7 @@ pub const Sampler = struct {
         try s.internet(out, a, first, secs);
         try s.apps(out, a, &buf, first, secs);
         out.machine = s.machine;
+        s.last_ns = now;
     }
 
     /// What may change while the PC runs, but not each second.
@@ -345,7 +357,7 @@ pub const Sampler = struct {
         m.free = if (facts.space(roots.home)) |x| x.free else nan;
         const link = facts.defaultLink(roots, &buf) orelse "";
         if (!std.mem.eql(u8, link, m.link)) {
-            m.link = if (link.len == 0) "" else try s.groupNamed(link);
+            m.link = if (link.len == 0) "" else try s.kept.allocator().dupe(u8, link);
             m.net = if (link.len == 0) "" else if (facts.isWireless(roots, link)) "Wi-Fi" else "Ethernet";
         }
     }
@@ -418,7 +430,7 @@ pub const Sampler = struct {
                 if (was[1] > 0 and now[1] > was[1]) out.cores[n] = @intFromFloat(@round(@min(100, 100 * ratio(now[0] -| was[0], now[1] - was[1]))));
                 was.* = now;
             }
-            if (std.mem.cutPrefix(u8, l, "btime ")) |b| s.boot = std.fmt.parseInt(i64, b, 10) catch 0;
+            if (std.mem.cutPrefix(u8, l, "btime ")) |b| s.boot = std.fmt.parseInt(u40, b, 10) catch 0;
         }
         s.cores = @floatFromInt(@max(1, cores));
         // Linux lets the idle time step back a little now and then.
@@ -436,13 +448,13 @@ pub const Sampler = struct {
         // user nice system idle iowait irq softirq steal; the two after are in user already.
         for (0..8) |i| {
             const v = std.fmt.parseInt(u64, words.next() orelse break, 10) catch 0;
-            all += v;
-            if (i == 3 or i == 4) idle += v;
+            all +|= v;
+            if (i == 3 or i == 4) idle +|= v;
         }
         return .{ all - idle, all };
     }
 
-    /// Bytes read and written since the start by the disks that are things, not made of others.
+    /// Bytes read and written since the last look by the disks that are things, not made of others.
     fn diskTotal(s: *Sampler, t: []const u8) error{OutOfMemory}![2]u64 {
         var sum: [2]u64 = .{ 0, 0 };
         var lines = std.mem.splitScalar(u8, t, '\n');
@@ -451,13 +463,13 @@ pub const Sampler = struct {
             const major = w.next() orelse continue;
             const minor = w.next() orelse continue;
             const name = w.next() orelse continue;
-            const d = try s.device(&s.disks, "block", name, major, minor);
-            if (!d.real) continue;
+            var number: [48]u8 = undefined;
             var f: [7]u64 = @splat(0);
             for (&f) |*v| v.* = std.fmt.parseInt(u64, w.next() orelse break, 10) catch 0;
-            sum[0] += f[2] * 512;
-            sum[1] += f[6] * 512;
+            const mm = std.fmt.bufPrint(&number, "{s}:{s}", .{ major, minor }) catch continue;
+            try s.device(&s.disks, "block", name, mm, .{ f[2] *| 512, f[6] *| 512 }, &sum);
         }
+        s.unplugged(&s.disks);
         return sum;
     }
 
@@ -466,25 +478,49 @@ pub const Sampler = struct {
         var lines = std.mem.splitScalar(u8, t, '\n');
         while (lines.next()) |l| {
             const name, const rest = std.mem.cutScalar(u8, l, ':') orelse continue;
-            const d = try s.device(&s.links, "class/net", std.mem.trim(u8, name, " "), "", "");
-            if (!d.real) continue;
             var w = std.mem.tokenizeScalar(u8, rest, ' ');
             var f: [9]u64 = @splat(0);
             for (&f) |*v| v.* = std.fmt.parseInt(u64, w.next() orelse break, 10) catch 0;
-            sum[0] += f[0];
-            sum[1] += f[8];
+            try s.device(&s.links, "class/net", std.mem.trim(u8, name, " "), "", .{ f[0], f[8] }, &sum);
         }
+        s.unplugged(&s.links);
         return sum;
     }
 
-    /// A real disk or card has a "device" in /sys; a partition, a bridge or a tunnel hasn't.
-    fn device(s: *Sampler, list: *std.ArrayList(Device), class: []const u8, name: []const u8, major: []const u8, minor: []const u8) error{OutOfMemory}!Device {
-        for (list.items) |d| if (std.mem.eql(u8, d.name, name)) return d;
-        const a = s.kept.allocator();
-        const real = if (sys.Path.join(&.{ s.options.sys, class, name, "device" })) |p| (if (sys.stat(p.z(), true)) |_| true else |_| false) else |_| false;
-        const d: Device = .{ .name = try a.dupe(u8, name), .number = try a.print("{s}:{s}", .{ major, minor }), .real = real };
-        try list.append(s.gpa, d);
-        return d;
+    /// Adds what `name` moved since the last look to `sum`; `now` is all it has moved. A real disk or
+    /// card has a "device" in /sys; a partition, a bridge or a tunnel hasn't.
+    fn device(s: *Sampler, list: *std.ArrayList(Device), class: []const u8, name: []const u8, number: []const u8, now: [2]u64, sum: *[2]u64) error{OutOfMemory}!void {
+        const d = for (list.items) |*d| {
+            if (std.mem.eql(u8, d.name, name) and std.mem.eql(u8, d.number, number)) break d;
+        } else {
+            const real = if (sys.Path.join(&.{ s.options.sys, class, name, "device" })) |p| (if (sys.stat(p.z(), true)) |_| true else |_| false) else |_| false;
+            try list.ensureUnusedCapacity(s.gpa, 1);
+            const kept = try s.gpa.dupe(u8, name);
+            errdefer s.gpa.free(kept);
+            list.appendAssumeCapacity(.{ .name = kept, .number = try s.gpa.dupe(u8, number), .real = real, .was = now, .round = s.round });
+            return;
+        };
+        if (d.real) for (sum, now, d.was) |*x, n, w| {
+            x.* +|= n -| w;
+        };
+        d.was = now;
+        d.round = s.round;
+    }
+    /// Those that are gone.
+    fn unplugged(s: *Sampler, list: *std.ArrayList(Device)) void {
+        var n: usize = 0;
+        while (n < list.items.len) if (list.items[n].round != s.round) s.drop(list.orderedRemove(n)) else {
+            n += 1;
+        };
+    }
+    fn drop(s: *Sampler, d: Device) void {
+        s.gpa.free(d.name);
+        s.gpa.free(d.number);
+    }
+
+    /// A file whole, however long; good until the next one.
+    fn whole(s: *Sampler, comptime fmt: []const u8, args: anytype) error{OutOfMemory}!?[]u8 {
+        return facts.whole(&s.long, s.gpa, fmt, args);
     }
 
     fn findHeat(s: *Sampler) ?sys.Path {
@@ -500,11 +536,11 @@ pub const Sampler = struct {
         return null;
     }
 
-    fn processes(s: *Sampler, out: *Sample, a: std.mem.Allocator, buf: []u8, first: bool, secs: f32) error{OutOfMemory}!void {
+    fn processes(s: *Sampler, out: *Sample, a: std.mem.Allocator, buf: []u8, first: bool, secs: f32) Error!void {
         var list: std.ArrayList(Proc) = .empty;
         try list.ensureTotalCapacity(a, s.procs.count() + 32);
         const root = sys.Path.from(s.options.proc) catch return;
-        const dir = sys.open(root.z(), .{ .DIRECTORY = true, .CLOEXEC = true }, 0) catch return;
+        const dir = sys.open(root.z(), .{ .DIRECTORY = true, .CLOEXEC = true }, 0) catch return if (short()) error.NoFiles else {};
         defer sys.close(dir);
         var entries: [8 << 10]u8 align(8) = undefined;
         while (true) {
@@ -525,11 +561,11 @@ pub const Sampler = struct {
                     .cmd = try a.dupe(u8, p.seen.cmd),
                     .words = p.seen.words,
                     .user = p.seen.user,
-                    .group = p.seen.group,
+                    .group = try a.dupe(u8, p.seen.group),
                     .started = s.boot + @as(i64, @intCast(p.st.start / hz)),
                     .state = p.state,
                     .nice = p.st.nice,
-                    .foreign = p.seen.foreign,
+                    .foreign = p.seen.foreign or p.seen.closed,
                     .wrapper = p.seen.wrapper,
                     .v = p.v,
                     .extra = p.extra,
@@ -552,19 +588,25 @@ pub const Sampler = struct {
             const p = s.procs.fetchRemove(id).?.value;
             s.gpa.free(p.name);
             s.gpa.free(p.cmd);
+            s.gpa.free(p.group);
         }
+        gone.clearRetainingCapacity();
+        var threads = s.kernel.iterator();
+        while (threads.next()) |e| if (e.value_ptr.* != s.round) try gone.append(a, e.key_ptr.*);
+        for (gone.items) |pid| _ = s.kernel.remove(@intCast(pid));
     }
 
     const One = struct { id: u64, st: Stat, state: model.State, seen: *const Seen, v: Values, extra: Extra };
 
-    fn process(s: *Sampler, pid: u32, buf: []u8, first: bool, secs: f32) error{OutOfMemory}!?One {
+    fn process(s: *Sampler, pid: u32, buf: []u8, first: bool, secs: f32) Error!?One {
         const proc = s.options.proc;
-        if (s.kernel.contains(pid)) {
+        if (s.kernel.getPtr(pid)) |round| {
+            round.* = s.round;
             if ((s.round + pid) % 16 != 0) return null;
             _ = s.kernel.remove(pid);
         }
         var st = Stat.parse(try s.statOf(pid, buf) orelse return null) orelse return null;
-        if (st.kernel) try s.kernel.put(s.gpa, pid, {});
+        if (st.kernel) try s.kernel.put(s.gpa, pid, s.round);
         // Z has ended and only waits to be noticed.
         if (st.kernel or st.state == 'Z' or st.state == 'X') return null;
         const id = st.id(pid);
@@ -578,6 +620,9 @@ pub const Sampler = struct {
         const new = !found.found_existing;
         if (new) p.* = .{ .comm = @splat(0), .born = s.round, .round = s.round };
         errdefer if (new) {
+            s.gpa.free(p.name);
+            s.gpa.free(p.cmd);
+            s.gpa.free(p.group);
             _ = s.procs.remove(id);
         };
         p.round = s.round;
@@ -597,17 +642,24 @@ pub const Sampler = struct {
             p.comm = comm;
         }
         // A new process is put in its place a moment after it starts.
-        if (new or s.round - p.born < 5) {
+        if (new or s.round - p.born < 5 or !p.placed) {
+            p.placed = true;
             if (slurp(buf, "{s}/{d}/cgroup", .{ proc, pid })) |t| {
                 const path = groupOf(t);
-                p.group = try s.groupNamed(path);
+                if (!std.mem.eql(u8, path, p.group)) {
+                    const group = try s.gpa.dupe(u8, path);
+                    s.gpa.free(p.group);
+                    p.group = group;
+                }
                 p.unit = try s.unitOf(path, buf[t.len..]);
-            }
+            } else if (short()) p.placed = false;
             if (slurp(buf, "{s}/{d}/status", .{ proc, pid })) |t| {
                 const uid: u32 = @truncate(field(t, "Uid:"));
-                p.user = try s.userOf(uid, buf[t.len..]);
-                p.foreign = p.foreign or uid != s.me;
-            }
+                p.user = try s.userOf(uid);
+                // One that started as root and became the person's: ask again.
+                if (p.foreign and uid == s.me) p.closed = false;
+                p.foreign = uid != s.me;
+            } else if (short()) p.placed = false;
         }
 
         var v: Values = @splat(0);
@@ -625,10 +677,12 @@ pub const Sampler = struct {
                 _ = w.next();
                 const resident = std.fmt.parseInt(u64, w.next() orelse "0", 10) catch 0;
                 const shared = std.fmt.parseInt(u64, w.next() orelse "0", 10) catch 0;
-                p.mem = @floatCast(@as(f64, @floatFromInt(resident -| shared)) * s.page / gib);
-                p.rss = @floatCast(@as(f64, @floatFromInt(resident)) * s.page / gib);
+                // Nobody has more than there is.
+                const most = if (s.machine.memory > 0) s.machine.memory else std.math.inf(f32);
+                p.mem = @min(most, @as(f32, @floatCast(@as(f64, @floatFromInt(resident -| shared)) * s.page / gib)));
+                p.rss = @min(most, @as(f32, @floatCast(@as(f64, @floatFromInt(resident)) * s.page / gib)));
             }
-            if (!p.foreign) {
+            if (!p.foreign and !p.closed) {
                 if (slurp(buf, "{s}/{d}/io", .{ proc, pid })) |t| {
                     const got = field(t, "read_bytes:");
                     const put = field(t, "write_bytes:") -| field(t, "cancelled_write_bytes:");
@@ -640,11 +694,15 @@ pub const Sampler = struct {
                     }
                     p.read = @max(got, p.read);
                     p.wrote = @max(put, p.wrote);
-                } else p.foreign = true;
+                    p.looked = s.round;
+                } else if (sys.last == .ACCES or sys.last == .PERM) {
+                    p.closed = true;
+                }
             }
-            p.looked = s.round;
+            if (new) p.looked = s.round;
         }
-        if (p.foreign) {
+        const foreign = p.foreign or p.closed;
+        if (foreign) {
             for ([_]Part{ .disk, .read, .net, .down }) |k| v[@backingInt(k)] = nan;
             if (s.keeper.row(pid, st.start)) |r| {
                 extra.fds = r.fds;
@@ -661,7 +719,7 @@ pub const Sampler = struct {
         }
         v[@backingInt(Part.mem)] = p.mem;
         extra.rss = p.rss;
-        if (s.extras.load(.monotonic)) s.more(pid, buf, p.foreign, &extra);
+        if (s.extras.load(.monotonic)) s.more(pid, buf, foreign, &extra);
         // Asleep just now, but it did something in this second.
         const state: model.State = switch (st.state) {
             'R' => .running,
@@ -673,7 +731,7 @@ pub const Sampler = struct {
     }
 
     /// A process's stat file. One held open only ever tells of the process it was opened for.
-    fn statOf(s: *Sampler, pid: u32, buf: []u8) error{OutOfMemory}!?[]u8 {
+    fn statOf(s: *Sampler, pid: u32, buf: []u8) Error!?[]u8 {
         if (s.stats.getPtr(pid)) |h| {
             if (sys.check(linux.pread(h.fd, buf.ptr, buf.len, 0))) |n| if (n > 0) {
                 h.round = s.round;
@@ -684,7 +742,7 @@ pub const Sampler = struct {
         }
         var path: [256]u8 = undefined;
         const p = std.fmt.bufPrintSentinel(&path, "{s}/{d}/stat", .{ s.options.proc, pid }, 0) catch return null;
-        const fd = sys.open(p, .{ .CLOEXEC = true }, 0) catch return null;
+        const fd = sys.open(p, .{ .CLOEXEC = true }, 0) catch return if (short()) error.NoFiles else null;
         const n = sys.read(fd, buf) catch 0;
         const st = if (n > 0) Stat.parse(buf[0..n]) else null;
         if (st == null or st.?.kernel or !s.options.hold or s.stats.count() >= most_held) {
@@ -713,11 +771,11 @@ pub const Sampler = struct {
     }
 
     /// The name of a person or a service, kept for good.
-    fn userOf(s: *Sampler, uid: u32, spare: []u8) error{OutOfMemory}![]const u8 {
+    fn userOf(s: *Sampler, uid: u32) error{OutOfMemory}![]const u8 {
         if (s.users.get(uid)) |u| return u;
         const a = s.kept.allocator();
         const name = blk: {
-            const t = slurp(spare, "/etc/passwd", .{}) orelse break :blk try a.print("{d}", .{uid});
+            const t = try s.whole("/etc/passwd", .{}) orelse if (short()) return "" else break :blk try a.print("{d}", .{uid});
             var lines = std.mem.splitScalar(u8, t, '\n');
             while (lines.next()) |l| {
                 var w = std.mem.splitScalar(u8, l, ':');
@@ -729,13 +787,6 @@ pub const Sampler = struct {
         };
         try s.users.put(s.gpa, uid, name);
         return name;
-    }
-
-    fn groupNamed(s: *Sampler, path: []const u8) error{OutOfMemory}![]const u8 {
-        if (s.groups.getKey(path)) |k| return k;
-        const kept = try s.kept.allocator().dupe(u8, path);
-        try s.groups.put(s.gpa, kept, {});
-        return kept;
     }
 
     fn upNow(s: *const Sampler) u64 {
@@ -758,7 +809,8 @@ pub const Sampler = struct {
             return e.key_ptr.*;
         }
         const app = try s.appOf(place, spare);
-        const key = try s.kept.allocator().dupe(u8, place.folder);
+        const key = try s.gpa.dupe(u8, place.folder);
+        errdefer s.gpa.free(key);
         try s.units.put(s.gpa, key, .{ .app = app, .round = s.round });
         return key;
     }
@@ -778,7 +830,7 @@ pub const Sampler = struct {
             const e = s.options.folders.find(arena.allocator(), id) orelse continue;
             return if (e.hidden and !opened) background else s.appNamed(e.name, e.icon);
         }
-        if (opened and ids.len > 0) {
+        if (opened and ids.len > 0 and ids[ids.len - 1].len > 0) {
             // "org.example.Notes": the last word is the name.
             const id = ids[ids.len - 1];
             const dot = if (std.mem.findScalar(u8, id, '.') != std.mem.findScalarLast(u8, id, '.')) std.mem.findScalarLast(u8, id, '.') else null;
@@ -793,22 +845,37 @@ pub const Sampler = struct {
         for (s.known.items, 0..) |k, i| {
             if (k.kind != .app) continue;
             if (std.mem.eql(u8, k.name, name)) return @intCast(i);
-            if (!std.mem.eql(u8, k.icon, icon)) continue;
+            if (icon.len == 0 or !std.mem.eql(u8, k.icon, icon)) continue;
             if (std.ascii.startsWithIgnoreCase(name, k.name)) return @intCast(i);
             if (std.ascii.startsWithIgnoreCase(k.name, name)) {
                 // The shorter name is the app's.
-                s.known.items[i].name = try s.kept.allocator().dupe(u8, name);
+                const shorter = try s.gpa.dupe(u8, name);
+                s.gpa.free(k.name);
+                s.known.items[i].name = shorter;
                 return @intCast(i);
             }
         }
-        const a = s.kept.allocator();
-        try s.known.append(s.gpa, .{
-            .id = app_bit | std.hash.Wyhash.hash(0, name),
-            .name = try a.dupe(u8, name),
-            .icon = try a.dupe(u8, icon),
-            .kind = .app,
-        });
-        return @intCast(s.known.items.len - 1);
+        // The place of one that is closed, or a new one.
+        const at = for (s.known.items[own..], own..) |_, i| {
+            var units = s.units.valueIterator();
+            while (units.next()) |u| {
+                if (u.app == i) break;
+            } else break i;
+        } else s.known.items.len;
+        const named = try s.gpa.dupe(u8, name);
+        errdefer s.gpa.free(named);
+        const pictured = try s.gpa.dupe(u8, icon);
+        errdefer s.gpa.free(pictured);
+        const k: Known = .{ .id = app_bit | std.hash.Wyhash.hash(0, name), .name = named, .icon = pictured, .kind = .app };
+        if (at == s.known.items.len) try s.known.append(s.gpa, k) else {
+            s.forget(s.known.items[at]);
+            s.known.items[at] = k;
+        }
+        return @intCast(at);
+    }
+    fn forget(s: *Sampler, k: Known) void {
+        s.gpa.free(k.name);
+        s.gpa.free(k.icon);
     }
 
     fn apps(s: *Sampler, out: *Sample, a: std.mem.Allocator, buf: []u8, first: bool, secs: f32) error{OutOfMemory}!void {
@@ -832,19 +899,21 @@ pub const Sampler = struct {
             const cg = e.key_ptr.*;
             const new = u.usec == 0;
             const t = slurp(buf, "{s}/fs/cgroup{s}/cpu.stat", .{ s.options.sys, cg }) orelse {
-                try gone.append(a, cg);
+                if (!short()) try gone.append(a, cg);
                 continue;
             };
             if (u.app == background) continue; // it gets what is left
             const l = &list[u.app];
             const usec = field(t, "usage_usec ");
-            if (!first) l.v[m.cpu] += 100 * @as(f32, @floatFromInt(usec -| u.usec)) / 1e6 / secs / s.cores;
+            const used = 100 * @as(f32, @floatFromInt(usec -| u.usec)) / 1e6 / secs / s.cores;
+            // One that is new here but used more than there is, isn't new.
+            if (!first and !(new and used > 100)) l.v[m.cpu] += used;
             u.usec = usec;
             if (slurp(buf, "{s}/fs/cgroup{s}/memory.stat", .{ s.options.sys, cg })) |w|
-                l.v[m.mem] += @floatCast(@as(f64, @floatFromInt(field(w, "anon ") + field(w, "shmem "))) / gib);
+                l.v[m.mem] += @floatCast(@as(f64, @floatFromInt(field(w, "anon ") +| field(w, "shmem "))) / gib);
             if (slurp(buf, "{s}/fs/cgroup{s}/io.stat", .{ s.options.sys, cg })) |w| {
                 const n = s.unitBytes(w);
-                if (!first and !(new and u.read + u.wrote == 0 and n[0] + n[1] > 1 << 30)) {
+                if (!first and !(new and u.read | u.wrote == 0 and n[0] +| n[1] > 1 << 30)) {
                     const got = rate(n[0] -| u.read, secs);
                     l.v[m.read] += got;
                     l.v[m.disk] += got + rate(n[1] -| u.wrote, secs);
@@ -854,11 +923,11 @@ pub const Sampler = struct {
             }
         }
         // Their processes went with them.
-        var used = s.procs.valueIterator();
-        while (used.next()) |p| for (gone.items) |g| if (p.unit.ptr == g.ptr) {
+        var left = s.procs.valueIterator();
+        while (left.next()) |p| for (gone.items) |g| if (p.unit.ptr == g.ptr) {
             p.unit = "";
         };
-        for (gone.items) |g| _ = s.units.remove(g);
+        for (gone.items) |g| if (s.units.fetchRemove(g)) |u| s.gpa.free(u.key);
 
         // The rest: Linux itself, its services, and what is too small for a name.
         const back = &list[background];
@@ -868,6 +937,7 @@ pub const Sampler = struct {
         for (list) |*l| {
             for (&l.v) |*v| v.* = @min(v.*, 60000);
             for ([_]Part{ .cpu, .gpu }) |k| l.v[@backingInt(k)] = @min(100, l.v[@backingInt(k)]);
+            if (s.machine.memory > 0) l.v[m.mem] = @min(s.machine.memory, l.v[m.mem]);
             if (l.kind == .background) continue;
             for (wholes) |w| {
                 const k = @backingInt(w[0]);
@@ -881,6 +951,9 @@ pub const Sampler = struct {
             p.* = n;
             if (l.parts == 0 and l.kind == .app) continue;
             list[n] = l;
+            // The names here may change with the next look.
+            list[n].name = try a.dupe(u8, l.name);
+            list[n].icon = try a.dupe(u8, l.icon);
             n += 1;
         }
         for (out.procs) |*p| p.app = place[p.app];
@@ -895,8 +968,8 @@ pub const Sampler = struct {
             const number, const rest = std.mem.cutScalar(u8, l, ' ') orelse continue;
             for (s.disks.items) |d| {
                 if (!d.real or !std.mem.eql(u8, d.number, number)) continue;
-                sum[0] += field(rest, "rbytes=");
-                sum[1] += field(rest, "wbytes=");
+                sum[0] +|= field(rest, "rbytes=");
+                sum[1] +|= field(rest, "wbytes=");
             }
         }
         return sum;
@@ -908,8 +981,20 @@ const app_bit: u64 = 1 << 63;
 /// USER_HZ: what /proc counts time in, on every PC.
 const hz = 100;
 
+/// MB a second. More than a million is no PC's: a counter that was put back, or lies.
 fn rate(bytes: u64, secs: f32) f32 {
-    return @floatCast(@as(f64, @floatFromInt(bytes)) / mb / secs);
+    const v: f32 = @floatCast(@as(f64, @floatFromInt(bytes)) / mb / secs);
+    return if (v < 1e6) v else 0;
+}
+
+const Error = error{ OutOfMemory, NoFiles };
+
+/// Whether the last call failed because Linux had nothing to spare, and not because there is nothing.
+fn short() bool {
+    return switch (sys.last) {
+        .MFILE, .NFILE, .NOMEM => true,
+        else => false,
+    };
 }
 
 fn ratio(a: u64, b: u64) f32 {
@@ -964,7 +1049,7 @@ const Stat = struct {
             3 => s.state = x[0],
             4 => s.parent = std.fmt.parseInt(u32, x, 10) catch 0,
             9 => s.kernel = (std.fmt.parseInt(u64, x, 10) catch 0) & 0x200000 != 0, // PF_KTHREAD
-            14, 15 => s.ticks += std.fmt.parseInt(u64, x, 10) catch 0,
+            14, 15 => s.ticks +|= std.fmt.parseInt(u64, x, 10) catch 0,
             19 => s.nice = std.fmt.parseInt(i8, x, 10) catch 0,
             20 => s.threads = std.fmt.parseInt(u32, x, 10) catch 1,
             22 => {
@@ -1075,12 +1160,14 @@ pub const Worker = struct {
                 }
                 continue;
             }
-            w.sampler.take(&w.back, now) catch {};
-            w.mutex.lock();
-            std.mem.swap(Sample, &w.front, &w.back);
-            w.number += 1;
-            w.mutex.unlock();
-            w.ready.ring();
+            // One that isn't whole is thrown away: what is shown stands still until Linux can tell again.
+            if (w.sampler.take(&w.back, now)) |_| {
+                w.mutex.lock();
+                std.mem.swap(Sample, &w.front, &w.back);
+                w.number += 1;
+                w.mutex.unlock();
+                w.ready.ring();
+            } else |_| {}
             // After a sleep of the PC, go on from now.
             next += gap;
             gap = std.time.ns_per_s;
@@ -1216,4 +1303,168 @@ test "apps from their units, the rest as background work, and what a second used
         try testing.expectApproxEqAbs(@as(f32, 4.0 / 1024.0), p.v[1], 0.0001);
         try testing.expectEqual(@as(i64, 1001), p.started);
     }
+}
+
+/// A made-up PC with one app, to be changed between two looks.
+const Pc = struct {
+    f: Fake,
+    s: Sampler = undefined,
+    out: Sample,
+    folders: [1][]const u8 = undefined,
+    paths: [3]sys.Path = undefined,
+    now: u64 = std.time.ns_per_s,
+
+    const top = "/user.slice/user-1000.slice/user@1000.service/app.slice";
+    const notes = top ++ "/app-notes@1.service";
+
+    fn start(p: *Pc, name: []const u8) !void {
+        p.* = .{ .f = .{ .root = try zui.os.private_file.testing_dir.make(name) }, .out = .{ .arena = .init(testing.allocator) } };
+        const f = &p.f;
+        try f.put("sys/block/disk0/device/x", "");
+        try f.put("sys/block/disk1/device/x", "");
+        try f.put("sys/class/net/eth0/device/x", "");
+        try f.put("sys/class/net/wlan0/device/x", "");
+        try f.put("applications/notes.desktop", "[Desktop Entry]\nName=Notes\nIcon=notes\n");
+        try f.put("proc/meminfo", "MemTotal: 16777216 kB\nMemAvailable: 12582912 kB\n");
+        try f.put("proc/net/dev", "  eth0: 1000000 0 0 0 0 0 0 0 0 0\n");
+        try f.whole(0, 0);
+        try f.proc(10, "notes", 1, 0, 100, notes);
+        try f.unit(notes, 1_000_000, 1 << 30, 0);
+        for (&p.paths, [_][]const u8{ "applications", "proc", "sys" }) |*o, n| o.* = try .join(&.{ f.root.slice(), n });
+        p.folders = .{p.paths[0].slice()};
+        p.s = try .init(testing.allocator, .{ .proc = p.paths[1].slice(), .sys = p.paths[2].slice(), .folders = .{ .dirs = &p.folders }, .gpu = false, .net = false, .hold = false, .udev = "/nowhere" });
+        p.s.me = 0; // as "Uid:" says when there is no such file
+    }
+    fn end(p: *Pc) void {
+        p.s.deinit();
+        p.out.arena.deinit();
+        zui.os.private_file.testing_dir.removeTree(p.f.root.slice()) catch {};
+    }
+    fn look(p: *Pc) !void {
+        try p.s.take(&p.out, p.now);
+        p.now += std.time.ns_per_s;
+    }
+};
+
+test "a disk and a card that are plugged in leave their past behind" {
+    var p: Pc = undefined;
+    try p.start("watchtower-plugged");
+    defer p.end();
+    try p.look();
+    try p.f.put("proc/diskstats", " 8 0 disk0 1 0 0 0 1 0 0 0\n 8 16 disk1 1 0 90000000 0 1 0 90000000 0\n");
+    try p.f.put("proc/net/dev", "  eth0: 1000000 0 0 0 0 0 0 0 0 0\n wlan0: 900000000000 0 0 0 0 0 0 0 5 0\n");
+    try p.look();
+    try testing.expectEqual(@as(f32, 0), p.out.fact(.disk).*);
+    try testing.expectEqual(@as(f32, 0), p.out.fact(.net).*);
+    try p.f.put("proc/diskstats", " 8 0 disk0 1 0 0 0 1 0 0 0\n 8 16 disk1 1 0 90002000 0 1 0 90000000 0\n");
+    try p.look();
+    try testing.expectApproxEqAbs(@as(f32, 1.024), p.out.fact(.disk).*, 0.001);
+    // One goes, and what the other does in that second still counts.
+    try p.f.put("proc/net/dev", "  eth0: 3000000 0 0 0 0 0 0 0 0 0\n");
+    try p.look();
+    try testing.expectApproxEqAbs(@as(f32, 2), p.out.fact(.net).*, 0.001);
+    try testing.expectEqual(@as(usize, 1), p.s.links.items.len);
+}
+
+test "a processor with 512 threads, and a long list of what interrupts it" {
+    var p: Pc = undefined;
+    try p.start("watchtower-threads");
+    defer p.end();
+    var info: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer info.deinit();
+    for (0..512) |i| try info.writer.print("processor : {d}\nmodel name : Made-up 9999\ncpu cores : 256\nflags : {s}\n\n", .{ i, &@as([1200]u8, @splat('f')) });
+    try p.f.put("proc/cpuinfo", info.written());
+    for (0..2) |n| {
+        var t: std.Io.Writer.Allocating = .init(testing.allocator);
+        defer t.deinit();
+        try t.writer.print("cpu  {d} 0 0 {d} 0 0 0 0 0 0\n", .{ 5120000 + 512 * 50 * n, 51200000 + 512 * 50 * n });
+        for (0..512) |i| try t.writer.print("cpu{d} {d} 1234567 1234567 {d} 1234567 1234567 1234567 1234567 1234567 1234567\n", .{ i, 10000000 + i % 101 * n, 100000000 + (100 - i % 101) * n });
+        try t.writer.writeAll("intr 99");
+        for (0..9000) |_| try t.writer.writeAll(" 0");
+        try t.writer.writeAll("\nctxt 1\nbtime 1700000000\n");
+        try p.f.put("proc/stat", t.written());
+        try p.look();
+    }
+    try testing.expectEqual(@as(usize, 512), p.out.cores.len);
+    try testing.expectEqual(@as(u32, 512), p.out.machine.threads);
+    for (p.out.cores, 0..) |c, i| try testing.expectEqual(@as(u8, @intCast(i % 101)), c);
+    try testing.expectEqual(@as(f32, 50), p.out.facts[0]);
+    try testing.expectEqual(@as(i64, 1700000001), p.out.procs[0].started);
+}
+
+test "numbers near the end of what a computer counts to, and ones that go back" {
+    var p: Pc = undefined;
+    try p.start("watchtower-numbers");
+    defer p.end();
+    const most = "18446744073709551615";
+    try p.look();
+    for ([_][]const u8{ most, "0", "18446744073709551614", "99999999999999999999999", "-1", "" }) |n| {
+        const a = p.out.arena.allocator();
+        try p.f.put("proc/stat", try a.print("cpu  {s} {s} {s} {s} {s} 0 0 0 0 0\ncpu0 {s} {s} 0 {s} 0 0 0 0 0 0\nbtime {s}\n", .{ n, n, n, n, n, n, n, n, n }));
+        try p.f.put("proc/meminfo", try a.print("MemTotal: {s} kB\nMemAvailable: {s} kB\nSwapTotal: {s} kB\n", .{ n, n, n }));
+        try p.f.put("proc/diskstats", try a.print(" 8 0 disk0 1 0 {s} 0 1 0 {s} 0\n 8 16 disk1 1 0 {s} 0 1 0 {s} 0\n", .{ n, n, n, n }));
+        try p.f.put("proc/net/dev", try a.print("  eth0: {s} 0 0 0 0 0 0 0 {s} 0\n wlan0: {s} 0 0 0 0 0 0 0 {s} 0\n", .{ n, n, n, n }));
+        try p.f.put("proc/10/stat", try a.print("10 (notes) S 1 1 1 0 -1 4194304 0 0 0 0 {s} {s} 0 0 20 {s} 1 0 100 0 0 0", .{ n, n, n }));
+        try p.f.put("proc/10/statm", try a.print("{s} {s} 0 1 0 1 0", .{ n, n }));
+        try p.f.put("proc/10/io", try a.print("read_bytes: {s}\nwrite_bytes: {s}\ncancelled_write_bytes: 0\n", .{ n, n }));
+        for ([_][]const u8{ "cpu.stat", "memory.stat", "io.stat" }) |file| try p.f.put(try a.print("sys/fs/cgroup{s}/{s}", .{ Pc.notes, file }), try a.print("usage_usec {s}\nanon {s}\nshmem {s}\n8:0 rbytes={s} wbytes={s}\n8:16 rbytes={s} wbytes={s}\n", .{ n, n, n, n, n, n, n }));
+        for (0..2) |_| {
+            try p.look();
+            for ([_]Fact{ .cpu, .disk, .net, .read, .down }) |f| {
+                const v = p.out.fact(f).*;
+                try testing.expect(std.math.isNan(v) or (v >= 0 and v <= @as(f32, if (f == .cpu) 100 else 3e6)));
+            }
+            for (p.out.apps) |x| for (x.v) |v| try testing.expect(v >= 0 and v < 1e6);
+            // How much memory there is, is made up here too.
+            for (p.out.procs) |x| for (x.v, 0..) |v, k| try testing.expect(v >= 0 and (k == 1 or v <= 3e6));
+        }
+    }
+}
+
+test "without file handles a second is thrown away, and the apps are there after it" {
+    var p: Pc = undefined;
+    try p.start("watchtower-handles");
+    defer p.end();
+    try p.look();
+    try p.look();
+    const was = try std.posix.getrlimit(.NOFILE);
+    for (0..12) |spare| {
+        // So many more than are open now.
+        const free: usize = @intCast(try sys.check(linux.dup(2)));
+        sys.close(@intCast(free));
+        try std.posix.setrlimit(.NOFILE, .{ .cur = free + spare, .max = was.max });
+        const got = p.look();
+        try std.posix.setrlimit(.NOFILE, was);
+        if (spare < 2) try testing.expectError(error.NoFiles, got) else try got;
+        try p.f.unit(Pc.notes, 1_000_000 + 10_000 * (spare + 1), 1 << 30, 0);
+        try p.look();
+        try testing.expectEqual(@as(usize, 3), p.out.apps.len);
+        try testing.expectEqualStrings("Notes", p.out.apps[2].name);
+        // Never all it used since it was opened at once.
+        try testing.expect(p.out.apps[2].v[0] < 5);
+        try testing.expect(!p.out.procs[0].foreign);
+    }
+}
+
+test "apps and groups that come and go leave nothing behind" {
+    var p: Pc = undefined;
+    try p.start("watchtower-comes-and-goes");
+    defer p.end();
+    const a = testing.allocator;
+    var most: usize = 0;
+    for (0..60) |n| {
+        const group = try a.print("{s}/app-made{c}up.scope", .{ Pc.top, @as(u8, 'A' + @as(u8, @intCast(n % 60))) });
+        defer a.free(group);
+        try p.f.proc(20, "made-up", 1, 0, @intCast(200 + n), group);
+        try p.f.unit(group, 1000, 1 << 20, 0);
+        try p.look();
+        try testing.expectEqual(@as(usize, 4), p.out.apps.len);
+        const folder = try a.print("{s}/sys/fs/cgroup{s}", .{ p.f.root.slice(), group });
+        defer a.free(folder);
+        try zui.os.private_file.testing_dir.removeTree(folder);
+        most = @max(most, p.s.known.items.len);
+    }
+    try testing.expect(most <= 5 and p.s.units.count() <= 2);
+    // What is kept for good hasn't grown: only the PC's own names.
+    try testing.expect(p.s.kept.queryCapacity() < 8192);
 }

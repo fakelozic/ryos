@@ -53,6 +53,19 @@ pub fn slurp(buf: []u8, comptime fmt: []const u8, args: anytype) ?[]u8 {
     return buf[0..n];
 }
 
+/// Reads a file whole, however long, into `buf`, which grows and is kept for the next one.
+pub fn whole(buf: *std.ArrayList(u8), gpa: std.mem.Allocator, comptime fmt: []const u8, args: anytype) error{OutOfMemory}!?[]u8 {
+    try buf.ensureTotalCapacity(gpa, 32 << 10);
+    while (true) {
+        const room = buf.allocatedSlice();
+        const t = slurp(room, fmt, args) orelse return null;
+        if (t.len < room.len or room.len >= 16 << 20) return t;
+        // Its end wasn't reached. What is in it isn't needed: it is read again.
+        buf.clearRetainingCapacity();
+        try buf.ensureTotalCapacity(gpa, room.len * 2);
+    }
+}
+
 /// The one line of a small file.
 pub fn line(buf: []u8, comptime fmt: []const u8, args: anytype) ?[]const u8 {
     const t = std.mem.trim(u8, slurp(buf, fmt, args) orelse return null, " \n\t\x00");
@@ -110,13 +123,11 @@ pub const Roots = struct {
     home: []const u8 = "/",
 };
 
-/// What stays as it is while the PC runs.
-pub fn machine(roots: Roots, a: std.mem.Allocator) error{OutOfMemory}!Machine {
+/// What stays as it is while the PC runs. Its words in `a`; `buf` is for files, as with `whole`.
+pub fn machine(roots: Roots, a: std.mem.Allocator, buf: *std.ArrayList(u8), gpa: std.mem.Allocator) error{OutOfMemory}!Machine {
     var m: Machine = .{};
     var small: [160]u8 = undefined;
-    const buf = try a.alloc(u8, 256 << 10);
-    defer a.free(buf);
-    if (slurp(buf, "{s}/cpuinfo", .{roots.proc})) |t| {
+    if (try whole(buf, gpa, "{s}/cpuinfo", .{roots.proc})) |t| {
         var lines = std.mem.splitScalar(u8, t, '\n');
         while (lines.next()) |l| {
             const k, const v = std.mem.cutScalar(u8, l, ':') orelse continue;
@@ -129,7 +140,7 @@ pub fn machine(roots: Roots, a: std.mem.Allocator) error{OutOfMemory}!Machine {
         }
     }
     if (m.cores == 0) m.cores = m.threads;
-    if (slurp(buf, "{s}/data/+dmi:id", .{roots.udev})) |t| try memoryOf(&m, t, a);
+    if (try whole(buf, gpa, "{s}/data/+dmi:id", .{roots.udev})) |t| try memoryOf(&m, t, a);
     return m;
 }
 
