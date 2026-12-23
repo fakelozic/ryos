@@ -518,12 +518,16 @@ test "no memory for an answer: the next one comes whole" {
     defer p.close();
     try write(p.out, hello, .{});
     p.k.ask();
-    const row: Row = .{ .pid = 9, .start = 77, .read = 5 };
-    var failing: std.testing.FailingAllocator = .init(testing.allocator, .{ .fail_index = 0 });
-    p.k.gpa = failing.allocator();
-    try sys.writeAll(p.out, std.mem.asBytes(&Head{ .count = 1 }));
-    try sys.writeAll(p.out, std.mem.asBytes(&row));
-    try testing.expectError(error.OutOfMemory, p.k.answer(std.time.ns_per_ms));
+    // So many that there must be more room for the answer, and then for what is kept of it.
+    var rows: [200]Row = undefined;
+    for (&rows, 9..) |*r, pid| r.* = .{ .pid = @intCast(pid), .start = 77, .read = 5 };
+    try sys.writeAll(p.out, std.mem.asBytes(&Head{ .count = rows.len }));
+    try sys.writeAll(p.out, std.mem.sliceAsBytes(&rows));
+    for (0..2) |at| {
+        var failing: std.testing.FailingAllocator = .init(testing.allocator, .{ .fail_index = at, .resize_fail_index = 0 });
+        p.k.gpa = failing.allocator();
+        try testing.expectError(error.OutOfMemory, p.k.answer(std.time.ns_per_ms));
+    }
     p.k.gpa = testing.allocator;
     try testing.expectEqual(State.on, p.k.state.load(.acquire));
     try testing.expect(try p.k.answer(std.time.ns_per_ms));

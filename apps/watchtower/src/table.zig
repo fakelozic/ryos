@@ -295,10 +295,12 @@ fn rows(ui: *Ui, app: *App, pal: *const Pal, places: []const Place, area: Rect, 
         ui.refresh();
         break;
     };
+    app.seen_top = area.y + @as(f32, @floatFromInt(@min(from, to))) * each - app.scroll;
     var act: ?struct { row: app_mod.Row, what: Act } = null;
     for (@min(from, to)..to) |i| {
         const row = app.rows.items[i];
         const it = row.item;
+        app.seen.append(app.gpa, it.id) catch |e| ui.fail(e);
         const r: Rect = .{ .x = 0, .y = area.y + @as(f32, @floatFromInt(i)) * each - app.scroll, .w = area.w, .h = each };
         const mid = r.y + each / 2;
         const h = look.handleN(ui, "row", it.id, r);

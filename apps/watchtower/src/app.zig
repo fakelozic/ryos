@@ -218,6 +218,10 @@ pub const App = struct {
     open: std.AutoHashMapUnmanaged(u64, void) = .empty,
     shut: std.AutoHashMapUnmanaged(u64, void) = .empty,
     rows: std.ArrayList(Row) = .empty,
+    /// The rows in the picture: whose they are, from `seen_top` down, each `row_height` tall. The list
+    /// may already be another one, which nobody has seen yet.
+    seen: std.ArrayList(u64) = .empty,
+    seen_top: f32 = 0,
     /// `Model.dropped` when the rows were made: some may point at one that is forgotten since.
     dropped: u64 = 0,
     /// What is sorted by, when it isn't the metric.
@@ -309,6 +313,7 @@ pub const App = struct {
         app.open.deinit(app.gpa);
         app.shut.deinit(app.gpa);
         app.rows.deinit(app.gpa);
+        app.seen.deinit(app.gpa);
         app.query.deinit(app.gpa);
         app.filter.deinit(app.gpa);
         app.services.deinit(app.gpa);
@@ -344,6 +349,8 @@ pub const App = struct {
         try app.model.take(s);
         app.came = now;
         const m = &app.model;
+        // Without memory for the rest: rather no rows than some of those that are forgotten.
+        errdefer if (app.dropped != m.dropped) app.rows.clearRetainingCapacity();
         // What is looked at was long ago: it is forgotten bit by bit.
         if (app.pin) |p| if (p < m.oldest()) app.pinAt(m.oldest());
         if (app.held) |h| if (m.oldest() > 1 and h < m.oldest() + app.range.seconds()) {
@@ -625,14 +632,13 @@ pub const App = struct {
         app.sort();
     }
 
-    /// The right button was pressed there. Whose row that is, is settled now: when the next second comes
-    /// before the next picture, another one may stand there.
+    /// The right button was pressed there. Whose row that is, the last picture says: a new second may
+    /// have come since, or come before the next one, and another one may stand there.
     pub fn rightAt(app: *App, x: f32, y: f32) void {
         app.typing = false;
-        const l = app.list;
-        const n = (y - l.y + app.scroll) / app.row_height;
-        const hit = app.page == .activity and l.contains(x, y) and n >= 0 and n < @as(f32, @floatFromInt(app.rows.items.len));
-        app.right = .{ .at = .{ x, y }, .id = if (hit) app.rows.items[@intFromFloat(n)].item.id else null };
+        const n = (y - app.seen_top) / app.row_height;
+        const hit = app.list.contains(x, y) and n >= 0 and n < @as(f32, @floatFromInt(app.seen.items.len));
+        app.right = .{ .at = .{ x, y }, .id = if (hit) app.seen.items[@intFromFloat(n)] else null };
     }
 
     pub fn pick(app: *App, id: ?u64) void {

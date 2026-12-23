@@ -851,7 +851,9 @@ test "network: the counters, and whose the connections are" {
         "   1: 070200C0:C351 010200C0:01BB 01" ++ rest ++ "501 1\n" ++
         "   2: 0100007F:C352 0100007F:0050 01" ++ rest ++ "502 1\n" ++
         "   3: 00000000:0016 00000000:0000 0A" ++ rest ++ "503 1\n" ++
-        "   4: 070200C0:C353 090200C0:0016 01" ++ rest ++ "504 1\n";
+        "   4: 070200C0:C353 090200C0:0016 01" ++ rest ++ "504 1\n" ++
+        // Told of twice: the table changed while it was read.
+        "   5: 070200C0:C351 010200C0:01BB 01" ++ rest ++ "501 1\n";
     try f.put("proc/net/tcp", tcp);
     try f.link("proc/60/fd/3", "socket:[500]");
     try f.link("proc/60/fd/4", "socket:[501]");

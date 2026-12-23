@@ -1177,6 +1177,21 @@ test "a right click is for the row that was seen there, though others come befor
     try r.p.frame();
     try testing.expectEqualStrings("notes", r.picked());
     try testing.expect(r.app.menu.? == .row);
+    // The same when the others came before the click, and the picture hasn't shown it yet.
+    r.app.key(.escape);
+    r.p.without = null;
+    for (0..4) |_| try r.p.second();
+    r.app.pick(null);
+    r.app.sortBy(.name);
+    try r.p.find("notes");
+    const old = try r.p.row("notes");
+    r.p.without = if (r.app.rising) 3 else 2;
+    for (0..4) |_| try r.p.quick();
+    try testing.expect(try r.p.row("notes") != old);
+    r.app.rightAt(300, old);
+    try r.p.frame();
+    try testing.expectEqualStrings("notes", r.picked());
+    try testing.expect(r.app.menu.? == .row);
     // One that ended itself gets no menu.
     r.app.key(.escape);
     r.p.without = null;
@@ -1193,7 +1208,8 @@ test "a right click is for the row that was seen there, though others come befor
 
 test "a window far too small is drawn all the same" {
     var r: Rig = .{};
-    try r.start(.{ .name = "t", .mood = .served, .seconds = 8 });
+    // The whole picture is full: wherever the pointer is, there are numbers to show.
+    try r.start(.{ .name = "t", .mood = .served, .seconds = 130 });
     defer r.deinit();
     for ([_][2]u32{ .{ 200, 700 }, .{ 40, 900 }, .{ 36, 700 }, .{ 900, 30 }, .{ 1, 1 } }) |size| {
         try r.h.resize(size);
@@ -1230,7 +1246,7 @@ test "what stands still never shows one that is forgotten" {
     try r.start(.{ .name = "t", .seconds = 8 });
     defer r.deinit();
     r.app.setMode(.processes);
-    try pin(&r.p);
+    r.app.pinAt(r.app.model.now);
     var out: read.Sample = .{ .arena = .init(testing.allocator) };
     defer out.arena.deinit();
     // A build that starts thousands: the oldest of the dead are forgotten early.
@@ -1245,6 +1261,64 @@ test "what stands still never shows one that is forgotten" {
         out.procs = more;
         try r.app.take(&out, r.h.now);
         for (r.app.rows.items) |row| try testing.expect(r.app.model.byNo.get(row.item.no) == row.item);
+    }
+    try testing.expect(r.app.pin != null and r.app.model.dropped > 0);
+}
+
+test "no memory in the second in which many are forgotten: no row shows one of them" {
+    var out: read.Sample = .{ .arena = .init(testing.allocator) };
+    defer out.arena.deinit();
+    for (0..200) |at| {
+        var app: App = try .init(testing.allocator);
+        defer app.deinit();
+        app.setMode(.processes);
+        var forgot = false;
+        for (0..24) |t| {
+            _ = out.arena.reset(.retain_capacity);
+            out = .{ .arena = out.arena };
+            const a = out.arena.allocator();
+            const procs = try a.alloc(read.Proc, 400);
+            for (procs, 0..) |*p, i| p.* = .{ .id = if (i < 20) 1 + i else (t + 1) << 32 | i, .pid = @intCast(i + 2), .parent = 1, .app = 0, .name = "made up", .started = 1, .v = @splat(0) };
+            const apps = try a.alloc(read.App, 1);
+            apps[0] = .{ .id = 1 << 63, .name = "App", .icon = "", .kind = .app, .v = @splat(1), .parts = 400 };
+            out.apps = apps;
+            out.procs = procs;
+            if (t == 6) {
+                app.inspectIt(1 << 63, .overview);
+                app.pinAt(app.model.now);
+            }
+            const dropped = app.model.dropped;
+            // Only the app's own requests, not the model's: those come after some are forgotten.
+            var failing: testing.FailingAllocator = .init(testing.allocator, .{ .fail_index = at });
+            if (t > 6) app.gpa = failing.allocator();
+            const got = app.take(&out, 0);
+            app.gpa = testing.allocator;
+            if (got) |_| {} else |_| forgot = forgot or app.model.dropped != dropped;
+            for (app.rows.items) |row| try testing.expect(app.model.byNo.get(row.item.no) == row.item);
+        }
+        if (at == 0) try testing.expect(forgot) else if (!forgot) return;
+    }
+}
+
+test "an app that was closed at a second gone by isn't shown there" {
+    var app: App = try .init(testing.allocator);
+    defer app.deinit();
+    var out: read.Sample = .{ .arena = .init(testing.allocator) };
+    defer out.arena.deinit();
+    for (1..30) |t| {
+        try sample(&out, .calm, t, if (t >= 10 and t < 20) 4 else null);
+        try app.take(&out, 0);
+    }
+    const films = for (app.model.apps.items) |i| {
+        if (std.mem.eql(u8, i.name, "Films")) break i;
+    } else unreachable;
+    for ([_]u64{ 5, 15, 25 }, [_]bool{ true, false, true }) |t, there| {
+        app.pinAt(t);
+        try testing.expectEqual(there, app.there(films));
+        app.sort();
+        var found = false;
+        for (app.rows.items) |row| found = found or row.item == films;
+        try testing.expectEqual(there, found);
     }
 }
 
@@ -1590,6 +1664,23 @@ test "hardware: long names, and names that end in numbers, are no two things of 
     try r.p.frame();
 }
 
+test "hardware: a counter that jumps by more than Linux can count" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 8 });
+    defer r.deinit();
+    r.app.setMetric(.cpu);
+    r.app.goTo(.hardware);
+    try r.p.second();
+    for ([_]f32{ 1e30, -1e30, std.math.inf(f32), 3 }) |v| {
+        r.app.boards.getPtr(.cpu).detail.hard.switches.each = v;
+        for ([_]app_mod.Key{ .home, .end }) |k| {
+            r.app.key(k);
+            r.h.ui.refresh();
+            try r.p.frame();
+        }
+    }
+}
+
 /// The processor's time this thread has had, ns: others at work don't count.
 fn busy() u64 {
     var t: std.os.linux.timespec = undefined;
@@ -1674,6 +1765,15 @@ test "the tree: far down, neither the arrows nor the counts stand in the other c
     try r.p.frame();
     const want = try testing.allocator.dupe(u32, r.h.pixels);
     defer testing.allocator.free(want);
+    // Nor does a click on a number there fold the row.
+    for (0..26) |i| try r.p.click(view_mod.edgeOf(r.p.width()) + 27 * 18 + 5 + @as(f32, @floatFromInt(i)) * 18, r.app.list.y + (@as(f32, @floatFromInt(i % 6)) + 0.5) * 39);
+    try testing.expectEqual(procs.len, r.app.rows.items.len);
+    r.app.key(.escape);
+    r.app.pick(null);
+    r.app.scroll = 27 * 39;
+    away(&r.p);
+    r.h.ui.refresh();
+    try r.p.frame();
     // Without them the rest is as it was.
     for (r.app.rows.items) |*row| row.under = 0;
     r.h.ui.refresh();

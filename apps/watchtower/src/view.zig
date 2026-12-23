@@ -33,6 +33,7 @@ pub fn view(ui: *Ui, app: *App) void {
     app.bg = pal.bg;
     app.said_len = 0;
     if (app.icons) |i| i.frame();
+    app.seen.clearRetainingCapacity();
     const W: f32 = @floatFromInt(ui.info.size[0]);
     const H: f32 = @floatFromInt(ui.info.size[1]);
     ui.column(.{});

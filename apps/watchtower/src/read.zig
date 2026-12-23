@@ -283,7 +283,8 @@ pub const Sampler = struct {
         if (first) {
             s.machine = try facts.machine(s.options.roots(), s.kept.allocator(), &s.long, s.gpa);
             s.heat = s.findHeat();
-            if (s.options.gpu) s.gpu = Gpu.init(s.options.sys);
+            // A first look that fails is made again.
+            if (s.options.gpu and s.gpu == null) s.gpu = Gpu.init(s.options.sys);
         }
         if (s.round % 10 == 1) try s.surroundings();
         out.wall = @intCast(sys.wallNs() / std.time.ns_per_s);
@@ -1474,4 +1475,72 @@ test "apps and groups that come and go leave nothing behind" {
     try testing.expect(marks(&p.s.procs) <= p.s.procs.capacity() / 4 and marks(&p.s.stats) <= p.s.stats.capacity() / 4);
     // What is kept for good hasn't grown: only the PC's own names.
     try testing.expect(p.s.kept.queryCapacity() < 8192);
+}
+
+test "one that starts as root and becomes the person's is no longer locked" {
+    var p: Pc = undefined;
+    try p.start("watchtower-root");
+    defer p.end();
+    p.s.me = 1000;
+    try p.f.put("proc/10/status", "Name: notes\nUid:\t0\t0\t0\t0\n");
+    try p.look();
+    try p.look();
+    try testing.expect(p.out.procs[0].foreign);
+    // As root it kept back what it did to the disk.
+    var it = p.s.procs.valueIterator();
+    it.next().?.closed = true;
+    try p.f.put("proc/10/status", "Name: notes\nUid:\t1000\t1000\t1000\t1000\n");
+    try p.look();
+    try testing.expect(!p.out.procs[0].foreign);
+}
+
+test "two apps without a picture aren't one because their names begin alike" {
+    var p: Pc = undefined;
+    try p.start("watchtower-alike");
+    defer p.end();
+    const one = try p.s.appNamed("Films", "");
+    // It runs: its place isn't free.
+    try p.s.units.put(testing.allocator, try testing.allocator.dupe(u8, "/films.scope"), .{ .app = one, .round = 0 });
+    try testing.expect(one != try p.s.appNamed("Films and more", ""));
+    try testing.expectEqual(one, try p.s.appNamed("Films", ""));
+}
+
+test "one that sleeps has no more memory than there is, whatever was read of it" {
+    var p: Pc = undefined;
+    try p.start("watchtower-asleep");
+    defer p.end();
+    try p.f.put("proc/10/statm", "99999999999 99999999999 0 1 0 1 0");
+    for (0..3) |_| {
+        try p.look();
+        try testing.expect(p.out.procs[0].v[1] <= p.out.machine.memory);
+        try testing.expect(!(p.out.procs[0].extra.rss > p.out.machine.memory));
+    }
+}
+
+test "Linux's own threads that are gone are forgotten" {
+    var p: Pc = undefined;
+    try p.start("watchtower-kernel");
+    defer p.end();
+    try p.f.put("proc/20/stat", "20 (kworker) S 2 0 0 0 -1 2129984 0 0 0 0 0 0 0 0 20 0 1 0 5 0 0 0");
+    try p.look();
+    try testing.expectEqual(@as(usize, 1), p.s.kernel.count());
+    const folder = try sys.Path.join(&.{ p.f.root.slice(), "proc/20" });
+    try zui.os.private_file.testing_dir.removeTree(folder.slice());
+    try p.look();
+    try testing.expectEqual(@as(usize, 0), p.s.kernel.count());
+}
+
+test "an app whose numbers can't be read for want of a file handle isn't gone" {
+    var p: Pc = undefined;
+    try p.start("watchtower-short");
+    defer p.end();
+    try p.look();
+    const units = p.s.units.count();
+    const was = try std.posix.getrlimit(.NOFILE);
+    try std.posix.setrlimit(.NOFILE, .{ .cur = 0, .max = was.max });
+    var buf: [4096]u8 = undefined;
+    const got = p.s.apps(&p.out, p.out.arena.allocator(), &buf, false, 1);
+    try std.posix.setrlimit(.NOFILE, was);
+    try got;
+    try testing.expectEqual(units, p.s.units.count());
 }

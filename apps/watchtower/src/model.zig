@@ -572,6 +572,34 @@ test "the memory of a busy hour comes back" {
     try testing.expect(held[1] < held[0] / 8);
 }
 
+test "eight times as many processes take about eight times as long" {
+    var took: [2]u64 = undefined;
+    for (&took, [_]usize{ 1000, 8000 }) |*best, n| {
+        var m: Model = try .init(testing.allocator);
+        defer m.deinit();
+        var s: read.Sample = .{ .arena = .init(testing.allocator) };
+        defer s.arena.deinit();
+        best.* = std.math.maxInt(u64);
+        for (1..7) |t| {
+            try second(&s, n, t);
+            // Not in the order of the last second: nothing is found next to the one before it.
+            std.mem.reverse(read.Proc, s.procs[0 .. n - t]);
+            const from = busy();
+            try m.take(&s);
+            if (t > 1) best.* = @min(best.*, busy() - from);
+        }
+    }
+    // With each looked for among all of them it was sixty-four times.
+    try testing.expect(took[1] < 30 * took[0]);
+}
+
+/// The processor's time this thread has had, ns: others at work don't count.
+fn busy() u64 {
+    var t: std.os.linux.timespec = undefined;
+    _ = std.os.linux.clock_gettime(.THREAD_CPUTIME_ID, &t);
+    return @as(u64, @intCast(t.sec)) * std.time.ns_per_s + @as(u64, @intCast(t.nsec));
+}
+
 test "every second of the last hour can be looked at again" {
     var m: Model = try .init(testing.allocator);
     defer m.deinit();

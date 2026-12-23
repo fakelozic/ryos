@@ -236,3 +236,15 @@ test "a connection to this PC itself isn't the internet" {
     m[24] = 127;
     try testing.expectEqual(@as(?Connection, null), parse(&m));
 }
+
+test "connections that are gone leave the table as quick as it was" {
+    var s: Sockets = .{ .gpa = testing.allocator };
+    defer s.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    // Made up, and gone at the next look.
+    for (0..5000) |i| try s.known.put(testing.allocator, @intCast(4_000_000_000 + i), .{ .round = 0 });
+    if (try s.step(&.{}, arena.allocator()) == null) return error.SkipZigTest;
+    try testing.expect(s.known.count() < 5000);
+    try testing.expect(@import("tidy.zig").marks(&s.known) <= s.known.capacity() / 4);
+}
