@@ -240,6 +240,69 @@ test "save: permission bits and extended attributes are kept" {
     }
 }
 
+/// An attribute of the file `name` in `dir`, or null.
+fn attribute(dir: std.Io.Dir, name: []const u8, key: [*:0]const u8, buf: []u8) !?[]const u8 {
+    const z = try dir.realPathFileAlloc(io, name, gpa);
+    defer gpa.free(z);
+    const n = linux.getxattr(z, key, buf.ptr, buf.len);
+    return if (linux.errno(n) == .SUCCESS) buf[0..n] else null;
+}
+fn setAttribute(dir: std.Io.Dir, name: []const u8, key: [*:0]const u8, value: []const u8) !void {
+    const z = try dir.realPathFileAlloc(io, name, gpa);
+    defer gpa.free(z);
+    // Not every filesystem takes them, or ones as long.
+    if (linux.errno(linux.setxattr(z, key, value.ptr, value.len, 0)) != .SUCCESS) return error.SkipZigTest;
+}
+
+test "save: a long extended attribute is kept, and so are many of them" {
+    const long = try gpa.alloc(u8, 64 << 10);
+    defer gpa.free(long);
+    const buf = try gpa.alloc(u8, 64 << 10);
+    defer gpa.free(buf);
+    for (long, 0..) |*c, i| c.* = @truncate(i *% 31 +% i / 251);
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    for ([_]usize{ 4095, 4096, 4097, 8192, 15_000, 64 << 10 }, 0..) |len, at| {
+        try write(tmp.dir, "a.md", "old");
+        // The longest are more than some filesystems take.
+        setAttribute(tmp.dir, "a.md", "user.folio", long[0..len]) catch |err| if (at < 3) return err else break;
+        var l: Loaded = try .init(tmp.dir, "a.md", "new");
+        defer l.deinit();
+        var report: disk.Report = .{};
+        _ = try disk.save(io, gpa, tmp.dir, "a.md", &l.doc, l.opened.identity, .{ .report = &report });
+        try expectFile(tmp.dir, "a.md", "new");
+        try testing.expectEqualSlices(u8, long[0..len], (try attribute(tmp.dir, "a.md", "user.folio", buf)).?);
+        try testing.expect(!report.bare);
+        try tmp.dir.deleteFile(io, "a.md");
+    }
+    // Names that together are longer than 4 KB.
+    try write(tmp.dir, "b.md", "old");
+    var key: [200]u8 = undefined;
+    const many = 30;
+    for (0..many) |i| try setAttribute(tmp.dir, "b.md", try std.fmt.bufPrintSentinel(&key, "user.{d:0>180}", .{i}, 0), &.{@intCast(i)});
+    var l: Loaded = try .init(tmp.dir, "b.md", "new");
+    defer l.deinit();
+    _ = try disk.save(io, gpa, tmp.dir, "b.md", &l.doc, l.opened.identity, .{});
+    for (0..many) |i| try testing.expectEqualSlices(u8, &.{@intCast(i)}, (try attribute(tmp.dir, "b.md", try std.fmt.bufPrintSentinel(&key, "user.{d:0>180}", .{i}, 0), buf)).?);
+}
+
+test "save: an attribute that can't be kept is a warning, the save stands" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try write(tmp.dir, "a.md", "old");
+    try setAttribute(tmp.dir, "a.md", "user.folio", "kept");
+    var l: Loaded = try .init(tmp.dir, "a.md", "new");
+    defer l.deinit();
+    var f: disk.Faults = .{ .attribute = .NOSPC };
+    var report: disk.Report = .{};
+    const id = try disk.save(io, gpa, tmp.dir, "a.md", &l.doc, l.opened.identity, .{ .faults = &f, .report = &report });
+    try testing.expect(report.bare);
+    try expectFile(tmp.dir, "a.md", "new");
+    // Nothing is left to lose: the next save has nothing to say.
+    _ = try disk.save(io, gpa, tmp.dir, "a.md", &l.doc, id, .{ .report = &report });
+    try testing.expect(!report.bare);
+}
+
 test "save: through a symlink the link stays a link and its target changes" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();

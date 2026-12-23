@@ -296,6 +296,12 @@ test "a save the disk didn't confirm is clean, and says so; a kept backup is nam
         f.keyDown(input.keys.keysym.enter, .enter, .{}, 2);
         try testing.expect(!f.app.tab.doc.dirty());
         try testing.expectEqualStrings("\"binsar.md\" written, but the disk didn't confirm it: it may not survive a power cut", f.app.tab.ed.message.text());
+        f.app.save_fn = Reporting(.{ .bare = true }, {}).save;
+        f.typeText("x");
+        f.typeText(":");
+        f.typeText("w");
+        f.keyDown(input.keys.keysym.enter, .enter, .{}, 2);
+        try testing.expectEqualStrings("\"binsar.md\" written, but not all of its tags and access rules could be kept", f.app.tab.ed.message.text());
     }
     {
         comptime var kept: disk.Report = .{};

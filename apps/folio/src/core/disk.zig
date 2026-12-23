@@ -81,6 +81,9 @@ pub const Report = struct {
     /// The save worked, but syncing the folder after the rename failed (EIO): the new bytes
     /// are in place and read back, yet may not survive a power cut.
     unsynced: bool = false,
+    /// The save worked, but not all of the file's extended attributes could be copied to the new
+    /// one: a tag, or the list of who else may read it, is gone.
+    bare: bool = false,
     /// A write in place failed and putting the old bytes back failed too: they are in this
     /// file beside it (`.folio-<hex>.bak`), kept for the person to recover.
     backup_buf: [32]u8 = undefined,
@@ -184,6 +187,8 @@ pub const Faults = struct {
     /// Giving the temporary file the original's owner and group fails with this errno (as
     /// EPERM does for anyone but the owner and root).
     chown: ?linux.E = null,
+    /// Copying an extended attribute fails with this errno (as ENOSPC does).
+    attribute: ?linux.E = null,
     /// After a failed write in place, putting the original back fails too (EIO).
     restore_fails: bool = false,
     /// Runs once, just after the rename: tests delete or replace the file here.
@@ -695,7 +700,7 @@ fn replaceFile(t: *const Target, before: ?linux.Statx, parts: []const []const u8
     };
     defer close(fd);
     try writeAll(fd, 0, parts, faults);
-    if (before) |st| try copyMeta(fd, &st, t, faults);
+    if (before) |st| try copyMeta(fd, &st, t, faults, report);
     try sync(fd, faults.fsync, faults);
     faults.beforeLastLook();
     // The last look: the window after it is the race the header describes.
@@ -874,33 +879,53 @@ fn syncDir(dir: linux.fd_t, faults: *Faults) SaveError!void {
 /// The original's owner and group, permission bits and extended attributes, on `fd`. Only
 /// root may give a file away, and only to a group we're in: when that fails the new file
 /// would be ours, so `OwnerNotKept` (the caller writes in place instead).
-fn copyMeta(fd: linux.fd_t, st: *const linux.Statx, t: *const Target, faults: *Faults) ReplaceError!void {
+fn copyMeta(fd: linux.fd_t, st: *const linux.Statx, t: *const Target, faults: *Faults, report: *Report) ReplaceError!void {
     const rc = linux.fchown(fd, st.uid, st.gid);
     if (faults.next(.chown, fd, null)) |e| return saveError(e);
     if (faults.chown != null or linux.errno(rc) != .SUCCESS) return error.OwnerNotKept;
     // After chown, which clears setuid and setgid.
     _ = try saveOk(linux.fchmod(fd, st.mode & 0o7777));
-    copyAttributes(t, fd);
+    if (!copyAttributes(t, fd, faults)) report.bare = true;
 }
+
+/// Linux lets neither one attribute nor the list of all their names be longer (XATTR_SIZE_MAX,
+/// XATTR_LIST_MAX).
+const max_attribute = 64 << 10;
 
 /// User attributes, the access ACL and the SELinux label, as far as the filesystem keeps them
 /// and we may set them (a rename would otherwise give the file its folder's default label).
-fn copyAttributes(t: *const Target, to: linux.fd_t) void {
-    const from = openRead(t.dir, t.name, false) catch return;
+/// False if one of them was lost.
+fn copyAttributes(t: *const Target, to: linux.fd_t, faults: *const Faults) bool {
+    const from = openRead(t.dir, t.name, false) catch return false;
     defer close(from);
-    var list: [4096]u8 = undefined;
+    var list: [max_attribute]u8 = undefined;
     const rc = linux.flistxattr(from, &list, list.len);
-    if (linux.errno(rc) != .SUCCESS) return;
+    switch (linux.errno(rc)) {
+        .SUCCESS => {},
+        .OPNOTSUPP, .NOSYS => return true, // no file here has any
+        else => return false,
+    }
+    var all = true;
+    var value: [max_attribute]u8 = undefined;
     var names = std.mem.tokenizeScalar(u8, list[0..rc], 0);
     while (names.next()) |name| {
-        if (!std.mem.startsWith(u8, name, "user.") and !std.mem.eql(u8, name, "system.posix_acl_access") and
-            !std.mem.eql(u8, name, "security.selinux")) continue;
-        var value: [4096]u8 = undefined;
+        // The label: often only the system may set it, and a new file has its folder's.
+        const label = std.mem.eql(u8, name, "security.selinux");
+        if (!label and !std.mem.startsWith(u8, name, "user.") and !std.mem.eql(u8, name, "system.posix_acl_access")) continue;
         const z: [*:0]const u8 = @ptrCast(name.ptr);
         const n = linux.fgetxattr(from, z, &value, value.len);
-        if (linux.errno(n) != .SUCCESS) continue;
-        _ = linux.fsetxattr(to, z, &value, n, 0);
+        switch (linux.errno(n)) {
+            .SUCCESS => {},
+            .NODATA => continue, // taken off meanwhile
+            else => {
+                if (!label) all = false;
+                continue;
+            },
+        }
+        const e = faults.attribute orelse linux.errno(linux.fsetxattr(to, z, &value, n, 0));
+        if (e != .SUCCESS and !label) all = false;
     }
+    return all;
 }
 
 test "skeleton: load, edit, save, reload the same bytes" {

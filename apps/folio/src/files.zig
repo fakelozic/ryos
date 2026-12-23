@@ -742,6 +742,7 @@ fn saved(a: *App, t: *Tab, id: disk.Identity, state: u64, new: bool, report: *co
     t.doc.markSaved(state);
     a.note(t);
     t.ed.wrote(t.name, new, id.size);
+    if (report.bare) t.ed.say(.err, "\"{s}\" written, but not all of its tags and access rules could be kept", .{t.name});
     if (report.unsynced) t.ed.say(.err, "\"{s}\" written, but the disk didn't confirm it: it may not survive a power cut", .{t.name});
     a.changed = true;
 }
