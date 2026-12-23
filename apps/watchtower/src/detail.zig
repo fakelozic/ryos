@@ -965,6 +965,8 @@ pub const Worker = struct {
         }
         if (w.thread == null) {
             if (ask == null) return;
+            // Linux may have none to spare just now: the next call tries again.
+            errdefer w.key = 0;
             w.thread = try std.Thread.spawn(.{ .stack_size = 512 << 10 }, run, .{w});
         }
         w.asked.ring();
@@ -1583,4 +1585,27 @@ test "every part comes through the line as it was read" {
     defer for ([_]sys.fd_t{ dumb, alone }) |fd| sys.close(fd);
     stop.store(true, .release);
     try testing.expectError(error.Stopped, askOther(a, alone, &pids, .overview, &stop));
+}
+
+test "no thread to spare when a question comes: the next one gets its answer" {
+    var w: Worker = try .init(testing.allocator, .{});
+    defer w.deinit();
+    const me = [_]u32{@intCast(linux.getpid())};
+    const ask: Ask = .{ .key = 7, .pids = &me, .part = .overview };
+    var was: linux.rlimit = undefined;
+    _ = try sys.check(linux.prlimit(0, .NPROC, null, &was));
+    _ = try sys.check(linux.prlimit(0, .NPROC, &.{ .cur = 0, .max = was.max }, null));
+    const got = w.want(ask);
+    _ = try sys.check(linux.prlimit(0, .NPROC, &was, null));
+    // Root always gets one.
+    if (got) |_| return error.SkipZigTest else |_| {}
+    try w.want(ask);
+    try testing.expect(w.thread != null);
+    var look: Look = .{ .arena = .init(testing.allocator) };
+    defer look.arena.deinit();
+    for (0..500) |_| {
+        if (w.take(&look)) break;
+        sys.sleepNs(10 * std.time.ns_per_ms);
+    }
+    try testing.expectEqual(@as(u64, 7), look.key);
 }
