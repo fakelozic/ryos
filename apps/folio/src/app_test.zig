@@ -1063,6 +1063,8 @@ const Lives = struct {
     /// The clock moves on past the delay, and the copy is written.
     fn later(l: *Lives) !void {
         const now = sys.monoNs() + 3 * std.time.ns_per_s;
+        // An old copy may still be on its way out.
+        l.app.recovery.?.done.waitFor(l.app.tab.copy.ticket);
         try testing.expectEqual(null, l.app.tick(now));
         l.app.recovery.?.done.waitFor(l.app.tab.copy.ticket);
         // What went wrong is heard on the next pass.

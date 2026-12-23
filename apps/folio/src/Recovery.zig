@@ -183,7 +183,8 @@ pub fn busy(r: *const Recovery, s: *const Slot) bool {
 /// before `forget`, the copy from before the save isn't offered: restoring it would take newer words away.
 /// Without the note it is, which only asks once too often.
 pub fn saving(r: *Recovery, s: *Slot, doc: *const Document, path: []const u8) void {
-    if (!s.there) return;
+    // Also when a copy is only about to go.
+    if (!s.there and !r.busy(s)) return;
     r.mark(s, doc, path) catch return;
     s.saves += 1;
 }
@@ -212,10 +213,9 @@ pub fn forget(r: *Recovery, s: *Slot) void {
     // Also one with the file's old name, or older than a write that failed.
     if (!s.there) return;
     s.there = false;
-    if (r.busy(s)) {
-        r.push(.{ .remove = s.id });
-        s.ticket = r.given;
-    } else r.removeCopy(s.id);
+    // By the worker: a busy disk can take seconds for it, and this may be a key's answer.
+    r.push(.{ .remove = s.id });
+    s.ticket = r.given;
 }
 
 /// Folio has to stop: makes sure `s`'s text is in its copy, on the disk. False when it couldn't be
@@ -319,7 +319,8 @@ fn copyPath(folder: []const u8, id: u32) !sys.Path {
 fn removeCopy(r: *Recovery, id: u32) void {
     const folder = r.folder orelse return;
     const path = copyPath(folder.slice(), id) catch return;
-    removeWithMark(path);
+    // Not its note: a save may just have made it, for a copy that is still to be written. An old one does nothing.
+    sys.removeIfThere(path.z()) catch {};
 }
 
 /// Where the note `saving` makes for the copy at `copy` is.
@@ -745,7 +746,10 @@ test "saving, undoing and leaving take the copy away; nothing stays behind" {
         try testing.expectEqual(null, b.r.tick(&s, &doc, "/a", 2 * sec));
         if (round != 1) b.r.done.waitFor(s.ticket);
         if (round == 0) _ = try doc.undo() else doc.markSaved(doc.state);
+        const given = b.r.given;
         b.r.note(&s, &doc, 3 * sec);
+        // By the worker: this may be a key's answer, and a busy disk can take seconds.
+        try testing.expectEqual(given + 1, b.r.given);
         b.r.done.waitFor(s.ticket);
         const p = try copyPath(b.r.folder.?.slice(), s.id);
         try testing.expectError(error.NotFound, sys.stat(p.z(), false));
