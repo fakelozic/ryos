@@ -467,13 +467,13 @@ pub const Model = struct {
         return m.fact(@fromBackingInt(@backingInt(metric)), t);
     }
 
-    /// The wall clock at second `t`.
     /// GB of memory not in use. In a virtual PC all there is may shrink, and what is in use is of a
     /// second that may be long gone: never less than nothing.
     pub fn available(m: *const Model, t: u64) f32 {
         const used = m.total(.mem, t);
         return if (std.math.isNan(used)) used else @max(0, m.machine.memory - used);
     }
+    /// The wall clock at second `t`.
     pub fn wall(m: *const Model, t: u64) i64 {
         return m.walls[t % keep];
     }
