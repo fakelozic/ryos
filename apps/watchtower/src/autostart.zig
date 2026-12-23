@@ -81,8 +81,9 @@ pub const Folders = struct {
         for (names.keys()) |n| {
             const mine: ?Desktop = if (try f.text(a, f.mine, n)) |t| parse(t) else null;
             const theirs: ?Desktop = if (try f.shared(a, n)) |t| parse(t) else null;
-            const base = theirs orelse mine.?;
-            const top = mine orelse theirs.?;
+            // A link that leads nowhere, a folder, or what may not be read.
+            const base = theirs orelse mine orelse continue;
+            const top = mine orelse base;
             // One that only says "not this" of something no longer there.
             const full = if (top.exec) top else base;
             if (!full.exec or full.name.len == 0) continue;
@@ -121,6 +122,8 @@ pub const Folders = struct {
         const mine = try f.text(a, f.mine, file);
         const theirs = try f.shared(a, file);
         const path = try sys.Path.join(&.{ f.mine, file });
+        // What can't be read, but is there, would be lost.
+        if (mine == null) if (sys.stat(path.z(), true)) |_| return error.Unreadable else |_| {};
         const now = if (mine) |m| parse(m) else null;
         if (on) {
             if (theirs) |t| {
@@ -301,4 +304,27 @@ test "the list: the PC's and the person's own, without parts of the desktop" {
     try Check.is(&f, a, "Applet+ Chat- Here+ Watchtower- ");
     try testing.expectError(error.BadName, f.set(testing.allocator, "../x.desktop", true));
     try testing.expectError(error.Gone, f.set(testing.allocator, "nobody.desktop", true));
+}
+
+test "what can't be read in the folder is left out, and never written over" {
+    const dir = private_file.testing_dir;
+    const root = try dir.make("watchtower-autostart-odd");
+    defer dir.removeTree(root.slice()) catch {};
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const f: Folders = .{ .mine = try a.print("{s}/mine", .{root.slice()}), .others = &.{try a.print("{s}/pc", .{root.slice()})} };
+    try sys.makePath(try a.print("{s}/folder.desktop", .{f.mine}), 0o700);
+    try sys.makePath(f.others[0], 0o700);
+    _ = try sys.check(std.os.linux.symlink("/nowhere/at/all.desktop", try a.printSentinel("{s}/link.desktop", .{f.mine}, 0)));
+    const big = try a.alloc(u8, 300 << 10);
+    @memset(big, 'x');
+    try private_file.replaceQuick(try a.print("{s}/big.desktop", .{f.mine}), big);
+    try private_file.replaceQuick(try a.print("{s}/big.desktop", .{f.others[0]}), "[Desktop Entry]\nName=Big\nExec=big\n");
+    try private_file.replaceQuick(try a.print("{s}/notes.desktop", .{f.mine}), "[Desktop Entry]\nName=Notes\nExec=notes\n");
+    const list = try f.list(a);
+    try testing.expectEqual(@as(usize, 2), list.len);
+    try testing.expectEqualStrings("Big", list[0].name);
+    try testing.expectEqualStrings("Notes", list[1].name);
+    try testing.expectError(error.Unreadable, f.set(testing.allocator, "big.desktop", false));
 }
