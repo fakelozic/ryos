@@ -371,6 +371,9 @@ fn editorRun(pick: Pick, steps: usize) !void {
             },
         }
         try checkRules(&e);
+        const all = try d.copy(gpa, .{ .start = 0, .end = @min(d.len(), 4000) });
+        defer gpa.free(all);
+        if (all.len < 4000) try testing.expect(std.unicode.utf8ValidateSlice(all));
     }
     // Leave whatever mode it is, then undo everything: back to the start.
     for (0..3) |_| _ = try e.input(.named(.escape));

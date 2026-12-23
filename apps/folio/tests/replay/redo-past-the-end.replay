@@ -1,0 +1,18 @@
+# Redo of a deletion with the cursor past what is left (it went round forever once).
+start "one\ntwo\nthree\nfour five\n"
+input jdG u G$ <C-r>
+expect text "one"
+input u Gk$
+expect cursor 22
+input <C-r>
+expect text "one"
+expect pos 1:3
+
+new
+start "one\ntwo\nthree\n"
+vim off
+input <C-Right> <C-a> <C-x> <C-z> <C-End>
+expect cursor 14
+input <C-y>
+expect text ""
+expect cursor 0

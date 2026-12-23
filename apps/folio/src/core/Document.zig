@@ -364,6 +364,12 @@ pub fn redoCursor(d: *const Document) ?usize {
     return if (n == 0) null else d.redo_stack.items[n - 1].cursor;
 }
 
+/// Where the change `redo` would make again begins.
+pub fn redoStart(d: *const Document) ?usize {
+    const n = d.redo_stack.items.len;
+    return if (n == 0) null else d.redo_stack.items[n - 1].edits.items[0].start;
+}
+
 /// Undo groups that `undo` can still take back.
 pub fn canUndo(d: *const Document) bool {
     return d.undo_stack.items.len > 0;

@@ -50,3 +50,20 @@ input "gg\"+P"
 expect text "from elsewhereone two\nthree four\nfive\n"
 input "u\"+yiw"
 expect clipboard "one"
+
+new
+start "one\ntwo"
+# J on the last line joins nothing, and the cursor comes back onto the text.
+input jv$J
+expect text "one\ntwo"
+expect mode normal
+expect cursor 6
+
+new
+start "c"
+# Ctrl+U in Insert after typing over a mouse selection: never half a character.
+input a
+click 0
+drag 1
+input "é" "z" <C-u>
+expect text ""

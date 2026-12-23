@@ -1302,8 +1302,14 @@ fn join(e: *Editor, c: vim.Command) !void {
     if (e.mode.selects()) {
         extent = e.extentNow();
         end = d.lineOf(@max(e.anchor.?, e.cursor));
+        const cursor = e.cursor;
         first = d.lineOf(e.takeSelection().start);
-        if (first == last) return e.forget();
+        if (first == last) {
+            // Nothing to join to: the cursor stays, but not on the line break.
+            e.cursor = cursor;
+            e.forget();
+            return e.settle();
+        }
         end = @max(end, first + 1);
     } else {
         if (first == last or (c.count <= 2 and first + 1 > last)) return;
@@ -1600,7 +1606,11 @@ fn undoOne(e: *Editor, back: bool) !bool {
         saved = @min(d.redoCursor().?, d.len());
         line_no = d.lineOf(saved);
         in_line = saved - d.lineStart(line_no);
+        // The column is the one before the text changes under the cursor. (A change in the cursor's own
+        // line doesn't need it, and finding it reads the line.)
+        if (e.want_col == null and d.lineOf(@min(d.redoStart().?, d.len())) != line_no) e.want_col = e.column();
         _ = try d.redo();
+        e.cursor = d.floorBoundary(@min(e.cursor, d.len()));
     }
     if (e.mode.selects()) e.endVisual();
     e.anchor = null;
@@ -1945,7 +1955,8 @@ fn edit(e: *Editor, k: Shared.Typed) !void {
 fn insertStop(e: *const Editor) usize {
     const here = e.spot(e.cursor);
     if (!e.shared.vim_keys or e.insert_start.line != here.line or e.insert_start.byte >= here.byte) return 0;
-    return e.cursor - here.byte + e.insert_start.byte;
+    // The text there may have changed since: never inside a character.
+    return e.doc.floorBoundary(e.cursor - here.byte + e.insert_start.byte);
 }
 
 /// Where Ctrl+W deletes back to.
