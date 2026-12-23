@@ -447,6 +447,9 @@ pub fn scrollBy(v: *View, doc: *const Document, dy: f32) void {
 /// (the last line's bottom, plus `pad_bottom`, at the editor's bottom).
 fn settle(v: *View, doc: *const Document) void {
     v.normalize(doc);
+    // No line is lower than a row: with more of them left than fit, the end is out of reach. Measuring it there
+    // would look for the ``` of the whole file.
+    if (v.top_line + v.rowsShown() + 2 < doc.lineCount()) return;
     const limit = v.lowest(doc);
     if (v.top_line > limit.line or (v.top_line == limit.line and v.top_y < limit.y)) {
         v.top_line = limit.line;
@@ -878,6 +881,23 @@ test "scrolling lays out nothing twice, keeps the anchor in range, and doesn't p
     f.view.scrollBy(&f.doc, -1e7);
     try std.testing.expectEqual(@as(usize, 0), f.view.top_line);
     try std.testing.expectEqual(f.view.m.pad_top, f.view.top_y);
+}
+
+test "the end of a long file is only looked at near it, and is where it always was" {
+    var f: Fixture = undefined;
+    try f.init(comptime repeat("one\n" ++ repeat("words ", 40) ++ "\n\n", 400), 600, 300);
+    defer f.deinit();
+    f.view.setMarkdown(&f.doc, 0, true);
+    _ = f.view.lineLayout(&f.doc, 0);
+    try std.testing.expect(f.view.fences.read < 400);
+    var prng: std.Random.DefaultPrng = .init(5);
+    const r = prng.random();
+    for (0..600) |i| {
+        if (i % 50 == 0) f.view.resize(&f.doc, 0, 300 + r.float(f32) * 900, 60 + r.float(f32) * 900, .{});
+        f.view.scrollBy(&f.doc, (r.float(f32) - 0.4) * 4000);
+        const end = f.view.lowest(&f.doc);
+        try std.testing.expect(f.view.top_line < end.line or (f.view.top_line == end.line and f.view.top_y >= end.y));
+    }
 }
 
 test "a short document doesn't scroll" {
