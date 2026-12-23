@@ -22,6 +22,10 @@ refresh() {
   if command -v kbuildsycoca6 > /dev/null; then
     kbuildsycoca6 > /dev/null 2>&1 || echo "Plasma's menu didn't refresh. It will at the next login." >&2
   fi
+  # Plasma keeps the icons it has drawn until it is told they changed, even when the file is new.
+  if command -v dbus-send > /dev/null; then
+    dbus-send --session --type=signal /KIconLoader org.kde.KIconLoader.iconChanged int32:0 2> /dev/null || true
+  fi
 }
 
 case ${1-} in
