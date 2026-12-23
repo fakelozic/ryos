@@ -344,7 +344,7 @@ const Main = struct {
             try m.window.move(m.seat.id, m.seat.lastSerial());
         }
         s.animate(m.ui.animating);
-        if (!m.undrawn and m.window.wantsFrame()) if (try m.window.begin()) |frame| {
+        if (!m.undrawn and m.window.wantsFrame()) if (try begin(&m.window, loop, now)) |frame| {
             var canvas = frame.canvas();
             const redraw = frame.redraw.items();
             draw.replay(&canvas, &m.ui.list, redraw, .{ .background = m.app.bg, .text = m.renderer.textRenderer() });
@@ -356,6 +356,18 @@ const Main = struct {
         loop.wakeAt(m.clipboard.deadline());
         // Nobody sees a hidden window slide.
         if (!m.window.states.suspended) if (m.ui.deadline()) |t| if (t > now) loop.wakeAt(t);
+    }
+
+    /// What the next picture is drawn into. A new size needs a file of its own from Linux, which may
+    /// have none to spare: the last picture stays, and it tries again.
+    fn begin(window: *surface.Toplevel, loop: *surface.Loop, now: u64) !?surface.Frame {
+        return window.begin() catch |e| switch (e) {
+            error.Failed, error.WouldBlock, error.Interrupted => {
+                loop.wakeAt(now + std.time.ns_per_s / 2);
+                return null;
+            },
+            else => return e,
+        };
     }
 
     fn build(m: *Main, size: [2]u32, scale: draw.Scale, now: u64) !void {
@@ -457,6 +469,34 @@ pub fn main(init: std.process.Init.Minimal) !void {
     m.clipboard_slot = try loop.add(m.clipboard.fd, std.os.linux.POLL.IN);
     if (m.dark.fd >= 0) m.dark_slot = try loop.add(m.dark.fd, std.os.linux.POLL.IN);
     try loop.run(&m);
+}
+
+test "no file to spare for a picture of a new size: the window stays, and draws when there is one" {
+    const testing = std.testing;
+    const linux = std.os.linux;
+    var comp: surface.testing.Compositor = .{};
+    var display: surface.Display = undefined;
+    try display.initConn(try comp.start());
+    defer comp.join() catch {};
+    defer display.deinit();
+    var window: surface.Toplevel = undefined;
+    try window.init(&display, .{ .title = "", .app_id = "", .size = .{ 300, 200 }, .surface = .{ .format = .argb8888 } });
+    defer window.deinit();
+    try comp.sync(&display.conn);
+    while (try display.next()) |msg| {
+        _ = try display.handle(msg);
+        _ = try window.handle(msg);
+    }
+    try testing.expect(window.wantsFrame());
+    var loop: surface.Loop = .init(&display.conn);
+    var was: linux.rlimit = undefined;
+    _ = try sys.check(linux.prlimit(0, .NOFILE, null, &was));
+    _ = try sys.check(linux.prlimit(0, .NOFILE, &.{ .cur = 0, .max = was.max }, null));
+    const none = Main.begin(&window, &loop, 5);
+    _ = try sys.check(linux.prlimit(0, .NOFILE, &was, null));
+    try testing.expectEqual(null, try none);
+    try testing.expect(window.wantsFrame());
+    try testing.expect(try Main.begin(&window, &loop, 5) != null);
 }
 
 test {
