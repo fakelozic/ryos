@@ -26,7 +26,7 @@ const morning = [_]Note{
 };
 /// Three rising bells.
 const ready = [_]Note{
-    .{ .beat = 0, .key = 7, .side = -0.2 }, .{ .beat = 1, .key = 12 }, .{ .beat = 2, .key = 14, .side = 0.2 },
+    .{ .beat = 0, .key = 7, .side = -0.2 },              .{ .beat = 1, .key = 12 },              .{ .beat = 2, .key = 14, .side = 0.2 },
     .{ .beat = 4, .key = 7, .loud = 0.8, .side = -0.2 }, .{ .beat = 5, .key = 12, .loud = 0.8 }, .{ .beat = 6, .key = 14, .loud = 0.8, .side = 0.2 },
 };
 
