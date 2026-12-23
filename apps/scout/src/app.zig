@@ -16,6 +16,19 @@ pub const shown = 8;
 pub const How = enum { open, show };
 pub const Key = enum { up, down, page_up, page_down, enter, show };
 
+/// Something picked to be opened. It has its own copy of the path: the rows can be others by the
+/// time it opens.
+pub const Pick = struct {
+    how: How,
+    kind: engine.Kind,
+    buf: [4096]u8 = undefined,
+    len: usize = 0,
+
+    pub fn path(p: *const Pick) []const u8 {
+        return p.buf[0..p.len];
+    }
+};
+
 /// What was typed, up to as much as is asked for.
 pub const Words = struct {
     buf: [1024]u8 = undefined,
@@ -58,8 +71,8 @@ pub const App = struct {
     pressed: u32 = 0,
     /// Enter came before the answer.
     waiting: ?How = null,
-    /// This row, please.
-    want: ?struct { how: How, row: usize } = null,
+    /// This one, please.
+    want: ?Pick = null,
     close_asked: bool = false,
     state: enum { fine, first_time, broken } = .fine,
     /// What went wrong, in words.
@@ -135,7 +148,13 @@ pub const App = struct {
     }
 
     fn ask(a: *App, how: How, row: usize) void {
-        if (row < a.rows.len) a.want = .{ .how = how, .row = row };
+        if (row >= a.rows.len) return;
+        const r = &a.rows[row];
+        var p: Pick = .{ .how = how, .kind = r.kind, .len = r.path.len };
+        // Nothing has a path this long, so nothing could open it.
+        if (r.path.len > p.buf.len) return;
+        @memcpy(p.buf[0..p.len], r.path);
+        a.want = p;
     }
 
     pub fn clicked(a: *App, row: usize, how: How) void {

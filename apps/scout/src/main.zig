@@ -71,7 +71,7 @@ const Main = struct {
     /// Part of a row the wheel moved.
     rolled: f32 = 0,
     /// What is being opened, and until when a token is waited for.
-    opening: ?struct { how: app_mod.How, row: app_mod.Row, until: u64 } = null,
+    opening: ?struct { pick: app_mod.Pick, until: u64 } = null,
     token_id: u32 = 0,
     token: std.ArrayList(u8) = .empty,
     closing: bool = false,
@@ -261,7 +261,7 @@ const Main = struct {
         if (app.want) |w| {
             app.want = null;
             if (m.opening == null) {
-                m.opening = .{ .how = w.how, .row = app.rows[w.row], .until = now + token_ns };
+                m.opening = .{ .pick = w, .until = now + token_ns };
                 m.token.clearRetainingCapacity();
                 try m.askToken();
             }
@@ -269,13 +269,14 @@ const Main = struct {
         const o = m.opening orelse return;
         if (m.token_id != 0 and now < o.until) return loop.wakeAt(o.until);
         const token = m.token.items;
-        const good = if (o.how == .show) open.show(m.env, o.row.path, token) else if (o.row.kind == .app) open.app(m.gpa, m.env, o.row.path, token) else open.file(m.env, o.row.path, token);
+        const path = o.pick.path();
+        const good = if (o.pick.how == .show) open.show(m.env, path, token) else if (o.pick.kind == .app) open.app(m.gpa, m.env, path, token) else open.file(m.env, path, token);
         m.opening = null;
         if (good) {
-            m.engine.opened(o.row.path);
+            m.engine.opened(path);
             m.closing = true;
         } else {
-            app.said = if (o.row.kind == .app) "This app couldn't be started." else "This couldn't be opened.";
+            app.said = if (o.pick.kind == .app) "This app couldn't be started." else "This couldn't be opened.";
             m.ui.refresh();
         }
     }

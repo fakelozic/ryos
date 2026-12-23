@@ -42,8 +42,7 @@ test "Enter before the answer waits for it, and typing on takes it back" {
     try p.key(.enter);
     try t.expect(p.app.want == null);
     try p.answer(forty[5..9]);
-    try t.expectEqual(0, p.app.want.?.row);
-    try t.expectEqualStrings("file5", p.app.rows[0].title);
+    try t.expectEqualStrings(forty[5].path, p.app.want.?.path());
     p.app.want = null;
     try p.type_("i");
     try p.key(.show);
@@ -82,7 +81,7 @@ test "the picked row goes round, stays in sight, and stays the same file when na
     try p.answer(forty[20..]);
     try t.expectEqual(0, p.app.pick);
     try p.key(.enter);
-    try t.expectEqual(0, p.app.want.?.row);
+    try t.expectEqualStrings(forty[20].path, p.app.want.?.path());
 }
 
 test "a click opens what is under it, unless something else came there meanwhile" {
@@ -91,7 +90,7 @@ test "a click opens what is under it, unless something else came there meanwhile
     defer w.deinit();
     try p.answer(&forty);
     try p.click("row3");
-    try t.expectEqual(3, p.app.want.?.row);
+    try t.expectEqualStrings(forty[3].path, p.app.want.?.path());
     p.app.want = null;
     const c = try p.over("row2");
     p.h.press(c[0], c[1]);
@@ -123,7 +122,7 @@ test "the wheel moves the rows and stops at both ends" {
     p.h.ui.refresh();
     try p.wait(600);
     try p.click("row27");
-    try t.expectEqual(39, p.app.want.?.row);
+    try t.expectEqualStrings(forty[39].path, p.app.want.?.path());
 }
 
 test "keys in the field: another word is asked for, a moved caret asks for nothing" {
@@ -187,4 +186,31 @@ test "the pointer in the field goes by whole letters, and picks up to one" {
     p.h.release(x, y);
     try p.frame();
     try t.expectEqualStrings(p.app.field.text(), p.app.field.picked());
+}
+
+test "what was picked opens, whatever answer comes before it does" {
+    for ([_][]const app_mod.Row{ forty[0..1], &.{}, forty[7..20], &.{ forty[2], forty[1], forty[0] } }) |later| {
+        for ([_]bool{ true, false }) |by_key| {
+            var a = app_mod.App.init(t.allocator, "/home/me");
+            defer a.deinit();
+            // Rows that are gone from memory with the next answer, as the engine's are.
+            const path = try t.allocator.dupe(u8, forty[1].path);
+            var rows = forty[0..3].*;
+            rows[1].path = path;
+            _ = a.question();
+            a.answered(&rows);
+            a.again();
+            _ = a.question();
+            if (by_key) {
+                a.key(.down);
+                a.key(.enter);
+            } else a.clicked(1, .show);
+            @memset(path, 0xaa);
+            t.allocator.free(path);
+            a.answered(later);
+            try t.expectEqualStrings(forty[1].path, a.want.?.path());
+            try t.expectEqual(forty[1].kind, a.want.?.kind);
+            try t.expectEqual(@as(app_mod.How, if (by_key) .open else .show), a.want.?.how);
+        }
+    }
 }
