@@ -352,7 +352,6 @@ const Main = struct {
         };
         loop.wakeAt(s.deadline());
         loop.wakeAt(m.seat.deadline());
-        loop.wakeAt(m.clipboard.deadline());
         // Nobody sees a hidden window slide.
         if (!m.window.states.suspended) if (m.ui.deadline()) |t| if (t > now) loop.wakeAt(t);
     }

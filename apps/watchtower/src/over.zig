@@ -33,7 +33,7 @@ pub fn view(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
         const w = @min(W - 24, @ceil(look.wide(ui, st, app.note)) + 28);
         const r: Rect = .{ .x = @round((W - w) / 2), .y = H - table.foot_height - 50, .w = w, .h = 36 };
         look.element(ui, "note");
-        ui.list.box(r, .{ .radius = 8, .fill = pal.elev, .border = .{ .width = 1, .color = pal.track } }, .{ .dy = 4, .blur = 14, .color = draw.Color.black.withAlpha(0.16) }) catch |e| ui.fail(e);
+        ui.list.box(r, .{ .radius = 8, .fill = pal.elev, .border = look.raised(pal) }, .{ .dy = 4, .blur = 14, .color = draw.Color.black.withAlpha(0.16) }) catch |e| ui.fail(e);
         _ = put(ui, st, app.note, r.x + w / 2, r.y + 18, .middle, w - 24, pal.ink);
     }
 }

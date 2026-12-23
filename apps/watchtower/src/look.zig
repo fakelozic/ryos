@@ -208,9 +208,15 @@ pub fn buttonFace(ui: *Ui, pal: *const Pal, r: Rect, name: []const u8, ink: Colo
     _ = put(ui, style(.medium, 12.5), name, r.x + r.w / 2, r.y + r.h / 2, .middle, null, if (how == .off) pal.dim.withAlpha(0.6) else if (over and ink.eql(pal.txt)) pal.ink else ink);
 }
 
+/// The edge of what lies over the window: one pixel at every scale, lit from above.
+pub fn raised(pal: *const Pal) draw.Border {
+    // On a light one the shadow already hides half of what is faint.
+    return .lit(pal.pop, if (pal.light) 0.6 else 0.4);
+}
+
 /// What a menu or a dialog lies on.
 pub fn sheet(ui: *Ui, pal: *const Pal, r: Rect, radius: f32) void {
-    ui.list.box(r, .{ .radius = radius, .fill = pal.pop, .border = .{ .width = 1, .color = pal.track } }, .{ .dy = 14, .blur = 34, .color = Color.black.withAlpha(if (pal.light) 0.14 else 0.34) }) catch |e| ui.fail(e);
+    ui.list.box(r, .{ .radius = radius, .fill = pal.pop, .border = raised(pal) }, .{ .dy = 14, .blur = 34, .color = Color.black.withAlpha(if (pal.light) 0.14 else 0.34) }) catch |e| ui.fail(e);
 }
 
 /// The nearest place a device pixel starts, in logical pixels.
