@@ -13,13 +13,23 @@ for tool in bwrap mutter dbus-daemon pipewire wireplumber gst-launch-1.0; do
 done
 rm -rf "$out"; mkdir -p "$out/mutter" "$out/kwin"
 cp "$bin" "$out/mutter/folio"
-status=0
-"$root/scripts/window-sandbox.sh" "$out/mutter" /usr/bin/python3 -I /folio/tests/window/window_e2e.py || status=1
+# Side by side; each says its lines at the end.
+"$root/scripts/window-sandbox.sh" "$out/mutter" /usr/bin/python3 -I /folio/tests/window/window_e2e.py > "$out/mutter/said" 2>&1 &
+mutter=$!
+kwin=
 if command -v kwin_wayland > /dev/null && [ -e /dev/dri ]; then
   cp "$bin" "$out/kwin/folio"
-  FOLIO_GPU=1 FOLIO_COMPOSITOR=kwin "$root/scripts/window-sandbox.sh" "$out/kwin" /usr/bin/python3 -I /folio/tests/window/window_e2e.py || status=1
+  FOLIO_GPU=1 FOLIO_COMPOSITOR=kwin "$root/scripts/window-sandbox.sh" "$out/kwin" /usr/bin/python3 -I /folio/tests/window/window_e2e.py > "$out/kwin/said" 2>&1 &
+  kwin=$!
 else
   echo "SKIP  window checks on KWin: no kwin_wayland, or no GPU"
+fi
+status=0
+wait $mutter || status=1
+cat "$out/mutter/said"
+if [ -n "$kwin" ]; then
+  wait "$kwin" || status=1
+  cat "$out/kwin/said"
 fi
 echo "pictures and logs: $out"
 exit $status

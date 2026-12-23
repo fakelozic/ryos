@@ -5,7 +5,9 @@
 const std = @import("std");
 const Document = @import("Document.zig");
 const Editor = @import("Editor.zig");
-const Input = @import("input.zig").Input;
+const Shared = @import("Shared.zig");
+const input_mod = @import("input.zig");
+const Input = input_mod.Input;
 const Pick = @import("pick.zig").Pick;
 
 const testing = std.testing;
@@ -13,19 +15,25 @@ const gpa = testing.allocator;
 
 const Fixture = struct {
     doc: *Document,
+    shared: *Shared,
     ed: Editor,
 
     fn init(start: []const u8) !Fixture {
         const d = try gpa.create(Document);
         errdefer gpa.destroy(d);
         d.* = try .init(gpa, start);
-        return .{ .doc = d, .ed = .init(gpa, d) };
+        errdefer d.deinit();
+        const s = try gpa.create(Shared);
+        s.* = .init(gpa);
+        return .{ .doc = d, .shared = s, .ed = .init(gpa, d, s) };
     }
 
     fn deinit(f: *Fixture) void {
         f.ed.deinit();
         f.doc.deinit();
         gpa.destroy(f.doc);
+        f.shared.deinit();
+        gpa.destroy(f.shared);
     }
 
     fn text(f: *Fixture) []const u8 {
@@ -62,21 +70,6 @@ test "effects: save, save and quit, quit, and none" {
     try testing.expectEqual(Editor.Effect.none, try e.input(.chord('s', .{ .ctrl = true, .alt = true })));
     _ = try e.input(.named(.escape));
     try testing.expectEqual(Editor.Effect.none, try e.input(.chord('r', .{ .super = true })));
-    try testing.expectEqual(Editor.Effect.none, try e.input(.chord('z', .{ .ctrl = true })));
-}
-
-test "parse: one key, one command; nothing longer yet" {
-    const k = Input.Key;
-    try testing.expectEqual(Editor.Parse{ .command = .left }, Editor.parse(&.{k{ .char = 'h' }}));
-    try testing.expectEqual(Editor.Parse{ .command = .left }, Editor.parse(&.{k{ .named = .left }}));
-    try testing.expectEqual(Editor.Parse{ .command = .delete_char }, Editor.parse(&.{k{ .named = .delete }}));
-    try testing.expectEqual(Editor.Parse{ .command = .redo }, Editor.parse(&.{k{ .char = 'r', .mods = .{ .ctrl = true } }}));
-    try testing.expectEqual(Editor.Parse{ .command = .redo }, Editor.parse(&.{k{ .char = 'r', .mods = .{ .ctrl = true, .shift = true } }}));
-    try testing.expectEqual(Editor.Parse.invalid, Editor.parse(&.{k{ .char = 'r', .mods = .{ .alt = true } }}));
-    try testing.expectEqual(Editor.Parse.invalid, Editor.parse(&.{k{ .char = 'q' }}));
-    try testing.expectEqual(Editor.Parse.invalid, Editor.parse(&.{k{ .named = .tab }}));
-    try testing.expectEqual(Editor.Parse.invalid, Editor.parse(&.{ k{ .char = 'h' }, k{ .char = 'h' } }));
-    try testing.expectEqual(Editor.Parse{ .command = .cancel }, Editor.parse(&.{k{ .named = .escape }}));
 }
 
 test "say: messages that don't fit are cut at a character's end; wrote() says it like Vim" {
@@ -129,6 +122,30 @@ test "place: onto a boundary, off the line's end in Normal mode, anywhere in Ins
     e.place(2);
     try testing.expectEqual(@as(usize, 2), e.cursor);
     try testing.expectEqual(@as(usize, 2), e.column());
+}
+
+test "the column is the count of characters before the cursor, whatever they are" {
+    var prng: std.Random.DefaultPrng = .init(31);
+    const r = prng.random();
+    const parts = [_][]const u8{ "a", "plain words that go on for more than one step of the count, ", "\t", "\r", "e\u{301}", "\u{301}", "\u{65E5}", "\u{1F468}\u{200D}\u{1F469}", "\u{1F1EE}\u{1F1F3}" };
+    for (0..300) |_| {
+        var f: Fixture = try .init("first\n");
+        defer f.deinit();
+        const d = f.doc;
+        for (0..r.uintLessThan(usize, 25)) |_| {
+            // Anywhere, so that the gap is anywhere too.
+            const at = @max(6, d.floorBoundary(r.uintAtMost(usize, d.len())));
+            try d.replace(.{ .start = at, .end = at }, parts[r.uintLessThan(usize, parts.len)]);
+        }
+        var n: usize = 0;
+        var at: usize = 6;
+        while (true) : (n += 1) {
+            f.ed.cursor = at;
+            try testing.expectEqual(n, f.ed.column());
+            if (at == d.len()) break;
+            at = d.clusterEnd(at);
+        }
+    }
 }
 
 test "command line: what it shows, and Backspace by characters" {
@@ -264,15 +281,17 @@ test "out of memory while typing leaves a consistent editor" {
 fn typingUnderPressure(a: std.mem.Allocator) !void {
     var d: Document = try .init(a, "one\r\ntwo\r\n");
     defer d.deinit();
-    var e: Editor = .init(a, &d);
+    var shared: Shared = .init(a);
+    defer shared.deinit();
+    var e: Editor = .init(a, &d, &shared);
     defer e.deinit();
-    const inputs = [_]Input{ .{ .text = "jA" }, .{ .text = "i" }, .{ .text = "x\xffy" }, .named(.enter), .named(.backspace), .named(.escape), .{ .text = "x:w" }, .named(.enter), .{ .text = "u" } };
+    const inputs = [_]Input{ .{ .text = "jA" }, .{ .text = "i" }, .{ .text = "x\xffy" }, .named(.enter), .named(.backspace), .named(.escape), .{ .text = "x:w" }, .named(.enter), .{ .text = "u" }, .{ .text = "vjdp.yyP3x" }, .{ .text = "ofoo" }, .named(.left), .{ .text = "b" }, .named(.escape), .{ .text = "2./o" }, .named(.enter), .{ .text = "ciwz" }, .named(.escape), .{ .text = "V~uJ" } };
     for (inputs) |in| {
         const before = d.version;
         _ = e.input(in) catch |err| {
             // Whatever the editor did, the document is whole and the cursor on it.
             try testing.expect(e.cursor <= d.len());
-            try testing.expect(d.version == before or d.version == before + 1);
+            try testing.expect(d.version >= before);
             return err;
         };
     }
@@ -280,58 +299,191 @@ fn typingUnderPressure(a: std.mem.Allocator) !void {
 
 // ── Fuzzing ──
 
-/// Random keys and text into an editor; after each input, the rules hold. `pick` decides
-/// everything: the fuzzer or a seeded random.
+const starts = [_][]const u8{
+    "",
+    "a\nb\n",
+    "one\r\ntwo\r\n\r\nthree",
+    "e\u{301}\u{1F468}\u{200D}\u{1F469}\n\n",
+    "\xEF\xBB\xBFx\ny\r\nz",
+    "\t \n",
+    "    if (a[0] == 'x') {\n        f(\"a b\");\n    }\n\n\n  - one two, three\n",
+    "\u{5E9}\u{5DC} a.b\n\u{1F1EE}\u{1F1F3}\u{1F1EE}\u{1F1F3}\r\n   \r\n",
+};
+
+/// Every key of Normal and Visual mode, and text for Insert, the prompts and the parser's edges.
+const texts = [_][]const u8{
+    "h",       "j",         "k",           "l",  "w",    "b",  "e",  "W",  "B",    "E",    "0",   "^",  "$",  "gg",  "G",  "ge", "gj",   "gk",     "gv",   "g",
+    "f",       "t",         "F",           "T",  ";",    ",",  "%",  "{",  "}",    "+",    "-",   "_",  "n",  "N",   "*",  "#",  "/",    "?",      "/o\r", "?a\r",
+    "d",       "c",         "y",           "dd", "cc",   "yy", "D",  "C",  "Y",    "x",    "X",   "s",  "S",  "r",   "J",  "~",  "p",    "P",      ".",    "u",
+    "i",       "a",         "I",           "A",  "o",    "O",  "v",  "V",  "iw",   "aw",   "ip",  "ap", "i(", "a\"", "i'", "i{", "\"_",  "\"0",    "\"+",  "2",
+    "3",       "7",         "99999999999", "z",  "zt",   "Z",  "ZZ", "m",  "q",    "Q",    ">",   "<",  "=",  "!",   ":",  ":w", ":3\r", ":noh\r", "\r",   "ab",
+    "é",
+    "\u{301}", "\u{1F600}", "\u{200D}",    "\n", "\r\n", " ",  "  ", "\t", "\xff", "\x00", "ihi", ":q", "(",  ")",   "\"",
+};
+
+/// Random keys, text, clicks, pastes and switches of the Vim keys into an editor; after each, the
+/// rules hold, and in the end undo leads back to the start. `pick` decides everything: the fuzzer
+/// or a seeded random.
 fn editorRun(pick: Pick, steps: usize) !void {
-    const starts = [_][]const u8{ "", "a\nb\n", "one\r\ntwo\r\n\r\nthree", "e\u{301}\u{1F468}\u{200D}\u{1F469}\n\n", "\xEF\xBB\xBFx\ny\r\nz", "\t \n" };
-    const texts = [_][]const u8{ "h", "j", "k", "l", "i", "a", "x", "u", ":", "w", "q", "!", "ab", "é", "\u{301}", "\u{1F600}", "\u{200D}", "\r", "\n", " ", "\xff", "Q", "ihi", ":q" };
-    const named = std.enums.values(@import("input.zig").Named);
+    const named = std.enums.values(input_mod.Named);
     const start = starts[pick.below(starts.len)];
     var d: Document = try .init(gpa, start);
     defer d.deinit();
-    var e: Editor = .init(gpa, &d);
+    // A huge count (`99999999999O`) makes one step so big that the ones before it are dropped.
+    d.history_limit = std.math.maxInt(usize);
+    var shared: Shared = .init(gpa);
+    defer shared.deinit();
+    var e: Editor = .init(gpa, &d, &shared);
     defer e.deinit();
     e.view_rows = pick.atMost(0, 4);
+    if (pick.below(4) == 0) {
+        shared.vim_keys = false;
+        try e.vimChanged();
+    }
+    // The last few inputs, printed when a rule breaks.
+    var said: [12][80]u8 = @splat(@splat(0));
+    var count: usize = 0;
+    errdefer for (0..@min(count, said.len)) |i| {
+        std.debug.print("{s}\n", .{std.mem.sliceTo(&said[(count - @min(count, said.len) + i) % said.len], 0)});
+    };
     for (0..steps) |_| {
         if (pick.stop()) break;
-        const in: Input = switch (pick.below(3)) {
-            0 => .{ .text = texts[pick.below(texts.len)] },
-            1 => .named(named[pick.below(named.len)]),
-            else => .chord(([_]u21{ 'r', 's', 'x' })[pick.below(3)], .{ .ctrl = pick.flip(), .alt = pick.flip() }),
-        };
-        const effect = try e.input(in);
-        // Whatever the effect, the app's answer is the same in this test: saves succeed.
-        if (effect == .save) d.markSaved(d.state);
+        said[count % said.len] = @splat(0);
+        const note = &said[count % said.len];
+        count += 1;
+        const anywhere = pick.below(d.len() + 3);
+        switch (pick.below(12)) {
+            0...4 => {
+                const t = texts[pick.below(texts.len)];
+                tell(note, "{t} {d}..{?d}: \"{f}\"", .{ e.mode, e.cursor, e.anchor, std.zig.fmtString(t) });
+                try send(&e, .{ .text = t });
+            },
+            5...7 => |kind| {
+                const mods: input_mod.Mods = .{ .ctrl = kind == 7 or pick.below(4) == 0, .shift = pick.below(5) == 0, .alt = pick.below(12) == 0 };
+                const k: Input.Key = if (kind == 7) .{ .char = "acdfghrsuvwxyz["[pick.below(15)], .mods = mods } else .{ .named = named[pick.below(named.len)], .mods = mods };
+                tell(note, "{t} {d}..{?d}: key {?t} '{u}' ctrl {} shift {} alt {}", .{ e.mode, e.cursor, e.anchor, k.named, @max(k.char, ' '), mods.ctrl, mods.shift, mods.alt });
+                try send(&e, .{ .key = k });
+            },
+            8 => {
+                const extend = pick.flip();
+                tell(note, "{t} {d}..{?d}: click {d} {}", .{ e.mode, e.cursor, e.anchor, anywhere, extend });
+                e.click(anywhere, extend);
+            },
+            9 => {
+                tell(note, "{t} {d}..{?d}: drag {d}", .{ e.mode, e.cursor, e.anchor, anywhere });
+                e.dragTo(anywhere);
+            },
+            10 => {
+                tell(note, "{t} {d}..{?d}: double click {d}", .{ e.mode, e.cursor, e.anchor, anywhere });
+                e.selectAt(anywhere, if (pick.flip()) .word else .line);
+            },
+            else => if (pick.below(20) == 0) {
+                tell(note, "{t} {d}..{?d}: Vim keys", .{ e.mode, e.cursor, e.anchor });
+                shared.vim_keys = !shared.vim_keys;
+                try e.vimChanged();
+            } else if (pick.below(5) == 0) {
+                const f = starts[pick.below(starts.len)];
+                tell(note, "{t} {d}..{?d}: the file is now \"{f}\"", .{ e.mode, e.cursor, e.anchor, std.zig.fmtString(f) });
+                try e.takeFile(f);
+                const now = try d.copy(gpa, .{ .start = 0, .end = d.len() });
+                defer gpa.free(now);
+                try testing.expectEqualStrings(if (std.mem.startsWith(u8, f, "\xEF\xBB\xBF")) f[3..] else f, now);
+            } else {
+                const t = texts[pick.below(texts.len)];
+                tell(note, "{t} {d}..{?d}: paste \"{f}\"", .{ e.mode, e.cursor, e.anchor, std.zig.fmtString(t) });
+                try e.pasted(t, .{ .how = .here });
+            },
+        }
         try checkRules(&e);
+        // Many steps with a huge count: nothing is dropped here, so it would fill the memory.
+        if (d.history_bytes > 256 << 20) break;
+        const all = try d.copy(gpa, .{ .start = 0, .end = @min(d.len(), 4000) });
+        defer gpa.free(all);
+        if (all.len < 4000) try testing.expect(std.unicode.utf8ValidateSlice(all));
     }
-    // Leave Insert and the `:` line, then undo everything: back to the start.
-    _ = try e.input(.named(.escape));
-    _ = try e.input(.named(.escape));
+    // Leave whatever mode it is, then undo everything: back to the start.
+    for (0..3) |_| _ = try e.input(.named(.escape));
     while (try d.undo()) |_| {}
     const all = try d.copy(gpa, .{ .start = 0, .end = d.len() });
     defer gpa.free(all);
     const body = if (std.mem.startsWith(u8, start, "\xEF\xBB\xBF")) start[3..] else start;
     try testing.expectEqualStrings(body, all);
+    while (try d.redo()) |_| {}
+}
+
+fn tell(note: *[80]u8, comptime fmt: []const u8, args: anytype) void {
+    var w: std.Io.Writer = .fixed(note[0..79]);
+    w.print(fmt, args) catch {};
+}
+
+/// An input, and what an app does for it: saves succeed, the clipboard holds a small text.
+fn send(e: *Editor, in: Input) !void {
+    var rest: ?Input = in;
+    while (rest) |now| {
+        const got = try e.step(now);
+        rest = if (got.rest.len > 0) .{ .text = got.rest } else null;
+        switch (got.effect) {
+            .save => e.doc.markSaved(e.doc.state),
+            .paste => |p| try e.pasted("p\r\nq", p),
+            else => {},
+        }
+    }
 }
 
 fn checkRules(e: *const Editor) !void {
     const d = e.doc;
     try testing.expect(e.cursor <= d.len());
     try testing.expect(d.isBoundary(e.cursor));
-    if (e.mode == .normal) {
-        const r = d.lineRange(d.lineOf(e.cursor));
-        try testing.expect(e.cursor < r.end or r.start == r.end);
-        try testing.expectEqual(@as(u32, 0), d.depth);
-    } else if (e.mode == .insert) {
-        try testing.expectEqual(@as(u32, 1), d.depth);
+    if (e.anchor) |a| try testing.expect(a <= d.len() and d.isBoundary(a));
+    if (e.selection()) |r| try testing.expect(r.start <= r.end and r.end <= d.len() and d.isBoundary(r.start) and d.isBoundary(r.end));
+    switch (e.mode) {
+        .normal => {
+            const r = d.lineRange(d.lineOf(e.cursor));
+            try testing.expect(e.cursor < r.end or r.start == r.end);
+            try testing.expect(e.anchor == null);
+            try testing.expectEqual(@as(u32, 0), d.depth);
+        },
+        .visual, .visual_line => {
+            try testing.expect(e.anchor != null);
+            try testing.expectEqual(@as(u32, 0), d.depth);
+        },
+        // Between two undo steps, or in one.
+        .insert => {
+            try testing.expect(d.depth == 0 or (d.depth == 1 and e.shared.vim_keys));
+            try testing.expect(e.anchor == null or e.anchor.? != e.cursor);
+        },
+        .command => {},
     }
-    try testing.expectEqual(@as(usize, 0), e.pending.len);
+    if (e.mode != .normal and !e.mode.selects()) try testing.expectEqual(0, e.pending.items.len);
+    if (!e.shared.vim_keys) try testing.expect(e.mode == .insert or e.mode == .command);
     try testing.expect(e.message.len <= e.message.buf.len);
+}
+
+test "a file that changed goes in as one step to undo, and the cursor stays with its text" {
+    var f: Fixture = try .init("one\ntwo\nthree\n");
+    defer f.deinit();
+    const e = &f.ed;
+    _ = try e.input(.{ .text = "Gkl" });
+    try testing.expectEqual(9, e.cursor);
+    try e.takeFile("\xEF\xBB\xBFzero\none\n2\nthree\n");
+    try testing.expectEqualStrings("zero\none\n2\nthree\n", f.text());
+    try testing.expect(f.doc.bom);
+    try testing.expectEqual('h', f.doc.byteAt(e.cursor));
+    _ = try e.input(.{ .text = "u" });
+    try testing.expectEqualStrings("one\ntwo\nthree\n", f.text());
+    // In the part that is new, the line and the column stay.
+    _ = try e.input(.{ .text = "gg0jl" });
+    try e.takeFile("one\ntwelve\nthree\n");
+    try testing.expectEqual(5, e.cursor);
+    // The text it is: nothing to undo.
+    const before = f.doc.version;
+    try e.takeFile("one\ntwelve\nthree\n");
+    try testing.expectEqual(before, f.doc.version);
 }
 
 test "editor: random inputs keep the cursor rules and undo back to the start" {
     var prng: std.Random.DefaultPrng = .init(0xed17);
-    for (0..300) |_| try editorRun(.{ .random = prng.random() }, 120);
+    for (0..2000) |_| try editorRun(.{ .random = prng.random() }, 100);
 }
 
 test "fuzz: the editor's input" {
@@ -340,4 +492,156 @@ test "fuzz: the editor's input" {
 
 fn fuzzEditor(_: void, smith: *testing.Smith) anyerror!void {
     try editorRun(.{ .smith = smith }, 400);
+}
+
+test "the app's own `:` commands come back with their argument, shortened as Vim shortens them" {
+    var doc: Document = try .init(testing.allocator, "a\n");
+    defer doc.deinit();
+    var shared: Shared = .init(testing.allocator);
+    defer shared.deinit();
+    var e: Editor = .init(testing.allocator, &doc, &shared);
+    defer e.deinit();
+    const Name = Editor.Command.Name;
+    for ([_]struct { []const u8, Name, bool, []const u8 }{
+        .{ "bn", .next, false, "" },
+        .{ "bnext", .next, false, "" },
+        .{ "bp", .previous, false, "" },
+        .{ "bNext", .previous, false, "" },
+        .{ "qa!", .quit_all, true, "" },
+        .{ "wa", .write_all, false, "" },
+        .{ "xa", .write_quit_all, false, "" },
+        .{ "e a b.md", .edit, false, "a b.md" },
+        .{ "edit! x", .edit, true, "x" },
+        .{ "new day/one.md", .new, false, "day/one.md" },
+        .{ "font inter", .font, false, "inter" },
+        .{ "font", .font, false, "" },
+        .{ "colo  rose pine ", .theme, false, "rose pine" },
+        .{ "Zen", .zen, false, "" },
+        .{ "Ex", .explore, false, "" },
+        .{ "help", .help, false, "" },
+        .{ "se nonu", .set, false, "nonu" },
+    }) |c| {
+        _ = try e.input(.{ .text = ":" });
+        _ = try e.input(.{ .text = c[0] });
+        const got = (try e.input(.named(.enter))).command;
+        try testing.expectEqual(c[1], got.name);
+        try testing.expectEqual(c[2], got.force);
+        try testing.expectEqualStrings(c[3], got.argument);
+        try testing.expect(e.idle());
+    }
+    _ = try e.input(.{ .text = ":w other name.md" });
+    const s = (try e.input(.named(.enter))).save;
+    try testing.expectEqualStrings("other name.md", s.to.?);
+    for ([_][]const u8{ ":bn x", ":qa now", ":q x" }) |line| {
+        _ = try e.input(.{ .text = line });
+        try testing.expectEqual(Editor.Effect.none, try e.input(.named(.enter)));
+        try testing.expect(std.mem.startsWith(u8, e.message.text(), "E488"));
+    }
+    // Nothing that is half done counts as idle.
+    for ([_][]const u8{ "d", "3", "v", ":", "i" }) |keys| {
+        _ = try e.input(.{ .text = keys });
+        try testing.expect(!e.idle());
+        _ = try e.input(.named(.escape));
+        try testing.expect(e.idle());
+    }
+}
+
+test "a word put in after an indent goes there, not into the line below" {
+    for ([_]bool{ true, false }) |vim_keys| {
+        var f: Fixture = try .init("    a\nbbb\n");
+        defer f.deinit();
+        const e = &f.ed;
+        f.shared.vim_keys = vim_keys;
+        try e.vimChanged();
+        if (vim_keys) _ = try e.input(.{ .text = "A" }) else _ = try e.input(.named(.end));
+        _ = try e.input(.named(.enter));
+        try testing.expectEqualStrings("    a\n    \nbbb\n", f.text());
+        try e.insertWord("#sea");
+        try testing.expectEqualStrings("    a\n    #sea\nbbb\n", f.text());
+        try testing.expectEqual(14, e.cursor);
+    }
+}
+
+test "the next match is selected right, also when an indent goes on the way" {
+    var f: Fixture = try .init("    a\nxx sea\n");
+    defer f.deinit();
+    const e = &f.ed;
+    f.shared.vim_keys = false;
+    try e.vimChanged();
+    try f.shared.needle.appendSlice(gpa, "sea");
+    _ = try e.input(.named(.end));
+    _ = try e.input(.named(.enter));
+    _ = try e.input(.chord('g', .{ .ctrl = true }));
+    try testing.expectEqualStrings("    a\n\nxx sea\n", f.text());
+    const r = e.selection().?;
+    try testing.expectEqualStrings("sea", f.doc.slice(r));
+}
+
+test "a task made on a new line keeps the indent the line got" {
+    var f: Fixture = try .init("- a\n    - [ ] b\nc\n");
+    defer f.deinit();
+    const e = &f.ed;
+    _ = try e.input(.{ .text = "jA" });
+    _ = try e.input(.named(.enter));
+    try testing.expectEqual(null, e.hold());
+    try testing.expectEqualStrings("- a\n    - [ ] b\n    \nc\n", f.text());
+    try testing.expectEqual(20, e.cursor);
+}
+
+test "a number is a line, however big, and nothing else is" {
+    var f: Fixture = try .init("a\nb\nc");
+    defer f.deinit();
+    const e = &f.ed;
+    // Vim's "one line on" isn't here, so it must not mean "line 1".
+    const lines = [_]struct { []const u8, usize }{ .{ ":2", 2 }, .{ ":99999999999999999999999", 4 }, .{ ":+1", 4 }, .{ ":1_0", 4 }, .{ ":-1", 4 } };
+    for (lines, 0..) |l, i| {
+        _ = try e.input(.{ .text = l[0] });
+        _ = try e.input(.named(.enter));
+        try testing.expectEqual(l[1], e.cursor);
+        try testing.expectEqual(i > 1, e.message.kind == .err);
+    }
+}
+
+test "a huge count on a line with a very long indent ends" {
+    const start = try gpa.alloc(u8, 1 << 20);
+    defer gpa.free(start);
+    @memset(start, '\t');
+    start[start.len - 1] = 'a';
+    var d: Document = try .init(gpa, start);
+    defer d.deinit();
+    var shared: Shared = .init(gpa);
+    defer shared.deinit();
+    var e: Editor = .init(gpa, &d, &shared);
+    defer e.deinit();
+    // Every line's indent goes again when the next one comes, so the text hardly grows.
+    try send(&e, .{ .text = "9000000o" });
+    try send(&e, .named(.escape));
+    try testing.expect(std.mem.find(u8, e.message.text(), "too much") != null);
+    try testing.expect(d.lineCount() > 100);
+    while (try d.undo()) |_| {}
+    try testing.expectEqualStrings(start, d.slice(.{ .start = 0, .end = d.len() }));
+}
+
+test "a huge count takes no more memory than a file and its undo may, and is one step to undo" {
+    // Each repeated line of the first two takes the blanks of the one before away: once an edit of its own per line.
+    for ([_][2][]const u8{
+        .{ "  a\n", "200000Ob" }, .{ "  a\n", "200000O" },    .{ "a\n", "200000ob" }, .{ "a\n", "99999999O" },
+        .{ "a\n", "99999999i" },  .{ "a b\n", "99999999ix" },
+    }) |c| {
+        var d: Document = try .init(gpa, c[0]);
+        defer d.deinit();
+        var shared: Shared = .init(gpa);
+        defer shared.deinit();
+        var e: Editor = .init(gpa, &d, &shared);
+        defer e.deinit();
+        try send(&e, .{ .text = c[1] });
+        try send(&e, .named(.escape));
+        try testing.expect(d.len() <= Editor.max_text + 100);
+        try testing.expect(d.history_bytes < 5 * d.len() + 10_000);
+        if (std.mem.startsWith(u8, c[1], "2")) try testing.expect(d.lineCount() > 200_000);
+        while (try d.undo()) |_| {}
+        const all = try d.copy(gpa, .{ .start = 0, .end = d.len() });
+        defer gpa.free(all);
+        try testing.expectEqualStrings(c[0], all);
+    }
 }

@@ -1,0 +1,1548 @@
+# What a real nvim did with random keys: zig build vim-compare -- record FILE 101 260
+
+new
+start "    (b c) {m} ( x1(b c)\n\n.  two \nabtwo\n  \n <t> {m}"
+input ia <Esc> u0
+register "R-r"
+input "O""x"<Esc> "n" "2""r""Q" "2""B" "b"
+input <Esc>
+expect text "    x\n    (b c) {m} ( x1(b c)\n\n.  two \nabtwo\n  \n <t> {m}"
+expect cursor 0
+expect register "R-r"
+
+new
+start "ab \n\n--\n) [k] foo_bar . )\n-- ( "
+input ia <Esc> u0
+register "R-r"
+input "d""a""w" "#" "1""d"","
+input <Esc>
+expect text "\n\n--\n) [k] foo_bar . )\n-- ( "
+expect cursor 0
+expect register "ab "
+
+new
+start "\né  \"q r\"\n  \n  \n(b c) don't a.b <t>"
+input ia <Esc> u0
+register "R-r"
+input "P" "3""c""c""é"<Del><Esc> "W" "I""2""Z""2"<Esc> "2""e" "N" "y""i""p" "w"
+input <Esc>
+expect text "é  \n2Z2(b c) don't a.b <t>"
+expect cursor 5
+expect register "é  \n2Z2(b c) don't a.b <t>\n"
+
+new
+start "( --  's'  (b c) a\n\"q r\"\n)don't `c` --\ntwo édon't \"q r\" {m} \n("
+input ia <Esc> u0
+register "R-r"
+input "," "x" "b" "d""a""B" "P" "2""P" <Del> "3""j" "h"
+input <Esc>
+expect text " --  's'  (b c) a\n\"q r\"\n)don't `c` --\ntwo édon't \"q r\" {m{m}{m} \n("
+expect cursor 66
+expect register "}"
+
+new
+start "foo_bar  [k]  (b c). ."
+input ia <Esc> u0
+register "R-r"
+input "2""A""2"<BS><Enter>"x"<Esc> "V""N"<Esc> "r""Q" "p" "c""b"<C-u><Esc>
+input <Esc>
+expect text "foo_bar  [k]  (b c). .\nx\nr"
+expect cursor 25
+expect register "-"
+
+new
+start "two  , don'ta\na a.b The-- <t>\n\nThe ab  --\n-- two two[k]  a\n's'(b c) a <t>\n    The"
+input ia <Esc> u0
+register "R-r"
+input "1""."
+input <Esc>
+expect text "atwo  , don'ta\na a.b The-- <t>\n\nThe ab  --\n-- two two[k]  a\n's'(b c) a <t>\n    The"
+expect cursor 0
+expect register "R-r"
+
+new
+start "-- --two ab  ("
+input ia <Esc> u0
+register "R-r"
+input "y""i""]"
+input <Esc>
+expect text "-- --two ab  ("
+expect cursor 0
+expect register "R-r"
+
+new
+start "The a.b"
+input ia <Esc> u0
+register "R-r"
+input "P" "V""g""g""d" "i""w""é""Z"<C-u><Esc>
+input <Esc>
+expect text ""
+expect cursor 0
+expect register "R-rThe a.b\n"
+
+new
+start "-- (b c)  one ( (\n  ab\n    {m}\n(b c) (b c) .\nx1 one \n ,\n`c`"
+input ia <Esc> u0
+register "R-r"
+input "i"<Esc> <BS> "y""k"
+input <Esc>
+expect text "-- (b c)  one ( (\n  ab\n    {m}\n(b c) (b c) .\nx1 one \n ,\n`c`"
+expect cursor 0
+expect register "R-r"
+
+new
+start "a é<t> two [k]\n\ndon't \"q r\"\n{m} `c`  é a \n  two  \"q r\"a <t>The\ntwo two (b c)two\né<t> `c`"
+input ia <Esc> u0
+register "R-r"
+input <C-r> "A""é"".""y"<Left><Esc> "y""i""'" <C-r> "V"<Up>"o" "3""r""é"
+input <Esc>
+expect text "éééééééééééééééééé\n\ndon't \"q r\"\n{m} `c`  é a \n  two  \"q r\"a <t>The\ntwo two (b c)two\né<t> `c`"
+expect cursor 0
+expect register "R-r"
+
+new
+start "[k] [k] {m}  é\n  {m} [k]foo_bar ab\n) foo_bar éThe \n,\n    `c`é\n\"q r\"{m}  -- <t> é\nx1"
+input ia <Esc> u0
+register "R-r"
+input "s"<Enter>"y"<Esc> "1""0""t""b" "4""p"
+input <Esc>
+expect text "\ny[[[[k] [k] {m}  é\n  {m} [k]foo_bar ab\n) foo_bar éThe \n,\n    `c`é\n\"q r\"{m}  -- <t> é\nx1"
+expect cursor 5
+expect register "["
+
+new
+start "\"q r\" `c` é\na )  é--\n    x1  `c` a{m} é \n\n    a.b"
+input ia <Esc> u0
+register "R-r"
+input "4""d""a""]"
+input <Esc>
+expect text "\"q r\" `c` é\na )  é--\n    x1  `c` a{m} é \n\n    a.b"
+expect cursor 0
+expect register "R-r"
+
+new
+start "  é  )[k] [k]\n  "
+input ia <Esc> u0
+register "R-r"
+input <C-r> "u" "n" "3""y""j"
+input <Esc>
+expect text "  é  )[k] [k]\n  "
+expect cursor 0
+expect register "  é  )[k] [k]\n  \n"
+
+new
+start "  two {m} (  foo_bar<t>\né <t>) ,\n,(\n`c` \"q r\" 's'  ab\n[k] x1  \"q r\" foo_bar ( \n[k] <t> 's'foo_bar{m}"
+input ia <Esc> u0
+register "R-r"
+input "+" "S""2""é"" "<Esc>
+input <Esc>
+expect text "  two {m} (  foo_bar<t>\n2é \n,(\n`c` \"q r\" 's'  ab\n[k] x1  \"q r\" foo_bar ( \n[k] <t> 's'foo_bar{m}"
+expect cursor 27
+expect register "é <t>) ,\n"
+
+new
+start "ab x1 `c` .)\n  `c`  {m}The\na"
+input ia <Esc> u0
+register "R-r"
+input "?""n""o""p""e"<Enter> "2""n" "V""d"
+input <Esc>
+expect text "  `c`  {m}The\na"
+expect cursor 0
+expect register "ab x1 `c` .)\n"
+
+new
+start "  "
+input ia <Esc> u0
+register "R-r"
+input "u" "C"<Esc> "{" "/""a"<Enter> "i"<Del><Esc>
+input <Esc>
+expect text ""
+expect cursor 0
+expect register "  "
+
+new
+start "é  a.\n[k]x1 \"q r\"  don't ( \n <t>\n\n--  . <t>"
+input ia <Esc> u0
+register "R-r"
+input "i"<Left><End>"Z"<BS><Esc>
+input <Esc>
+expect text "é  a.\n[k]x1 \"q r\"  don't ( \n <t>\n\n--  . <t>"
+expect cursor 5
+expect register "R-r"
+
+new
+start ".  --"
+input ia <Esc> u0
+register "R-r"
+input "1""d""a""b"
+input <Esc>
+expect text ".  --"
+expect cursor 0
+expect register "R-r"
+
+new
+start "\n    two  The  \"q r\" a.b The\n  \n\n  \n`c`\n--  one"
+input ia <Esc> u0
+register "R-r"
+input "~" "o"<Esc>
+input <Esc>
+expect text "\n\n    two  The  \"q r\" a.b The\n  \n\n  \n`c`\n--  one"
+expect cursor 1
+expect register "R-r"
+
+new
+start "x1 -- \n\n    {m} ( \n<t> \"q r\" ( don't {m}\n  {m} two\"q r\"  The"
+input ia <Esc> u0
+register "R-r"
+input "s""x""2""w"<Enter><Esc> "V""0"
+input <Esc>
+expect text "x2w\n1 -- \n\n    {m} ( \n<t> \"q r\" ( don't {m}\n  {m} two\"q r\"  The"
+expect register "x"
+
+new
+start "\na The  ab , {m}\na a.b (b c)é"
+input ia <Esc> u0
+register "R-r"
+input "}" "p"
+input <Esc>
+expect text "\na The  ab , {m}\na a.b (b c)éR-r"
+expect cursor 32
+expect register "R-r"
+
+new
+start "  \n    The\n's'  (b c) (b c) one\n<t> \"q r\" a\n  --  (b c)  The`c`"
+input ia <Esc> u0
+register "R-r"
+input "3""o"<Esc> "$" "3""0""y""4""g""g" "d""4""i""w" "2""e"
+input <Esc>
+expect text "  \n\n\ns'  (b c) (b c) one\n<t> \"q r\" a\n  --  (b c)  The`c`"
+expect cursor 9
+expect register "\n    The\n'"
+
+new
+start "two\n  \n's'\n<t>  {m}\n\n    a"
+input ia <Esc> u0
+register "R-r"
+input "d""a""'" "3""{" "^" "2""b" "1""d""d" "g""e"
+input <Esc>
+expect text "  \n's'\n<t>  {m}\n\n    a"
+expect cursor 0
+expect register "two\n"
+
+new
+start "  \n`c` "
+input ia <Esc> u0
+register "R-r"
+input "?""o"<Enter> "r""Q" "d""2""0""k" "2""P"
+input <Esc>
+expect text "R-rR-rQ \n`c` "
+expect cursor 5
+expect register "R-r"
+
+new
+start ". two  . 's' (\n[k] ab \"q r\"(b c)\n\ndon't\n  \"q r\" (b c) one . 's'"
+input ia <Esc> u0
+register "R-r"
+input "1""f""a" "y""a""b" "g""e" "y""k" "*" <Home> "V""i""[""o" "d""l" "J"
+input <Esc>
+expect text ". two  . 's' (\n[] ab \"q r\"(b c)\ndon't\n  \"q r\" (b c) one . 's'"
+expect cursor 30
+expect register "k"
+
+new
+start "foo_bar ( <t>\n( \n, The é"
+input ia <Esc> u0
+register "R-r"
+input ";" "y""i""(" "~" "c""c""y"<Home><Esc> "w" "d""d"
+input <Esc>
+expect text "y\n, The é"
+expect cursor 2
+expect register "( \n"
+
+new
+start "one one\"q r\"\nfoo_bar x1"
+input ia <Esc> u0
+register "R-r"
+input "d""a""p" <Del>
+input <Esc>
+expect text ""
+expect cursor 0
+expect register "one one\"q r\"\nfoo_bar x1\n"
+
+new
+start "don't aba\"q r\"\nx1  one {m}\n\"q r\" aThe 's' a.b \n(b c) 's'\n{m}<t> -- \n-- <t> <t> [k]don't"
+input ia <Esc> u0
+register "R-r"
+input "," "2""c""c"<Esc> "*" "r""é"
+input <Esc>
+expect text "\n\"q r\" aThe 's' a.b \n(b c) 's'\n{m}<t> -- \n-- <t> <t> [k]don't"
+expect cursor 0
+expect register "don't aba\"q r\"\nx1  one {m}\n"
+
+new
+start " two ab  a.b\n. foo_bar )\nx1 `c`\n,  `c` ) (b c)\n( <t>  ( `c` (\n\n    .  a.b"
+input ia <Esc> u0
+register "R-r"
+input "y""a""{" "," "E"
+input <Esc>
+expect text " two ab  a.b\n. foo_bar )\nx1 `c`\n,  `c` ) (b c)\n( <t>  ( `c` (\n\n    .  a.b"
+expect cursor 3
+expect register "R-r"
+
+new
+start "  ) a `c`\na.ba.b  \"q r\" ab \n(b c) two\n  )  ab  .  <t> {m}"
+input ia <Esc> u0
+register "R-r"
+input "w" "4""r"<Enter> "V""i""B""d" "s"<Esc>
+input <Esc>
+expect text "  \n  `c`\na.ba.b  \"q r\" ab \n(b c) two\n  )  ab  .  <t> {"
+expect cursor 53
+expect register "}"
+
+new
+start "    ( a.b\na  one<t>[k]a.b \none \n\n {m} (b c)--\n\n  "
+input ia <Esc> u0
+register "R-r"
+input "p"
+input <Esc>
+expect text " R-r   ( a.b\na  one<t>[k]a.b \none \n\n {m} (b c)--\n\n  "
+expect cursor 3
+expect register "R-r"
+
+new
+start "<t>two\n    x1 foo_bar --\n{m}\none (b c) <t> éa\n  foo_bar\n--[k]  ab -- x1"
+input ia <Esc> u0
+register "R-r"
+input "w" "$" "1""a""w"<Esc> "2""A""2"<Esc> "1""0""D"
+input <Esc>
+expect text "<t>twow2"
+expect cursor 7
+expect register "2\n    x1 foo_bar --\n{m}\none (b c) <t> éa\n  foo_bar\n--[k]  ab -- x1"
+
+new
+start ", [k]  ,`c`\n  {m}  {m}\n(b c)\n  \n\ndon't"
+input ia <Esc> u0
+register "R-r"
+input "?""n""o""p""e"<Enter> "4""p" "1""p" "." "r""é" "S"<BS><Esc> "j" "3""d""i""{" "3""P"
+input <Esc>
+expect text "\n,R-rR-rR-rR-rR-rR-é [k]  ,`c`\n,R-rR-rR-rR-rR-rR-é [k]  ,`c`\n,R-rR-rR-rR-rR-rR-é [k]  ,`c`\n  {m}  {m}\n(b c)\n  \n\ndon't"
+expect cursor 1
+expect register ",R-rR-rR-rR-rR-rR-é [k]  ,`c`\n"
+
+new
+start " ) \n  "
+input ia <Esc> u0
+register "R-r"
+input "c""w"<Right><Esc> "d""a""\""
+input <Esc>
+expect text ") \n  "
+expect cursor 0
+expect register " "
+
+new
+start "-- 's' ( a.b )"
+input ia <Esc> u0
+register "R-r"
+input "P" "3""O""w"<Esc>
+input <Esc>
+expect text "w\nw\nw\nR-r-- 's' ( a.b )"
+expect cursor 4
+expect register "R-r"
+
+new
+start "[k] (b c) .\n\n\n( The  's' ) ab\n  ab"
+input ia <Esc> u0
+register "R-r"
+input "l" "{" "4""0""d"<Home> "X"
+input <Esc>
+expect text "[k] (b c) .\n\n\n( The  's' ) ab\n  ab"
+expect cursor 0
+expect register "R-r"
+
+new
+start "( , é "
+input ia <Esc> u0
+register "R-r"
+input "3""W" "4""p" "{" "V""k""2""b""d" "u" "d""w" "3""d""a""w" "S"<Enter>"x"<Left><Esc> "P"
+input <Esc>
+expect text "\n-rR-rR-rR-r\nx"
+expect cursor 1
+expect register "-rR-rR-rR-r\n"
+
+new
+start "  \n)(b c)`c` foo_bar "
+input ia <Esc> u0
+register "R-r"
+input "." "r""é" "r"<Enter> "4""r"" " "2"" " "4""k"
+input <Esc>
+expect text "\n\n)(b c)`c` foo_bar "
+expect cursor 0
+expect register "R-r"
+
+new
+start "one  one don't"
+input ia <Esc> u0
+register "R-r"
+input "{" "2""F"" " "d""N" "P" "2""r""é" "l" "P"
+input <Esc>
+expect text "R-ééR-rne  one don't"
+expect cursor 8
+expect register "R-r"
+
+new
+start "  \none\n's''s''s'\n\n's' (  a ab\n"
+input ia <Esc> u0
+register "R-r"
+input "o"<Esc>
+input <Esc>
+expect text "  \n\none\n's''s''s'\n\n's' (  a ab\n"
+expect cursor 3
+expect register "R-r"
+
+new
+start "<t>'s' [k]é"
+input ia <Esc> u0
+register "R-r"
+input "~" "j" "l"
+input <Esc>
+expect text "<t>'s' [k]é"
+expect cursor 2
+expect register "R-r"
+
+new
+start "    's' ) x1é \n{m}éa  a\n`c`  [k], "
+input ia <Esc> u0
+register "R-r"
+input "4""P" "3""d""a""<" "d""-" ";" "k" "2"<Right> "p" "}" "r""Q"
+input <Esc>
+expect text "R-rR-rR-rR-r  R-r  's' ) x1é \n{m}éa  a\n`c`  [k],Q"
+expect cursor 50
+expect register "R-r"
+
+new
+start "-- , foo_bar\n. `c` foo_bar a.b é\n  \nThe `c`\nfoo_bar .  (b c)\n[k] a <t> (b c)  (\n{m} x1 's' a.b."
+input ia <Esc> u0
+register "R-r"
+input "c""c""Z"<Esc> "a"" "<Esc> "2""d""$" "*" "n" "c""a""{"<Right>"."" ""2"<Esc> "a"" ""w"<Down><Right><Esc>
+input <Esc>
+expect text "Z\n  \nThe `c`\nfoo_bar .  (b c)\n[k] a <t> (b c)  (\n . 2 wx1 's' a.b."
+expect cursor 55
+expect register "{m}"
+
+new
+start "  `c` don't \n)  's' don't\na.b\n) a\ntwo  <t>  a"
+input ia <Esc> u0
+register "R-r"
+input "d""0"
+input <Esc>
+expect text "  `c` don't \n)  's' don't\na.b\n) a\ntwo  <t>  a"
+expect cursor 0
+expect register "R-r"
+
+new
+start "two\n {m}\n x1 two"
+input ia <Esc> u0
+register "R-r"
+input "y""4""i""<" "O"<Del><Esc> "2""j" "j"
+input <Esc>
+expect text "two\n {m}\n x1 two"
+expect cursor 9
+expect register "R-r"
+
+new
+start "don't ) [k]\n  \n\n's' foo_bar don't  two\n  \n  \n's'  {m} foo_bar"
+input ia <Esc> u0
+register "R-r"
+input "V""k" <Enter> "v""y"
+input <Esc>
+expect text "don't ) [k]\n  \n\n's' foo_bar don't  two\n  \n  \n's'  {m} foo_bar"
+expect cursor 0
+expect register "don't ) [k]\n  "
+
+new
+start "  `c` <t> don't a.b a\n) (b c) {m} \n[k] don't The\n"
+input ia <Esc> u0
+register "R-r"
+input "y""a""w" "c""4""E""é"<Esc> "P" "F""a" "2""T""b" "4""0""$" "W" "p" "0"
+input <Esc>
+expect text "  `c` <t> don't a.bé a\n) (b c) {m} \n[k] don't The\n  `c` <t> don't a.b"
+expect cursor 51
+expect register "  `c` <t> don't a.b"
+
+new
+start "<t>é a.b\n ) x1"
+input ia <Esc> u0
+register "R-r"
+input "j" "l"
+input <Esc>
+expect text "<t>é a.b\n ) x1"
+expect cursor 11
+expect register "R-r"
+
+new
+start "\n \"q r\" a ab `c`"
+input ia <Esc> u0
+register "R-r"
+input "?""T"<Enter> "v""r""Q"
+input <Esc>
+expect text "\n \"q r\" a ab `c`"
+expect cursor 0
+expect register "R-r"
+
+new
+start ".\n`c`\n é  a "
+input ia <Esc> u0
+register "R-r"
+input "A"<Up><Esc> "C"<Home>"2""y""é"<Esc> "r"" "
+input <Esc>
+expect text "2y \n`c`\n é  a "
+expect cursor 2
+expect register "."
+
+new
+start "  \n    one  The\n  a  (b c) don't\nfoo_bar  's'-- )`c`"
+input ia <Esc> u0
+register "R-r"
+input "d""F""o"
+input <Esc>
+expect text "  \n    one  The\n  a  (b c) don't\nfoo_bar  's'-- )`c`"
+expect cursor 0
+expect register "R-r"
+
+new
+start "The `c`  \"q r\" , \n--  `c` \nTheThe don't  ab\n. .[k],\n\n [k] two (b c) two"
+input ia <Esc> u0
+register "R-r"
+input "+" "J" "r""Q" "4""y"";" "2""X" "Y" "c""l"<Right><End><Esc> "d""i""{" "3""d"<Right>
+input <Esc>
+expect text "The `c`  \"q r\" , \n--  `cheThe don't  a\n. .[k],\n\n [k] two (b c) two"
+expect cursor 37
+expect register "b"
+
+new
+start "\n  \n    foo_bar  ,\n(b c)(b c)"
+input ia <Esc> u0
+register "R-r"
+input "g""e" "a"<Up><Esc> "v""4""h""P" "y""j" "a""é"<BS><End><Esc> "r"<Enter> "1""c""i""W"<Esc> "f""é" "d"";"
+input <Esc>
+expect text "R-r \n\n    foo_bar  ,\n(b c)(b c)"
+expect cursor 5
+expect register ""
+
+new
+start "`c` é"
+input ia <Esc> u0
+register "R-r"
+input "/""t""w""o"<Enter> ","
+input <Esc>
+expect text "`c` é"
+expect cursor 0
+expect register "R-r"
+
+new
+start "foo_bar\n\n---- [k] `c`\n\"q r\" `c`  a\n `c`  <t> 's'  don't\nx1 a The\nx1 a a.b"
+input ia <Esc> u0
+register "R-r"
+input "/""o""n""e"<Enter> "d""a""W" "u" "c""i""p"<End><Esc> "j" ";" "/""a"<Enter> "n"
+input <Esc>
+expect text "\n\n---- [k] `c`\n\"q r\" `c`  a\n `c`  <t> 's'  don't\nx1 a The\nx1 a a.b"
+expect cursor 52
+expect register "foo_bar\n"
+
+new
+start "one foo_bar\n  don't\n( a.b\n)  é (b c) \n( <t> \n  one\n's'"
+input ia <Esc> u0
+register "R-r"
+input "3""F""e" "4"<Down> "3"<Right>
+input <Esc>
+expect text "one foo_bar\n  don't\n( a.b\n)  é (b c) \n( <t> \n  one\n's'"
+expect cursor 42
+expect register "R-r"
+
+new
+start "ab <t>  `c` 's'\n\n, \n.é's'\nfoo_bar é , ( (b c)\n a\ndon't"
+input ia <Esc> u0
+register "R-r"
+input "V""w" "v""G""j""{" "4""c""k"<Esc> "P" "2""p" "d""a"">" "h" "G" "w"
+input <Esc>
+expect text "aab   `c` 's'\n\nab <t>  `c` 's'\n\nb <t>  `c` 's'\n\nk, \n.é's'\nfoo_bar é , ( (b c)\n a\ndon't"
+expect cursor 87
+expect register "<t>"
+
+new
+start "(b c) two\n"
+input ia <Esc> u0
+register "R-r"
+input "v""2""l""d" "y""y" "i"<Esc> "2""s""w"<BS><Esc> "p"
+input <Esc>
+expect text " c)two\n"
+expect cursor 2
+expect register "c)"
+
+new
+start "x1 [k]\n\n. <t>\n's') foo_bar don't ab\n(b c)<t> {m},"
+input ia <Esc> u0
+register "R-r"
+input "2""d""d" "3""r""é" "?""a"<Enter> "r""Q" "d""l" "P" "2""p" "p" "2""d""d"
+input <Esc>
+expect text "ééét>"
+expect cursor 7
+expect register "'s') foo_bar don't QQQQb\n(b c)<t> {m},\n"
+
+new
+start "\n    ,\nab\n{m}x1\n`c` ."
+input ia <Esc> u0
+register "R-r"
+input "P" "1""." "G"
+input <Esc>
+expect text "R-R-rr\n    ,\nab\n{m}x1\n`c` ."
+expect cursor 26
+expect register "R-r"
+
+new
+start "(b c))  . .\n\n<t>"
+input ia <Esc> u0
+register "R-r"
+input <Left> "o""Z"<Home>".""w"<Esc> "2"";" "{" "c""i""<"<Right><Esc> "t"" " "c""i""w""."<Right><Esc>
+input <Esc>
+expect text "(b c))  . .\n.wZ\n\n."
+expect cursor 17
+expect register "<>"
+
+new
+start "[k]-- ab\n.`c`\"q r\"\n`c` (b c)a don't (\n  \"q r\" {m}\n <t> {m}"
+input ia <Esc> u0
+register "R-r"
+input "F""o" "^" "." "2""d""e"
+input <Esc>
+expect text "]-- ab\n.`c`\"q r\"\n`c` (b c)a don't (\n  \"q r\" {m}\n <t> {m}"
+expect cursor 0
+expect register "a[k"
+
+new
+start "foo_bar  {m}one\n. a.b two<t>\n\n    (`c` a [k]"
+input ia <Esc> u0
+register "R-r"
+input "F""o" "p" "d""B" "2""j" "d""e" "2""%"
+input <Esc>
+expect text "roo_bar  {m}one\n. a.b two<t>\nc` a [k]"
+expect cursor 0
+expect register "\n    (`"
+
+new
+start "(b c) a.b\na é), (\n  )don't ab x1 foo_bar \n\n. a foo_bar ,  one \n`c` two  )\n"
+input ia <Esc> u0
+register "R-r"
+input "3""P"
+input <Esc>
+expect text "R-rR-rR-r(b c) a.b\na é), (\n  )don't ab x1 foo_bar \n\n. a foo_bar ,  one \n`c` two  )\n"
+expect cursor 8
+expect register "R-r"
+
+new
+start "a.b\n(b c) don't( <t> foo_bar"
+input ia <Esc> u0
+register "R-r"
+input "w" "x" "4""r""é" "e"
+input <Esc>
+expect text "ab\n(b c) don't( <t> foo_bar"
+expect cursor 3
+expect register "."
+
+new
+start "`c` onefoo_bar (b c)\n  a.b.adon't \n    (b c)  a.b  a.b\ndon't {m}  `c` don'ta.b"
+input ia <Esc> u0
+register "R-r"
+input "x" "4""x" "l"
+input <Esc>
+expect text "nefoo_bar (b c)\n  a.b.adon't \n    (b c)  a.b  a.b\ndon't {m}  `c` don'ta.b"
+expect cursor 1
+expect register "c` o"
+
+new
+start "  ab {m}'s' ,\nThe (  {m}\n two  . ab"
+input ia <Esc> u0
+register "R-r"
+input "P" ";" "y""^" "b" "x" "d""d" "e" "2""0""." "a"<Esc>
+input <Esc>
+expect text ""
+expect cursor 0
+expect register "The (  {m}\n two  . ab\n"
+
+new
+start "<t>\na a é \n    two"
+input ia <Esc> u0
+register "R-r"
+input <Right> "A""w"" "<Esc> "y""a""`" "r"" " "x"
+input <Esc>
+expect text "<t>w\na a é \n    two"
+expect cursor 3
+expect register " "
+
+new
+start ")x1The"
+input ia <Esc> u0
+register "R-r"
+input "0" "d""a""W"
+input <Esc>
+expect text ""
+expect cursor 0
+expect register ")x1The"
+
+new
+start "    ab ab {m}\nThe \n  \none\n{m} ab"
+input ia <Esc> u0
+register "R-r"
+input "X" "d""4""0""i""]" "v""W""b""4"<Left>"o" "3""j" "d""b"
+input <Esc>
+expect text "ne\n{m} ab"
+expect cursor 0
+expect register "    ab ab {m}\nThe \n  \no"
+
+new
+start "(b c) (The\n. . [k]two [k]\n\ntwo two <t>\n{m}  <t>\n. two é  's'"
+input ia <Esc> u0
+register "R-r"
+input "d""d" "2""w" "2""p" "k" "?""t""w""o"<Enter>
+input <Esc>
+expect text ". . [k]two [k]\n(b c) (The\n(b c) (The\n\ntwo two <t>\n{m}  <t>\n. two é  's'"
+expect cursor 61
+expect register "(b c) (The\n"
+
+new
+start "`c`  two\ntwo\n)\"q r\" , <t>\n\néone ab\n{m} one  , é<t>"
+input ia <Esc> u0
+register "R-r"
+input "p" "X" "x" "d""i""p" "y""y" "r"" "
+input <Esc>
+expect text "\néone ab\n{m} one  , é<t>"
+expect cursor 0
+expect register "\n"
+
+new
+start "  \n"
+input ia <Esc> u0
+register "R-r"
+input "1""y""e" "?""t""w""o"<Enter> "~" <End> "2"<C-r> "c""2""$""2"<Down>"2"<Esc>
+input <Esc>
+expect text " 22"
+expect cursor 2
+expect register " \n"
+
+new
+start " a"
+input ia <Esc> u0
+register "R-r"
+input "^" <Del> "^" "j" "." "?""T"<Enter> "2""l" "?""o""n""e"<Enter>
+input <Esc>
+expect text ""
+expect cursor 0
+expect register " "
+
+new
+start "\ntwo 's' don't\n's'[k]\n  \none The don't a.b"
+input ia <Esc> u0
+register "R-r"
+input "d""a""p" "#" "3""j" "r""é" "2""^" "P"
+input <Esc>
+expect text "  \n\ntwo 's' don't\n's'[k]\néne The don't a.b"
+expect cursor 3
+expect register "\ntwo 's' don't\n's'[k]\n"
+
+new
+start "  a.b  The foo_bar two -- "
+input ia <Esc> u0
+register "R-r"
+input "2""P" "D" "2""0""e" "n" "1""c""h"<Esc> "4""%" "$" "0"
+input <Esc>
+expect text "R-r-"
+expect cursor 0
+expect register "R"
+
+new
+start "foo_bar x1 's' (\n--  , )a\n  foo_bar--foo_bar 's'\n"
+input ia <Esc> u0
+register "R-r"
+input "I"<Enter><End><Right><Esc> "c""T"" ""y"<Esc> "v""o" <BS>
+input <Esc>
+expect text "\nfoo_bar x1 's' y(\n--  , )a\n  foo_bar--foo_bar 's'\n"
+expect register "R-r"
+
+new
+start "\"q r\"  (b c) (b c) ax1"
+input ia <Esc> u0
+register "R-r"
+input "x"
+input <Esc>
+expect text "q r\"  (b c) (b c) ax1"
+expect cursor 0
+expect register "\""
+
+new
+start "(\n-- x1 one`c` two"
+input ia <Esc> u0
+register "R-r"
+input "4""b" "3""A""é""w""é"<Esc>
+input <Esc>
+expect text "(éwééwééwé\n-- x1 one`c` two"
+expect cursor 14
+expect register "R-r"
+
+new
+start " é\none a {m}\nx1\none two {m}\n`c` x1x1<t> "
+input ia <Esc> u0
+register "R-r"
+input "%"
+input <Esc>
+expect text " é\none a {m}\nx1\none two {m}\n`c` x1x1<t> "
+expect cursor 0
+expect register "R-r"
+
+new
+start "\n, ( (b c)<t> `c`\n<t> )\n\"q r\"two"
+input ia <Esc> u0
+register "R-r"
+input "v""w""y" "h" "?""a"<Enter> "." "i"<C-u><Home><Up><Del><Esc> "A"<BS><BS><Del><Esc>
+input <Esc>
+expect text ", ( (b c)<t> `c`\n<t> )\n\"q r\"two"
+expect cursor 0
+expect register "\n,"
+
+new
+start ", ab foo_bar -- \n's' two  -- \n  `c` ab \n[k]  ab two x1 \"q r\" \n  \n{m}"
+input ia <Esc> u0
+register "R-r"
+input "I"<Esc> "y""y" "J" "C"<C-w><Esc> "{" "V""k""i""]""2""h""p" "d""T""e" "y"<Up> "k"
+input <Esc>
+expect text ", ab foo_bar \n  `c` ab \n's' two  -- ]  ab two x1 \"q r\" \n  \n{m}"
+expect cursor 8
+expect register "  `c` ab \n's' two  -- ]  ab two x1 \"q r\" \n"
+
+new
+start "The {m},one\n<t>  [k] ab The\n foo_bar\n. . ab"
+input ia <Esc> u0
+register "R-r"
+input "y""l"
+input <Esc>
+expect text "The {m},one\n<t>  [k] ab The\n foo_bar\n. . ab"
+expect cursor 0
+expect register "T"
+
+new
+start "\na\nx1 [k] a <t>--\na.b [k]{m}  {m}\n    édon't one a.b's'"
+input ia <Esc> u0
+register "R-r"
+input "b" "1""0""f"" "
+input <Esc>
+expect text "\na\nx1 [k] a <t>--\na.b [k]{m}  {m}\n    édon't one a.b's'"
+expect cursor 0
+expect register "R-r"
+
+new
+start "x1 ,\n\n( \"q r\" )  .  don't\n.  [k]-- .  (\nx1 x1ab`c`\n    ,'s' a<t>,"
+input ia <Esc> u0
+register "R-r"
+input "3""g""e" "O"<Esc> "y""0" <End> "A"" "<Esc>
+input <Esc>
+expect text " \nx1 ,\n\n( \"q r\" )  .  don't\n.  [k]-- .  (\nx1 x1ab`c`\n    ,'s' a<t>,"
+expect cursor 0
+expect register ""
+
+new
+start "  a {m}"
+input ia <Esc> u0
+register "R-r"
+input "w" <Home> "y"<Down> "g""e"
+input <Esc>
+expect text "  a {m}"
+expect cursor 0
+expect register "R-r"
+
+new
+start "a.b \"q r\" a . foo_bar\n\n  x1  foo_bar's' two\n`c`\"q r\"{m} "
+input ia <Esc> u0
+register "R-r"
+input "#" "y""2""G"
+input <Esc>
+expect text "a.b \"q r\" a . foo_bar\n\n  x1  foo_bar's' two\n`c`\"q r\"{m} "
+expect cursor 10
+expect register "a.b \"q r\" a . foo_bar\n\n"
+
+new
+start "[k]\n  [k] `c` two  The {m}\n \"q r\" [k] The 's'\n\n\n.  ( ( one\n<t>édon't"
+input ia <Esc> u0
+register "R-r"
+input "j" "r"" " "E" "1"";" "t""o"
+input <Esc>
+expect text "[k]\n  [k] `c` two  The {m}\n \"q r\" [k] The 's'\n\n\n.  ( ( one\n<t>édon't"
+expect cursor 15
+expect register "R-r"
+
+new
+start " é\n  \ntwo a\n\n  ( one (b c)a{m} "
+input ia <Esc> u0
+register "R-r"
+input "B" "}" "%"
+input <Esc>
+expect text " é\n  \ntwo a\n\n  ( one (b c)a{m} "
+expect cursor 13
+expect register "R-r"
+
+new
+start "x1\n(b c)"
+input ia <Esc> u0
+register "R-r"
+input "Y" "2""N" "2""l" "c""i""W"<Home>"é"<Right>"Z"<Esc> <Home> "f""a"
+input <Esc>
+expect text "éZ\n(b c)"
+expect cursor 0
+expect register "x1"
+
+new
+start "`c` ab\n  [k] ab é a.b x1\n    's' ) <t> --\n\n`c`\n"
+input ia <Esc> u0
+register "R-r"
+input "v""v" "2""B" "P"
+input <Esc>
+expect text "R-r`c` ab\n  [k] ab é a.b x1\n    's' ) <t> --\n\n`c`\n"
+expect cursor 2
+expect register "R-r"
+
+new
+start "    (  a a <t>"
+input ia <Esc> u0
+register "R-r"
+input "d"<Left> "$" "j"
+input <Esc>
+expect text "    (  a a <t>"
+expect cursor 13
+expect register "R-r"
+
+new
+start "  two ,\n  Thea )foo_bar  <t>\n    ( )don't\n\n  [k] \"q r\"\n\n{m} ,"
+input ia <Esc> u0
+register "R-r"
+input "," <Right>
+input <Esc>
+expect text "  two ,\n  Thea )foo_bar  <t>\n    ( )don't\n\n  [k] \"q r\"\n\n{m} ,"
+expect cursor 1
+expect register "R-r"
+
+new
+start ") (b c) 's'x1 don't"
+input ia <Esc> u0
+register "R-r"
+input "." "1"<Home> "?""t""w""o"<Enter>
+input <Esc>
+expect text "a) (b c) 's'x1 don't"
+expect cursor 0
+expect register "R-r"
+
+new
+start "  \n`c` \"q r\" \nx1 foo_bar .\n\n  {m}\nab \"q r\"  The 's',"
+input ia <Esc> u0
+register "R-r"
+input "y""k" "d""a""'" "s"<Esc> "D" "O""w""é"<Esc>
+input <Esc>
+expect text "wé\n\n`c` \"q r\" \nx1 foo_bar .\n\n  {m}\nab \"q r\"  The 's',"
+expect cursor 1
+expect register " "
+
+new
+start "    x1\n\n\"q r\" \n  "
+input ia <Esc> u0
+register "R-r"
+input "j"
+input <Esc>
+expect text "    x1\n\n\"q r\" \n  "
+expect cursor 7
+expect register "R-r"
+
+new
+start "    's'  ,  x1 {m} a\na.b ( `c``c`\n<t>\n    ) `c` (b c) ab\n"
+input ia <Esc> u0
+register "R-r"
+input "b"
+input <Esc>
+expect text "    's'  ,  x1 {m} a\na.b ( `c``c`\n<t>\n    ) `c` (b c) ab\n"
+expect cursor 0
+expect register "R-r"
+
+new
+start ". ab don't\n--  The , `c`ab\ndon't <t>--,\n(b c)  x1\nx1 Thetwo \"q r\" .\n"
+input ia <Esc> u0
+register "R-r"
+input "D" "r""é" "2""d""N" "d""a""w"
+input <Esc>
+expect text "  The , `c`ab\ndon't <t>--,\n(b c)  x1\nx1 Thetwo \"q r\" .\n"
+expect cursor 0
+expect register "\n--"
+
+new
+start "--  The , a.b \"q r\"\ndon't don't  foo_bar\n[k]\na a \"q r\"\na  foo_bara  {m}"
+input ia <Esc> u0
+register "R-r"
+input "d""a""p" "~"
+input <Esc>
+expect text ""
+expect cursor 0
+expect register "--  The , a.b \"q r\"\ndon't don't  foo_bar\n[k]\na a \"q r\"\na  foo_bara  {m}\n"
+
+new
+start "  \na.b \n[k]  \"q r\"(b c) foo_bar é\ndon't The"
+input ia <Esc> u0
+register "R-r"
+input "r"<Enter> "A""x"<Esc>
+input <Esc>
+expect text "\nx\na.b \n[k]  \"q r\"(b c) foo_bar é\ndon't The"
+expect cursor 1
+expect register "R-r"
+
+new
+start "  ab\n"
+input ia <Esc> u0
+register "R-r"
+input "p" "n"
+input <Esc>
+expect text " R-r ab\n"
+expect cursor 3
+expect register "R-r"
+
+new
+start ") a.b foo_bar ("
+input ia <Esc> u0
+register "R-r"
+input "?""t""w""o"<Enter> "y""a""W" "e" "?""n""o""p""e"<Enter> "a"<Esc> "g""E" "^" "p" "3""x"
+input <Esc>
+expect text ")).b foo_bar ("
+expect cursor 2
+expect register "  a"
+
+new
+start "<t> one\n., (  .\n  "
+input ia <Esc> u0
+register "R-r"
+input "v""T""é""B""B"
+input <Esc>
+expect text "<t> one\n., (  .\n  "
+expect register "R-r"
+
+new
+start "  "
+input ia <Esc> u0
+register "R-r"
+input "*"
+input <Esc>
+expect text "  "
+expect cursor 0
+expect register "R-r"
+
+new
+start ". é {m} --\n\n`c`\n\"q r\" ( "
+input ia <Esc> u0
+register "R-r"
+input "3""d""a""<" "V""i""{""3""k""j""r""Q"
+input <Esc>
+expect text ". é {QQQQQ\n\n`c`\n\"q r\" ( "
+expect cursor 6
+expect register "R-r"
+
+new
+start "-- one x1  <t> \n's' two )\n    foo_bar ab"
+input ia <Esc> u0
+register "R-r"
+input "^" "p" "e" "T""o" "x" "d""i""{" "d""_"
+input <Esc>
+expect text "'s' two )\n    foo_bar ab"
+expect cursor 4
+expect register "-R-r one x1  <t> \n"
+
+new
+start "\nfoo_bar -- ab\n  "
+input ia <Esc> u0
+register "R-r"
+input "P" "d""F""é" "P" "P"
+input <Esc>
+expect text "R-R-R-rrr\nfoo_bar -- ab\n  "
+expect cursor 6
+expect register "R-r"
+
+new
+start "  (b c)\n`c`The  one <t>\n--The `c` "
+input ia <Esc> u0
+register "R-r"
+input "1""g""e" "3""r""Q" "D"
+input <Esc>
+expect text "QQ\n`c`The  one <t>\n--The `c` "
+expect cursor 1
+expect register "Qb c)"
+
+new
+start "don't  [k]\n<t>\n  \na [k] ab `c`\n <t>, x1 The  The\né\n"
+input ia <Esc> u0
+register "R-r"
+input "t"" "
+input <Esc>
+expect text "don't  [k]\n<t>\n  \na [k] ab `c`\n <t>, x1 The  The\né\n"
+expect cursor 4
+expect register "R-r"
+
+new
+start "é foo_bar don't\nThe"
+input ia <Esc> u0
+register "R-r"
+input "{" "g""g"
+input <Esc>
+expect text "é foo_bar don't\nThe"
+expect cursor 0
+expect register "R-r"
+
+new
+start "    ({m}ab 's' \n\nThefoo_bar .  The\n\n  `c`\n    foo_bar foo_bar . . )\ntwo [k] (b c)(b c) )"
+input ia <Esc> u0
+register "R-r"
+input "a""é""y"<Del><Down><Esc> <Left>
+input <Esc>
+expect text " éy  ({m}ab 's' \n\nThefoo_bar .  The\n\n  `c`\n    foo_bar foo_bar . . )\ntwo [k] (b c)(b c) )"
+expect cursor 18
+expect register "R-r"
+
+new
+start "x1 é ,  don't[k]"
+input ia <Esc> u0
+register "R-r"
+input "2""," ";" "p" "2""^" "r""Q"
+input <Esc>
+expect text "QR-r1 é ,  don't[k]"
+expect cursor 0
+expect register "R-r"
+
+new
+start "a.b a --  )\na,  two\n\n) --\nx1[k]`c`\n(--The\ntwox1"
+input ia <Esc> u0
+register "R-r"
+input "p" "2""J" "1""#" "y""g""g" "#" "y""i""]"
+input <Esc>
+expect text "aR-r.b a --  ) a,  two\n\n) --\nx1[k]`c`\n(--The\ntwox1"
+expect cursor 32
+expect register "k"
+
+new
+start "    [k] one"
+input ia <Esc> u0
+register "R-r"
+input "1""k" "-" "d""e"
+input <Esc>
+expect text "k] one"
+expect cursor 0
+expect register "    ["
+
+new
+start " foo_bar \n  <t> a.b a"
+input ia <Esc> u0
+register "R-r"
+input "-" "a"<C-w>"Z""2"<Esc>
+input <Esc>
+expect text "Z2foo_bar \n  <t> a.b a"
+expect cursor 1
+expect register "R-r"
+
+new
+start "<t>\n  a foo_bar \n(b c) "
+input ia <Esc> u0
+register "R-r"
+input "o"<Home><Esc> "x" "a""w"<Del>"2"<Esc> "T""a"
+input <Esc>
+expect text "<t>\nw2  a foo_bar \n(b c) "
+expect cursor 5
+expect register "R-r"
+
+new
+start ",\"q r\"  one  The \noneone ab two foo_bar\n"
+input ia <Esc> u0
+register "R-r"
+input "$" "{" "S"<Esc>
+input <Esc>
+expect text "\noneone ab two foo_bar\n"
+expect cursor 0
+expect register ",\"q r\"  one  The \n"
+
+new
+start "  \nfoo_bar"
+input ia <Esc> u0
+register "R-r"
+input "P" "c""i""p"<End><Right><Up>"x"<Esc> "n" "v""r""Q" "s"<Del><End>" "<Up><Esc> "d"<Up> "g""e"
+input <Esc>
+expect text " "
+expect cursor 0
+expect register "Q"
+
+new
+start "\n\"q r\" x1 é\n[k] ,The\nfoo_bar\n-- .  . The\n-- \nfoo_bar foo_bar  don't"
+input ia <Esc> u0
+register "R-r"
+input "4""x" "-" "4""j" "P"
+input <Esc>
+expect text "\n\"q r\" x1 é\n[k] ,The\nfoo_bar\nR-r-- .  . The\n-- \nfoo_bar foo_bar  don't"
+expect cursor 32
+expect register "R-r"
+
+new
+start "  \"q r\"[k]\n    ( )  one\n    two\n"
+input ia <Esc> u0
+register "R-r"
+input "I"<Esc>
+input <Esc>
+expect text "  \"q r\"[k]\n    ( )  one\n    two\n"
+expect cursor 1
+expect register "R-r"
+
+new
+start "\n  \"q r\""
+input ia <Esc> u0
+register "R-r"
+input "g""e" "?""a"<Enter> "P" "." "S"<Right>"x"<Esc> "X" ";"
+input <Esc>
+expect text "x\n  \"q r\""
+expect cursor 0
+expect register "R-R-rr\n"
+
+new
+start "\ntwo(b c) [k] a <t>\n    `c`"
+input ia <Esc> u0
+register "R-r"
+input "j"
+input <Esc>
+expect text "\ntwo(b c) [k] a <t>\n    `c`"
+expect cursor 1
+expect register "R-r"
+
+new
+start "    \"q r\" ,ab <t> `c`"
+input ia <Esc> u0
+register "R-r"
+input "v""2""f""b""r""Q" "2""0""x" "N" "2""p" "p"
+input <Esc>
+expect text "`Q   \"q r\" ,ab <t> `cQ   \"q r\" ,ab <t> `cQ   \"q r\" ,ab <t> `c"
+expect cursor 60
+expect register "Q   \"q r\" ,ab <t> `c"
+
+new
+start "don't abtwo  a<t> "
+input ia <Esc> u0
+register "R-r"
+input ";" "#" "4""n" "b" <BS> "i"<Esc> "2""g""e"
+input <Esc>
+expect text "don't abtwo  a<t> "
+expect cursor 0
+expect register "R-r"
+
+new
+start ".  <t> , a\n  \n(b c)\n 's'  --  The (b c)"
+input ia <Esc> u0
+register "R-r"
+input "p" "4""p" "i""é""."<Esc>
+input <Esc>
+expect text ".R-rR-rR-rR-rR-é.r  <t> , a\n  \n(b c)\n 's'  --  The (b c)"
+expect cursor 17
+expect register "R-r"
+
+new
+start "foo_bar . `c` \n )"
+input ia <Esc> u0
+register "R-r"
+input "t""é" "a"<Esc> "d""a""w" "P" "A"<Del><Left><Home>"é"<Esc> "2""p" "s""é""é""w""x"<Esc>
+input <Esc>
+expect text "éfoo_bar foo_barééwxfoo_bar . `c`  )"
+expect cursor 22
+expect register " "
+
+new
+start "The\n\nx1 one (\n.\n)two ) [k] a.b "
+input ia <Esc> u0
+register "R-r"
+input "v""3""g""E""g""g""W""d" "c""c"<Home><Left><Right><Esc> "u" "d""d" <C-r> "g""E"
+input <Esc>
+expect text ".\n)two ) [k] a.b "
+expect cursor 0
+expect register "x1 one (\n"
+
+new
+start "\ntwo [k] \n(  -- a\nab\n\na`c`\n \"q r\" a.b éa "
+input ia <Esc> u0
+register "R-r"
+input "g""g" "3""d""d" "x" "C""w"<Home><Esc>
+input <Esc>
+expect text "w\n\na`c`\n \"q r\" a.b éa "
+expect cursor 0
+expect register "b"
+
+new
+start " The  --\n  ) [k] (b c)\n's' don't éone 's'\n  foo_bar two two  `c`\n\ntwo\n. (b c), don't (b c)"
+input ia <Esc> u0
+register "R-r"
+input "P" "3""d""a""[" "/""o""n""e"<Enter> "y""i""w" "Y" "2""d""i""(" "3""0"" " "T"" "
+input <Esc>
+expect text "R-r The  --\n  ) [k] (b c)\n's' don't éone 's'\n  foo_bar two two  `c`\n\ntwo\n. (b c), don't (b c)"
+expect cursor 69
+expect register "éone 's'"
+
+new
+start "  \none (b c)  )"
+input ia <Esc> u0
+register "R-r"
+input "C""w"<Esc> "d""F""a" "r"<Enter> "/""t""w""o"<Enter> "i"<Esc>
+input <Esc>
+expect text "\n\none (b c)  )"
+expect cursor 1
+expect register "  "
+
+new
+start "\n )\n) one"
+input ia <Esc> u0
+register "R-r"
+input "/""T"<Enter>
+input <Esc>
+expect text "\n )\n) one"
+expect cursor 0
+expect register "R-r"
+
+new
+start ".\né\n(\n don't "
+input ia <Esc> u0
+register "R-r"
+input "A"<Esc>
+input <Esc>
+expect text ".\né\n(\n don't "
+expect cursor 0
+expect register "R-r"
+
+new
+start "'s'a.b (b c)\nfoo_bar (  \"q r\""
+input ia <Esc> u0
+register "R-r"
+input "y""e" "P" "P" "x" "4""d""0" "N" "w" "y""e"
+input <Esc>
+expect text "s's'a.b (b c)\nfoo_bar (  \"q r\""
+expect cursor 1
+expect register "'s"
+
+new
+start "  \n  \n( ab\nab a.b  foo_bar  [k]"
+input ia <Esc> u0
+register "R-r"
+input "E" "e" "2""." "x" "J"
+input <Esc>
+expect text "  \n  \n( aab ab a.b  foo_bar  [k]"
+expect cursor 11
+expect register "a"
+
+new
+start "é  `c` don't"
+input ia <Esc> u0
+register "R-r"
+input "k"
+input <Esc>
+expect text "é  `c` don't"
+expect cursor 0
+expect register "R-r"
+
+new
+start "<t>\n  \ndon't  [k]"
+input ia <Esc> u0
+register "R-r"
+input "3""d""3""i""[" <Del> ","
+input <Esc>
+expect text "t>\n  \ndon't  [k]"
+expect cursor 0
+expect register "<"
+
+new
+start "The\n`c` one foo_bar `c`a.b \n<t> ([k] <t>\n [k] ([k] a\n's' (b c) .\n ) étwo"
+input ia <Esc> u0
+register "R-r"
+input "e" "." "4""w" "d""d"
+input <Esc>
+expect text "Thae\n<t> ([k] <t>\n [k] ([k] a\n's' (b c) .\n ) étwo"
+expect cursor 9
+expect register "`c` one foo_bar `c`a.b \n"
+
+new
+start "foo_bar .ab [k]\n\na.b  {m}{m}  <t> The\n  \n"
+input ia <Esc> u0
+register "R-r"
+input "V""a""W"";""p" "~" "0" "u" "?""T"<Enter> <C-r> "s""2""."<BS><Esc> "O""é"<End>"é"<Esc> "v""y"
+input <Esc>
+expect text "éé\nR-2.ab [k]\n\na.b  {m}{m}  <t> The\n  \n"
+expect cursor 2
+expect register "é"
+
+new
+start "\n--\n  a.b <t>\none\n  \n  <t> one --  two . \n    a.b (-- abtwo"
+input ia <Esc> u0
+register "R-r"
+input "y""W" "/""T"<Enter> "V""j""g""E""p" <Left>
+input <Esc>
+expect text "\n--\n  a.b <t>\none\n  \n  <t> one --  two . \n    a.b (-- abtwo"
+expect cursor 0
+expect register "\n"
+
+new
+start "[k]x1 {m} \"q r\"\n{m}  é don't 's' {m}\n)(b c) é don't\n    foo_bar --x1"
+input ia <Esc> u0
+register "R-r"
+input "s""x"<Right><Esc> "/""T"<Enter> "2""d"";" "2""r"<Enter> "$"
+input <Esc>
+expect text "x\nx1 {m} \"q r\"\n{m}  é don't 's' {m}\n)(b c) é don't\n    foo_bar --x1"
+expect cursor 13
+expect register "["
+
+new
+start " (don't foo_bar\n<t> \"q r\"{m} \n`c` foo_bar  x1The\n[k]  ab two  foo_bar\n  x1  .  é"
+input ia <Esc> u0
+register "R-r"
+input "y""k"
+input <Esc>
+expect text " (don't foo_bar\n<t> \"q r\"{m} \n`c` foo_bar  x1The\n[k]  ab two  foo_bar\n  x1  .  é"
+expect cursor 0
+expect register "R-r"
+
+new
+start "one don't\n) {m} 's' \n. 's' a.b\nThe"
+input ia <Esc> u0
+register "R-r"
+input "4""%" "W" "3""r"<Enter> "j" ";" "p"
+input <Esc>
+expect text "one \n't\n)R-r {m} 's' \n. 's' a.b\nThe"
+expect cursor 11
+expect register "R-r"
+
+new
+start "    <t>\ntwo é,\n[k]\"q r\" <t> \"q r\" x1\none don't  ab ("
+input ia <Esc> u0
+register "R-r"
+input "v""i""<""T""a" "d"" "
+input <Esc>
+expect text "    <>\ntwo é,\n[k]\"q r\" <t> \"q r\" x1\none don't  ab ("
+expect cursor 7
+expect register "t"
+
+new
+start "\"q r\" {m}one\n    a.b\n,"
+input ia <Esc> u0
+register "R-r"
+input "_"
+input <Esc>
+expect text "\"q r\" {m}one\n    a.b\n,"
+expect cursor 0
+expect register "R-r"
+
+new
+start "\n<t>"
+input ia <Esc> u0
+register "R-r"
+input "p"
+input <Esc>
+expect text "R-r\n<t>"
+expect cursor 2
+expect register "R-r"
+
+new
+start "The[k] x1\n<t>  `c` <t>  's' ab\n) `c` foo_bar don't\n. ) (b c) 's'\naab twodon't\n,  don'ta.b  a.b <t>"
+input ia <Esc> u0
+register "R-r"
+input "Y" "y""y" "d""d" "u"
+input <Esc>
+expect text "The[k] x1\n<t>  `c` <t>  's' ab\n) `c` foo_bar don't\n. ) (b c) 's'\naab twodon't\n,  don'ta.b  a.b <t>"
+expect cursor 0
+expect register "The[k] x1\n"
+
+new
+start "\n    , `c`\n\"q r\"  --a \"q r\"\none  ( {m}\n(b c)\nThe x1 two(  ab"
+input ia <Esc> u0
+register "R-r"
+input "P"
+input <Esc>
+expect text "R-r\n    , `c`\n\"q r\"  --a \"q r\"\none  ( {m}\n(b c)\nThe x1 two(  ab"
+expect cursor 2
+expect register "R-r"
+
+new
+start "foo_bar . one a.b  a.b\nThe [k]The two\n<t>\n(b c)\n-- 's' (\n (b c)a  [k] <t>"
+input ia <Esc> u0
+register "R-r"
+input "I"<Esc> "r"" " "d""$"
+input <Esc>
+expect text "\nThe [k]The two\n<t>\n(b c)\n-- 's' (\n (b c)a  [k] <t>"
+expect cursor 0
+expect register " oo_bar . one a.b  a.b"
+
+new
+start "\n    é\n    , \n a \"q r\"two  ( ab"
+input ia <Esc> u0
+register "R-r"
+input "P" "?""a"<Enter> "b" "r""Q" "a"<Left><Esc> "_" "d""i""'"
+input <Esc>
+expect text "R-r\n    é\n    , \n a \"q r\"two  Q ab"
+expect cursor 19
+expect register "R-r"
+
+new
+start "foo_bar\né ( {m}\nThe don'tone don't\n's'  . don't\n{m} don't\nx1 ) onea.b "
+input ia <Esc> u0
+register "R-r"
+input "4""P" "3""d""2""_" "f"" " "2""u" "e" "?""o"<Enter> ","
+input <Esc>
+expect text "foo_bar\né ( {m}\nThe don'tone don't\n's'  . don't\n{m} don't\nx1 ) onea.b "
+expect cursor 2
+expect register "R-rR-rR-rR-rfoo_bar\né ( {m}\nThe don'tone don't\n's'  . don't\n{m} don't\nx1 ) onea.b \n"
+
+new
+start "    , [k] ,foo_bar [k]\na.b  , one\n(b c) {m}  a.b\n\n(b c)  The  foo_bar\nx1\n  "
+input ia <Esc> u0
+register "R-r"
+input ";" "B" "P" <Down> <Home> "$" "d""a"">"
+input <Esc>
+expect text "R-r    , [k] ,foo_bar [k]\na.b  , one\n(b c) {m}  a.b\n\n(b c)  The  foo_bar\nx1\n  "
+expect cursor 35
+expect register "R-r"
+
+new
+start ") {m} 's'a "
+input ia <Esc> u0
+register "R-r"
+input "p" "c""h""."<Esc>
+input <Esc>
+expect text ")R.r {m} 's'a "
+expect cursor 2
+expect register "-"
+
+new
+start "foo_bar ab\n    , (b c) a foo_bar.\n  \n( (b c) ab  foo_bar  \"q r\""
+input ia <Esc> u0
+register "R-r"
+input "^" "~" "4""w" "O"<Esc> "3""S""é"<Esc>
+input <Esc>
+expect text "Foo_bar ab\né\n( (b c) ab  foo_bar  \"q r\""
+expect cursor 11
+expect register "\n    , (b c) a foo_bar.\n  \n"
+
+new
+start "[k]  a.b foo_bar <t>"
+input ia <Esc> u0
+register "R-r"
+input "2""d""W" "/""o"<Enter> "T""é" "4""N" "O"<Del><Home><Esc> "2""r"" " "P" "C""é"" "<Esc>
+input <Esc>
+expect text " [k]  a.bé "
+expect cursor 11
+expect register "  o_bar <t>"
+
+new
+start "  "
+input ia <Esc> u0
+register "R-r"
+input "d""b" "h"
+input <Esc>
+expect text "  "
+expect cursor 0
+expect register "R-r"

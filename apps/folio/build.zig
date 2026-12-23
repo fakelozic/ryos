@@ -10,10 +10,9 @@
 //!   zig build bench -Doptimize=ReleaseSafe   what each input costs while writing (src/bench.zig)
 //!   scripts/check.sh              everything to run before a commit
 //!
-//! Two parts with one owner each while F1 is built (PLAN.md §7):
+//! Two parts:
 //!   core  src/core/**   documents, editor commands, disk. Imports zui for text helpers only.
 //!   app   src/**        everything else: the zui window, input routing, drawing.
-//! Each part adds its own steps inside its own section below. Don't edit the other section.
 
 const std = @import("std");
 
@@ -49,6 +48,15 @@ pub fn build(b: *std.Build) void {
     app.addImport("zui", zui);
     app.addImport("core", core);
     app.addOptions("build_options", version);
+    // The commit it was built from, for `--version` (git, when it is there).
+    const git = b.addSystemCommand(&.{ "sh", "-c", "c=$(git rev-parse --short=7 HEAD 2>/dev/null) || exit 0; " ++
+        "[ -z \"$(git status --porcelain -- . 2>/dev/null)\" ] || c=\"$c with changes\"; printf %s \"$c\"" });
+    git.setCwd(b.path("."));
+    git.has_side_effects = true;
+    app.addAnonymousImport("commit", .{ .root_source_file = git.captureStdOut(.{}) });
+    for ([_][]const u8{ "OFL-JetBrainsMono", "OFL-Inter", "OFL-Geist", "UFL-Ubuntu-copyright", "UFL-Ubuntu" }) |name| {
+        app.addAnonymousImport(name, .{ .root_source_file = b.path(b.fmt("assets/fonts/{s}.txt", .{name})) });
+    }
 
     const exe = b.addExecutable(.{ .name = "folio", .root_module = app });
     exe.pie = true;
@@ -82,13 +90,28 @@ pub fn build(b: *std.Build) void {
         const replay_step = b.step("replay", "Run the replay scripts in tests/replay");
         replay_step.dependOn(&replay.step);
         step.dependOn(&replay.step);
+
+        // zig build vim-compare -- SEED CASES: random keys against a real nvim (compare_main.zig).
+        const compare_exe = b.addExecutable(.{ .name = "vim-compare", .root_module = b.createModule(.{
+            .root_source_file = b.path("src/core/compare_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "zui", .module = zui }},
+        }) });
+        const compare = b.addRunArtifact(compare_exe);
+        compare.has_side_effects = true;
+        compare.addFileArg(b.path("tests/nvim/run.lua"));
+        compare.setCwd(b.path("."));
+        compare.addArg(".zig-cache/vim-compare");
+        compare.addPassthruArgs();
+        b.step("vim-compare", "Compare random keys with a real nvim: zig build vim-compare -- SEED CASES").dependOn(&compare.step);
+        // It must keep compiling.
+        step.dependOn(&compare_exe.step);
     }
 
     // --- app (owner: app agent) ---------------------------------------------------------------
     {
-        // JetBrains Mono for tests and shots (src/test_fonts.zig); the app loads system fonts.
-        app.addAnonymousImport("jetbrains_regular", .{ .root_source_file = b.path("assets/fonts/JetBrainsMono-Regular.ttf") });
-        app.addAnonymousImport("jetbrains_bold", .{ .root_source_file = b.path("assets/fonts/JetBrainsMono-Bold.ttf") });
+        addFonts(b, app);
 
         const tests = b.addTest(.{ .name = "app", .root_module = app, .filters = filters });
         const step = b.step("test-app", "Run the app tests (headless)");
@@ -104,8 +127,7 @@ pub fn build(b: *std.Build) void {
         });
         shots_mod.addImport("zui", zui);
         shots_mod.addImport("core", core);
-        shots_mod.addAnonymousImport("jetbrains_regular", .{ .root_source_file = b.path("assets/fonts/JetBrainsMono-Regular.ttf") });
-        shots_mod.addAnonymousImport("jetbrains_bold", .{ .root_source_file = b.path("assets/fonts/JetBrainsMono-Bold.ttf") });
+        addFonts(b, shots_mod);
         const shots = b.addExecutable(.{ .name = "folio-shots", .root_module = shots_mod });
         const run_shots = b.addRunArtifact(shots);
         run_shots.addFileArg(b.path("fixtures/journal/binsar.md"));
@@ -132,8 +154,7 @@ pub fn build(b: *std.Build) void {
         bench_mod.addImport("zui", zui);
         bench_mod.addImport("core", core);
         bench_mod.addOptions("build_options", version);
-        bench_mod.addAnonymousImport("jetbrains_regular", .{ .root_source_file = b.path("assets/fonts/JetBrainsMono-Regular.ttf") });
-        bench_mod.addAnonymousImport("jetbrains_bold", .{ .root_source_file = b.path("assets/fonts/JetBrainsMono-Bold.ttf") });
+        addFonts(b, bench_mod);
         const bench = b.addExecutable(.{ .name = "folio-bench", .root_module = bench_mod });
         const commit = b.addSystemCommand(&.{ "sh", "-c", "c=$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown); " ++
             "[ -z \"$(git status --porcelain -- . 2>/dev/null)\" ] || c=\"$c with changes\"; echo \"$c\"" });
@@ -153,6 +174,17 @@ pub fn build(b: *std.Build) void {
             for (dep.dependencies.items) |inner| {
                 if (inner.cast(std.Build.Step.Run)) |run_step| run_step.setEnvironmentVariable("FOLIO_CHECK_RUN", id);
             }
+        }
+    }
+}
+
+/// The faces `src/view/fonts.zig` embeds.
+fn addFonts(b: *std.Build, module: *std.Build.Module) void {
+    for ([_][2][]const u8{ .{ "jb", "JetBrainsMono" }, .{ "inter", "Inter" }, .{ "geist", "Geist" }, .{ "ubuntu", "Ubuntu" } }) |family| {
+        for ([_][2][]const u8{ .{ "regular", "Regular" }, .{ "bold", "Bold" }, .{ "italic", "Italic" } }) |style| {
+            module.addAnonymousImport(b.fmt("font_{s}_{s}", .{ family[0], style[0] }), .{
+                .root_source_file = b.path(b.fmt("assets/fonts/{s}-{s}.ttf", .{ family[1], style[1] })),
+            });
         }
     }
 }

@@ -41,6 +41,8 @@ const Group = struct {
     before: u64,
     after: u64,
     cursor: usize,
+    /// `bom` before and after it: undoing brings back what the file had.
+    bom: [2]bool,
     /// The memory it holds, counted when it is committed (it doesn't change after).
     cost: usize = 0,
 
@@ -222,8 +224,17 @@ pub fn byteAt(d: *const Document, offset: usize) u8 {
 /// Opens an undo group: every edit until the matching `commit` undoes as one. `cursor` is where
 /// the cursor goes back to when the group is undone. Groups nest; only the outermost counts.
 pub fn begin(d: *Document, cursor: usize) void {
-    if (d.depth == 0) d.open = .{ .before = d.state, .after = d.state, .cursor = cursor };
+    if (d.depth == 0) d.open = .{ .before = d.state, .after = d.state, .cursor = cursor, .bom = .{ d.bom, d.bom } };
     d.depth += 1;
+}
+
+/// Whether the file has a byte mark, as a part of the open group. Without edits in the group it can't be
+/// undone, and the text counts as changed.
+pub fn setBom(d: *Document, bom: bool) void {
+    std.debug.assert(d.depth > 0);
+    if (d.bom == bom) return;
+    d.bom = bom;
+    if (d.open.?.edits.items.len == 0) d.markLost();
 }
 
 /// Closes the group `begin` opened. A group with no edits leaves no undo step.
@@ -237,6 +248,7 @@ pub fn commit(d: *Document) !void {
         g.edits.deinit(d.gpa);
         return;
     }
+    g.bom[1] = d.bom;
     // `replace` made room for it.
     g.cost = g.measure();
     d.undo_stack.appendAssumeCapacity(g);
@@ -256,6 +268,11 @@ fn forgetOldest(d: *Document) void {
         freeGroup(d.gpa, &groups[n]);
     }
     d.undo_stack.replaceRangeAssumeCapacity(0, n, &.{});
+}
+
+/// The memory the edits of the open group take, without their texts.
+pub fn openCost(d: *const Document) usize {
+    return if (d.open) |g| g.edits.items.len * @sizeOf(Edit) else 0;
 }
 
 /// Replaces the bytes in `r` with `with`. Outside a group it is a group of its own. On error
@@ -300,6 +317,7 @@ pub fn undo(d: *Document) !?usize {
         changes = if (changes) |a| a.then(c) else c;
     }
     d.state = g.before;
+    d.bom = g.bom[0];
     d.logChange(changes.?);
     const cursor = g.cursor;
     d.redo_stack.appendAssumeCapacity(d.undo_stack.pop().?);
@@ -323,6 +341,7 @@ pub fn redo(d: *Document) !?usize {
     // Where the change began, as Vim has it.
     const at = g.edits.items[0].start;
     d.state = g.after;
+    d.bom = g.bom[1];
     d.logChange(changes.?);
     d.undo_stack.appendAssumeCapacity(d.redo_stack.pop().?);
     return @min(at, d.len());
@@ -336,6 +355,43 @@ pub fn dirty(d: *const Document) bool {
 /// State `state` is now on disk (the app calls this after a save that wrote exactly it).
 pub fn markSaved(d: *Document, state: u64) void {
     d.saved_state = state;
+}
+
+/// No text of this document is on disk any more: it counts as changed until it is saved.
+pub fn markLost(d: *Document) void {
+    d.saved_state = null;
+}
+
+/// Opens the last undo step again, so the next edits join it. Its end is `commit`, as after `begin`.
+/// False (and nothing is open) when there is none to go on with: something was undone, or the step
+/// isn't what made this content.
+pub fn reopen(d: *Document) bool {
+    if (d.depth > 0 or d.redo_stack.items.len > 0) return false;
+    const n = d.undo_stack.items.len;
+    if (n == 0 or d.undo_stack.items[n - 1].after != d.state) return false;
+    var g = d.undo_stack.pop().?;
+    d.history_bytes -= g.cost;
+    g.cost = 0;
+    d.open = g;
+    d.depth = 1;
+    return true;
+}
+
+/// An undo step is open and nothing was done in it yet.
+pub fn openIsEmpty(d: *const Document) bool {
+    return if (d.open) |g| g.edits.items.len == 0 else false;
+}
+
+/// Where the cursor was before the change `redo` would make again.
+pub fn redoCursor(d: *const Document) ?usize {
+    const n = d.redo_stack.items.len;
+    return if (n == 0) null else d.redo_stack.items[n - 1].cursor;
+}
+
+/// Where the change `redo` would make again begins.
+pub fn redoStart(d: *const Document) ?usize {
+    const n = d.redo_stack.items.len;
+    return if (n == 0) null else d.redo_stack.items[n - 1].edits.items[0].start;
 }
 
 /// Undo groups that `undo` can still take back.
@@ -392,6 +448,19 @@ pub fn ceilBoundary(d: *const Document, offset: usize) usize {
 /// Whether a cursor may sit at `offset`: never inside a character, a cluster or a CR LF.
 pub fn isBoundary(d: *const Document, offset: usize) bool {
     return grapheme.isBoundary(d, offset);
+}
+
+/// How many ASCII bytes `r` begins with, or at least that many when it is in two pieces.
+pub fn asciiRun(d: *const Document, r: Range) usize {
+    const piece = d.bytes(r)[0];
+    const n = 32;
+    var i: usize = 0;
+    while (i + n <= piece.len) : (i += n) {
+        const v: @Vector(n, u8) = piece[i..][0..n].*;
+        if (@reduce(.Or, v) >= 0x80) break;
+    }
+    while (i < piece.len and piece[i] < 0x80) i += 1;
+    return i;
 }
 
 /// The grapheme clusters of `r` in order, each as its byte range. `r` starts on a boundary.
@@ -452,6 +521,9 @@ fn reserveFor(d: *Document, g: *const Group, way: enum { undo, redo }) !void {
     try d.reserve(b, l);
 }
 
+/// Moving more than this for each change of an edit would cost more than another edit.
+const near = 256;
+
 /// Adds the edit to the open group, joining it to the last one when they touch.
 fn record(d: *Document, r: Range, with: []const u8) !void {
     const g = &d.open.?;
@@ -477,6 +549,12 @@ fn record(d: *Document, r: Range, with: []const u8) !void {
             e.removed.insertSliceAssumeCapacity(0, parts[0]);
             e.inserted.clearRetainingCapacity();
             e.start = r.start;
+            return;
+        }
+        if (r.start >= e.start and r.end <= e_end and e_end - r.end <= near) {
+            // Within what this edit put in, at its end: that is what it put in then. `9999O` between indented lines
+            // would keep an edit for every line.
+            try e.inserted.replaceRange(d.gpa, r.start - e.start, r.len(), with);
             return;
         }
         if (with.len == 0 and r.start == e_end) {

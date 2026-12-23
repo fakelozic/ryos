@@ -1,0 +1,69 @@
+# Visual modes, registers, repeat and undo groups, each checked in nvim too.
+start "one two\nthree four\nfive\n"
+input ve
+expect mode visual
+expect selection "one"
+input y
+expect register "one"
+expect mode normal
+expect cursor 0
+input jP
+expect text "one two\nonethree four\nfive\n"
+input u
+expect dirty false
+# Lines: deleted, put back below, one step each.
+input ggVjd
+expect text "five\n"
+expect register "one two\nthree four\n"
+input p
+expect text "five\none two\nthree four\n"
+input uu
+expect text "one two\nthree four\nfive\n"
+# The other end, the other kind, the last one again.
+input ggwvlo
+expect cursor 4
+input V
+expect mode visual_line
+expect selection "one two"
+input <Esc>gv
+expect mode visual_line
+input <Esc>
+# In place of a selection, with what was there now in the register.
+input gg0yiwwviwp
+expect text "one one\nthree four\nfive\n"
+expect register "two"
+input u
+# A repeat takes as much from where the cursor is now.
+input gg0vld j.
+expect text "e two\nree four\nfive\n"
+input u
+expect text "e two\nthree four\nfive\n"
+input u
+# A count with Insert is one step.
+input gg3ix<Esc>
+expect text "xxxone two\nthree four\nfive\n"
+input u
+expect text "one two\nthree four\nfive\n"
+# The system clipboard has a register of its own.
+clipboard "from elsewhere"
+input "gg\"+P"
+expect text "from elsewhereone two\nthree four\nfive\n"
+input "u\"+yiw"
+expect clipboard "one"
+
+new
+start "one\ntwo"
+# J on the last line joins nothing, and the cursor comes back onto the text.
+input jv$J
+expect text "one\ntwo"
+expect mode normal
+expect cursor 6
+
+new
+start "c"
+# Ctrl+U in Insert after typing over a mouse selection: never half a character.
+input a
+click 0
+drag 1
+input "é" "z" <C-u>
+expect text ""

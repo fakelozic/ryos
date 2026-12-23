@@ -3,7 +3,7 @@
 //! what the person's layout says. This file gives only the keys that type nothing, and chords.
 //!
 //!   - Escape, Enter, Backspace, Delete, Tab, the arrows, Home, End, Page Up and Page Down become
-//!     `.key{ .named }`, with the modifiers held. The keypad's own keys count too.
+//!     `.key{ .named }`, with the modifiers held, and so does F1. The keypad's own keys count too.
 //!   - A key with Ctrl, Alt or Super becomes `.key{ .char = label }`: the key's Latin letter in
 //!     lower case (`KeyEvent.label`), so Ctrl+R is Ctrl+R on any layout. Such chords type
 //!     nothing (the seat gives no commit for them).
@@ -27,6 +27,7 @@ const kp_page_up = 0xff9a;
 const kp_page_down = 0xff9b;
 const kp_end = 0xff9c;
 const kp_delete = 0xff9f;
+const f1 = 0xffbe;
 
 /// What a key going down means to the editor, or null when it means nothing by itself.
 pub fn translate(k: *const input.KeyEvent) ?core.Input {
@@ -56,6 +57,7 @@ fn named(k: *const input.KeyEvent) ?Named {
         keysym.end, kp_end => .end,
         keysym.page_up, kp_page_up => .page_up,
         keysym.page_down, kp_page_down => .page_down,
+        f1 => .f1,
         else => null,
     };
     // Positional mode (no libxkbcommon): by the key's place.
@@ -73,6 +75,7 @@ fn named(k: *const input.KeyEvent) ?Named {
         .end => .end,
         .page_up => .page_up,
         .page_down => .page_down,
+        .f1 => .f1,
         else => null,
     };
 }
@@ -92,6 +95,11 @@ test "named keys, chords by label, and plain letters left to the commit" {
     const chord = translate(&k).?.key;
     try std.testing.expectEqual(@as(u21, 'r'), chord.char);
     try std.testing.expect(chord.mods.ctrl and chord.named == null);
+    // F1, with xkb and without.
+    k = .{ .key = .f1, .state = .pressed, .sym = f1 };
+    try std.testing.expectEqual(Named.f1, translate(&k).?.key.named.?);
+    k = .{ .key = .f1, .state = .pressed };
+    try std.testing.expectEqual(Named.f1, translate(&k).?.key.named.?);
     // A plain letter types through the commit, not here.
     k = .{ .key = .r, .state = .pressed, .sym = 'r', .label = 'r' };
     try std.testing.expect(translate(&k) == null);

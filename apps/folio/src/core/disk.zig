@@ -281,6 +281,17 @@ pub fn identify(io: Io, gpa: std.mem.Allocator, dir: Io.Dir, sub_path: []const u
     return opened.identity;
 }
 
+/// A quick look, without reading: the file at `sub_path` is still the one `id` was taken from, and as
+/// far as its size and time tell nobody wrote to it.
+pub fn untouched(gpa: std.mem.Allocator, dir: Io.Dir, sub_path: []const u8, id: *const Identity) LoadError!bool {
+    const path = try pathZ(gpa, sub_path);
+    defer gpa.free(path);
+    var st: linux.Statx = undefined;
+    try loadOk(linux.statx(dir.handle, path, 0, stat_mask, &st));
+    const now = identityOf(&st, id.hash);
+    return std.meta.eql(now, id.*);
+}
+
 /// The hash `Identity.hash` holds, of bytes given in pieces.
 pub fn hash(parts: []const []const u8) u64 {
     var h: std.hash.Wyhash = .init(0);

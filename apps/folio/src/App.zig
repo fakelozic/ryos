@@ -1,19 +1,46 @@
-//! One open file: its document, editor and view, and what keys, typed text, clicks, the wheel
-//! and the window's close button do to them. No Wayland here: platform/window.zig feeds it, and
-//! tests drive it directly or through a scripted seat.
+//! The open files, the view, and what keys, typed text, clicks, the wheel and the window's close
+//! button do to them. No Wayland here: platform/Window.zig feeds it, and tests drive it directly or
+//! through a scripted seat. What opens, saves and closes files is in files.zig.
 //!
-//! **Saving** runs here, on the UI thread, and waits for the disk. A worker thread comes later
-//! (PLAN.md §3, "Disk, conflicts and recovery"); for one small note a save takes well under a
-//! frame. The save function is a field so tests can make every save error happen.
+//! **What lies over the text** (a menu, a picker, a question, a dialog: `over`) has the keyboard while
+//! it is up: nothing typed then reaches the document, nor does what the key that opened or closed it
+//! still repeats. A click only counts on what the person saw: one that comes before the frame that
+//! shows a dialog does nothing.
 //!
-//! **Closing** is never silent while the document has unsaved changes: the compositor's close
-//! button and the tab's × ask "Save changes to binsar.md?" (Save, Discard, Cancel; keys s, d, c
-//! and Escape). `:q!` is the one way to close without asking, as in Vim.
+//! **Pasting** never waits: another app's text can take a moment to come. Until it is here, what is
+//! typed is kept and given to the editor after it, so everything lands in the order it was typed.
+//! Escape drops the paste, and so does going to another tab.
+//!
+//! **Saving** runs here, on the UI thread, and waits for the disk: for a small note that takes well
+//! under a frame. The save function is a field so tests can make every save error happen.
+//!
+//! **Unsaved text** is copied to folio's own folder while it is typed (Recovery.zig). A copy left by
+//! a folio that died is offered the next time: Restore puts it in as one step to undo, Later leaves it
+//! for the time after. Nothing on the disk changes by it.
 
 const std = @import("std");
 const zui = @import("zui");
 const core = @import("core");
+const Tab = @import("Tab.zig");
+const Recovery = @import("Recovery.zig");
+const Field = @import("Field.zig");
+const Rows = @import("Rows.zig");
+const Browser = @import("Browser.zig");
+const Finder = @import("Finder.zig");
+const Search = @import("search/Search.zig");
+const files = @import("files.zig");
+const reading = @import("reading.zig");
+const formatting = @import("formatting.zig");
+const Reader = @import("view/Reader.zig");
+const State = @import("workspace/State.zig");
+const tags = @import("markdown/tags.zig");
+const Tree = @import("workspace/Tree.zig");
+const Watch = @import("workspace/Watch.zig");
 const View = @import("view/View.zig");
+const Shell = @import("view/Shell.zig");
+const metrics = @import("view/metrics.zig");
+const themes = @import("view/theme.zig");
+const Family = @import("view/fonts.zig").Family;
 const keys = @import("platform/keys.zig");
 
 const Io = std.Io;
@@ -21,7 +48,9 @@ const input = zui.input;
 const draw = zui.draw;
 const Document = core.Document;
 const Editor = core.Editor;
+const Shared = core.Shared;
 const disk = core.disk;
+const sys = zui.os.sys;
 
 const App = @This();
 
@@ -32,83 +61,554 @@ pub const SaveFn = *const fn (io: Io, gpa: std.mem.Allocator, dir: Io.Dir, sub_p
 /// lines of text per notch).
 pub const rows_per_notch: f32 = 3;
 
+/// The clipboard, as the window has it. Tests have one of their own.
+pub const Clip = struct {
+    ctx: *anyopaque,
+    copy: *const fn (ctx: *anyopaque, text: []const u8) anyerror!void,
+    /// Asks for the text there. `later`: it comes through `pasteArrived` or `pasteFailed`.
+    paste: *const fn (ctx: *anyopaque) anyerror!Pasted,
+    /// The text asked for isn't wanted any more.
+    drop: *const fn (ctx: *anyopaque) void,
+
+    /// `now` belongs to the app, which frees it with its `gpa`.
+    pub const Pasted = union(enum) { none, now: []u8, later };
+};
+
+/// The answers to a question, in the order its lines have.
+pub const Choice = enum(u8) { yes, no, cancel };
+
+pub const Question = struct {
+    about: About,
+    picked: Choice = .yes,
+
+    pub const About = union(enum) {
+        /// Save before closing?
+        close,
+        /// Put back what an earlier folio didn't save? The copy in `left`.
+        restore: usize,
+        /// Another program changed the file: which text stays?
+        changed,
+        /// It can't be saved the safe way.
+        stuck: disk.SaveError,
+        /// Go where a link says? It is `asked_link`.
+        link,
+    };
+
+    fn labels(q: Question) *const [3][]const u8 {
+        return switch (q.about) {
+            .close => &.{ "Save", "Discard", "Cancel" },
+            .restore => &.{ "Restore", "Discard", "Later" },
+            .changed => &.{ "Save mine", "Load theirs", "Cancel" },
+            .stuck => &.{ "Save anyway", "Export copy", "Cancel" },
+            .link => &.{ "Open", "Copy address", "Back" },
+        };
+    }
+};
+
+/// A line that asks for a file's name.
+pub const Ask = struct {
+    what: What,
+    field: Field = .{},
+    /// Why the name won't do. From `gpa`.
+    problem: []const u8 = "",
+
+    pub const What = enum { new, save_as, @"export", rename };
+};
+
+/// A list to pick from: what was in use when it opened, and what is shown now.
+pub const Picker = struct { initial: usize, picked: usize };
+
+/// What lies over the window and has the keyboard.
+pub const Over = union(enum) {
+    none,
+    menu: ?usize,
+    themes: Picker,
+    fonts: Picker,
+    help,
+    question: Question,
+    ask: Ask,
+    browse: Browser,
+    find: Finder,
+};
+
+/// Which overlay a frame shows: how many were opened before it, and how often its lines changed.
+const Seen = struct { opened: u32 = 0, lines: u32 = 0 };
+
+const Found = struct {
+    tab: u32,
+    /// Only while the text is this one.
+    version: u64,
+    place: Finder.Found,
+    /// From when it is seen; null: it isn't drawn yet.
+    until: ?u64 = null,
+};
+
+const Waiting = union(enum) {
+    /// The paste of the editor in front.
+    editor: Editor.Paste,
+    /// One into the dialog that was `opened`th.
+    field: u32,
+};
+
+/// How often the text scrolls while a selection is dragged past the editor's edge.
+const autoscroll_ns: u64 = 16 * std.time.ns_per_ms;
+/// How long the place found stays marked.
+const found_ns: u64 = 2500 * std.time.ns_per_ms;
+/// How long the pointer rests on something before a few words about it show.
+const tip_ns: u64 = 600 * std.time.ns_per_ms;
+
 gpa: std.mem.Allocator,
 io: Io,
-/// The folder `path` is relative to.
+/// The folder the tabs' paths are relative to.
 dir: Io.Dir,
-/// The file as given, owned.
-path: []u8,
-/// Its last part ("binsar.md").
-name: []const u8,
-/// Its folder and name ("journal/binsar.md"), for the status bar.
-label: []const u8,
-doc: Document,
-ed: Editor,
+/// Registers, the last search and the Vim switch, for every tab.
+shared: Shared,
+/// Never empty.
+tabs: std.ArrayList(*Tab) = .empty,
+/// The one in front. Always awake.
+tab: *Tab,
+next_id: u32 = 1,
 view: View,
-/// What the file was when read or last written; null while it doesn't exist yet.
-identity: ?disk.Identity,
+/// Shows a file to be read. The tabs share it, as they do `view`.
+reader: Reader,
+shell: Shell,
 save_fn: SaveFn = disk.save,
-/// The close prompt, when up: the answer selected.
-prompt: ?View.Choice = null,
-/// Set when the window should close.
+/// The window's logical size.
+size: [2]f32 = .{ 0, 0 },
+/// Only the text is shown.
+focus: bool = false,
+/// In a narrow window the files lie over the text, and only while they are asked for.
+side_over: bool = false,
+
+/// The process's variables, for where folio's own folders are.
+env: sys.Environ = .empty,
+/// The settings, and what is remembered of folders.
+state: State,
+/// The open folder, and what is remembered of its files.
+tree: ?Tree = null,
+memory: State.Folder,
+/// The tabs are the folder's, to come back with it. Not when folio was started with files.
+session: bool = false,
+session_stale: bool = false,
+session_due: ?u64 = null,
+/// The home folder, which "~" stands for. Owned.
+home: []const u8 = "",
+
+watch: ?Watch = null,
+/// The folders to watch may be others now.
+watch_stale: bool = true,
+/// Where something changed, and when to look: programs often write a file in several steps.
+touched: std.StringArrayHashMapUnmanaged(void) = .empty,
+look_due: ?u64 = null,
+
+/// Copies of unsaved text (`useRecovery`), and the ones a folio before this left.
+recovery: ?Recovery = null,
+left: ?Recovery.Left = null,
+/// Looks through the notes while the finder is open.
+search: Search,
+/// The link the button went down on, and the one under the pointer.
+link: ?Reader.LinkRef = null,
+over_link: ?Reader.LinkRef = null,
+/// The column last shown, and of what.
+column: usize = 0,
+column_of: struct { tab: u32 = 0, version: u64 = 0, cursor: usize = std.math.maxInt(usize) } = .{},
+/// The link a question is about.
+asked_link: ?reading.Asked = null,
+/// Opens an address in another program. Null in tests: nothing does.
+open_fn: ?*const fn (env: sys.Environ, address: []const u8) anyerror!void = null,
+/// The place the finder jumped to, marked for a moment.
+found: ?Found = null,
+/// There is no folder to show: one is asked for once nothing is left to offer.
+asks_folder: bool = false,
+/// A copy couldn't be written, and the person was told.
+troubled: bool = false,
+
+over: Over = .none,
+/// The overlay up now, and those in the frame being shown next and on screen.
+seen_now: Seen = .{},
+seen_painted: Seen = .{},
+seen: Seen = .{},
+/// The frame drawn next to last had an overlay, and the one on screen has.
+over_painted: bool = false,
+over_shown: bool = false,
+/// What closes once every unsaved text in it was asked about.
+closing: ?files.Closing = null,
+
+/// The serial of the key being handled; null for anything else.
+serial: ?u32 = null,
+/// The serial of the last key an overlay took. What that press types never reaches the editor, nor,
+/// once the overlay has gone, its repeats: holding Enter on Cancel must not type newlines afterwards. A
+/// repeat and its text carry the press's serial; the next press has its own.
+taken: ?u32 = null,
+/// The serial of the key that opened the overlay: its text and repeats aren't for that either.
+opener: ?u32 = null,
+
+/// Where the pointer is, what it is on in the frame on screen, and when to say what that is.
+pointer: ?[2]f32 = null,
+hover: Shell.Target = .none,
+tip_due: ?u64 = null,
+tip: bool = false,
+
+/// Set when the window should close. Nothing typed or clicked counts after that.
 quit: bool = false,
 /// Set when the view must be drawn again; the window clears it.
 changed: bool = true,
-/// The serial of the last key the prompt took. What that press types never reaches the editor,
-/// nor, once the prompt has gone, its repeats: holding Enter on Cancel must not type newlines
-/// afterwards. A repeat and its text carry the press's serial; the next press has its own.
-taken: ?u32 = null,
+clip: ?Clip = null,
+/// A paste whose text is on its way.
+waiting: ?Waiting = null,
+/// What was typed since, in order.
+queue: std.ArrayList(core.Input) = .empty,
+/// It is being given to the editor now.
+going_on: bool = false,
+/// The last overlay the person opened, not something in `queue`: that isn't for it.
+own_over: u32 = 0,
+drag: ?Drag = null,
+/// The tabs as the shell draws them.
+drawn_tabs: std.ArrayList(Shell.Tab) = .empty,
 
-/// Opens a document holding `bytes` (a whole file, copied) in place. `identity` is null for a
-/// file that doesn't exist yet. `fonts` hold the regular and the bold face.
-pub fn init(a: *App, gpa: std.mem.Allocator, io: Io, dir: Io.Dir, path: []const u8, bytes: []const u8, identity: ?disk.Identity, fonts: *const zui.text.Fonts, font_name: []const u8) !void {
-    const owned = try gpa.dupe(u8, path);
-    errdefer gpa.free(owned);
+pub const openFile = files.openFile;
+pub const openOrNew = files.openOrNew;
+pub const openBeside = files.openBeside;
+pub const openFolder = files.openFolder;
+pub const openLast = files.openLast;
+pub const bring = files.bring;
+pub const save = files.save;
+pub const closeAsked = files.closeAsked;
+pub const closeTab = files.closeTab;
+pub const keepAll = files.keepAll;
+pub const saveSession = files.saveSession;
+pub const lookAround = files.lookAround;
+pub const watchTold = files.watchTold;
+
+/// Opens a document holding `bytes` (a whole file, copied) in place; with an empty `path`, a text that
+/// has no file yet. `identity` is null for a file that doesn't exist yet. `fonts` are `view/fonts.zig`'s.
+pub fn init(a: *App, gpa: std.mem.Allocator, io: Io, dir: Io.Dir, path: []const u8, bytes: []const u8, identity: ?disk.Identity, fonts: *const zui.text.Fonts) !void {
     a.* = .{
         .gpa = gpa,
         .io = io,
         .dir = dir,
-        .path = owned,
-        .name = baseName(owned),
-        .label = labelOf(owned),
-        .doc = try .init(gpa, bytes),
-        .ed = undefined,
-        .view = .init(gpa, fonts, font_name),
-        .identity = identity,
+        .shared = .init(gpa),
+        .tab = undefined,
+        .view = .init(gpa, fonts),
+        .reader = .init(gpa, fonts),
+        .shell = .init(gpa, fonts),
+        .state = .{ .gpa = gpa, .base = null },
+        .search = .init(gpa),
+        .memory = .init(gpa),
     };
-    a.ed = .init(gpa, &a.doc);
+    errdefer {
+        a.tabs.deinit(gpa);
+        a.shared.deinit();
+        a.view.deinit();
+        a.reader.deinit();
+        a.shell.deinit();
+        a.memory.deinit();
+        a.search.deinit();
+    }
+    a.tab = try files.addTab(a, path, bytes, identity);
 }
 
 pub fn deinit(a: *App) void {
+    a.closeOver();
+    if (a.asked_link) |*l| l.deinit(a.gpa);
+    a.reader.deinit();
+    a.search.deinit();
+    if (a.closing) |*c| c.deinit(a.gpa);
+    // Copies of text that is still unsaved stay.
+    if (a.left) |*l| l.deinit();
+    if (a.recovery) |*rec| rec.deinit();
+    a.dropQueue();
+    a.queue.deinit(a.gpa);
+    for (a.tabs.items) |t| {
+        t.deinit();
+        a.gpa.destroy(t);
+    }
+    a.tabs.deinit(a.gpa);
+    a.drawn_tabs.deinit(a.gpa);
+    if (a.watch) |*w| w.deinit();
+    files.clearTouched(a);
+    a.touched.deinit(a.gpa);
+    if (a.tree) |*t| t.deinit();
+    a.memory.deinit();
+    a.state.deinit();
+    a.gpa.free(a.home);
     a.view.deinit();
-    a.ed.deinit();
-    a.doc.deinit();
-    a.gpa.free(a.path);
+    a.shell.deinit();
+    a.shared.deinit();
     a.* = undefined;
+}
+
+/// Reads the settings, and keeps them and the folders' memory from now on. Once, after `init`.
+pub fn useState(a: *App, env: sys.Environ) void {
+    a.env = env;
+    a.state.deinit();
+    a.state = .init(a.gpa, env);
+    if (env.folder("HOME")) |h| {
+        const trimmed = std.mem.trimEnd(u8, h, "/");
+        a.home = a.gpa.dupe(u8, trimmed) catch "";
+    }
+    a.view.theme = themes.all[a.state.settings.theme];
+    if (a.shared.vim_keys != a.state.settings.vim) {
+        a.shared.vim_keys = a.state.settings.vim;
+        for (a.tabs.items) |t| t.ed.vimChanged() catch {};
+    }
+    a.watch = .init(a.gpa);
+    a.relay();
 }
 
 /// The window's title: "binsar.md — folio", and "binsar.md * — folio" while there are unsaved
 /// changes, as KDE's apps show it (KXmlGui's caption ends in "[*]", which Qt turns into "*" for
 /// a modified window: "notes.txt * — KWrite"). Review A13.
 pub fn title(a: *const App, buf: []u8) []const u8 {
-    const mark = if (a.doc.dirty()) " *" else "";
-    return std.fmt.bufPrint(buf, "{s}{s} \u{2014} folio", .{ a.name, mark }) catch "folio";
+    const mark = if (a.tab.doc.dirty()) " *" else "";
+    return std.fmt.bufPrint(buf, "{f}{s} \u{2014} folio", .{ std.unicode.fmtUtf8(a.tab.name), mark }) catch "folio";
 }
+
+/// Says something in the status bar.
+pub fn say(a: *App, kind: Editor.Message.Kind, comptime fmt: []const u8, args: anytype) void {
+    a.tab.ed.say(kind, fmt, args);
+    a.changed = true;
+}
+
+// ── The rows of the text are the view's ──
+
+pub fn rowMove(ctx: *anyopaque, at: usize, by: isize, x: *?f32) usize {
+    const a: *App = @ptrCast(@alignCast(ctx));
+    a.view.sync(&a.tab.doc);
+    return a.view.rowMove(&a.tab.doc, at, by, x);
+}
+
+pub fn rowEdge(ctx: *anyopaque, at: usize, end: bool) usize {
+    const a: *App = @ptrCast(@alignCast(ctx));
+    a.view.sync(&a.tab.doc);
+    return a.view.rowEdge(&a.tab.doc, at, end);
+}
+
+// ── What is shown ──
 
 /// The window's logical size changed.
 pub fn resize(a: *App, width: f32, height: f32) void {
-    a.view.resize(&a.doc, width, height);
+    a.size = .{ width, height };
+    a.shell.show_tab = true;
+    a.relay();
+}
+
+/// The window is so narrow that the files lie over the text.
+pub fn narrow(a: *const App) bool {
+    return a.size[0] <= metrics.narrow;
+}
+
+/// The files are on screen.
+pub fn sideShown(a: *const App) bool {
+    if (a.tree == null or a.focus) return false;
+    return if (a.narrow()) a.side_over else a.state.settings.files;
+}
+
+/// What is shown beside the text changed: the same text stays in the same place.
+pub fn relay(a: *App) void {
+    a.view.setMarkdown(&a.tab.doc, a.tab.ed.cursor, a.tab.kind == .markdown);
+    a.view.resize(&a.tab.doc, a.tab.ed.cursor, a.size[0], a.size[1], .{
+        .side = a.sideShown(),
+        .focus = a.focus,
+        .numbers = a.state.settings.numbers,
+    });
     a.after(true);
 }
 
-/// Fills `list` with the view.
+pub fn toggleFiles(a: *App) void {
+    if (a.tree == null) return a.say(.info, "Open a folder first: the menu has it", .{});
+    // Someone who asks for the files in focus mode wants to see them.
+    if (a.focus) {
+        a.focus = false;
+        if (a.sideShown()) return a.relay();
+    }
+    if (a.narrow()) a.side_over = !a.side_over else a.state.set(.files, !a.state.settings.files);
+    if (a.sideShown()) a.shell.show_file = true;
+    a.relay();
+}
+
+pub fn toggleFocus(a: *App) void {
+    a.focus = !a.focus;
+    a.relay();
+}
+
+fn setNumbers(a: *App, on: bool) void {
+    if (on == a.state.settings.numbers) return;
+    a.state.set(.numbers, on);
+    a.relay();
+}
+
+/// Turns the Vim keys on or off, for every tab.
+pub fn toggleVim(a: *App) void {
+    a.shared.vim_keys = !a.shared.vim_keys;
+    a.state.set(.vim, a.shared.vim_keys);
+    for (a.tabs.items) |t| t.ed.vimChanged() catch {};
+    a.after(true);
+}
+
+fn setTheme(a: *App, i: usize) void {
+    a.view.theme = themes.all[i];
+    a.state.set(.theme, @intCast(i));
+    a.changed = true;
+}
+
+/// Writes the file in front in `family`.
+fn setFont(a: *App, family: Family) void {
+    a.tab.family = family;
+    a.view.setFamily(&a.tab.doc, a.tab.ed.cursor, family);
+    files.remember(a, a.tab);
+    a.after(true);
+}
+
+/// Brings the view up to date after the document or the cursor may have moved; with `reveal`,
+/// scrolls the cursor into view.
+pub fn after(a: *App, reveal: bool) void {
+    const t = a.tab;
+    a.view.sync(&t.doc);
+    // A new name can make it Markdown, or plain text.
+    a.view.setMarkdown(&t.doc, t.ed.cursor, t.kind == .markdown);
+    if (t.ed.place_row) |where| {
+        t.ed.place_row = null;
+        a.view.placeRow(&t.doc, t.ed.cursor, where);
+    } else if (reveal) {
+        // While a search is typed, the match it finds so far.
+        a.view.reveal(&t.doc, if (t.ed.preview) |p| p.start else t.ed.cursor);
+    }
+    t.ed.view_rows = a.view.rowsShown();
+    if (t.reading) reading.sync(a);
+    a.note(t);
+    a.changed = true;
+}
+
+/// Tells the recovery copies that `t` may have changed.
+pub fn note(a: *App, t: *Tab) void {
+    if (a.quit) return;
+    if (a.recovery) |*rec| rec.note(&t.copy, &t.doc, sys.monoNs());
+}
+
+/// `Editor.column` of the cursor, for the status bar. A long line isn't counted from its start for every
+/// frame: its layout knows.
+pub fn columnShown(a: *App) usize {
+    const t = a.tab;
+    const now: @TypeOf(a.column_of) = .{ .tab = t.id, .version = t.doc.version, .cursor = t.ed.cursor };
+    if (std.meta.eql(now, a.column_of)) return a.column;
+    const line = t.doc.lineOf(t.ed.cursor);
+    const at = t.ed.cursor - t.doc.lineStart(line);
+    a.column = if (at < 1 << 15 or t.reading) t.ed.column() else a.view.lineLayout(&t.doc, line).column(@intCast(at));
+    a.column_of = now;
+    return a.column;
+}
+
+/// Fills `list` with the window.
 pub fn paint(a: *App, list: *draw.List) !void {
-    try a.view.paint(list, .{ .doc = &a.doc, .ed = &a.ed, .name = a.name, .label = a.label, .prompt = a.prompt });
+    const t = a.tab;
+    const ed = &t.ed;
+    a.drawn_tabs.clearRetainingCapacity();
+    var front: usize = 0;
+    for (a.tabs.items, 0..) |it, i| {
+        if (it == t) front = i;
+        try a.drawn_tabs.append(a.gpa, .{ .id = it.id, .name = it.name, .kind = it.kind, .unsaved = it.doc.dirty() });
+    }
+    var home_buf: [4100]u8 = undefined;
+    var over_buf: [600]u8 = undefined;
+    var items: [menu_order.len]Shell.Over.Menu.Item = undefined;
+    const address = if (t.reading and a.over == .none) if (a.over_link orelse a.reader.focus) |k| a.reader.linkTo(k) else "" else "";
+    const scene: Shell.Scene = .{
+        .theme = a.view.theme,
+        .home = if (a.tree) |*tree| a.shortPath(tree.root, &home_buf) else "Open folder\u{2026}",
+        .tree = if (a.tree) |*tree| tree else null,
+        .current = if (a.tree) |*tree| tree.inside(t.full) orelse "" else "",
+        .tabs = a.drawn_tabs.items,
+        .front = front,
+        .mode = if (t.reading) .read else if (!a.shared.vim_keys) .edit else switch (ed.mode) {
+            .normal => .normal,
+            .insert => .insert,
+            .command => .command,
+            .visual => .visual,
+            .visual_line => .visual_line,
+        },
+        .label = t.label,
+        // As in a browser: where the link under the pointer goes.
+        .address = address,
+        .message = ed.message.text(),
+        .trouble = ed.message.kind == .err,
+        .family = t.family,
+        .words = t.words.count(),
+        .kind = t.kind,
+        .line = t.doc.lineOf(ed.cursor) + 1,
+        .column = a.columnShown() + 1,
+        .lines = t.doc.lineCount(),
+        .over = switch (a.over) {
+            .none => .none,
+            .menu => |picked| .{ .menu = .{ .items = a.menuItems(&items), .picked = picked } },
+            .themes => |p| .{ .themes = .{ .initial = p.initial, .picked = p.picked } },
+            .fonts => |p| .{ .fonts = .{ .initial = p.initial, .picked = p.picked } },
+            .help => .{ .help = &help },
+            .question => |q| .{ .question = .{ .title = a.questionText(q, &over_buf), .labels = q.labels(), .picked = @backingInt(q.picked), .careful = if (q.about == .restore) @backingInt(Choice.no) else null } },
+            .ask => |*x| .{ .list = .{
+                .text = x.field.text.items,
+                .caret = x.field.caret,
+                .scroll = &x.field.scroll,
+                .placeholder = askPlaceholder(x.what),
+                .note = if (x.problem.len > 0) x.problem else askNote(x.what),
+            } },
+            .browse => |*b| .{ .list = .{
+                .text = b.field.text.items,
+                .caret = b.field.caret,
+                .scroll = &b.field.scroll,
+                .placeholder = "Path",
+                .rows = b.rows.items.items,
+                .picked = b.rows.picked,
+                .first = b.rows.first,
+                .note = b.note(),
+            } },
+            .find => |*f| .{ .list = .{
+                .text = f.field.text.items,
+                .caret = f.field.caret,
+                .scroll = &f.field.scroll,
+                .placeholder = if (f.what == .notes) "Find a file, phrase or #tag" else "Insert a tag",
+                .rows = f.rows.items.items,
+                .picked = f.rows.picked,
+                .first = f.rows.first,
+                .note = f.note(),
+                .foot = f.foot(),
+            } },
+        },
+        .hover = a.hover,
+        .tip = if (a.tip) a.tipText() else "",
+    };
+    try a.shell.paint(list, &a.view.m, &scene, a, paintText);
+    a.seen_painted = a.seen_now;
+    a.over_painted = a.over != .none;
+}
+
+fn paintText(a: *App, list: *draw.List) error{OutOfMemory}!void {
+    if (a.tab.reading) return a.reader.paint(&a.view, list);
+    return a.view.paint(list, .{ .doc = &a.tab.doc, .ed = &a.tab.ed, .covered = a.over != .none, .found = a.foundHere() });
+}
+
+/// `path` with "~" for the home folder.
+pub fn shortPath(a: *const App, path: []const u8, buf: []u8) []const u8 {
+    const rest = Browser.shorten(a.home, path) orelse return path;
+    return std.fmt.bufPrint(buf, "~{s}", .{rest}) catch path;
 }
 
 /// The last list painted is on screen now: clicks and the pointer go by it (`View.presented`).
 pub fn presented(a: *App) void {
     a.view.presented();
+    a.reader.presented();
+    a.shell.presented();
+    a.seen = a.seen_painted;
+    a.over_shown = a.over_painted;
+    // Something else may lie under the pointer now.
+    if (a.drag == null) if (a.pointer) |p| {
+        a.setHover(a.shell.at(p[0], p[1]));
+        const link = a.linkUnder(p[0], p[1]);
+        if (!std.meta.eql(link, a.over_link)) {
+            a.over_link = link;
+            a.changed = true;
+        }
+    };
 }
 
 // ── Keyboard ──
@@ -116,910 +616,1184 @@ pub fn presented(a: *App) void {
 /// Text the seat committed (typed, composed or repeated), with the serial of the key that typed
 /// it.
 pub fn typed(a: *App, words: []const u8, serial: u32) void {
+    if (a.quit) return;
+    a.serial = serial;
+    if (a.over != .none) {
+        if (a.opener != serial) a.overText(words);
+        return;
+    }
     if (a.taken == serial) return;
-    // The prompt takes keys, not text.
-    if (a.prompt != null) return;
     a.run(.{ .text = words });
 }
 
 /// A key pressed, repeated or released.
 pub fn key(a: *App, k: *const input.KeyEvent) void {
-    if (!k.down()) return;
-    // The prompt's key repeats: for the prompt while it is up (holding Tab moves on), for nobody
-    // once it has gone.
-    if (k.state == .repeated and a.taken == k.serial and a.prompt == null) return;
-    if (a.prompt) |choice| return a.promptKey(k, choice);
+    if (!k.down() or a.quit) return;
+    a.serial = k.serial;
+    a.hideTip();
+    if (a.over != .none) return a.overKey(k);
+    // The overlay's key repeats: for nobody once that has gone.
+    if (k.state == .repeated and a.taken == k.serial) return;
     const in = keys.translate(k) orelse return;
+    if (in == .key and a.shortcut(in.key)) return;
     a.run(in);
 }
 
-fn run(a: *App, in: core.Input) void {
-    const effect = a.ed.input(in) catch |err| {
-        a.ed.say(.err, "E342: {s}", .{@errorName(err)});
-        return a.after(true);
-    };
-    switch (effect) {
-        .none => {},
-        .save => |s| if (a.save(s.force) and s.then_quit) {
-            a.quit = true;
+/// The app's own keys. They don't wait for a paste.
+fn shortcut(a: *App, k: core.Input.Key) bool {
+    const m = k.mods;
+    const none = !m.ctrl and !m.alt and !m.super;
+    if (k.named) |n| switch (n) {
+        .f1 => if (none) a.openHelp() else return false,
+        .tab => if (m.ctrl and !m.alt) files.step(a, if (m.shift) -1 else 1) else return false,
+        .page_up, .page_down => if (m.ctrl and !m.alt) files.step(a, if (n == .page_up) -1 else 1) else return false,
+        // One press does one thing: first what the editor has to end, then this.
+        .escape => {
+            if (!none or a.tab.reading or a.waiting != null or !a.tab.ed.idle()) return false;
+            if (a.side_over and a.sideShown()) {
+                a.side_over = false;
+                a.relay();
+            } else if (a.focus) a.toggleFocus() else return false;
         },
-        .quit => a.quit = true,
+        else => return false,
+    } else if (m.super) return false else if (m.ctrl and !m.alt) switch (k.char) {
+        'b' => a.toggleFiles(),
+        'o' => a.browse(.file),
+        'p' => a.openFinder(.notes),
+        'q' => a.closeAsked(),
+        'w' => if (a.shared.vim_keys) return false else a.closeTab(a.tab.id),
+        'n' => if (a.shared.vim_keys) return false else a.ask(.new, ""),
+        else => return false,
+    } else if (m.alt and !m.ctrl) switch (k.char) {
+        'j' => a.openFonts(),
+        't' => a.nextTheme(m.shift),
+        'z' => a.toggleFocus(),
+        'r' => reading.toggle(a),
+        'b' => formatting.toggle(a, .bold),
+        'i' => formatting.toggle(a, .italic),
+        'c' => formatting.toggle(a, .code),
+        'x' => formatting.toggleTask(a),
+        'n' => a.ask(.new, ""),
+        '#' => a.openFinder(.tag),
+        else => return false,
+    } else return false;
+    return true;
+}
+
+/// Gives the editor an input, or keeps it for after the paste that is on its way.
+fn run(a: *App, in: core.Input) void {
+    if (a.waiting == null) return a.give(in);
+    if (in == .key and in.key.named == .escape) {
+        a.dropPaste();
+        return a.goOn();
+    }
+    a.hold(in);
+}
+
+fn hold(a: *App, in: core.Input) void {
+    a.holdAt(a.queue.items.len, in);
+}
+
+fn holdAt(a: *App, at: usize, in: core.Input) void {
+    const mine: core.Input = switch (in) {
+        .text => |t| .{ .text = a.gpa.dupe(u8, t) catch return a.noMemory() },
+        .key => in,
+    };
+    a.queue.insert(a.gpa, at, mine) catch {
+        if (mine == .text) a.gpa.free(mine.text);
+        a.noMemory();
+    };
+}
+
+fn dropQueue(a: *App) void {
+    for (a.queue.items) |in| if (in == .text) a.gpa.free(in.text);
+    a.queue.clearRetainingCapacity();
+}
+
+/// What was typed while a paste was on its way, up to the next one that has to wait.
+fn goOn(a: *App) void {
+    const outer = a.going_on;
+    a.going_on = true;
+    defer a.going_on = outer;
+    while (a.waiting == null and !a.quit and a.queue.items.len > 0) {
+        const in = a.queue.orderedRemove(0);
+        defer if (in == .text) a.gpa.free(in.text);
+        if (a.over == .none or a.seen_now.opened == a.own_over) {
+            a.give(in);
+        } else if (in == .text) switch (a.over) {
+            // A command opened a dialog, and what came after it is for that. A question is not
+            // answered by what was typed before it was seen.
+            .ask, .browse, .find => a.overText(in.text),
+            else => {},
+        };
     }
     a.after(true);
 }
 
-/// Brings the view up to date after the document or the cursor may have moved; with `reveal`,
-/// scrolls the cursor into view.
-pub fn after(a: *App, reveal: bool) void {
-    a.view.sync(&a.doc);
-    if (reveal) a.view.reveal(&a.doc, a.ed.cursor);
-    a.ed.view_rows = a.view.rowsShown();
+fn dropPaste(a: *App) void {
+    if (a.waiting == null) return;
+    if (a.clip) |c| c.drop(c.ctx);
+    a.waiting = null;
+}
+
+/// Gives up the paste that is on its way and does what was typed since: another text comes in front.
+/// False when that closed the window or opened a dialog: then the caller doesn't go on, as if it had been
+/// asked for with the dialog open. The dialog is about the text in front now.
+pub fn finishPaste(a: *App) bool {
+    const opened = a.seen_now.opened;
+    while (a.waiting != null) {
+        a.dropPaste();
+        a.goOn();
+    }
+    return !a.quit and (a.over == .none or a.seen_now.opened == opened);
+}
+
+fn noMemory(a: *App) void {
+    a.say(.err, "E342: Out of memory", .{});
+    a.after(true);
+}
+
+fn give(a: *App, in: core.Input) void {
+    if (a.tab.reading) return reading.input(a, in);
+    var left = in;
+    const opened = a.seen_now.opened;
+    while (true) {
+        const ed = &a.tab.ed;
+        const got = ed.step(left) catch {
+            ed.say(.err, "E342: Out of memory", .{});
+            break;
+        };
+        switch (got.effect) {
+            .none => {},
+            .save => |s| files.saveCommand(a, s.force, s.then_quit, s.to),
+            .quit => files.closeForced(a),
+            .command => |c| a.command(c),
+            .copy => |text| if (a.clip) |c| c.copy(c.ctx, text) catch |err| ed.say(.err, "The text couldn't be copied for other apps ({s})", .{@errorName(err)}),
+            .paste => |p| a.paste(.{ .editor = p }),
+        }
+        if (got.rest.len == 0 or a.seen_now.opened != opened or a.quit) break;
+        left = .{ .text = got.rest };
+        if (a.waiting != null) {
+            // Ahead of anything else that waits.
+            a.holdAt(0, left);
+            break;
+        }
+    }
+    a.after(true);
+}
+
+/// A `:` command that is about more than the text.
+fn command(a: *App, c: Editor.Command) void {
+    // The editor it came from may be closed by it.
+    var buf: [4096]u8 = undefined;
+    if (c.argument.len > buf.len) return a.say(.err, "E75: Too long a name", .{});
+    @memcpy(buf[0..c.argument.len], c.argument);
+    const words = buf[0..c.argument.len];
+    switch (c.name) {
+        .write_all => _ = files.saveAll(a),
+        .quit_all => files.quitAll(a, c.force),
+        .write_quit_all => if (files.saveAll(a)) files.quitAll(a, false),
+        .edit => if (words.len == 0) files.reload(a, c.force) else files.edit(a, words),
+        .new => if (words.len == 0) a.ask(.new, "") else files.newNote(a, words) catch |err| a.say(.err, "{s}", .{files.nameTrouble(err)}),
+        .next => files.step(a, 1),
+        .previous => files.step(a, -1),
+        .rename => if (words.len == 0) a.askRename() else files.rename(a, words) catch |err| a.say(.err, "{s}", .{files.nameTrouble(err)}),
+        .@"export" => if (words.len == 0) a.askExport() else files.exportTo(a, words, c.force),
+        .font => if (words.len == 0) a.openFonts() else if (Family.from(words)) |f| a.setFont(f) else a.say(.err, "There is no font {s}: jb, inter, geist or ubuntu", .{words}),
+        .theme => if (words.len == 0) a.openThemes() else for (themes.all, 0..) |t, i| {
+            if (std.ascii.eqlIgnoreCase(t.id, words) or std.ascii.eqlIgnoreCase(t.name, words)) break a.setTheme(i);
+        } else a.say(.err, "E185: Cannot find color scheme '{s}'", .{words}),
+        .zen => a.toggleFocus(),
+        .explore => a.toggleFiles(),
+        .files => a.openFinder(.notes),
+        .tag => if (words.len == 0) a.openFinder(.tag) else a.insertTag(words),
+        .help => a.openHelp(),
+        .set => a.setOption(words),
+    }
+}
+
+fn setOption(a: *App, words: []const u8) void {
+    const eql = std.mem.eql;
+    if (eql(u8, words, "nu") or eql(u8, words, "number")) return a.setNumbers(true);
+    if (eql(u8, words, "nonu") or eql(u8, words, "nonumber")) return a.setNumbers(false);
+    if (eql(u8, words, "nu!") or eql(u8, words, "number!") or eql(u8, words, "invnumber")) return a.setNumbers(!a.state.settings.numbers);
+    a.say(.err, "E518: Unknown option: {s}", .{words});
+}
+
+fn paste(a: *App, p: Waiting) void {
+    const c = a.clip orelse return a.pasteNone();
+    switch (c.paste(c.ctx) catch |err| return a.pasteError(err)) {
+        .none => a.pasteNone(),
+        .now => |text| {
+            defer a.gpa.free(text);
+            a.putPaste(text, p);
+        },
+        .later => a.waiting = p,
+    }
+}
+
+fn putPaste(a: *App, text: []const u8, p: Waiting) void {
+    switch (p) {
+        .editor => |how| a.tab.ed.pasted(text, how) catch |err| a.pasteError(err),
+        .field => |opened| if (a.over != .none and a.seen_now.opened == opened) a.overText(text),
+    }
+}
+
+fn pasteNone(a: *App) void {
+    a.say(.info, "There is no text to paste", .{});
+}
+
+fn pasteError(a: *App, err: anyerror) void {
+    switch (err) {
+        error.TooBig => a.say(.err, "Nothing was pasted: it is over {d} MiB, more than folio opens", .{disk.max_bytes >> 20}),
+        error.TimedOut => a.say(.err, "Nothing was pasted: the other app didn't send it", .{}),
+        error.OutOfMemory => a.say(.err, "Nothing was pasted: there isn't enough memory", .{}),
+        else => a.say(.err, "Nothing was pasted ({s})", .{@errorName(err)}),
+    }
+}
+
+/// The text a paste waited for is here.
+pub fn pasteArrived(a: *App, text: []const u8) void {
+    const p = a.waiting orelse return;
+    a.waiting = null;
+    a.putPaste(text, p);
+    const said = a.tab.ed.message;
+    a.goOn();
+    if (a.tab.ed.message.kind == .none) a.tab.ed.message = said;
+}
+
+pub fn pasteFailed(a: *App, err: anyerror) void {
+    if (a.waiting == null) return;
+    a.waiting = null;
+    a.goOn();
+    a.pasteError(err);
+}
+
+// ── What lies over the window ──
+
+/// Puts `over` up in place of what is there. Its parts are the app's from now on.
+pub fn openOver(a: *App, over: Over) void {
+    a.closeOver();
+    a.over = over;
+    a.seen_now.opened +%= 1;
+    if (!a.going_on) a.own_over = a.seen_now.opened;
+    a.opener = a.serial;
+    a.drag = null;
+    a.tip = false;
     a.changed = true;
 }
+
+pub fn closeOver(a: *App) void {
+    switch (a.over) {
+        .ask => |*x| {
+            x.field.deinit(a.gpa);
+            a.gpa.free(x.problem);
+        },
+        .browse => |*b| b.deinit(),
+        .find => |*f| {
+            a.search.close();
+            f.deinit();
+        },
+        else => {},
+    }
+    a.over = .none;
+    a.changed = true;
+}
+
+/// Its lines are others now: a click meant for the old ones must not hit them.
+fn linesChanged(a: *App) void {
+    a.seen_now.lines +%= 1;
+    a.changed = true;
+}
+
+/// The answer picked of a question that is up.
+pub fn asked(a: *const App) ?Choice {
+    return if (a.over == .question) a.over.question.picked else null;
+}
+
+/// What it asks.
+pub fn asking(a: *const App, buf: []u8) []const u8 {
+    return if (a.over == .question) a.questionText(a.over.question, buf) else "";
+}
+
+fn openHelp(a: *App) void {
+    a.openOver(.help);
+}
+
+fn openMenu(a: *App) void {
+    a.openOver(.{ .menu = null });
+}
+
+fn openThemes(a: *App) void {
+    const now = a.state.settings.theme;
+    a.openOver(.{ .themes = .{ .initial = now, .picked = now } });
+}
+
+fn openFonts(a: *App) void {
+    const now = @backingInt(a.tab.family);
+    a.openOver(.{ .fonts = .{ .initial = now, .picked = now } });
+}
+
+fn nextTheme(a: *App, back: bool) void {
+    const n = themes.all.len;
+    a.setTheme((a.state.settings.theme + @as(usize, if (back) n - 1 else 1)) % n);
+    a.say(.info, "{s}", .{a.view.theme.name});
+}
+
+pub fn askQuestion(a: *App, about: Question.About) void {
+    a.openOver(.{ .question = .{ .about = about, .picked = if (about == .changed) .cancel else .yes } });
+}
+
+/// Asks for a name; `words` are there to begin with.
+pub fn ask(a: *App, what: Ask.What, words: []const u8) void {
+    var field: Field = .{};
+    field.set(a.gpa, words) catch return a.noMemory();
+    a.openOver(.{ .ask = .{ .what = what, .field = field } });
+}
+
+fn askRename(a: *App) void {
+    const t = a.tab;
+    if (t.path.len == 0) return a.ask(.save_as, "");
+    var buf: [4100]u8 = undefined;
+    const inside = if (a.tree) |*tree| tree.inside(t.full) else null;
+    a.ask(.rename, inside orelse a.shortPath(if (t.full.len > 0) t.full else t.path, &buf));
+    // The name is what changes most: the caret goes before its ending.
+    if (a.over == .ask) {
+        const f = &a.over.ask.field;
+        f.caret = f.text.items.len - std.fs.path.extension(f.text.items).len;
+    }
+}
+
+fn askExport(a: *App) void {
+    var buf: [600]u8 = undefined;
+    a.ask(.@"export", std.fmt.bufPrint(&buf, "~/{s}", .{a.tab.name}) catch "~/");
+}
+
+pub fn browse(a: *App, what: Browser.For) void {
+    var buf: [4096]u8 = undefined;
+    const from = if (a.tab.full.len > 0)
+        std.fs.path.dirname(a.tab.full) orelse "/"
+    else if (a.tree) |*tree|
+        tree.root
+    else if (a.home.len > 0) a.home else files.base(a, &buf);
+    const b = Browser.init(a.gpa, what, a.home, from) catch return a.noMemory();
+    a.openOver(.{ .browse = b });
+}
+
+/// Opens the search through all notes, or the list of their tags.
+pub fn openFinder(a: *App, what: Finder.For) void {
+    if (what == .tag and a.tab.reading) reading.leave(a);
+    const space = files.searchSpace(a) catch return a.noMemory();
+    a.openOver(.{ .find = .init(a.gpa, what) });
+    a.search.open(space) catch |err| {
+        a.closeOver();
+        return a.say(.err, "Searching doesn't work now: {s}", .{@errorName(err)});
+    };
+    a.over.find.ask(&a.search, sys.monoNs()) catch a.noMemory();
+}
+
+/// Row `i` of the finder: goes to that place, or puts that tag in the text.
+fn pickFound(a: *App, i: usize) void {
+    const f = &a.over.find;
+    switch (f.what) {
+        .tag => {
+            if (i >= f.names.items.len) return;
+            const name = a.gpa.dupe(u8, f.names.items[i]) catch return a.noMemory();
+            defer a.gpa.free(name);
+            a.closeOver();
+            a.insertTag(name);
+        },
+        .notes => {
+            if (i >= f.hits.items.len) return;
+            // Its texts stay while the file is opened.
+            var mine = f.*;
+            a.over.find = .init(a.gpa, .notes);
+            defer mine.deinit();
+            a.closeOver();
+            files.openHit(a, &mine.hits.items[i], if (mine.old) "" else mine.words());
+        },
+    }
+}
+
+/// Puts a tag in the text. It is text like any other: undo takes it out again.
+fn insertTag(a: *App, words: []const u8) void {
+    var buf: [256]u8 = undefined;
+    const name = if (words[0] == '#') words else std.fmt.bufPrint(&buf, "#{s}", .{words}) catch words;
+    if (!tags.isTag(name)) return a.say(.err, "A tag is one word with a letter in it: #travel", .{});
+    a.tab.ed.insertWord(name) catch return a.noMemory();
+    a.after(true);
+}
+
+/// Marks a place for a moment.
+pub fn markFound(a: *App, place: Finder.Found) void {
+    a.found = .{ .tab = a.tab.id, .version = a.tab.doc.version, .place = place };
+    a.changed = true;
+}
+
+fn foundHere(a: *const App) ?core.Document.Range {
+    const f = a.found orelse return null;
+    if (f.tab != a.tab.id or f.version != a.tab.doc.version) return null;
+    return .{ .start = f.place.start, .end = f.place.end };
+}
+
+fn askPlaceholder(what: Ask.What) []const u8 {
+    return switch (what) {
+        .new => "New file   e.g. journal/day.md",
+        .save_as => "Name   e.g. journal/day.md",
+        .@"export" => "Where to   e.g. ~/Documents/day.md",
+        .rename => "New name",
+    };
+}
+
+fn askNote(what: Ask.What) []const u8 {
+    return switch (what) {
+        .new => "Enter alone starts a note without a name.",
+        .save_as => "Enter saves the note under this name.",
+        .@"export" => "Enter writes a copy there, and this note stays open.",
+        .rename => "Enter gives the file this name.",
+    };
+}
+
+fn questionText(a: *const App, q: Question, buf: []u8) []const u8 {
+    const name = a.tab.name;
+    return (switch (q.about) {
+        .close => std.fmt.bufPrint(buf, "Save changes to {s}?", .{name}),
+        .changed => std.fmt.bufPrint(buf, "{s} was changed by another program.", .{name}),
+        .stuck => |err| switch (err) {
+            error.ReadOnlyFile => std.fmt.bufPrint(buf, "{s} is read-only.", .{name}),
+            error.HardLinked => std.fmt.bufPrint(buf, "{s} is a file with several names.", .{name}),
+            error.FolderNotWritable => std.fmt.bufPrint(buf, "The folder of {s} is read-only.", .{name}),
+            error.NoSpaceLeft, error.DiskQuota => std.fmt.bufPrint(buf, "The disk is full.", .{}),
+            else => std.fmt.bufPrint(buf, "{s} can't be saved the safe way here.", .{name}),
+        },
+        .link => t: {
+            const l = a.asked_link orelse break :t "";
+            var short: [4100]u8 = undefined;
+            // The end of a long one is cut, not the part that says whose it is.
+            const to = if (l.web) l.to else a.shortPath(l.to, &short);
+            var cut = @min(to.len, 160);
+            while (cut > 0 and cut < to.len and to[cut] & 0xc0 == 0x80) cut -= 1;
+            break :t std.fmt.bufPrint(buf, "{s} {s}{s}?", .{ if (l.web) "Open" else "Outside this folder: open", to[0..cut], if (cut < to.len) "\u{2026}" else "" });
+        },
+        .restore => |i| t: {
+            const found = &a.left.?.items.items[i];
+            if (found.path.len == 0) break :t std.fmt.bufPrint(buf, "Restore an unsaved text without a name?", .{});
+            const its = std.fs.path.basename(found.path);
+            const newer = if (std.mem.eql(u8, found.path, a.tab.full)) if (a.tab.identity) |id| id.mtime_ns > found.time else false else false;
+            break :t if (newer)
+                std.fmt.bufPrint(buf, "{s} was changed after folio stopped. Restore its unsaved text?", .{its})
+            else
+                std.fmt.bufPrint(buf, "Restore unsaved text of {s}?", .{its});
+        },
+    }) catch "";
+}
+
+/// A key while something is over the window.
+fn overKey(a: *App, k: *const input.KeyEvent) void {
+    // Whatever the key types, and its repeats, belong to it.
+    a.taken = k.serial;
+    if (k.state == .repeated and a.opener == k.serial) return;
+    const in: core.Input.Key = if (keys.translate(k)) |i| i.key else .{};
+    const plain = !in.mods.ctrl and !in.mods.alt and !in.mods.super;
+    if (plain and in.named == .escape) return a.dismiss();
+    // The key that opens it closes it too.
+    const alt = in.mods.alt and !in.mods.ctrl and !in.mods.super;
+    const ctrl = in.mods.ctrl and !in.mods.alt and !in.mods.super;
+    switch (a.over) {
+        .none => {},
+        .help => if (plain and (in.named == .f1 or in.named == .enter)) a.dismiss(),
+        .menu => |*picked| {
+            const n = menu_order.len;
+            const to = a.stepped(k, in, picked.* orelse if (goesBack(k, in)) 0 else n - 1, n);
+            if (to) |i| {
+                picked.* = i;
+                a.changed = true;
+            } else if (plain and in.named == .enter) if (picked.*) |i| a.pick(i);
+        },
+        .themes => |*p| if (alt and in.char == 't') {
+            a.dismiss();
+        } else if (plain and in.named == .tab) {
+            a.dismiss();
+        } else if (a.stepped(k, in, p.picked, themes.all.len)) |i| {
+            a.preview(i);
+        } else if (plain and in.named == .enter) a.pick(p.picked),
+        .fonts => |*p| if (alt and in.char == 'j') {
+            a.dismiss();
+        } else if (plain and in.named == .tab) {
+            a.dismiss();
+        } else if (a.stepped(k, in, p.picked, Family.count)) |i| {
+            a.preview(i);
+        } else if (plain and in.named == .enter) a.pick(p.picked),
+        .question => |*q| {
+            if (!plain) return;
+            if (in.named == .enter) return a.answer(q.picked);
+            if (a.stepped(k, in, @backingInt(q.picked), 3)) |i| {
+                q.picked = @fromBackingInt(@intCast(i));
+                a.changed = true;
+                return;
+            }
+            for (q.labels(), 0..) |label, n| {
+                const letter = std.meta.stringToEnum(input.keys.Key, &.{std.ascii.toLower(label[0])}) orelse continue;
+                if (!k.isKey(letter)) continue;
+                // It can be there before the person has seen it, at the start: a letter on its way to the text
+                // must not throw away what was never saved. Enter does.
+                if (q.about == .restore and n == @backingInt(Choice.no)) {
+                    q.picked = .no;
+                    a.changed = true;
+                    return;
+                }
+                return a.answer(@fromBackingInt(@intCast(n)));
+            }
+        },
+        .ask => |*x| {
+            if (plain and in.named == .enter) return a.submit();
+            if (ctrl and in.char == 'v') return a.pasteField();
+            if (x.field.key(in)) a.fieldChanged();
+            a.changed = true;
+        },
+        .browse => |*b| {
+            if (ctrl and in.char == 'o') return a.dismiss();
+            if (ctrl and in.char == 'v') return a.pasteField();
+            if (a.moveRows(&b.rows, in)) return;
+            // Tab goes into what is picked, as in a shell.
+            if (plain and (in.named == .enter or in.named == .tab)) return a.pick(b.rows.picked);
+            if (b.field.key(in)) a.fieldChanged();
+            a.changed = true;
+        },
+        .find => |*f| {
+            if (ctrl and in.char == 'p' and f.what == .notes) return a.dismiss();
+            if (alt and in.char == '#' and f.what == .tag) return a.dismiss();
+            if (ctrl and in.char == 'v') return a.pasteField();
+            if (a.moveRows(&f.rows, in)) {
+                f.enter = false;
+                return;
+            }
+            if (plain and in.named == .enter) {
+                // Not what was found for the words before these.
+                if (f.old) f.enter = true else a.pick(f.rows.picked);
+                return;
+            }
+            if (f.field.key(in)) a.fieldChanged();
+            a.changed = true;
+        },
+    }
+}
+
+/// Up, Down and the page keys in a list. False for any other key.
+fn moveRows(a: *App, rows: *Rows, in: core.Input.Key) bool {
+    if (in.mods.alt or in.mods.super) return false;
+    const room = Shell.listRoom(&a.view.m);
+    const page: isize = @intCast(room);
+    rows.move(switch (in.named orelse return false) {
+        .up => -1,
+        .down => 1,
+        .page_up => -page,
+        .page_down => page,
+        else => return false,
+    }, room);
+    a.changed = true;
+    return true;
+}
+
+fn pasteField(a: *App) void {
+    if (!a.finishPaste()) return;
+    a.paste(.{ .field = a.seen_now.opened });
+}
+
+fn goesBack(k: *const input.KeyEvent, in: core.Input.Key) bool {
+    return in.named == .up or (in.named == .tab and in.mods.shift) or (in.named == null and k.isKey(.k));
+}
+
+/// Where a key moves to in a list of `n`, around its ends, or null when it isn't such a key.
+fn stepped(a: *App, k: *const input.KeyEvent, in: core.Input.Key, from: usize, n: usize) ?usize {
+    _ = a;
+    if (in.mods.ctrl or in.mods.alt or in.mods.super) return null;
+    if (goesBack(k, in)) return (from + n - 1) % n;
+    if (in.named == .down or in.named == .tab or (in.named == null and k.isKey(.j))) return (from + 1) % n;
+    if (in.named == .home) return 0;
+    if (in.named == .end) return n - 1;
+    return null;
+}
+
+/// The line of the dialog that is up.
+fn typedIn(a: *App) ?*Field {
+    return switch (a.over) {
+        .ask => |*x| &x.field,
+        .browse => |*b| &b.field,
+        .find => |*f| &f.field,
+        else => null,
+    };
+}
+
+/// Text typed or pasted while something is over the window.
+fn overText(a: *App, words: []const u8) void {
+    const f = a.typedIn() orelse return;
+    f.insert(a.gpa, words) catch return a.noMemory();
+    a.fieldChanged();
+}
+
+fn fieldChanged(a: *App) void {
+    switch (a.over) {
+        .ask => |*x| {
+            a.gpa.free(x.problem);
+            x.problem = "";
+        },
+        .browse => |*b| b.changed() catch a.noMemory(),
+        .find => |*f| f.ask(&a.search, sys.monoNs()) catch a.noMemory(),
+        else => {},
+    }
+    a.linesChanged();
+}
+
+/// Shows theme or font `i` of the picker that is up.
+fn preview(a: *App, i: usize) void {
+    switch (a.over) {
+        .themes => |*p| {
+            if (p.picked == i) return;
+            p.picked = i;
+            a.view.theme = themes.all[i];
+        },
+        .fonts => |*p| {
+            if (p.picked == i) return;
+            p.picked = i;
+            a.view.setFamily(&a.tab.doc, a.tab.ed.cursor, @fromBackingInt(@intCast(i)));
+        },
+        else => {},
+    }
+    a.changed = true;
+}
+
+/// Escape, or a click beside it: what was previewed goes back.
+pub fn dismiss(a: *App) void {
+    switch (a.over) {
+        .themes => |p| a.preview(p.initial),
+        .fonts => |p| a.preview(p.initial),
+        .question => return a.answer(.cancel),
+        .ask => files.giveUpClosing(a),
+        else => {},
+    }
+    a.closeOver();
+}
+
+/// Line `i` of what is up was chosen.
+fn pick(a: *App, i: usize) void {
+    switch (a.over) {
+        .menu => {
+            if (i >= menu_order.len) return;
+            a.closeOver();
+            a.menuDo(menu_order[i]);
+        },
+        .themes => {
+            a.closeOver();
+            a.setTheme(i);
+        },
+        .fonts => {
+            a.closeOver();
+            a.setFont(@fromBackingInt(@intCast(i)));
+        },
+        .question => a.answer(@fromBackingInt(@intCast(@min(i, 2)))),
+        .browse => |*b| {
+            const got = b.choose(i) catch return a.noMemory();
+            const path = a.gpa.dupe(u8, switch (got) {
+                .none => return a.linesChanged(),
+                .file, .folder => |p| p,
+            }) catch return a.noMemory();
+            defer a.gpa.free(path);
+            a.closeOver();
+            if (got == .file) _ = a.openFile(path) else files.changeFolder(a, path);
+        },
+        .find => a.pickFound(i),
+        .none, .help, .ask => {},
+    }
+}
+
+/// Carries out the answer to a question.
+pub fn answer(a: *App, choice: Choice) void {
+    if (a.over != .question) return;
+    const q = a.over.question;
+    a.closeOver();
+    files.answered(a, q, choice);
+    a.after(false);
+}
+
+/// Enter in a dialog that asks for a name.
+fn submit(a: *App) void {
+    // What was typed before the dialog comes first. It may close the window or go to another text: the name was
+    // not meant for that.
+    const about = a.tab.id;
+    _ = a.finishPaste();
+    if (a.quit or a.over != .ask) return;
+    if (a.tab.id != about) return a.dismiss();
+    const x = &a.over.ask;
+    const what = x.what;
+    const words = a.gpa.dupe(u8, std.mem.trim(u8, x.field.text.items, " ")) catch return a.noMemory();
+    defer a.gpa.free(words);
+    files.named(a, what, words) catch |err| {
+        // It may have opened something else by now.
+        if (a.over != .ask) return a.say(.err, "{s}", .{files.nameTrouble(err)});
+        const y = &a.over.ask;
+        const why = a.gpa.dupe(u8, files.nameTrouble(err)) catch return a.noMemory();
+        a.gpa.free(y.problem);
+        y.problem = why;
+        a.linesChanged();
+    };
+}
+
+// ── The menu ──
+
+const MenuItem = enum { find, open_files, open_folder, @"export", tag, read, focus, numbers, vim, help };
+const menu_order = std.enums.values(MenuItem);
+
+fn menuItems(a: *const App, out: *[menu_order.len]Shell.Over.Menu.Item) []const Shell.Over.Menu.Item {
+    for (menu_order, out) |item, *o| o.* = switch (item) {
+        .find => .{ .name = "Find in notes", .hint = "Ctrl P" },
+        .open_files => .{ .name = "Open files\u{2026}", .hint = "Ctrl O" },
+        .open_folder => .{ .name = "Open folder\u{2026}" },
+        .@"export" => .{ .name = "Export copy\u{2026}" },
+        .tag => .{ .name = "Insert tag\u{2026}", .hint = "Alt #" },
+        .read => .{ .name = if (a.tab.reading) "Edit" else "Read", .hint = "Alt R" },
+        .focus => .{ .name = "Focus", .hint = "Alt Z" },
+        .numbers => .{ .name = if (a.state.settings.numbers) "Hide numbers" else "Show numbers" },
+        .vim => .{ .name = if (a.shared.vim_keys) "Disable Vim" else "Enable Vim" },
+        .help => .{ .name = "Keys & commands", .hint = "F1" },
+    };
+    return out;
+}
+
+fn menuDo(a: *App, item: MenuItem) void {
+    switch (item) {
+        .find => a.openFinder(.notes),
+        .open_files => a.browse(.file),
+        .open_folder => a.browse(.folder),
+        .@"export" => a.askExport(),
+        .tag => a.openFinder(.tag),
+        .read => reading.toggle(a),
+        .focus => a.toggleFocus(),
+        .numbers => a.setNumbers(!a.state.settings.numbers),
+        .vim => a.toggleVim(),
+        .help => a.openHelp(),
+    }
+}
+
+const help = [_][2][]const u8{
+    .{ "Insert \u{b7} normal \u{b7} visual", "i  Esc  v" },
+    .{ "Move \u{b7} words", "hjkl  w b e" },
+    .{ "Delete \u{b7} yank \u{b7} paste \u{b7} undo", "dd  yy  p  u" },
+    .{ "Find in note \u{b7} next", "/  n" },
+    .{ "Search all notes & tags", "Ctrl P" },
+    .{ "Insert a tag", "Alt #  :tag" },
+    .{ "Bold \u{b7} italic \u{b7} code \u{b7} task", "Alt B  Alt I  Alt C  Alt X" },
+    .{ "Toggle file tree", "Ctrl B" },
+    .{ "Next tab \u{b7} close tab", "Ctrl Tab  :q" },
+    .{ "File font", "Alt J  :font" },
+    .{ "Cycle themes", "Alt T" },
+    .{ "Preview themes", ":colo" },
+    .{ "Read \u{b7} focus", "Alt R  Alt Z" },
+    .{ "New note \u{b7} save", ":new  :w" },
+    .{ "Rename \u{b7} export file", ":rename  :export" },
+    .{ "Close this window", "Esc" },
+};
 
 // ── Pointer ──
 
 /// What a press asks of the window.
 pub const Press = enum { none, move };
 
+/// A selection being dragged.
+const Drag = struct {
+    x: f32,
+    y: f32,
+    /// When the text scrolls on.
+    due: ?u64 = null,
+    /// After a double or triple click: what that selected. The drag goes on by words or lines.
+    first: ?struct { range: core.Document.Range, by: core.Editor.Unit, version: u64 } = null,
+};
+
+/// How it was pressed: 2 for a double click, 3 for a triple one, and whether Shift was held.
+pub const How = struct { count: u8 = 1, shift: bool = false };
+
+/// What is at window point (`x`, `y`) for a click, in the frame on screen: what the person saw when
+/// they clicked, even if a key has changed it since (review A10).
+fn target(a: *const App, x: f32, y: f32) Shell.Target {
+    // An overlay not drawn yet can't be what the click was for (its Discard, unseen), and one still
+    // on screen covers the rest even once it is answered.
+    if (a.over != .none or a.over_shown) {
+        if (a.over == .none or !a.over_shown or !std.meta.eql(a.seen, a.seen_now)) return .none;
+    }
+    return a.shell.at(x, y);
+}
+
 /// The left button went down at window point (`x`, `y`).
-pub fn press(a: *App, x: f32, y: f32) Press {
+pub fn press(a: *App, x: f32, y: f32, how: How) Press {
+    if (a.quit) return .none;
+    a.drag = null;
+    a.hideTip();
+    // Not a key's: no key's repeats belong to what this opens.
+    a.serial = null;
     switch (a.target(x, y)) {
-        .none => {},
-        .choice => |c| a.answer(c),
-        .close => a.closeAsked(),
+        .none, .inside, .files => {},
         .bar => return .move,
-        .text => |at| {
-            a.ed.place(at);
-            a.after(true);
+        .outside => if (a.over == .none) {
+            // Beside the files that lie over the text.
+            a.side_over = false;
+            a.relay();
+        } else if (a.over != .question) a.dismiss(), // A stray click is no answer.
+        .item => |i| a.pick(i),
+        .field => if (a.typedIn()) |f| {
+            f.caret = a.shell.placeInField(&a.view.m, f.text.items, x);
+            a.changed = true;
         },
+        .panel => a.toggleFiles(),
+        .home => a.browse(.folder),
+        .find => a.openFinder(.notes),
+        .open => a.browse(.file),
+        .new, .add => a.ask(.new, ""),
+        .help => a.openHelp(),
+        .theme => a.openThemes(),
+        .menu => a.openMenu(),
+        .mode => if (a.tab.reading) reading.leave(a) else a.toggleVim(),
+        .font => a.openFonts(),
+        .kind => reading.toggle(a),
+        .zen => a.toggleFocus(),
+        .tab => |id| _ = a.bring(id),
+        .tab_close => |id| a.closeTab(id),
+        .row => |r| files.clickRow(a, r.version, r.index),
+        .text => if (a.tab.reading) reading.press(a, x, y, how) else a.pressText(x, y, how),
     }
     return .none;
 }
 
-/// What a press lands on.
-const Target = union(enum) { none, choice: View.Choice, close, bar, text: usize };
-
-/// What is at window point (`x`, `y`) in the frame on screen (`View.onScreen`): what the person
-/// saw when they clicked, even if a key has scrolled the view since (review A10).
-fn target(a: *App, x: f32, y: f32) Target {
-    const live = a.view.onScreen();
-    defer a.view.back(live);
-    // A close prompt not drawn yet can't be what the click was for (its Discard, unseen), and
-    // one still on screen covers the text even once it is answered.
-    if (a.prompt != null or a.view.promptOnScreen()) {
-        if (a.prompt == null or !a.view.promptShown()) return .none;
-        return if (a.view.promptAt(x, y)) |c| .{ .choice = c } else .none;
+fn pressText(a: *App, x: f32, y: f32, how: How) void {
+    // While a paste is on its way the cursor stays where that goes.
+    if (a.waiting != null) return;
+    const at = a.textAt(x, y) orelse return;
+    const ed = &a.tab.ed;
+    switch (how.count) {
+        0, 1 => ed.click(at, how.shift),
+        2 => ed.selectAt(at, .word),
+        else => ed.selectAt(at, .line),
     }
-    if (a.view.onTabClose(a.name, x, y)) return .close;
-    if (a.view.onBar(a.name, x, y)) return .bar;
-    if (a.placesCursorNow(x, y)) return .{ .text = a.view.hit(&a.doc, x, y) };
-    return .none;
-}
-
-/// Whether a click at window point (`x`, `y`) places the cursor, in the frame on screen: on the
-/// editor, with no prompt up and no `:` command being typed. Neovim ignores clicks while a
-/// command is typed, on the text and on the command line alike (headless Neovim 0.13,
-/// 2026-12-17).
-pub fn placesCursor(a: *App, x: f32, y: f32) bool {
-    const live = a.view.onScreen();
-    defer a.view.back(live);
-    return a.placesCursorNow(x, y);
-}
-
-/// Whether window point (`x`, `y`) is on the editor in the frame on screen.
-fn overEditor(a: *App, x: f32, y: f32) bool {
-    const live = a.view.onScreen();
-    defer a.view.back(live);
-    return a.view.editorRect().contains(x, y);
-}
-
-/// `placesCursor` in the layout in place.
-fn placesCursorNow(a: *const App, x: f32, y: f32) bool {
-    return a.prompt == null and a.ed.mode != .command and a.view.editorRect().contains(x, y);
-}
-
-/// The pointer moved to window point (`x`, `y`): the prompt's buttons follow it, as the
-/// reference's do on hover.
-pub fn hover(a: *App, x: f32, y: f32) void {
-    if (a.prompt == null or !a.view.promptShown()) return;
-    const choice = c: {
-        const live = a.view.onScreen();
-        defer a.view.back(live);
-        break :c a.view.promptAt(x, y) orelse return;
+    a.drag = .{ .x = x, .y = y };
+    if (how.count > 1) a.drag.?.first = .{
+        .range = ed.selection() orelse .{ .start = ed.cursor, .end = ed.cursor },
+        .by = if (how.count == 2) .word else .line,
+        .version = a.tab.doc.version,
     };
-    if (a.prompt.? == choice) return;
-    a.prompt = choice;
-    a.changed = true;
-}
-
-/// A wheel or a touchpad scrolled with the pointer at window point (`x`, `y`): `steps120` from a
-/// wheel (120 a notch), else `dy` in logical pixels. Only over the editor, in the frame on
-/// screen: the reference's scroller is the editor alone, not the bars (review A12). Scrolling
-/// never moves the cursor.
-pub fn wheel(a: *App, x: f32, y: f32, steps120: i32, dy: f32) void {
-    if (a.prompt != null) return;
-    if (!a.overEditor(x, y)) return;
-    const px = if (steps120 != 0)
-        @as(f32, @floatFromInt(steps120)) / 120 * rows_per_notch * a.view.m.line_h
-    else
-        dy;
-    if (px == 0) return;
-    const before = .{ a.view.top_line, a.view.top_y };
-    a.view.scrollBy(&a.doc, px);
-    if (before[0] != a.view.top_line or before[1] != a.view.top_y) a.changed = true;
-}
-
-// ── Closing ──
-
-/// The compositor's close button (or the tab's ×): closes a clean document, asks about a dirty
-/// one.
-pub fn closeAsked(a: *App) void {
-    if (a.prompt != null) return;
-    if (!a.doc.dirty()) {
-        a.quit = true;
-        return;
-    }
-    a.prompt = .save;
-    a.changed = true;
-}
-
-fn promptKey(a: *App, k: *const input.KeyEvent, choice: View.Choice) void {
-    // Whatever the key types, and its repeats, belong to the prompt.
-    a.taken = k.serial;
-    if (k.mods.ctrl or k.mods.alt or k.mods.super) return;
-    const sym = k.sym;
-    const ks = input.keys.keysym;
-    if (k.isKey(.s)) return a.answer(.save);
-    if (k.isKey(.d)) return a.answer(.discard);
-    if (k.isKey(.c) or sym == ks.escape or k.key == .escape) return a.answer(.cancel);
-    if (sym == ks.enter or sym == ks.kp_enter or k.key == .enter) return a.answer(choice);
-    const i: u8 = @backingInt(choice);
-    const back = (sym == ks.left_tab) or (sym == ks.tab and k.mods.shift) or sym == ks.up or k.isKey(.k);
-    const on = (sym == ks.tab and !k.mods.shift) or sym == ks.down or k.isKey(.j);
-    if (back) a.prompt = @fromBackingInt(@intCast(if (i == 0) 2 else i - 1));
-    if (on) a.prompt = @fromBackingInt(@intCast(if (i == 2) 0 else i + 1));
-    if (back or on) a.changed = true;
-}
-
-/// Carries out the prompt's answer. Save closes only when the write succeeds; otherwise the
-/// prompt goes and the status bar says why.
-pub fn answer(a: *App, choice: View.Choice) void {
-    a.prompt = null;
-    a.changed = true;
-    switch (choice) {
-        .save => if (a.save(false)) {
-            a.quit = true;
-        },
-        .discard => a.quit = true,
-        .cancel => {},
-    }
+    // A click doesn't scroll: what was clicked is in view.
     a.after(false);
 }
 
-// ── Saving ──
+/// The place in the text at a point, as the frame on screen has it, or null where a click means
+/// nothing. Neovim ignores clicks while a command is typed, on the text and on the command line alike
+/// (headless Neovim 0.13, 2026-12-17).
+fn textAt(a: *App, x: f32, y: f32) ?usize {
+    if (a.tab.ed.mode == .command) return null;
+    const live = a.view.onScreen();
+    defer a.view.back(live);
+    return a.view.hit(&a.tab.doc, x, y);
+}
 
-/// Writes the document. On success it is clean and the status bar says what was written, as
-/// Vim does; on failure the buffer is kept as it was and the status bar says why.
-pub fn save(a: *App, force: bool) bool {
-    const state = a.doc.state;
-    const new = a.identity == null;
-    var report: disk.Report = .{};
-    const id = a.save_fn(a.io, a.gpa, a.dir, a.path, &a.doc, a.identity, .{ .force = force, .report = &report }) catch |err| {
-        a.sayError(err, force);
-        // A write in place that failed and couldn't put the old text back: say where it is.
-        if (report.backup()) |b| a.ed.say(.err, "\"{s}\" E667: Write failed, and the old text couldn't be put back. It is in {s}, beside the file", .{ a.name, b });
-        return false;
+/// The middle button: closes a tab.
+pub fn pressMiddle(a: *App, x: f32, y: f32) void {
+    a.serial = null;
+    switch (a.target(x, y)) {
+        .tab, .tab_close => |id| a.closeTab(id),
+        else => {},
+    }
+}
+
+/// The pointer moved with the button still down.
+pub fn dragTo(a: *App, x: f32, y: f32) void {
+    if (a.drag == null) return;
+    a.drag.?.x = x;
+    a.drag.?.y = y;
+    const r = a.view.editorRect();
+    if (y < r.y or y >= r.y + r.h) {
+        if (a.drag.?.due == null) a.drag.?.due = 0;
+    } else a.drag.?.due = null;
+    a.selectToPointer();
+}
+
+fn selectToPointer(a: *App) void {
+    const d = a.drag.?;
+    const r = a.view.editorRect();
+    const y = std.math.clamp(d.y, r.y, r.y + @max(r.h - 1, 0));
+    if (a.tab.reading) return reading.drag(a, d.x, y);
+    const at = a.view.hit(&a.tab.doc, d.x, y);
+    const before = .{ a.tab.ed.cursor, a.tab.ed.anchor };
+    // What was typed with the button down may have changed the word: then letter by letter.
+    if (d.first) |f| if (f.version == a.tab.doc.version) a.tab.ed.dragUnits(f.range, at, f.by) else {
+        a.drag.?.first = null;
+        a.tab.ed.dragTo(at);
+    } else a.tab.ed.dragTo(at);
+    if (before[0] != a.tab.ed.cursor or !std.meta.eql(before[1], a.tab.ed.anchor)) a.after(false);
+}
+
+/// The button came up, or the drag was taken away.
+pub fn release(a: *App) void {
+    const d = a.drag;
+    a.drag = null;
+    if (d) |at| reading.release(a, at.x, at.y);
+}
+
+/// The press was taken away: it does nothing.
+pub fn dropPress(a: *App) void {
+    a.link = null;
+    a.release();
+}
+
+/// Whether a click at window point (`x`, `y`) places the cursor, in the frame on screen: on the
+/// text, with nothing over it and no `:` command being typed, or in the line of a dialog.
+pub fn placesCursor(a: *App, x: f32, y: f32) bool {
+    return switch (a.target(x, y)) {
+        .text => a.tab.ed.mode != .command and a.linkUnder(x, y) == null,
+        .field => true,
+        else => false,
     };
-    a.identity = id;
-    a.doc.markSaved(state);
-    a.ed.wrote(a.name, new, id.size);
-    if (report.unsynced) a.ed.say(.err, "\"{s}\" written, but the disk didn't confirm it: it may not survive a power cut", .{a.name});
+}
+
+/// Whether a click there opens a link.
+pub fn opensLink(a: *App, x: f32, y: f32) bool {
+    return a.linkUnder(x, y) != null;
+}
+
+fn linkUnder(a: *App, x: f32, y: f32) ?Reader.LinkRef {
+    if (!a.tab.reading or a.target(x, y) != .text) return null;
+    reading.sync(a);
+    return a.reader.linkAt(&a.view, x, y);
+}
+
+/// The pointer moved to window point (`x`, `y`): lines of a menu follow it, as the reference's do.
+pub fn pointTo(a: *App, x: f32, y: f32) void {
+    a.pointer = .{ x, y };
+    if (a.drag != null) return;
+    const at = a.target(x, y);
+    a.setHover(at);
+    const link = a.linkUnder(x, y);
+    if (!std.meta.eql(link, a.over_link)) {
+        a.over_link = link;
+        a.changed = true;
+    }
+    if (at != .item) return;
+    const i = at.item;
+    switch (a.over) {
+        .menu => |*picked| if (picked.* != i) {
+            picked.* = i;
+            a.changed = true;
+        },
+        .themes, .fonts => a.preview(i),
+        .question => |*q| if (@backingInt(q.picked) != i) {
+            q.picked = @fromBackingInt(@intCast(@min(i, 2)));
+            a.changed = true;
+        },
+        .browse => |*b| a.pointRow(&b.rows, i),
+        .find => |*f| a.pointRow(&f.rows, i),
+        .none, .help, .ask => {},
+    }
+}
+
+fn pointRow(a: *App, rows: *Rows, i: usize) void {
+    if (rows.picked == i or i >= rows.items.items.len) return;
+    rows.picked = i;
     a.changed = true;
-    return true;
 }
 
-fn sayError(a: *App, err: anyerror, forced: bool) void {
-    const n = a.name;
-    switch (err) {
-        error.ChangedOnDisk => a.ed.say(.err, "WARNING: The file has been changed since reading it!!! Use :w! to write anyway", .{}),
-        error.HardLinked => a.ed.say(.err, "\"{s}\" has other hard links: a safe save would split them. Use :w! to write in place", .{n}),
-        error.ReadOnlyFile => a.ed.say(.err, "\"{s}\" E505: is read-only (add ! to override)", .{n}),
-        error.FolderNotWritable => a.ed.say(.err, "\"{s}\": its folder is read-only, so it can't be replaced safely. Use :w! to write in place", .{n}),
-        error.AccessDenied, error.PermissionDenied, error.ReadOnlyFileSystem => a.ed.say(.err, "\"{s}\" E212: Can't open file for writing", .{n}),
-        // `:w!` writes in place, which needs room only for what the text grew by.
-        error.NoSpaceLeft, error.DiskQuota => if (forced)
-            a.ed.say(.err, "\"{s}\" E514: Write error (file system full?)", .{n})
-        else
-            a.ed.say(.err, "\"{s}\" E514: Write error (file system full?). Use :w! to write in place", .{n}),
-        error.IsDir => a.ed.say(.err, "\"{s}\" E502: is a directory", .{n}),
-        error.NotSupported => a.ed.say(.err, "\"{s}\" can't be saved safely here (no replace by rename). Use :w! to write in place", .{n}),
-        error.OutOfMemory => a.ed.say(.err, "E342: Out of memory! The file was not written", .{}),
-        else => a.ed.say(.err, "\"{s}\" E667: Write failed ({s})", .{ n, @errorName(err) }),
-    }
+/// The pointer left the window.
+pub fn pointAway(a: *App) void {
+    a.pointer = null;
+    if (a.over_link != null) a.changed = true;
+    a.over_link = null;
+    a.setHover(.none);
+}
+
+fn setHover(a: *App, at: Shell.Target) void {
+    if (std.meta.eql(at, a.hover)) return;
+    a.hover = at;
+    a.hideTip();
+    if (a.over == .none and a.tipText().len > 0) a.tip_due = 0;
     a.changed = true;
 }
 
-fn baseName(path: []const u8) []const u8 {
-    const trimmed = std.mem.trimEnd(u8, path, "/");
-    const slash = std.mem.findScalarLast(u8, trimmed, '/') orelse return trimmed;
-    return trimmed[slash + 1 ..];
+fn hideTip(a: *App) void {
+    a.tip_due = null;
+    if (!a.tip) return;
+    a.tip = false;
+    a.changed = true;
 }
 
-/// The file's folder and name, as the reference's status bar shows it ("journal/binsar.md").
-fn labelOf(path: []const u8) []const u8 {
-    const trimmed = std.mem.trimEnd(u8, path, "/");
-    const slash = std.mem.findScalarLast(u8, trimmed, '/') orelse return trimmed;
-    const parent = std.mem.findScalarLast(u8, trimmed[0..slash], '/') orelse {
-        // "./x.md": the folder is "." and says nothing.
-        if (std.mem.eql(u8, trimmed[0..slash], ".")) return trimmed[slash + 1 ..];
-        return trimmed;
-    };
-    if (std.mem.eql(u8, trimmed[parent + 1 .. slash], ".")) return trimmed[slash + 1 ..];
-    return trimmed[parent + 1 ..];
-}
-
-// ── Tests ──
-
-const test_fonts = @import("test_fonts.zig");
-const testing = std.testing;
-
-const Fixture = struct {
-    fonts: zui.text.Fonts,
-    tmp: testing.TmpDir,
-    app: App,
-
-    fn init(f: *Fixture, bytes: []const u8) !void {
-        f.fonts = test_fonts.fonts();
-        f.tmp = testing.tmpDir(.{});
-        errdefer f.tmp.cleanup();
-        const io = testing.io;
-        try f.tmp.dir.writeFile(io, .{ .sub_path = "binsar.md", .data = bytes });
-        const opened = try disk.load(io, testing.allocator, f.tmp.dir, "binsar.md");
-        defer testing.allocator.free(opened.bytes);
-        try f.app.init(testing.allocator, io, f.tmp.dir, "binsar.md", opened.bytes, opened.identity, &f.fonts, "JetBrains Mono");
-        f.app.resize(920, 724);
-    }
-
-    fn deinit(f: *Fixture) void {
-        f.app.deinit();
-        f.tmp.cleanup();
-    }
-
-    fn onDisk(f: *Fixture) ![]u8 {
-        return f.tmp.dir.readFileAlloc(testing.io, "binsar.md", testing.allocator, .limited(1 << 20));
-    }
-
-    fn keyDown(f: *Fixture, sym: u32, key_pos: input.keys.Key, mods: input.keys.Mods, serial: u32) void {
-        const k: input.KeyEvent = .{ .key = key_pos, .state = .pressed, .sym = sym, .label = if (sym < 0x80) sym else 0, .mods = mods, .serial = serial };
-        f.app.key(&k);
-    }
-
-    /// The document's text (the caller frees it).
-    fn text(f: *Fixture) ![]u8 {
-        return f.app.doc.copy(testing.allocator, .{ .start = 0, .end = f.app.doc.len() });
-    }
-
-    fn typeText(f: *Fixture, words: []const u8) void {
-        f.app.typed(words, 0);
-    }
-
-    /// The wheel (or a touchpad) with the pointer in the middle of the editor.
-    fn wheel(f: *Fixture, steps120: i32, dy: f32) void {
-        const r = f.app.view.editorRect();
-        f.app.wheel(r.x + r.w / 2, r.y + r.h / 2, steps120, dy);
-    }
-};
-
-test "names: the tab shows the file, the status bar its folder too" {
-    try testing.expectEqualStrings("binsar.md", baseName("./fixtures/journal/binsar.md"));
-    try testing.expectEqualStrings("journal/binsar.md", labelOf("./fixtures/journal/binsar.md"));
-    try testing.expectEqualStrings("binsar.md", labelOf("./binsar.md"));
-    try testing.expectEqualStrings("binsar.md", labelOf("binsar.md"));
-    try testing.expectEqualStrings("journal/binsar.md", labelOf("journal/binsar.md"));
-}
-
-test "type, :w, and the disk has exactly the new bytes; the status bar says what was written" {
-    var f: Fixture = undefined;
-    try f.init("Into the pines\n");
-    defer f.deinit();
-    f.typeText("i");
-    f.typeText("A walk. ");
-    f.keyDown(input.keys.keysym.escape, .escape, .{}, 1);
-    try testing.expect(f.app.doc.dirty());
-    f.typeText(":");
-    f.typeText("w");
-    f.keyDown(input.keys.keysym.enter, .enter, .{}, 2);
-    const back = try f.onDisk();
-    defer testing.allocator.free(back);
-    try testing.expectEqualStrings("A walk. Into the pines\n", back);
-    try testing.expect(!f.app.doc.dirty());
-    try testing.expectEqualStrings("\"binsar.md\" 1L, 23B written", f.app.ed.message.text());
-    try testing.expect(!f.app.quit);
-}
-
-test "a Ctrl chord reaches the editor as a chord, never as its letter" {
-    var f: Fixture = undefined;
-    try f.init("abc\n");
-    defer f.deinit();
-    f.typeText("i");
-    // Ctrl+R in Insert mode: a chord the editor reads, never the letter r.
-    f.keyDown('r', .r, .{ .ctrl = true }, 5);
-    const k: input.KeyEvent = .{ .key = .r, .state = .pressed, .sym = 'r', .label = 'r', .mods = .{ .ctrl = true } };
-    const in = keys.translate(&k).?;
-    try testing.expect(in == .key and in.key.char == 'r' and in.key.mods.ctrl);
-    const now = try f.text();
-    defer testing.allocator.free(now);
-    try testing.expectEqualStrings("abc\n", now);
-}
-
-test "close guard: a clean document closes at once" {
-    var f: Fixture = undefined;
-    try f.init("abc\n");
-    defer f.deinit();
-    f.app.closeAsked();
-    try testing.expect(f.app.quit and f.app.prompt == null);
-}
-
-test "close guard: Cancel keeps the window and the changes" {
-    var f: Fixture = undefined;
-    try f.init("abc\n");
-    defer f.deinit();
-    f.typeText("i");
-    f.typeText("x");
-    f.app.closeAsked();
-    try testing.expectEqual(View.Choice.save, f.app.prompt.?);
-    // "c" cancels; the text "c" that the same key commits is dropped.
-    f.keyDown('c', .c, .{}, 9);
-    f.app.typed("c", 9);
-    try testing.expect(!f.app.quit and f.app.prompt == null);
-    try testing.expect(f.app.doc.dirty());
-    try testing.expectEqual(@as(usize, 5), f.app.doc.len());
-    // Escape cancels too.
-    f.app.closeAsked();
-    f.keyDown(input.keys.keysym.escape, .escape, .{}, 10);
-    try testing.expect(!f.app.quit and f.app.prompt == null);
-}
-
-test "close guard: a key held on the prompt types nothing after it closes (review A4)" {
-    var f: Fixture = undefined;
-    try f.init("abc\n");
-    defer f.deinit();
-    f.typeText("i");
-    f.typeText("x");
-    f.app.closeAsked();
-    const ks = input.keys.keysym;
-    // Up to Cancel, then Enter held: the press answers, its repeats and their text must go nowhere.
-    f.keyDown(ks.up, .up, .{}, 20);
-    try testing.expectEqual(View.Choice.cancel, f.app.prompt.?);
-    f.keyDown(ks.enter, .enter, .{}, 21);
-    try testing.expect(f.app.prompt == null and !f.app.quit);
-    for (0..5) |_| {
-        const r: input.KeyEvent = .{ .key = .enter, .state = .repeated, .sym = ks.enter, .serial = 21 };
-        f.app.key(&r);
-        f.app.typed("\n", 21);
-    }
-    // The Up key coming up doesn't end what Enter holds.
-    const up_off: input.KeyEvent = .{ .key = .up, .state = .released, .sym = ks.up, .serial = 22 };
-    f.app.key(&up_off);
-    const more: input.KeyEvent = .{ .key = .enter, .state = .repeated, .sym = ks.enter, .serial = 21 };
-    f.app.key(&more);
-    var t = try f.text();
-    try testing.expectEqualStrings("xabc\n", t);
-    testing.allocator.free(t);
-    // Enter comes up; the next Enter is an Enter again.
-    const off: input.KeyEvent = .{ .key = .enter, .state = .released, .sym = ks.enter, .serial = 23 };
-    f.app.key(&off);
-    f.keyDown(ks.enter, .enter, .{}, 24);
-    t = try f.text();
-    try testing.expectEqualStrings("x\nabc\n", t);
-    testing.allocator.free(t);
-
-    // Escape held on the prompt: still in Insert mode afterwards.
-    f.app.closeAsked();
-    f.keyDown(ks.escape, .escape, .{}, 30);
-    try testing.expect(f.app.prompt == null);
-    const esc: input.KeyEvent = .{ .key = .escape, .state = .repeated, .sym = ks.escape, .serial = 30 };
-    f.app.key(&esc);
-    try testing.expectEqual(Editor.Mode.insert, f.app.ed.mode);
-    // A new press of it is an Escape again.
-    f.keyDown(ks.escape, .escape, .{}, 31);
-    try testing.expectEqual(Editor.Mode.normal, f.app.ed.mode);
-    // Other keys held later repeat as ever: Enter in Insert mode, pressed once, repeated twice.
-    f.typeText("i");
-    f.keyDown(ks.enter, .enter, .{}, 50);
-    for (0..2) |_| {
-        const rep: input.KeyEvent = .{ .key = .enter, .state = .repeated, .sym = ks.enter, .serial = 50 };
-        f.app.key(&rep);
-    }
-    t = try f.text();
-    try testing.expectEqualStrings("x\n\n\n\nabc\n", t);
-    testing.allocator.free(t);
-}
-
-test "close guard: holding Down on the prompt moves through the choices (review A4)" {
-    var f: Fixture = undefined;
-    try f.init("abc\n");
-    defer f.deinit();
-    f.typeText("i");
-    f.typeText("x");
-    f.app.closeAsked();
-    const ks = input.keys.keysym;
-    f.keyDown(ks.down, .down, .{}, 40);
-    try testing.expectEqual(View.Choice.discard, f.app.prompt.?);
-    const r: input.KeyEvent = .{ .key = .down, .state = .repeated, .sym = ks.down, .serial = 40 };
-    f.app.key(&r);
-    try testing.expectEqual(View.Choice.cancel, f.app.prompt.?);
-}
-
-test "close guard: Discard closes without writing" {
-    var f: Fixture = undefined;
-    try f.init("abc\n");
-    defer f.deinit();
-    f.typeText("i");
-    f.typeText("x");
-    f.app.closeAsked();
-    f.keyDown('d', .d, .{}, 3);
-    try testing.expect(f.app.quit);
-    const back = try f.onDisk();
-    defer testing.allocator.free(back);
-    try testing.expectEqualStrings("abc\n", back);
-}
-
-test "close guard: Save writes, then closes; clicking the button does the same" {
-    var f: Fixture = undefined;
-    try f.init("abc\n");
-    defer f.deinit();
-    f.typeText("i");
-    f.typeText("x");
-    f.app.closeAsked();
-    // Click the first button (Save).
-    const g = f.app.view.promptGeometry();
-    const r = g.button(0);
-    _ = f.app.press(r.x + 4, r.y + r.h / 2);
-    try testing.expect(f.app.quit);
-    const back = try f.onDisk();
-    defer testing.allocator.free(back);
-    try testing.expectEqualStrings("xabc\n", back);
-}
-
-test "close guard: a Save that fails keeps the window, the buffer and says why" {
-    var f: Fixture = undefined;
-    try f.init("abc\n");
-    defer f.deinit();
-    f.app.save_fn = Failing(error.NoSpaceLeft).save;
-    f.typeText("i");
-    f.typeText("x");
-    f.app.closeAsked();
-    f.keyDown('s', .s, .{}, 4);
-    try testing.expect(!f.app.quit and f.app.prompt == null);
-    try testing.expect(f.app.doc.dirty());
-    try testing.expectEqualStrings("\"binsar.md\" E514: Write error (file system full?). Use :w! to write in place", f.app.ed.message.text());
-}
-
-fn Failing(comptime e: disk.SaveError) type {
-    return struct {
-        fn save(io: Io, gpa: std.mem.Allocator, dir: Io.Dir, sub_path: []const u8, doc: *const Document, expected: ?disk.Identity, options: disk.SaveOptions) disk.SaveError!disk.Identity {
-            _ = .{ io, gpa, dir, sub_path, doc, expected, options };
-            return e;
-        }
+/// A few words about what the pointer is on.
+fn tipText(a: *const App) []const u8 {
+    return switch (a.hover) {
+        .panel => if (a.sideShown()) "Hide files   Ctrl B" else "Show files   Ctrl B",
+        .home => "Open folder",
+        .find => "Find in notes   Ctrl P",
+        .open => "Open files   Ctrl O",
+        .new, .add => "New note   Alt N",
+        .help => "Keys & commands   F1",
+        .theme => "Theme   Alt T",
+        .menu => "More",
+        .mode => if (a.shared.vim_keys) "Turn off the Vim keys" else "Turn on the Vim keys",
+        .font => "Font of this file   Alt J",
+        .zen => "Focus   Alt Z",
+        .tab => |id| if (files.tabOf(a, id)) |t| t.label else "",
+        // Shown only where the name is cut.
+        .row => |r| if (a.tree) |*tree| if (r.version == tree.version and r.index < tree.rows.items.len) tree.rows.items[r.index].item().name else "" else "",
+        .tab_close => "Close",
+        else => "",
     };
 }
 
-/// A save that writes nothing and reports what `report` holds, with `result`.
-fn Reporting(comptime report: disk.Report, comptime result: disk.SaveError!void) type {
-    return struct {
-        fn save(io: Io, gpa: std.mem.Allocator, dir: Io.Dir, sub_path: []const u8, doc: *const Document, expected: ?disk.Identity, options: disk.SaveOptions) disk.SaveError!disk.Identity {
-            _ = .{ io, gpa, dir, sub_path, expected };
-            if (options.report) |r| r.* = report;
-            try result;
-            return .{ .inode = 1, .size = doc.len(), .mtime_ns = 0, .hash = 0 };
-        }
+/// A wheel or a touchpad scrolled with the pointer at window point (`x`, `y`): `steps120` from a
+/// wheel (120 a notch), else `dy` in logical pixels. What lies under the pointer in the frame on
+/// screen scrolls (review A12). Scrolling never moves the cursor.
+pub fn wheel(a: *App, x: f32, y: f32, steps120: i32, dy: f32) void {
+    const notches = @as(f32, @floatFromInt(steps120)) / 120;
+    const m = &a.view.m;
+    a.hideTip();
+    switch (a.target(x, y)) {
+        .text => {
+            const px = if (steps120 != 0) notches * rows_per_notch * m.line_h else dy;
+            if (px == 0) return;
+            if (a.tab.reading) {
+                reading.sync(a);
+                if (a.reader.scrollBy(px)) a.changed = true;
+                return;
+            }
+            const before = .{ a.view.top_line, a.view.top_y };
+            a.view.scrollBy(&a.tab.doc, px);
+            if (before[0] != a.view.top_line or before[1] != a.view.top_y) a.changed = true;
+        },
+        .files, .row => {
+            const px = if (steps120 != 0) notches * rows_per_notch * Shell.rowHeight(m) else dy;
+            if (a.shell.scrollFiles(px)) a.changed = true;
+        },
+        .tab, .tab_close => {
+            const px = if (steps120 != 0) notches * 60 else dy;
+            if (a.shell.scrollTabs(px)) a.changed = true;
+        },
+        .item, .inside, .field => switch (a.over) {
+            .browse, .find => {
+                const rows = if (a.over == .browse) &a.over.browse.rows else &a.over.find.rows;
+                const by: f32 = if (steps120 != 0) notches * rows_per_notch else dy / Shell.rowHeight(m);
+                if (rows.scroll(by, Shell.listRoom(m))) a.linesChanged();
+            },
+            else => {},
+        },
+        else => {},
+    }
+}
+
+// ── The clock ──
+
+/// Work that is due by the clock. Returns when to call again, or null.
+pub fn tick(a: *App, now: u64) ?u64 {
+    if (a.quit) return null;
+    var next: ?u64 = null;
+    for ([_]?u64{ a.scrollOn(now), a.keepCopies(now), files.lookDue(a, now), files.sessionDue(a, now), a.tipDue(now), a.countWords(now), a.findOn(now), a.foundDue(now) }) |t| if (t) |at| {
+        next = @min(next orelse at, at);
     };
+    return next;
 }
 
-test "a save the disk didn't confirm is clean, and says so; a kept backup is named (review C8, C11)" {
-    {
-        var f: Fixture = undefined;
-        try f.init("abc\n");
-        defer f.deinit();
-        f.app.save_fn = Reporting(.{ .unsynced = true }, {}).save;
-        f.typeText("x");
-        f.typeText(":");
-        f.typeText("w");
-        f.keyDown(input.keys.keysym.enter, .enter, .{}, 2);
-        try testing.expect(!f.app.doc.dirty());
-        try testing.expectEqualStrings("\"binsar.md\" written, but the disk didn't confirm it: it may not survive a power cut", f.app.ed.message.text());
+/// Takes what the search found since.
+fn findOn(a: *App, now: u64) ?u64 {
+    if (a.over != .find) return null;
+    const f = &a.over.find;
+    if (f.update(&a.search) catch return blk: {
+        a.noMemory();
+        break :blk null;
+    }) a.changed = true;
+    if (f.enter and !f.old) {
+        f.enter = false;
+        a.pick(f.rows.picked);
+        return null;
     }
-    {
-        comptime var kept: disk.Report = .{};
-        const name = ".folio-0123456789abcdef.bak";
-        comptime {
-            @memcpy(kept.backup_buf[0..name.len], name);
-            kept.backup_len = name.len;
-        }
-        var f: Fixture = undefined;
-        try f.init("abc\n");
-        defer f.deinit();
-        f.app.save_fn = Reporting(kept, error.NoSpaceLeft).save;
-        f.typeText("x");
-        f.typeText(":");
-        f.typeText("w!");
-        f.keyDown(input.keys.keysym.enter, .enter, .{}, 2);
-        try testing.expect(f.app.doc.dirty());
-        try testing.expectEqualStrings("\"binsar.md\" E667: Write failed, and the old text couldn't be put back. It is in .folio-0123456789abcdef.bak, beside the file", f.app.ed.message.text());
-    }
+    const due = f.due(now);
+    if (due.changed) a.changed = true;
+    return due.at;
 }
 
-test "each save error shows its message, keeps the buffer, and :wq doesn't quit" {
-    const cases = .{
-        .{ error.ChangedOnDisk, "WARNING: The file has been changed since reading it!!! Use :w! to write anyway" },
-        .{ error.HardLinked, "\"binsar.md\" has other hard links: a safe save would split them. Use :w! to write in place" },
-        .{ error.ReadOnlyFile, "\"binsar.md\" E505: is read-only (add ! to override)" },
-        .{ error.FolderNotWritable, "\"binsar.md\": its folder is read-only, so it can't be replaced safely. Use :w! to write in place" },
-        .{ error.AccessDenied, "\"binsar.md\" E212: Can't open file for writing" },
-        .{ error.NoSpaceLeft, "\"binsar.md\" E514: Write error (file system full?). Use :w! to write in place" },
-        .{ error.IsDir, "\"binsar.md\" E502: is a directory" },
-        .{ error.NotSupported, "\"binsar.md\" can't be saved safely here (no replace by rename). Use :w! to write in place" },
-        .{ error.InputOutput, "\"binsar.md\" E667: Write failed (InputOutput)" },
+/// The mark on what was found goes after a moment.
+fn foundDue(a: *App, now: u64) ?u64 {
+    const f = if (a.found) |*f| f else return null;
+    if (a.foundHere() != null) {
+        const until = f.until orelse now + found_ns;
+        f.until = until;
+        if (now < until) return until;
+    }
+    a.found = null;
+    a.changed = true;
+    return null;
+}
+
+fn tipDue(a: *App, now: u64) ?u64 {
+    const due = a.tip_due orelse return null;
+    if (due == 0) {
+        a.tip_due = now + tip_ns;
+    } else if (now >= due) {
+        a.tip_due = null;
+        a.tip = true;
+        a.changed = true;
+    }
+    return a.tip_due;
+}
+
+/// A slice of the count, and again at once while there is more: keys are taken in between.
+fn countWords(a: *App, now: u64) ?u64 {
+    const w = &a.tab.words;
+    const before = w.count();
+    const more = w.step(a.gpa, &a.tab.doc) catch return null;
+    if (!more and w.count() != before) a.changed = true;
+    return if (more) now else null;
+}
+
+/// Writes the recovery copies that are due, and says so once when they can't be written.
+fn keepCopies(a: *App, now: u64) ?u64 {
+    const rec = if (a.recovery) |*rec| rec else return null;
+    var next: ?u64 = null;
+    var failed = false;
+    while (rec.trouble()) |t| {
+        failed = true;
+        for (a.tabs.items) |tab| Recovery.retry(&tab.copy, t, now);
+        if (a.troubled) continue;
+        a.troubled = true;
+        const full = std.mem.eql(u8, t.name, "NOSPC") or std.mem.eql(u8, t.name, "DQUOT");
+        a.say(.err, "Unsaved text can't be kept safe: {s}. Save your work", .{if (full) "the disk is full" else t.name});
+    }
+    var all_kept = !failed;
+    for (a.tabs.items) |tab| {
+        if (rec.tick(&tab.copy, &tab.doc, tab.full, now)) |at| next = @min(next orelse at, at);
+        if (rec.busy(&tab.copy) or tab.copy.since != null) all_kept = false;
+    }
+    if (all_kept) a.troubled = false;
+    return next;
+}
+
+/// While a selection is dragged past the edge the text scrolls.
+fn scrollOn(a: *App, now: u64) ?u64 {
+    if (a.drag) |*d| if (d.due) |due| {
+        if (now < due) return due;
+        const r = a.view.editorRect();
+        // Faster the farther out the pointer is.
+        const out = if (d.y < r.y) d.y - r.y else @max(d.y - (r.y + r.h), 1);
+        const most = 1.5 * a.view.m.line_h;
+        const by = std.math.clamp(out * 0.2, -most, most);
+        if (a.tab.reading) _ = a.reader.scrollBy(by) else a.view.scrollBy(&a.tab.doc, by);
+        a.changed = true;
+        a.selectToPointer();
+        d.due = now + autoscroll_ns;
+        return d.due;
     };
-    inline for (cases) |c| {
-        var f: Fixture = undefined;
-        try f.init("abc\n");
-        defer f.deinit();
-        f.app.save_fn = Failing(c[0]).save;
-        f.typeText("i");
-        f.typeText("x");
-        f.keyDown(input.keys.keysym.escape, .escape, .{}, 1);
-        f.typeText(":");
-        f.typeText("wq");
-        f.keyDown(input.keys.keysym.enter, .enter, .{}, 2);
-        try testing.expectEqualStrings(c[1], f.app.ed.message.text());
-        try testing.expectEqual(Editor.Message.Kind.err, f.app.ed.message.kind);
-        try testing.expect(!f.app.quit);
-        try testing.expect(f.app.doc.dirty());
-        const now = try f.text();
-        defer testing.allocator.free(now);
-        try testing.expectEqualStrings("xabc\n", now);
-        // The file is as it was.
-        const back = try f.onDisk();
-        defer testing.allocator.free(back);
-        try testing.expectEqualStrings("abc\n", back);
-    }
+    return null;
 }
 
-test "a full disk: :w points to :w!, which writes in place; when that fails too, no hint (review F1-final 2)" {
-    var f: Fixture = undefined;
-    try f.init("abc\n");
-    defer f.deinit();
-    f.app.save_fn = Failing(error.NoSpaceLeft).save;
-    f.typeText("i");
-    f.typeText("x");
-    f.keyDown(input.keys.keysym.escape, .escape, .{}, 1);
-    f.typeText(":");
-    f.typeText("w!");
-    f.keyDown(input.keys.keysym.enter, .enter, .{}, 2);
-    try testing.expectEqualStrings("\"binsar.md\" E514: Write error (file system full?)", f.app.ed.message.text());
-    try testing.expect(f.app.doc.dirty());
-}
+// ── Unsaved text of an earlier folio ──
 
-test ":w! after the disk changed writes anyway" {
-    var f: Fixture = undefined;
-    try f.init("abc\n");
-    defer f.deinit();
-    try f.tmp.dir.writeFile(testing.io, .{ .sub_path = "binsar.md", .data = "someone else\n" });
-    f.typeText("i");
-    f.typeText("x");
-    f.keyDown(input.keys.keysym.escape, .escape, .{}, 1);
-    f.typeText(":");
-    f.typeText("w");
-    f.keyDown(input.keys.keysym.enter, .enter, .{}, 2);
-    try testing.expect(f.app.doc.dirty());
-    try testing.expect(std.mem.startsWith(u8, f.app.ed.message.text(), "WARNING"));
-    f.typeText(":");
-    f.typeText("w!");
-    f.keyDown(input.keys.keysym.enter, .enter, .{}, 3);
-    try testing.expect(!f.app.doc.dirty());
-    const back = try f.onDisk();
-    defer testing.allocator.free(back);
-    try testing.expectEqualStrings("xabc\n", back);
-}
-
-test "a new file: :w creates it and says [New]" {
-    var f: Fixture = undefined;
-    try f.init("");
-    defer f.deinit();
-    try f.tmp.dir.deleteFile(testing.io, "binsar.md");
-    f.app.identity = null;
-    f.typeText("i");
-    f.typeText("hello");
-    f.keyDown(input.keys.keysym.enter, .enter, .{}, 1);
-    f.keyDown(input.keys.keysym.escape, .escape, .{}, 2);
-    f.typeText(":");
-    f.typeText("w");
-    f.keyDown(input.keys.keysym.enter, .enter, .{}, 3);
-    try testing.expectEqualStrings("\"binsar.md\" [New] 1L, 6B written", f.app.ed.message.text());
-    const back = try f.onDisk();
-    defer testing.allocator.free(back);
-    try testing.expectEqualStrings("hello\n", back);
-}
-
-test "the wheel scrolls by rows, a touchpad by pixels, and neither moves the cursor" {
-    var f: Fixture = undefined;
-    var big: [3000]u8 = undefined;
-    for (0..600) |i| @memcpy(big[i * 5 ..][0..5], "line\n");
-    try f.init(&big);
-    defer f.deinit();
-    const cursor = f.app.ed.cursor;
-    f.wheel(120, 0);
-    const lh = f.app.view.m.line_h;
-    // Three rows down from the top's padding.
-    try testing.expectEqual(@as(usize, 2), f.app.view.top_line);
-    try testing.expectApproxEqAbs(f.app.view.m.pad_top - 3 * lh + 2 * lh, f.app.view.top_y, 0.01);
-    f.wheel(0, lh / 2);
-    try testing.expectApproxEqAbs(f.app.view.m.pad_top - 3.5 * lh + 2 * lh, f.app.view.top_y, 0.01);
-    try testing.expectEqual(cursor, f.app.ed.cursor);
-    // A key move brings the cursor's row back into view.
-    f.typeText("j");
-    try testing.expect(f.app.view.top_line <= 1);
-}
-
-test "a click places the cursor where the view drew that character" {
-    var f: Fixture = undefined;
-    try f.init("first line\nsecond line\n");
-    defer f.deinit();
-    const v = &f.app.view;
-    const l = v.lineLayout(&f.app.doc, 1);
-    const s = l.pieces.items[0].stops.items[3];
-    const y = v.m.editorTop() + v.top_y + v.m.line_h * 1.5;
-    try testing.expectEqual(Press.none, f.app.press(v.gutter.width + s.x + 1, y));
-    try testing.expectEqual(f.app.doc.lineRange(1).start + 3, f.app.ed.cursor);
-    // The top bar's empty part drags the window.
-    try testing.expectEqual(Press.move, f.app.press(v.m.width / 2, v.m.bar_h / 2));
-}
-
-test "while a : command is typed, a click on it or on the text changes nothing, as in Neovim (review A5)" {
-    var f: Fixture = undefined;
-    try f.init("first line\nsecond line\n");
-    defer f.deinit();
-    const v = &f.app.view;
-    f.typeText(":");
-    f.typeText("w");
-    try testing.expectEqual(Editor.Mode.command, f.app.ed.mode);
-    // On the command line, drawn over the bottom of the editor.
-    const cmd_y = v.m.footerTop() - v.m.cmdHeight() / 2;
-    try testing.expect(v.editorRect().contains(v.m.width / 2, cmd_y));
-    try testing.expect(!f.app.placesCursor(v.m.width / 2, cmd_y));
-    try testing.expectEqual(Press.none, f.app.press(v.m.width / 2, cmd_y));
-    // On the second line's text.
-    const text_y = v.m.editorTop() + v.top_y + v.m.line_h * 1.5;
-    try testing.expectEqual(Press.none, f.app.press(v.gutter.width + 20, text_y));
-    try testing.expectEqual(@as(usize, 0), f.app.ed.cursor);
-    try testing.expectEqual(Editor.Mode.command, f.app.ed.mode);
-    try testing.expectEqualStrings("w", f.app.ed.command.items);
-    // Escape, and the same click places the cursor again.
-    f.keyDown(input.keys.keysym.escape, .escape, .{}, 1);
-    try testing.expect(f.app.placesCursor(v.gutter.width + 20, text_y));
-    _ = f.app.press(v.gutter.width + 20, text_y);
-    try testing.expectEqual(@as(usize, 1), f.app.doc.lineOf(f.app.ed.cursor));
-}
-
-/// 300 numbered lines, "L000\n" to "L299\n".
-fn numbered() [300 * 5]u8 {
-    var b: [300 * 5]u8 = undefined;
-    for (0..300) |i| _ = std.fmt.bufPrint(b[i * 5 ..][0..5], "L{d:0>3}\n", .{i}) catch unreachable;
-    return b;
-}
-
-/// The line the cursor is on, as text without its newline (the caller frees it).
-fn cursorLine(f: *Fixture) ![]u8 {
-    return f.app.doc.copy(testing.allocator, f.app.doc.lineRange(f.app.doc.lineOf(f.app.ed.cursor)));
-}
-
-test "a click goes by the frame on screen, not by a scroll no frame has shown yet (review A10)" {
-    var f: Fixture = undefined;
-    const bytes = numbered();
-    try f.init(&bytes);
-    defer f.deinit();
-    var list: draw.List = .init(testing.allocator);
-    defer list.deinit();
-    const v = &f.app.view;
-    try f.app.paint(&list);
-    f.app.presented();
-    // The third line on screen, where L002 is drawn.
-    const x = v.gutter.width + 1;
-    const y = v.m.editorTop() + v.top_y + v.m.line_h * 2.5;
-
-    // The wheel scrolls 30 rows; the frame showing that is painted but never goes up (a
-    // failed or skipped frame): the click still means L002.
-    f.wheel(120 * 10, 0);
-    try testing.expect(v.top_line > 20);
-    try f.app.paint(&list);
-    try testing.expectEqual(Press.none, f.app.press(x, y));
-    const t = try cursorLine(&f);
-    defer testing.allocator.free(t);
-    try testing.expectEqualStrings("L002", t);
-
-    // Scrolled again, and this time the frame goes up: the same click means what it shows now.
-    f.wheel(120 * 10, 0);
-    try f.app.paint(&list);
-    f.app.presented();
-    const want = f.app.doc.lineOf(v.hit(&f.app.doc, x, y));
-    try testing.expect(want > 20);
-    _ = f.app.press(x, y);
-    try testing.expectEqual(want, f.app.doc.lineOf(f.app.ed.cursor));
-
-    // The pointer's I-beam goes by the frame on screen too: a shrink not shown yet leaves the
-    // old editor's bottom where it was.
-    const low = v.m.footerTop() - 1;
-    f.app.resize(920, 400);
-    try testing.expect(!v.editorRect().contains(x, low));
-    try testing.expect(f.app.placesCursor(x, low));
-    try f.app.paint(&list);
-    f.app.presented();
-    try testing.expect(!f.app.placesCursor(x, low));
-}
-
-test "a click lands on the text that was drawn there, after lines came in above it (review A10)" {
-    var f: Fixture = undefined;
-    const bytes = numbered();
-    try f.init(&bytes);
-    defer f.deinit();
-    var list: draw.List = .init(testing.allocator);
-    defer list.deinit();
-    const v = &f.app.view;
-    f.wheel(120 * 10, 0);
-    try f.app.paint(&list);
-    f.app.presented();
-    const x = v.gutter.width + 1;
-    const y = v.m.editorTop() + v.top_y + v.m.line_h * 4.5;
-    const drawn = f.app.doc.lineOf(v.hit(&f.app.doc, x, y));
-    var buf: [4]u8 = undefined;
-    const label = try std.fmt.bufPrint(&buf, "L{d:0>3}", .{drawn});
-    // Five new lines at the top (Folio has no `dd`), one Enter at a time, no frame since.
-    f.typeText("i");
-    for (0..5) |i| f.keyDown(input.keys.keysym.enter, .enter, .{}, @intCast(60 + i));
-    try testing.expectEqual(@as(usize, 306), f.app.doc.lineCount());
-    _ = f.app.press(x, y);
-    const t = try cursorLine(&f);
-    defer testing.allocator.free(t);
-    try testing.expectEqualStrings(label, t);
-}
-
-test "a click after more changes than the view can follow, with the frame's lines gone, is safe (review A10)" {
-    var f: Fixture = undefined;
-    const bytes = numbered();
-    try f.init(&bytes);
-    defer f.deinit();
-    var list: draw.List = .init(testing.allocator);
-    defer list.deinit();
-    const v = &f.app.view;
-    f.wheel(120 * 90, 0);
-    try f.app.paint(&list);
-    f.app.presented();
-    try testing.expect(v.shown.?.top_line > 200);
-    const x = v.gutter.width + 1;
-    const y = v.m.editorTop() + v.top_y + v.m.line_h * 2.5;
-    // All but the first ten lines go, then more small changes than the document keeps track
-    // of, all before the view looks: it can't tell which lines moved where.
-    const doc = &f.app.doc;
-    try doc.replace(.{ .start = 50, .end = doc.len() }, "");
-    for (0..70) |_| {
-        try doc.replace(.{ .start = 0, .end = 0 }, "a");
-        try doc.replace(.{ .start = 0, .end = 1 }, "");
-    }
-    try testing.expect(doc.changedSince(v.version) == null);
-    f.app.after(false);
-    try testing.expect(v.shown.?.top_line <= 10);
-    _ = f.app.press(x, y);
-    try testing.expect(doc.lineOf(f.app.ed.cursor) <= 10);
-}
-
-test "a close prompt no frame has shown takes no click; one still shown covers the text (review A10)" {
-    var f: Fixture = undefined;
-    try f.init("abc\ndef\n");
-    defer f.deinit();
-    var list: draw.List = .init(testing.allocator);
-    defer list.deinit();
-    const v = &f.app.view;
-    f.typeText("i");
-    f.typeText("x");
-    try f.app.paint(&list);
-    f.app.presented();
-    f.app.closeAsked();
-    const first = f.app.prompt.?;
-    const r = v.promptGeometry().button(@backingInt(View.Choice.discard));
-    const cx = r.x + r.w / 2;
-    const cy = r.y + r.h / 2;
-    // Unseen Discard: hovering and clicking where it will be do nothing.
-    f.app.hover(cx, cy);
-    try testing.expectEqual(first, f.app.prompt.?);
-    try testing.expectEqual(Press.none, f.app.press(cx, cy));
-    try testing.expect(!f.app.quit and f.app.prompt != null and f.app.doc.dirty());
-
-    // Shown: the same click discards.
-    try f.app.paint(&list);
-    f.app.presented();
-    f.app.hover(cx, cy);
-    try testing.expectEqual(View.Choice.discard, f.app.prompt.?);
-
-    // Cancelled by key, but still on screen: a click on the second line hits the prompt's
-    // shade, not the text.
-    f.keyDown(input.keys.keysym.escape, .escape, .{}, 9);
-    try testing.expect(f.app.prompt == null);
-    const line2 = v.m.editorTop() + v.top_y + v.m.line_h * 1.5;
-    _ = f.app.press(v.gutter.width + 1, line2);
-    try testing.expectEqual(@as(usize, 0), f.app.doc.lineOf(f.app.ed.cursor));
-    // Once the frame without it is up, the click places the cursor.
-    try f.app.paint(&list);
-    f.app.presented();
-    _ = f.app.press(v.gutter.width + 1, line2);
-    try testing.expectEqual(@as(usize, 1), f.app.doc.lineOf(f.app.ed.cursor));
-
-    // Asked again and shown: a click on Discard closes.
-    f.app.closeAsked();
-    try f.app.paint(&list);
-    f.app.presented();
-    _ = f.app.press(cx, cy);
-    try testing.expect(f.app.quit);
-}
-
-test "the wheel scrolls the editor only with the pointer over it, as on screen (review A12)" {
-    var f: Fixture = undefined;
-    const bytes = numbered();
-    try f.init(&bytes);
-    defer f.deinit();
-    var list: draw.List = .init(testing.allocator);
-    defer list.deinit();
-    const v = &f.app.view;
-    try f.app.paint(&list);
-    f.app.presented();
-    const x = v.m.width / 2;
-    const top = .{ v.top_line, v.top_y };
-    // Over the top bar, and over the status bar: nothing moves.
-    f.app.changed = false;
-    f.app.wheel(x, v.m.bar_h / 2, 120 * 3, 0);
-    f.app.wheel(x, (v.m.footerTop() + v.m.height) / 2, 120 * 3, 0);
-    f.app.wheel(x, v.m.bar_h / 2, 0, 40);
-    try testing.expectEqual(top, .{ v.top_line, v.top_y });
-    try testing.expect(!f.app.changed);
-    // Over the editor's last pixel row: it scrolls.
-    f.app.wheel(x, v.m.footerTop() - 0.5, 120, 0);
-    try testing.expect(v.top_line > top[0]);
-    try testing.expect(f.app.changed);
-
-    // Shrunk, no frame since: the bottom of the old editor still scrolls; once the frame is up,
-    // that is the status bar and it doesn't.
-    const low = v.m.footerTop() - 2;
-    f.app.resize(920, 400);
-    const before = v.top_line;
-    f.app.wheel(x, low, 120 * 3, 0);
-    try testing.expect(v.top_line > before);
-    try f.app.paint(&list);
-    f.app.presented();
-    const shown = .{ v.top_line, v.top_y };
-    f.app.wheel(x, low, 120 * 3, 0);
-    try testing.expectEqual(shown, .{ v.top_line, v.top_y });
-}
-
-test "the title shows unsaved changes as KDE's apps do, and not once saved (review A13)" {
-    var f: Fixture = undefined;
-    try f.init("abc\n");
-    defer f.deinit();
-    var buf: [300]u8 = undefined;
-    try testing.expectEqualStrings("binsar.md \u{2014} folio", f.app.title(&buf));
-    f.typeText("i");
-    f.typeText("x");
-    try testing.expectEqualStrings("binsar.md * \u{2014} folio", f.app.title(&buf));
-    f.keyDown(input.keys.keysym.escape, .escape, .{}, 1);
-    f.typeText(":");
-    f.typeText("w");
-    f.keyDown(input.keys.keysym.enter, .enter, .{}, 2);
-    try testing.expectEqualStrings("binsar.md \u{2014} folio", f.app.title(&buf));
-    // Undone past the save: unsaved again.
-    f.typeText("u");
-    try testing.expectEqualStrings("binsar.md * \u{2014} folio", f.app.title(&buf));
-    // No room: just the app's name.
-    var small: [8]u8 = undefined;
-    try testing.expectEqualStrings("folio", f.app.title(&small));
+/// Starts keeping copies of unsaved text, and looks for ones left behind. They are offered one after
+/// another, that of the file in front first. Once, after the files are open; the app must not move
+/// after it.
+pub fn useRecovery(a: *App, env: sys.Environ) void {
+    a.recovery = .init(a.gpa, env);
+    a.left = a.recovery.?.scan();
+    files.offer(a);
 }

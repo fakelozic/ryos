@@ -21,6 +21,9 @@
 
 const std = @import("std");
 const zui = @import("zui");
+const core = @import("core");
+const source = @import("../markdown/source.zig");
+const Family = @import("fonts.zig").Family;
 
 const text = zui.text;
 
@@ -107,7 +110,8 @@ pub const Piece = struct {
     }
 
     /// Lays out `bytes` (the piece's) wrapped at `wrap_w`.
-    fn layout(p: *Piece, gpa: std.mem.Allocator, fonts: *const text.Fonts, style: text.Style, bytes: []const u8, wrap_w: f32, space_w: f32, placed: *std.ArrayList(Placed)) error{OutOfMemory}!void {
+    /// Where one of `spans` begins or ends in another face, the letters after it are measured in that.
+    fn layout(p: *Piece, gpa: std.mem.Allocator, fonts: *const text.Fonts, style: text.Style, bytes: []const u8, spans: []const source.Span, wrap_w: f32, space_w: f32, placed: *std.ArrayList(Placed)) error{OutOfMemory}!void {
         if (bytes.len > std.math.maxInt(u30)) return error.OutOfMemory;
         p.stops.clearRetainingCapacity();
         p.rows.clearRetainingCapacity();
@@ -116,7 +120,13 @@ pub const Piece = struct {
         var seg_start: usize = 0;
         while (seg_start <= bytes.len) {
             const seg_end = std.mem.findScalarPos(u8, bytes, seg_start, '\t') orelse bytes.len;
-            if (seg_end > seg_start) x = try p.segment(gpa, fonts, style, bytes, seg_start, seg_end, x, placed);
+            var at = seg_start;
+            while (at < seg_end) {
+                const r = runAt(spans, at);
+                const end = @min(r.end, seg_end);
+                x = try p.segment(gpa, fonts, faceOf(style, r.look), bytes, at, end, x, placed);
+                at = end;
+            }
             if (seg_end == bytes.len) break;
             // CSS tab-size: the next stop, or the one after when less than half a space is left.
             var w = (@floor(x / tab_w) + 1) * tab_w - x;
@@ -204,6 +214,10 @@ pub const LineLayout = struct {
     wrap_w: f32 = -1,
     /// Pieces of the last layout that didn't match, while `layout` runs (kept for the memory).
     unused: std.ArrayList(Piece) = .empty,
+    /// The parts of the line that don't look plain. Only a line of one piece has any.
+    spans: std.ArrayList(source.Span) = .empty,
+    /// The line was laid out as code.
+    in_code: bool = false,
     /// The view's mark: the line changed since this was laid out.
     stale: bool = false,
     /// How many pieces the last `layout` laid out; it kept the others.
@@ -215,6 +229,7 @@ pub const LineLayout = struct {
         l.pieces.deinit(gpa);
         l.unused.deinit(gpa);
         l.rows.deinit(gpa);
+        l.spans.deinit(gpa);
         l.* = undefined;
     }
 
@@ -222,8 +237,9 @@ pub const LineLayout = struct {
     /// pieces of the last layout with the same bytes (and style) keep their glyphs; they are only
     /// wrapped again if `width` changed.
     /// On error `l` holds nothing usable until the next `layout`, and keeps nothing for reuse.
-    pub fn layout(l: *LineLayout, gpa: std.mem.Allocator, fonts: *const text.Fonts, style: text.Style, bytes: []const u8, width: f32, scratch: *Scratch) error{OutOfMemory}!void {
+    pub fn layout(l: *LineLayout, gpa: std.mem.Allocator, fonts: *const text.Fonts, style: text.Style, bytes: []const u8, spans: []const source.Span, width: f32, scratch: *Scratch) error{OutOfMemory}!void {
         errdefer {
+            l.spans.clearRetainingCapacity();
             for (l.pieces.items) |*p| p.deinit(gpa);
             l.pieces.clearRetainingCapacity();
             l.rows.clearRetainingCapacity();
@@ -234,7 +250,19 @@ pub const LineLayout = struct {
         scratch.looked = try cut(gpa, bytes, &scratch.cuts, l.pieces.items, l.len);
         const cuts = scratch.cuts.items;
         const space_w = text.measure(fonts, style, " ");
-        const same = l.fonts == fonts and std.meta.eql(l.style, style) and l.space_w == space_w;
+        // A line of several pieces is plain (`source.most_bytes`).
+        const looks = if (cuts.len == 1) spans else &.{};
+        const same = l.fonts == fonts and std.meta.eql(l.style, style) and l.space_w == space_w and sameSpans(l.spans.items, looks);
+        if (!same) {
+            l.spans.clearRetainingCapacity();
+            try l.spans.ensureUnusedCapacity(gpa, looks.len);
+            for (looks) |s| {
+                // A letter with its accents is one thing, and looks as it starts.
+                const start: u32 = @intCast(ceilCluster(gpa, bytes, s.start));
+                const end: u32 = @intCast(ceilCluster(gpa, bytes, s.end));
+                if (start < end) l.spans.appendAssumeCapacity(.{ .start = start, .end = end, .look = s.look });
+            }
+        }
         const rewrap = l.wrap_w != width;
 
         // The pieces that match, from the start and from the end.
@@ -268,7 +296,7 @@ pub const LineLayout = struct {
         var row_count: usize = 0;
         for (l.pieces.items, cuts, 0..) |*p, c, i| {
             if (i >= pre and i < pre + new_mid) {
-                try p.layout(gpa, fonts, style, bytes[start..c.end], width, space_w, &scratch.placed);
+                try p.layout(gpa, fonts, style, bytes[start..c.end], l.spans.items, width, space_w, &scratch.placed);
                 p.hash = c.hash;
             } else if (rewrap) {
                 p.rows.clearRetainingCapacity();
@@ -292,6 +320,11 @@ pub const LineLayout = struct {
         l.fonts = fonts;
         l.style = style;
         l.wrap_w = width;
+    }
+
+    /// How the line looks at byte `at`, and up to where.
+    pub fn lookAt(l: *const LineLayout, at: usize) Run {
+        return runAt(l.spans.items, at);
     }
 
     fn matches(l: *const LineLayout, i: usize, cuts: []const Scratch.Cut, j: usize) bool {
@@ -348,6 +381,21 @@ pub const LineLayout = struct {
         return .{ .row = ri, .x = p.xAt(r.end) - x0, .w = l.space_w };
     }
 
+    /// Where byte `at` is drawn in row `r`, from the row's start: 0 before the row, its width past it.
+    pub fn xIn(l: *const LineLayout, r: Row, at: u32) f32 {
+        const p = l.pieceOf(r);
+        if (at < p.start) return 0;
+        const local = at - p.start;
+        const stops = p.stops.items[r.first..r.end];
+        var a: usize = 0;
+        var b: usize = stops.len;
+        while (a < b) {
+            const mid = (a + b) / 2;
+            if (stops[mid].at < local) a = mid + 1 else b = mid;
+        }
+        return p.xAt(r.first + a) - p.xAt(r.first);
+    }
+
     /// The byte (from the line's start) a click at `x` (from the row's start) in row `ri` lands
     /// on: the boundary nearest to it. Past the end of a row that wraps, the start of its last
     /// cluster (so the cursor stays in the row clicked); past the line's end, the end.
@@ -386,6 +434,42 @@ pub const LineLayout = struct {
         return p.clusters_before + a;
     }
 };
+
+pub const Run = struct { look: source.Look, end: usize };
+
+fn runAt(spans: []const source.Span, at: usize) Run {
+    // The first that ends after `at`.
+    var lo: usize = 0;
+    var hi: usize = spans.len;
+    while (lo < hi) {
+        const mid = (lo + hi) / 2;
+        if (spans[mid].end <= at) lo = mid + 1 else hi = mid;
+    }
+    if (lo == spans.len) return .{ .look = .{}, .end = std.math.maxInt(usize) };
+    const s = spans[lo];
+    return if (s.start <= at) .{ .look = s.look, .end = s.end } else .{ .look = .{}, .end = s.start };
+}
+
+/// `style` in the face `look` is written in: a family's faces follow one another.
+pub fn faceOf(style: text.Style, look: source.Look) text.Style {
+    var s = style;
+    s.face = (if (look.mono) Family.jb.face(.regular) else s.face) + @backingInt(look.style);
+    return s;
+}
+
+fn sameSpans(a: []const source.Span, b: []const source.Span) bool {
+    if (a.len != b.len) return false;
+    for (a, b) |x, y| if (!std.meta.eql(x, y)) return false;
+    return true;
+}
+
+/// `at`, or where the cluster it is inside of ends.
+fn ceilCluster(gpa: std.mem.Allocator, bytes: []const u8, at: usize) usize {
+    if (at == 0 or at >= bytes.len) return @min(at, bytes.len);
+    if (bytes[at - 1] < 0x80 and bytes[at] < 0x80) return at;
+    const flat: core.grapheme.Flat = .{ .gpa = gpa, .text = bytes };
+    return if (core.grapheme.isBoundary(flat, at)) at else core.grapheme.next(flat, core.grapheme.floor(flat, at));
+}
 
 /// Where a line's pieces end, with their bytes' hashes: one piece up to `piece_max` bytes, else
 /// pieces cut by `cutAfter`. `old` are the pieces of the line's last layout (`old_len` bytes):
@@ -531,7 +615,7 @@ const Laid = struct {
     }
 
     fn layout(t: *Laid, fonts: *const text.Fonts, style: text.Style, bytes: []const u8, width: f32) !void {
-        try t.l.layout(std.testing.allocator, fonts, style, bytes, width, &t.scratch);
+        try t.l.layout(std.testing.allocator, fonts, style, bytes, &.{}, width, &t.scratch);
     }
 };
 
@@ -839,11 +923,11 @@ test "out of memory while laying out a long line again: it says so, and the next
         defer l.deinit(gpa);
         var scratch: Scratch = .{};
         defer scratch.deinit(gpa);
-        l.layout(gpa, &fonts, style, bytes, 600, &scratch) catch {};
+        l.layout(gpa, &fonts, style, bytes, &.{}, 600, &scratch) catch {};
         const was = bytes[50_000];
         bytes[50_000] = 'q';
         defer bytes[50_000] = was;
-        const second = l.layout(gpa, &fonts, style, bytes, 600, &scratch);
+        const second = l.layout(gpa, &fonts, style, bytes, &.{}, 600, &scratch);
         if (!failing.has_induced_failure) {
             try second;
             break;
@@ -851,7 +935,7 @@ test "out of memory while laying out a long line again: it says so, and the next
         second catch {};
         // With memory back, it lays out right.
         failing.fail_index = std.math.maxInt(usize);
-        try l.layout(gpa, &fonts, style, bytes, 600, &scratch);
+        try l.layout(gpa, &fonts, style, bytes, &.{}, 600, &scratch);
         var fresh: Laid = .{};
         defer fresh.deinit();
         try fresh.layout(&fonts, style, bytes, 600);

@@ -25,7 +25,7 @@
 const std = @import("std");
 const zui = @import("zui");
 const App = @import("App.zig");
-const View = @import("view/View.zig");
+const Shell = @import("view/Shell.zig");
 const chrome = @import("platform/chrome.zig");
 const test_fonts = @import("test_fonts.zig");
 
@@ -39,6 +39,8 @@ const Shot = struct {
     name: []const u8,
     size: [2]u32,
     setup: *const fn (a: *App) anyerror!void,
+    /// With the sample folder open, not only the note.
+    folder: bool = false,
 };
 
 const shots = [_]Shot{
@@ -48,12 +50,38 @@ const shots = [_]Shot{
     .{ .name = "wrap-920x724", .size = .{ 920, 724 }, .setup = wrap },
     .{ .name = "insert-920x724", .size = .{ 920, 724 }, .setup = insert },
     .{ .name = "command-920x724", .size = .{ 920, 724 }, .setup = command },
+    .{ .name = "visual-920x724", .size = .{ 920, 724 }, .setup = visual },
+    .{ .name = "lines-920x724", .size = .{ 920, 724 }, .setup = visualLines },
+    .{ .name = "find-920x724", .size = .{ 920, 724 }, .setup = find },
+    .{ .name = "edit-920x724", .size = .{ 920, 724 }, .setup = editing },
     .{ .name = "prompt-920x724", .size = .{ 920, 724 }, .setup = prompt },
+    .{ .name = "files-1280x800", .size = .{ 1280, 800 }, .setup = tabs, .folder = true },
+    .{ .name = "files-920x724", .size = .{ 920, 724 }, .setup = tabs, .folder = true },
+    .{ .name = "files-728x724", .size = .{ 728, 724 }, .setup = tabs, .folder = true },
+    .{ .name = "files-500x724", .size = .{ 500, 724 }, .setup = sideOver, .folder = true },
+    .{ .name = "menu-1280x800", .size = .{ 1280, 800 }, .setup = menu, .folder = true },
+    .{ .name = "themes-1280x800", .size = .{ 1280, 800 }, .setup = pickTheme, .folder = true },
+    .{ .name = "fonts-1280x800", .size = .{ 1280, 800 }, .setup = pickFont, .folder = true },
+    .{ .name = "help-1280x800", .size = .{ 1280, 800 }, .setup = help, .folder = true },
+    .{ .name = "open-1280x800", .size = .{ 1280, 800 }, .setup = browse, .folder = true },
+    .{ .name = "new-1280x800", .size = .{ 1280, 800 }, .setup = newNote, .folder = true },
+    .{ .name = "search-1280x800", .size = .{ 1280, 800 }, .setup = search, .folder = true },
+    .{ .name = "tags-1280x800", .size = .{ 1280, 800 }, .setup = tagList, .folder = true },
+    .{ .name = "search-500x724", .size = .{ 500, 724 }, .setup = search, .folder = true },
+    .{ .name = "found-1280x800", .size = .{ 1280, 800 }, .setup = foundPlace, .folder = true },
+    .{ .name = "read-1280x800", .size = .{ 1280, 800 }, .setup = read, .folder = true },
+    .{ .name = "read-920x724", .size = .{ 920, 724 }, .setup = read },
+    .{ .name = "read-500x724", .size = .{ 500, 724 }, .setup = read, .folder = true },
+    .{ .name = "read-728x724", .size = .{ 728, 724 }, .setup = read },
+    .{ .name = "kinds-1280x1500", .size = .{ 1280, 1500 }, .setup = kinds },
+    .{ .name = "light-1280x1500", .size = .{ 1280, 1500 }, .setup = kindsLight },
+    .{ .name = "source-1280x1500", .size = .{ 1280, 1500 }, .setup = kindsSource },
+    .{ .name = "focus-1280x800", .size = .{ 1280, 800 }, .setup = focus, .folder = true },
 };
 
 /// Line `line` (0-based) column `col` (bytes, ASCII lines), as the reference's `cur=` puts it.
 fn at(a: *App, line: usize, col: usize) void {
-    a.ed.place(a.doc.lineRange(line).start + col);
+    a.tab.ed.place(a.tab.doc.lineRange(line).start + col);
     a.after(true);
 }
 
@@ -62,12 +90,36 @@ fn start(a: *App) !void {
 }
 
 fn wrap(a: *App) !void {
-    try a.doc.replace(a.doc.lineRange(12), long_line);
+    try a.tab.doc.replace(a.tab.doc.lineRange(12), long_line);
     a.after(false);
     at(a, 12, 30);
     // The reference was measured before any edit: the file is as on disk there.
-    a.doc.markSaved(a.doc.state);
+    a.tab.doc.markSaved(a.tab.doc.state);
     a.after(false);
+}
+
+fn visual(a: *App) !void {
+    try wrap(a);
+    a.typed("v3je", 0);
+}
+
+fn visualLines(a: *App) !void {
+    at(a, 4, 3);
+    a.typed("V5j", 0);
+}
+
+fn find(a: *App) !void {
+    at(a, 0, 0);
+    a.typed("/the", 0);
+    a.key(&.{ .key = .enter, .state = .pressed, .sym = zui.input.keys.keysym.enter, .serial = 1 });
+    a.typed("/pines", 0);
+}
+
+fn editing(a: *App) !void {
+    a.toggleVim();
+    at(a, 4, 6);
+    a.tab.ed.dragTo(a.tab.doc.lineRange(6).start + 9);
+    a.after(true);
 }
 
 fn insert(a: *App) !void {
@@ -88,6 +140,166 @@ fn prompt(a: *App) !void {
     const esc: zui.input.KeyEvent = .{ .key = .escape, .state = .pressed, .sym = zui.input.keys.keysym.escape };
     a.key(&esc);
     a.closeAsked();
+}
+
+fn tabs(a: *App) !void {
+    for ([_][]const u8{ ":e todo.md", ":e journal/monsoon.md", ":e scratch.txt", ":bp", ":bp", ":bp" }) |line| try enter(a, line);
+    at(a, 4, 0);
+    a.typed("ix", 0);
+    a.key(&.{ .key = .escape, .state = .pressed, .sym = zui.input.keys.keysym.escape });
+    try rest(a, .{ .tab = a.tabs.items[1].id });
+}
+
+fn enter(a: *App, line: []const u8) !void {
+    a.typed(line, 0);
+    a.key(&.{ .key = .enter, .state = .pressed, .sym = zui.input.keys.keysym.enter, .serial = 1 });
+}
+
+/// The pointer on something.
+fn rest(a: *App, target: Shell.Target) !void {
+    var list: draw.List = .init(a.gpa);
+    defer list.deinit();
+    try a.paint(&list);
+    a.presented();
+    const r = a.shell.rectOf(target) orelse return;
+    a.pointTo(r.x + r.w / 2, r.y + r.h / 2);
+}
+
+fn click(a: *App, target: Shell.Target) !void {
+    try rest(a, target);
+    _ = a.press(a.pointer.?[0], a.pointer.?[1], .{});
+}
+
+fn sideOver(a: *App) !void {
+    try click(a, .panel);
+}
+
+fn menu(a: *App) !void {
+    try click(a, .menu);
+    try rest(a, .{ .item = 3 });
+}
+
+fn pickTheme(a: *App) !void {
+    try enter(a, ":colo");
+    for (0..5) |_| a.key(&.{ .key = .down, .state = .pressed, .sym = zui.input.keys.keysym.down, .serial = 2 });
+}
+
+fn pickFont(a: *App) !void {
+    try enter(a, ":font");
+    a.key(&.{ .key = .down, .state = .pressed, .sym = zui.input.keys.keysym.down, .serial = 2 });
+}
+
+fn help(a: *App) !void {
+    try enter(a, ":help");
+}
+
+fn browse(a: *App) !void {
+    try click(a, .open);
+}
+
+fn answers(a: *App) !void {
+    while (!a.over.find.done or a.over.find.old) {
+        _ = a.tick(zui.os.sys.monoNs());
+        zui.os.sys.sleepNs(std.time.ns_per_ms);
+    }
+}
+
+fn search(a: *App) !void {
+    a.openFinder(.notes);
+    a.typed("light", 1);
+    try answers(a);
+}
+
+fn tagList(a: *App) !void {
+    a.openFinder(.tag);
+    a.typed("tr", 1);
+    try answers(a);
+}
+
+fn foundPlace(a: *App) !void {
+    a.openFinder(.notes);
+    a.typed("ridge", 1);
+    try answers(a);
+    a.key(&.{ .key = .enter, .state = .pressed, .sym = zui.input.keys.keysym.enter, .serial = 3 });
+}
+
+fn newNote(a: *App) !void {
+    try click(a, .new);
+}
+
+fn read(a: *App) !void {
+    at(a, 4, 0);
+    a.key(&.{ .key = .r, .state = .pressed, .sym = 'r', .mods = .{ .alt = true }, .serial = 2 });
+}
+
+/// Every kind of thing Markdown has.
+const every_kind =
+    \\# Kinds of things
+    \\
+    \\A paragraph with **bold**, *italic*, `code`, ~~gone~~ and a [link](a.md), that goes
+    \\on for long enough to wrap in the window, with a hard break\
+    \\here &mdash; and <https://example.org/a_b>.
+    \\
+    \\1. First
+    \\2. Second, with more in it:
+    \\
+    \\   - a circle
+    \\     - a square, and a line that is long enough to go on in a second row under its own start, not under the sign
+    \\   - [x] done
+    \\   - [ ] not done, and long enough to wrap: the second row starts under the words of the first and not under the box
+    \\3. Third
+    \\
+    \\> A quote, *with some* **weight** in it.
+    \\>
+    \\> > One in it.
+    \\>
+    \\> - and a list
+    \\
+    \\```zig
+    \\const a = 1;
+    \\
+    \\  if (a) b();
+    \\```
+    \\
+    \\| Film | Speed | Notes |
+    \\|:-----|:-----:|------:|
+    \\| HP5 | 400 | the one for *everything* |
+    \\| Portra | 160 | people |
+    \\| Ektar | 100 | [reds](x) |
+    \\
+    \\---
+    \\
+    \\### Smaller
+    \\
+    \\<div class="x">
+    \\  raw & inert
+    \\</div>
+    \\
+    \\![a picture](pines.png) stays as it is written.
+    \\
+;
+
+fn kindsLight(a: *App) !void {
+    try kindsSource(a);
+    try enter(a, ":colo dawn");
+    try enter(a, ":font ubuntu");
+    try read(a);
+}
+
+fn kindsSource(a: *App) !void {
+    const d = &a.tab.doc;
+    try d.replace(.{ .start = 0, .end = d.len() }, every_kind);
+    at(a, 0, 0);
+}
+
+fn kinds(a: *App) !void {
+    try kindsSource(a);
+    try read(a);
+}
+
+fn focus(a: *App) !void {
+    try enter(a, ":Zen");
+    at(a, 4, 0);
 }
 
 pub fn main(init: std.process.Init) !void {
@@ -113,10 +325,20 @@ pub fn main(init: std.process.Init) !void {
     for (shots) |shot| {
         var app: App = undefined;
         // The status bar shows the folder and the name, as the reference does.
-        try app.init(gpa, io, cwd, "journal/binsar.md", note, null, &fonts, "JetBrains Mono");
+        if (shot.folder) {
+            try app.init(gpa, io, cwd, "", "", null, &fonts);
+        } else try app.init(gpa, io, cwd, "journal/binsar.md", note, null, &fonts);
         defer app.deinit();
         app.resize(@floatFromInt(shot.size[0]), @floatFromInt(shot.size[1]));
+        if (shot.folder) {
+            const root = std.fs.path.dirname(std.fs.path.dirname(args[1]).?).?;
+            app.openFolder(root);
+            app.home = try gpa.dupe(u8, std.fs.path.dirname(app.tree.?.root).?);
+            _ = app.openFile(args[1]);
+        }
         try shot.setup(&app);
+        // The words are counted between frames.
+        for (0..100) |_| _ = app.tick(1);
         var list: draw.List = .init(gpa);
         defer list.deinit();
         try app.paint(&list);
@@ -288,24 +510,33 @@ fn floating(gpa: std.mem.Allocator, io: Io, out: Io.Dir, dir_name: []const u8, n
     defer report.deinit();
     const rw = &report.writer;
     try rw.print("window corner: radius {d}, exponent {d:.4}\n", .{ chrome.radius, chrome.exponent });
-    try rw.print("tab: radius 5, exponent {d:.4}; badge: radius 4, exponent {d:.4}\n", .{ View.curve_exponent, View.badge_exponent });
+    try rw.print("button: radius 5, exponent {d:.4}; badge: radius 4, exponent {d:.4}\n", .{ Shell.curve, Shell.curve });
     try rw.print("device px: sides x and y, diagonal (pixels | geometry); mean of sides\n", .{});
 
     const sizes = [_][2]u32{ .{ 728, 724 }, .{ 920, 724 }, .{ 1000, 724 }, .{ 1280, 800 } };
     for (sizes) |size| for (scales) |sc| {
         var app: App = undefined;
-        try app.init(gpa, io, Io.Dir.cwd(), "journal/binsar.md", note, null, fonts, "JetBrains Mono");
+        try app.init(gpa, io, Io.Dir.cwd(), "journal/binsar.md", note, null, fonts);
         defer app.deinit();
         app.resize(@floatFromInt(size[0]), @floatFromInt(size[1]));
         try insert(&app);
+        {
+            // The pointer on the first button, so that its box shows.
+            var list: draw.List = .init(gpa);
+            defer list.deinit();
+            try app.paint(&list);
+            app.presented();
+            const r = app.shell.rectOf(.panel).?;
+            app.pointTo(r.x + 5, r.y + 5);
+        }
         const frame = try Frame.render(gpa, &app, renderer, size, sc.scale);
         defer gpa.free(frame.pixels);
         const v = &app.view;
         const t = v.theme;
         const window = draw.canvas.Shape.init((draw.Rect{ .w = @floatFromInt(size[0]), .h = @floatFromInt(size[1]) }).snap(sc.scale), sc.scale.px(chrome.radius), chrome.exponent);
         const parts = [_]struct { name: []const u8, rect: draw.Rect, r: f32, e: f32, fill: draw.Color, corner: chrome.Corner }{
-            .{ .name = "tab  ", .rect = v.tabRect(app.name), .r = v.m.tab_radius, .e = View.curve_exponent, .fill = t.current, .corner = .top_left },
-            .{ .name = "badge", .rect = v.badgeRect(app.ed.mode), .r = v.m.badge_radius, .e = View.badge_exponent, .fill = t.badgeFor(true), .corner = .bottom_left },
+            .{ .name = "panel", .rect = app.shell.rectOf(.panel).?, .r = v.m.tab_radius, .e = Shell.curve, .fill = t.current, .corner = .top_left },
+            .{ .name = "badge", .rect = app.shell.rectOf(.mode).?, .r = v.m.badge_radius, .e = Shell.curve, .fill = t.badgeFor(.insert), .corner = .bottom_left },
         };
         for (parts) |part| {
             const box = part.rect.snap(sc.scale);

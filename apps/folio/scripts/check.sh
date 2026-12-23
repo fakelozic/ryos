@@ -9,8 +9,8 @@
 #   window    zig build test-window: the app on private, invisible Mutter and KWin
 #             (skipped when the sandbox's tools are missing; --no-window skips it)
 #
-# Not here yet: golden pictures (the view's look is still being matched to design/write.html; the
-# shots are compared by eye, `zig build shots -- DIR`), and thread checks (no worker threads yet).
+# Not here: golden pictures (the shots are compared by eye with design/write.html, `zig build shots
+# -- DIR`), and a run under the thread sanitizer (the search and recovery threads).
 # Measurements are separate: zig build bench -Doptimize=ReleaseSafe.
 #
 # Usage: scripts/check.sh [--no-window]   (from anywhere inside Folio's folder)
