@@ -307,8 +307,9 @@ fn blankAt(text: []const u8, i: usize) bool {
     return text[i] == ' ' or text[i] == '\n' or text[i] == '\r' or text[i] == '\t';
 }
 
+/// A space or a line end. A tab and a \r by itself are text here.
 fn spaceAt(text: []const u8, i: usize) bool {
-    return text[i] != '\t' and blankAt(text, i);
+    return text[i] == ' ' or text[i] == '\n' or (text[i] == '\r' and i + 1 < text.len and text[i + 1] == '\n');
 }
 
 const Side = enum { blank, sign, word };
@@ -582,6 +583,7 @@ test "code and escapes keep their signs to themselves" {
     try expect("*a `b* c`", "*a {c:b* c}");
     // A tab is code, and belongs to it.
     try expect("`\ta ` ` a ` ` \t `", "{c:\ta } {c:a} {c:\t}");
+    try expect("`\ra ` ` a\r`", "{c:\ra } {c: a\r}");
 }
 
 test "links, images and addresses" {
