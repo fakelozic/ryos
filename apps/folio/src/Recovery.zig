@@ -455,11 +455,11 @@ pub const Left = struct {
         if (f.saved) |m| l.gpa.free(m.path);
     }
 
-    /// The newest copy of the file at `path`.
+    /// The newest copy of the file at `path` that nobody was asked about.
     pub fn of(l: *const Left, path: []const u8) ?usize {
         var best: ?usize = null;
         for (l.items.items, 0..) |f, i| {
-            if (!std.mem.eql(u8, f.path, path)) continue;
+            if (f.asked or !std.mem.eql(u8, f.path, path)) continue;
             if (best == null or f.time > l.items.items[best.?].time) best = i;
         }
         return best;

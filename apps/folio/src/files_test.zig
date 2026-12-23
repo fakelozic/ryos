@@ -1684,3 +1684,28 @@ test "saving over the very same text from another program asks nothing" {
     w.keys("id\x1b:w\r");
     try testing.expect(w.app.over == .question and w.app.over.question.about == .changed);
 }
+
+test "when the newest copy of a file is damaged, the one before it is offered at once" {
+    var w: World = undefined;
+    try w.init(&pines);
+    defer w.deinit();
+    try w.start(.{ .folder = "" });
+    _ = w.app.openFile("home/todo.txt");
+    w.keys("igood \x1b");
+    w.wait();
+    w.stop();
+    const io = testing.io;
+    var buf: [4200]u8 = undefined;
+    const bad = try std.fmt.allocPrint(gpa, "folio recovery 1\npath {s}\nsaves 0\nsize 3\nhash 0\n\nabc", .{w.path(&buf, "todo.txt")});
+    defer gpa.free(bad);
+    try w.tmp.dir.createDirPath(io, "state/folio/recovery/1-bad");
+    try w.tmp.dir.writeFile(io, .{ .sub_path = "state/folio/recovery/1-bad/lock", .data = "" });
+    try w.tmp.dir.writeFile(io, .{ .sub_path = "state/folio/recovery/1-bad/1.copy", .data = bad });
+    try w.start(.{ .folder = "" });
+    w.keys("r");
+    try testing.expect(w.app.over == .question and w.app.over.question.about == .restore);
+    try testing.expectEqual(.err, w.app.tab.ed.message.kind);
+    w.keys("r");
+    try testing.expect(w.app.over == .none);
+    try testing.expectEqualStrings("good ", w.app.tab.doc.slice(.{ .start = 0, .end = 5 }));
+}

@@ -1211,7 +1211,7 @@ pub fn offer(a: *App) void {
     if (a.over != .none) return;
     while (true) {
         const i = i: {
-            if (a.tab.full.len > 0) if (left.of(a.tab.full)) |i| if (!left.items.items[i].asked) break :i i;
+            if (a.tab.full.len > 0) if (left.of(a.tab.full)) |i| break :i i;
             for (left.items.items, 0..) |f, i| if (!f.asked) break :i if (f.path.len > 0) left.of(f.path).? else i;
             break;
         };
@@ -1244,11 +1244,13 @@ fn markAsked(a: *App, i: usize) void {
 }
 
 fn restore(a: *App, i: usize) void {
-    markAsked(a, i);
     const left = &a.left.?;
     const f = &left.items.items[i];
+    // An older copy of the same file is offered next then.
+    f.asked = true;
     const text = f.read(a.gpa) catch |err| return a.say(.err, "The unsaved text can't be read ({s}). It is still in {s}", .{ @errorName(err), f.copy });
     defer a.gpa.free(text);
+    markAsked(a, i);
     // In its own tab; when its file can't be opened now, in one without a name.
     const has_place = f.path.len > 0 and (std.mem.eql(u8, f.path, a.tab.full) or openAs(a, f.path, true));
     if (!has_place and !a.tab.blank()) {
