@@ -219,7 +219,9 @@ pub const Filter = struct {
 
     const Term = union(enum) {
         plain: []const u8,
-        number: struct { column: Column, above: bool, v: f32 },
+        number: struct { column: Column, above: bool, same: bool = false, v: f32 },
+        /// Not finished being typed: "cpu>". All fit.
+        any,
         words: struct { column: Column, w: []const u8, whole: bool = false },
     };
 
@@ -251,9 +253,12 @@ pub const Filter = struct {
             if (i <= low.len) if (table.get(std.ascii.lowerString(&low, w[0..i]))) |c| {
                 const rest = w[i + 1 ..];
                 if (w[i] == ':') {
-                    if (rest.len > 0) return .{ .words = .{ .column = c, .w = rest } };
+                    return if (rest.len > 0) .{ .words = .{ .column = c, .w = rest } } else .any;
                 } else if (!c.isText()) {
-                    if (std.fmt.parseFloat(f32, rest)) |v| return .{ .number = .{ .column = c, .above = w[i] == '>', .v = v } } else |_| {}
+                    const same = std.mem.startsWith(u8, rest, "=");
+                    const digits = std.mem.trimEnd(u8, rest[@intFromBool(same)..], "%");
+                    if (digits.len == 0) return .any;
+                    if (std.fmt.parseFloat(f32, digits)) |v| return .{ .number = .{ .column = c, .above = w[i] == '>', .same = same, .v = v } } else |_| {}
                 }
             };
         }
@@ -273,12 +278,32 @@ pub const Filter = struct {
         };
     }
 
+    /// "cpu" on the way to "cpu>5" would empty the list. A column's name that is in nothing of its own
+    /// asks for nothing yet.
+    pub fn forgive(f: *Filter, l: Look, procs: []const *Item, apps: []const *Item) void {
+        for (f.terms[0..f.count]) |*t| switch (t.*) {
+            .plain => |w| {
+                var low: [12]u8 = undefined;
+                if (w.len > low.len or table.get(std.ascii.lowerString(&low, w)) == null) continue;
+                var one: Filter = .{ .count = 1 };
+                one.terms[0] = t.*;
+                const there = for ([_][]const *Item{ procs, apps }) |list| {
+                    if (for (list) |i| {
+                        if (one.matches(l, i)) break true;
+                    } else false) break true;
+                } else false;
+                if (!there) t.* = .any;
+            },
+            else => {},
+        };
+    }
+
     /// Something asks for what is only read when it is wanted.
     pub fn wantsExtra(f: *const Filter) bool {
         for (f.terms[0..f.count]) |t| switch (t) {
             .number => |x| if (x.column.isExtra()) return true,
             .words => |x| if (x.column.isExtra()) return true,
-            .plain => {},
+            .plain, .any => {},
         };
         return false;
     }
@@ -287,7 +312,7 @@ pub const Filter = struct {
         for (f.terms[0..f.count]) |t| switch (t) {
             .number => |x| {
                 const v = l.number(i, x.column);
-                if (std.math.isNan(v) or (if (x.above) v <= x.v else v >= x.v)) return false;
+                if (std.math.isNan(v) or !((if (x.above) v > x.v else v < x.v) or (x.same and v == x.v))) return false;
             },
             .words => |x| {
                 var b: [24]u8 = undefined;
@@ -300,6 +325,7 @@ pub const Filter = struct {
                 const there = has(i.name, w) or has(i.user, w) or has(i.cmd, w) or has(i.words, w) or std.mem.eql(u8, pid, w) or (if (i.app) |a| has(a.name, w) else false);
                 if (!there) return false;
             },
+            .any => {},
         };
         return true;
     }
@@ -319,11 +345,19 @@ test "the search takes words and terms, all of which have to fit" {
     p.v[3] = 5;
     p.v[5] = 2;
     const l: Look = .{};
-    for ([_][]const u8{ "", "WEB", "browser", "812", "cpu>10", "cpu>10 mem<0.5 user:ari", "write>2", "state:run", "type=tab", "cmd:--type", "pid:81", "cpu>", "tab  " }) |q| {
-        const want = !std.mem.eql(u8, q, "cpu>");
-        try testing.expectEqual(want, Filter.of(q).matches(l, &p));
+    for ([_][]const u8{ "", "WEB", "browser", "812", "cpu>10", "cpu>10 mem<0.5 user:ari", "write>2", "state:run", "type=tab", "cmd:--type", "pid:81", "cpu>", "tab  ", "cpu>=12", "cpu<=12", "cpu>=", "cpu>5%", "user:", "web cpu<" }) |q| try testing.expect(Filter.of(q).matches(l, &p));
+    // A column's name on the way to a term, but not where something is called that.
+    const all = [_]*Item{ &app, &p };
+    for ([_]struct { []const u8, bool }{ .{ "cpu", true }, .{ "web CPU", true }, .{ "films cpu", false }, .{ "cp", false } }) |c| {
+        var f: Filter = .of(c[0]);
+        f.forgive(l, all[1..], all[0..1]);
+        try testing.expectEqual(c[1], f.matches(l, &p));
     }
-    for ([_][]const u8{ "films", "running", "81", "cpu<10", "cpu>10 mem>1", "user:root", "write>4", "swap>0" }) |q| try testing.expect(!Filter.of(q).matches(l, &p));
+    var called: Item = .{ .id = 3, .name = "cpu-watch", .user = "ari", .pid = 5 };
+    var own: Filter = .of("cpu");
+    own.forgive(l, &.{ &p, &called }, &.{&app});
+    try testing.expect(own.matches(l, &called) and !own.matches(l, &p));
+    for ([_][]const u8{ "films", "running", "81", "cpu<10", "cpu>=12.5", "cpu>x", "cpu>10 mem>1", "user:root", "write>4", "swap>0" }) |q| try testing.expect(!Filter.of(q).matches(l, &p));
     try testing.expect(Filter.of("Swap>0").wantsExtra());
     try testing.expect(!Filter.of("cpu>0 swap").wantsExtra());
 }

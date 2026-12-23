@@ -481,6 +481,7 @@ pub const App = struct {
         const o: Order = .{ .by = app.sorting(), .rising = app.rising, .look = app.eyes() };
         var f: columns.Filter = .of(app.query.words.items);
         f.knowUsers(app.model.procs.items);
+        f.forgive(o.look, app.model.procs.items, app.model.apps.items);
         const all = f.count == 0;
 
         var procs: std.ArrayList(*Item) = .empty;

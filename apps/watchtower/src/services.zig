@@ -143,12 +143,30 @@ pub fn fill(app: *App) error{OutOfMemory}!void {
     }
 }
 
-/// Every word of the search is in its name or what it is, or its number begins with it.
+/// Every word of the search is in its name or what it is, or its number begins with it. `state:run`
+/// and `pid:81` ask for one of them, as on the first page.
 fn fits(s: *const Service, pid: u32, words: []const u8) bool {
     var b: [12]u8 = undefined;
     const number = if (pid == 0) "" else std.fmt.bufPrint(&b, "{d}", .{pid}) catch "";
     var it = std.mem.tokenizeAny(u8, words, " \t");
     while (it.next()) |w| {
+        if (std.mem.findScalar(u8, w, ':')) |i| {
+            const rest = w[i + 1 ..];
+            const is = struct {
+                fn is(x: []const u8, name: []const u8) bool {
+                    return std.ascii.eqlIgnoreCase(x, name);
+                }
+            }.is;
+            const in: ?[]const u8 = if (is(w[0..i], "state") or is(w[0..i], "status")) s.state.words() else if (is(w[0..i], "name")) s.name else null;
+            if (in) |x| {
+                if (std.ascii.findIgnoreCase(x, rest) == null) return false;
+                continue;
+            }
+            if (is(w[0..i], "pid")) {
+                if (!std.mem.startsWith(u8, number, rest)) return false;
+                continue;
+            }
+        }
         if (std.ascii.findIgnoreCase(s.name, w) == null and std.ascii.findIgnoreCase(s.words, w) == null and !std.mem.startsWith(u8, number, w)) return false;
     }
     return true;
@@ -357,7 +375,7 @@ test "whose service a control group is" {
 
 test "the search looks at names, what they are, and the start of the number" {
     const s: Service = .{ .name = "sound-server", .words = "All Sound", .state = .running };
-    for ([_][]const u8{ "", "  ", "SOUND", "all server", "13", "all 13" }) |w| try testing.expect(fits(&s, 135, w));
-    for ([_][]const u8{ "35", "0", "all video" }) |w| try testing.expect(!fits(&s, 135, w));
+    for ([_][]const u8{ "", "  ", "SOUND", "all server", "13", "all 13", "state:running", "State:run sound", "state:", "pid:13", "name:server" }) |w| try testing.expect(fits(&s, 135, w));
+    for ([_][]const u8{ "35", "0", "all video", "state:failed", "pid:35", "name:all" }) |w| try testing.expect(!fits(&s, 135, w));
     try testing.expect(!fits(&s, 0, "0"));
 }
