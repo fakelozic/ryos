@@ -252,8 +252,8 @@ pub const App = struct {
     /// For the clipboard.
     clip: std.ArrayList(u8) = .empty,
     clip_asked: bool = false,
-    /// A press of the right button, not yet looked at.
-    right: ?[2]f32 = null,
+    /// A press of the right button, not yet looked at: where, and on whom.
+    right: ?struct { at: [2]f32, id: ?u64 } = null,
 
     /// When the newest second came, in the frames' clock.
     came: u64 = 0,
@@ -573,6 +573,16 @@ pub const App = struct {
         app.rising = false;
         app.scroll = 0;
         app.sort();
+    }
+
+    /// The right button was pressed there. Whose row that is, is settled now: when the next second comes
+    /// before the next picture, another one may stand there.
+    pub fn rightAt(app: *App, x: f32, y: f32) void {
+        app.typing = false;
+        const l = app.list;
+        const n = (y - l.y + app.scroll) / app.row_height;
+        const hit = app.page == .activity and l.contains(x, y) and n >= 0 and n < @as(f32, @floatFromInt(app.rows.items.len));
+        app.right = .{ .at = .{ x, y }, .id = if (hit) app.rows.items[@intFromFloat(n)].item.id else null };
     }
 
     pub fn pick(app: *App, id: ?u64) void {

@@ -108,7 +108,7 @@ const Page = struct {
     }
     fn whole(p: Page, v: f32) []const u8 {
         var b: [32]u8 = undefined;
-        return if (std.math.isNan(v)) "—" else p.app.hold(words.whole(@intFromFloat(@round(@max(0, v))), &b));
+        return if (std.math.isNan(v)) "—" else p.app.hold(words.whole(std.math.lossyCast(u64, @round(v)), &b));
     }
     fn count(p: Page, v: ?u32) []const u8 {
         return if (v) |n| p.app.fmt("{d}", .{n}) else "—";

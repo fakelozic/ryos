@@ -91,7 +91,8 @@ fn sample(out: *read.Sample, mood: Mood, n: u64, without: ?u32) !void {
         if (mood == .full and web) v[1] = 9.4 + t * 0.012;
         if (mood == .full and code) v[1] = 2.2;
         if (without == @as(u32, @intCast(i))) {
-            pid += 1000;
+            // The others keep their numbers.
+            pid += 1000 + 7 * @as(u32, @intCast(m.parts.len));
             continue;
         }
         var all: f32 = 0;
@@ -665,7 +666,7 @@ fn menuColours(p: *Play) !void {
     away(p);
 }
 fn menuRow(p: *Play) !void {
-    p.app.right = .{ 300, try p.row("Films") };
+    p.app.rightAt(300, try p.row("Films"));
     away(p);
 }
 fn pressure(p: *Play) !void {
@@ -1138,6 +1139,70 @@ test "a click on the picture shows that second, everywhere, until it goes live a
     try testing.expectApproxEqAbs(r.app.trace().peak, r.app.model.total(.cpu, r.app.at()), 0.001);
 }
 
+test "a right click is for the row that was seen there, though others come before the next picture" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 8 });
+    defer r.deinit();
+    r.app.setMode(.processes);
+    try r.p.find("notes");
+    const y = try r.p.row("notes");
+    r.h.move(300, y);
+    r.app.rightAt(300, y);
+    // The browser ends in that moment, and what was below it moves up.
+    r.p.without = 2;
+    for (0..4) |_| try r.p.quick();
+    try testing.expect(try r.p.row("notes") != y);
+    try r.p.frame();
+    try testing.expectEqualStrings("notes", r.picked());
+    try testing.expect(r.app.menu.? == .row);
+    // One that ended itself gets no menu.
+    r.app.key(.escape);
+    r.p.without = null;
+    for (0..3) |_| try r.p.second();
+    r.app.pick(null);
+    try r.p.find("web-graphics");
+    r.app.rightAt(300, try r.p.row("web-graphics"));
+    r.p.without = 2;
+    try r.p.quick();
+    try r.p.frame();
+    try testing.expectEqual(@as(?app_mod.Menu, null), r.app.menu);
+    try testing.expectEqualStrings("", r.picked());
+}
+
+test "a window far too small is drawn all the same" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .mood = .served, .seconds = 8 });
+    defer r.deinit();
+    for ([_][2]u32{ .{ 200, 700 }, .{ 40, 900 }, .{ 900, 30 }, .{ 1, 1 } }) |size| {
+        try r.h.resize(size);
+        for (std.enums.values(app_mod.Page)) |page| {
+            r.app.goTo(page);
+            for ([_]f32{ 60, 150, 300, 600 }) |y| {
+                r.h.move(@as(f32, @floatFromInt(size[0])) / 2, y);
+                r.h.ui.refresh();
+                try r.p.frame();
+            }
+            for ([_]app_mod.Dialog{ .help, .pressure, .users, .unlock }) |d| {
+                r.app.show(d);
+                r.h.ui.refresh();
+                try r.p.frame();
+            }
+            for ([_]app_mod.Menu{ .range, .columns, .more, .style }) |m| {
+                r.app.show(null);
+                r.app.menu = m;
+                r.h.ui.refresh();
+                try r.p.frame();
+            }
+            for (std.enums.values(app_mod.Tab)) |t| {
+                r.app.inspectIt(r.app.model.apps.items[2].id, t);
+                r.h.ui.refresh();
+                try r.p.frame();
+            }
+            r.app.show(null);
+        }
+    }
+}
+
 test "a pause in the first minute stays on its second" {
     var r: Rig = .{};
     try r.start(.{ .name = "t", .seconds = 12 });
@@ -1438,6 +1503,33 @@ test "hardware: an address is copied, a locked number and the stalls lead on" {
     try testing.expect(app.dialog != null and app.dialog.? == .pressure);
 }
 
+test "hardware: long names, and names that end in numbers, are no two things of one name" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 8 });
+    defer r.deinit();
+    r.app.setMetric(.net);
+    r.app.goTo(.hardware);
+    try r.p.second();
+    const m = &r.app.model;
+    m.gpa.free(m.apps.items[2].name);
+    m.apps.items[2].name = try m.gpa.dupe(u8, "A web browser with a really long name");
+    const pid = for (m.procs.items) |p| {
+        if (p.app == m.apps.items[2]) break p.pid;
+    } else unreachable;
+    var talks: [18]board.Talk = undefined;
+    for (&talks) |*t| t.* = .{ .pid = pid, .remote = "192.0.2.80:443" };
+    // Without an app of their own: "Process 1", "Process 11".
+    talks[1].pid = 11;
+    talks[17].pid = 1;
+    r.app.boards.getPtr(.net).detail.hard.talks = &talks;
+    r.app.key(.end);
+    r.h.ui.refresh();
+    try r.p.frame();
+    r.app.key(.end);
+    r.h.ui.refresh();
+    try r.p.frame();
+}
+
 test "the menus: a press beside one only closes it, and the columns stay to pick more" {
     var r: Rig = .{};
     try r.start(.{ .name = "t", .seconds = 8 });
@@ -1460,7 +1552,7 @@ test "the menus: a press beside one only closes it, and the columns stay to pick
     try r.p.click(300, try r.p.row("Films"));
     try testing.expect(r.app.menu == null and r.app.picked == null);
     // The right button on it does both.
-    r.app.right = .{ 300, try r.p.row("Films") };
+    r.app.rightAt(300, try r.p.row("Films"));
     r.h.ui.refresh();
     try r.p.frame();
     try testing.expectEqualStrings("Films", r.picked());
@@ -1516,7 +1608,7 @@ test "inspect opens by a double click, Enter, the foot and the menu, and gives t
     try testing.expectEqualStrings("", shown(&r));
 
     for ([_]app_mod.Tab{ .overview, .control }, 0..) |t, i| {
-        r.app.right = .{ 300, try r.p.row("Films") };
+        r.app.rightAt(300, try r.p.row("Films"));
         r.h.ui.refresh();
         try r.p.frame();
         const m = r.app.menu_rect;

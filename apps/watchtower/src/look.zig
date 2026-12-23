@@ -167,6 +167,7 @@ pub fn clicked(ui: *Ui, h: zui.ui.drag.Handle, r: Rect) bool {
     return hit;
 }
 
+/// `name` is short and one of ours: it is cut off otherwise, and two things of one name end the picture.
 pub fn handleN(ui: *Ui, name: []const u8, n: u64, r: Rect) zui.ui.drag.Handle {
     var b: [40]u8 = undefined;
     return ui.handle(std.fmt.bufPrint(&b, "{s}{x}", .{ name, n }) catch name, r);

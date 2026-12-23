@@ -420,7 +420,7 @@ fn tip(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, r: Rect, s
     const x0 = edge + (@as(f32, @floatFromInt(step)) + 0.5) * (r.w - 2 * edge) / @as(f32, @floatFromInt(s.steps));
     const w: f32 = 236;
     const h: f32 = 12 + 16 + 23 * @as(f32, @floatFromInt(1 + n)) + 10;
-    const x = @round(std.math.clamp(if (x0 + 12 + w + 6 < r.w) x0 + 12 else x0 - 12 - w, 6, r.w - w - 6));
+    const x = @round(std.math.clamp(if (x0 + 12 + w + 6 < r.w) x0 + 12 else x0 - 12 - w, 6, @max(6, r.w - w - 6)));
     const y = r.y + 10;
     look.element(ui, "tip");
     look.sheet(ui, pal, .{ .x = x, .y = y, .w = w, .h = h }, 9);

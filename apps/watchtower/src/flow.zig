@@ -103,14 +103,15 @@ pub fn line(b: anytype, name: []const u8, value: []const u8) void {
     b.y += 30;
 }
 
-/// The same for an address, to press. Whether it was.
+/// The same for an address, to press. Whether it was. `name` with `n` is no other one's; the name may
+/// be a program's, as long as it likes.
 pub fn place(b: anytype, name: []const u8, value: []const u8, n: u64) bool {
     var hit = false;
     if (shows(b, 26)) {
         const room = b.right - b.x - 66;
         const vw = @min(room, look.wide(b.ui, mono, value));
         const r: Rect = .{ .x = b.right - vw - 8, .y = b.y + 1, .w = vw + 16, .h = 24 };
-        const t = touch(b, name, n, r);
+        const t = touch(b, "place", std.hash.Wyhash.hash(n, name), r);
         hit = t.hit;
         element(b);
         plate(b, t, r);

@@ -100,8 +100,7 @@ const Main = struct {
                     const dy = notches(f.scroll.steps120[1], f.scroll.dy);
                     if ((dx != 0 or dy != 0) and m.app.wheel(f.x, f.y, if (sideways) dx + dy else dx, if (sideways) 0 else dy)) m.ui.refresh();
                     if (f.pressed(input.pointer.button.right)) {
-                        m.app.right = .{ f.x, f.y };
-                        m.app.typing = false;
+                        m.app.rightAt(f.x, f.y);
                     }
                 }
                 m.feed(event, at);

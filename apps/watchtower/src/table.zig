@@ -287,6 +287,13 @@ fn rows(ui: *Ui, app: *App, pal: *const Pal, places: []const Place, area: Rect, 
     const now = app.wall();
     const from: usize = @intFromFloat(app.scroll / each);
     const to = @min(app.rows.items.len, from + @as(usize, @intFromFloat(@ceil(area.h / each))) + 1);
+    if (app.right) |p| if (app.dialog == null) for (app.rows.items) |row| if (row.item.id == p.id) {
+        app.right = null;
+        app.pick(row.item.id);
+        app.menu = .{ .row = p.at };
+        ui.refresh();
+        break;
+    };
     var act: ?struct { row: app_mod.Row, what: Act } = null;
     for (@min(from, to)..to) |i| {
         const row = app.rows.items[i];
@@ -304,12 +311,6 @@ fn rows(ui: *Ui, app: *App, pal: *const Pal, places: []const Place, area: Rect, 
                 act = .{ .row = row, .what = if (double) .open else .pick };
             },
             else => {},
-        };
-        if (app.right) |p| if (r.contains(p[0], p[1]) and area.contains(p[0], p[1]) and app.dialog == null) {
-            app.right = null;
-            app.pick(it.id);
-            app.menu = .{ .row = p };
-            ui.refresh();
         };
         const deep = @as(f32, @floatFromInt(row.depth)) * if (app.mode == .tree) @as(f32, 18) else 29;
         const fx = edge - app.across + deep - 6;
