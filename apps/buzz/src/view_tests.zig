@@ -1462,3 +1462,23 @@ test "details are offered for files and folders, not in the trash or to an app t
         try expectEqual(.nothing, b.app.key(&enter, b.app.now));
     }
 }
+
+test "the light at the foot of the side needs room under the places" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const app = &r.b.app;
+    try findPlaces(&r);
+    app.size = .{ 958, 220 };
+    try paint(&r.b);
+    try expect(app.light == null);
+    app.size = .{ 958, 900 };
+    try paint(&r.b);
+    const id = app.light.?.id;
+    // Painted once for all the frames after it, and again when the desktop turns light.
+    try paint(&r.b);
+    try expectEqual(id, app.light.?.id);
+    app.look.dark = !app.look.dark;
+    try paint(&r.b);
+    try expectEqual(id + 1, app.light.?.id);
+}

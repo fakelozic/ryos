@@ -681,7 +681,7 @@ const Pen = struct {
         p.ring(r, radius, h);
     }
     fn ring(p: Pen, r: Rect, radius: f32, h: Hit) void {
-        if (p.v.focus) |f| if (std.meta.eql(f, h)) p.canvas.box(r, .{ .radius = radius, .exponent = round, .border = .{ .width = 1.5, .color = p.c.focus } });
+        if (p.v.focus) |f| if (std.meta.eql(f, h)) p.canvas.box(r, .{ .radius = radius, .exponent = round, .border = .{ .width = 1.5, .color = p.c.hot } });
     }
     /// Words that can be clicked, with the middle at `y`; returns how wide they are.
     fn button(p: Pen, x: f32, y: f32, s: []const u8, sign: ?symbols.Name, h: Hit) !f32 {
@@ -689,7 +689,7 @@ const Pen = struct {
         const w = lead + p.long(link, s);
         const r: Rect = .{ .x = x - 7, .y = y - 11, .w = w + 14, .h = 22 };
         p.under(r, 5, h);
-        const color = p.c.gold.withAlpha(0.9 + 0.1 * p.v.lit(h));
+        const color = p.c.hot.withAlpha(0.9 + 0.1 * p.v.lit(h));
         if (sign) |n| p.symbol(n, .{ .x = x, .y = r.y, .w = 14, .h = r.h }, 14, color);
         _ = p.write(link, x + lead, y, color, s, null);
         try p.spot(r, h);
@@ -702,7 +702,7 @@ const Pen = struct {
         const v = p.v;
         const f = &v.subject.facts;
         // The bar.
-        p.canvas.fillRect((Rect{ .w = width, .h = bar_h }).snap(p.canvas.scale), p.c.bar);
+        p.canvas.fillRect((Rect{ .w = width, .h = bar_h }).snap(p.canvas.scale), p.c.canvas);
         p.rule(0, bar_h - 1, width, p.c.edge.withAlpha(0.6));
         _ = p.write(link, 15, bar_h / 2, p.c.label, "Details", null);
         const x: Rect = .{ .x = width - 33, .y = 4, .w = 28, .h = 28 };
@@ -836,7 +836,7 @@ const Pen = struct {
                 v.under[1].set(long_, v.now, dur);
             }
         }
-        p.plate(.{ .x = v.under[0].value(v.now), .y = y + tabs_h - 2, .w = v.under[1].value(v.now), .h = 2 }, 1, p.c.focus);
+        p.plate(.{ .x = v.under[0].value(v.now), .y = y + tabs_h - 2, .w = v.under[1].value(v.now), .h = 2 }, 1, p.c.hot);
     }
     /// A word around `mid` that is `t` of the way from light to bold. Both are drawn, each spread to
     /// the width it has on the way, so its letters grow where they are.
@@ -990,7 +990,7 @@ const Pen = struct {
             const track: Rect = .{ .x = r.right() - 52 - 16 - 132, .y = mid - 2, .w = 132, .h = 4 };
             p.plate(track, 2, p.control().withAlpha(p.control().a * t));
             const part = @as(f32, @floatFromInt(x.size)) / @as(f32, @floatFromInt(@max(1, w.size)));
-            p.plate(.{ .x = track.x, .y = track.y, .w = @max(4, track.w * part), .h = 4 }, 2, p.c.focus.withAlpha(0.75 * t));
+            p.plate(.{ .x = track.x, .y = track.y, .w = @max(4, track.w * part), .h = 4 }, 2, p.c.cool.withAlpha(0.9 * t));
             y.* += row_h;
         }
     }
@@ -1038,7 +1038,7 @@ const Pen = struct {
             if (f.yours) {
                 const h: Hit = .{ .choice = who };
                 const open = v.menu == who;
-                p.plate(box, 6, if (open) p.c.marked else p.control());
+                p.plate(box, 6, if (open) p.c.picked else p.control());
                 if (open) p.ring(box, 6, h) else p.under(box, 6, h);
                 _ = p.write(body, box.x + 12, mid, p.c.ink, level, 96);
                 p.symbol(.expand, .{ .x = box.right() - 21, .y = box.y, .w = 12, .h = box.h }, 12, p.c.secondary);
@@ -1055,7 +1055,7 @@ const Pen = struct {
             const alpha: f32 = if (f.yours) 1 else 0.6;
             _ = p.write(body, r.x, mid, p.c.ink, "Can run as a program", null);
             const track: Rect = .{ .x = r.right() - 32, .y = mid - 9, .w = 32, .h = 18 };
-            p.plate(track, 9, if (on) p.c.gold.withAlpha(alpha) else p.control().withAlpha(p.control().a * alpha));
+            p.plate(track, 9, if (on) p.c.hot.withAlpha(alpha) else p.control().withAlpha(p.control().a * alpha));
             p.plate(.{ .x = track.x + @as(f32, if (on) 16.5 else 2.5), .y = track.y + 2.5, .w = 13, .h = 13 }, 6.5, if (on) p.c.canvas else p.c.secondary.withAlpha(alpha));
             if (f.yours) {
                 p.ring(track.inset(-2.5), 11, .run);
@@ -1157,8 +1157,8 @@ const Pen = struct {
             const mid = r.y + 14;
             const is = now == bits;
             if (is) {
-                p.plate(r, 5, c.marked.withAlpha(t));
-                p.plate(.{ .x = r.x, .y = r.y + 6, .w = 2, .h = 16 }, 1, c.focus.withAlpha(t));
+                p.plate(r, 5, c.picked.withAlpha(t));
+                p.plate(.{ .x = r.x, .y = r.y + 6, .w = 2, .h = 16 }, 1, c.hot.withAlpha(t));
             } else if (v.menu_at == i) p.plate(r, 5, p.soft());
             if (is and v.menu_at == i) p.plate(r, 5, p.soft());
             _ = p.write(body, r.x + 12, mid, c.ink.withAlpha(t), rights.level(v.subject.what(), bits), null);

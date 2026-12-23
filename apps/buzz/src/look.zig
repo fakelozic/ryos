@@ -8,14 +8,18 @@
 const std = @import("std");
 const zui = @import("zui");
 const Color = zui.draw.Color;
+const glow = zui.draw.glow;
 const sys = zui.os.sys;
 const linux = std.os.linux;
 
 pub const Palette = struct {
+    /// The files, the bar and the foot.
     canvas: Color,
+    /// The side and the preview.
     rail: Color,
-    bar: Color,
-    /// Between the parts of the window: half as strong as `edge`, over whatever is there.
+    /// What lies on the light.
+    solid: Color,
+    /// Between the parts of the window.
     line: Color,
     /// Round a menu and a field, and the short upright lines between buttons.
     edge: Color,
@@ -29,57 +33,58 @@ pub const Palette = struct {
     hover: Color,
     /// Pressed, or switched on.
     button: Color,
-    gold: Color,
-    /// The place being shown.
-    active: Color,
-    /// Picked.
-    marked: Color,
-    focus: Color,
+    /// The orange: the line in front of what is picked, the place shown, what goes on.
+    hot: Color,
+    /// Letters on it.
+    hot_ink: Color,
+    /// Behind what is picked, and the place shown.
+    picked: Color,
+    /// Bars that say how much.
+    cool: Color,
     popup: Color,
     shadow: Color,
 };
 
-pub const dark: Palette = .{
-    .canvas = .hex(0x17181b),
-    .rail = .hex(0x202125),
-    .bar = .hex(0x1e1f23),
-    .line = alpha(0x2e2f34, 0x80),
-    .edge = .hex(0x2e2f34),
-    .fine = alpha(0x292a2f, 0x80),
-    .ink = .hex(0xf1f1f3),
-    .label = .hex(0xd4d4d9),
-    .secondary = .hex(0xb5b6c0),
-    .faint = .hex(0xaaabb4),
-    .hover = alpha(0xffffff, 0x0e),
+/// The Glow look's, as in Tally and Watchtower. Grey words are a step clearer than there in the dark: here
+/// they are most of what is read.
+pub const dark: Palette = palette(&glow.dark, .{
+    .rail = .hex(0x14151b),
+    .secondary = .hex(0xb1b5c6),
+    .faint = .hex(0xa1a5b6),
     .button = alpha(0xffffff, 0x18),
-    .gold = .hex(0xf6ca68),
-    .active = .hex(0x3b3529),
-    .marked = .hex(0x37394d),
-    .focus = .hex(0xbcc1fb),
-    .popup = .hex(0x28292e),
     .shadow = alpha(0x050508, 0x52),
-};
+});
 
-pub const light: Palette = .{
-    .canvas = .hex(0xffffff),
-    .rail = .hex(0xf2f2f4),
-    .bar = .hex(0xf6f6f7),
-    .line = alpha(0xe2e2e7, 0x80),
-    .edge = .hex(0xe2e2e7),
-    .fine = alpha(0xededf1, 0x80),
-    .ink = .hex(0x1c1d22),
-    .label = .hex(0x34363c),
-    .secondary = .hex(0x535560),
-    .faint = .hex(0x60616c),
-    .hover = alpha(0x10101d, 0x0c),
-    .button = alpha(0x10101d, 0x16),
-    .gold = .hex(0x8a5300),
-    .active = .hex(0xf8e8c5),
-    .marked = .hex(0xe2e5fa),
-    .focus = .hex(0x5359a0),
-    .popup = .hex(0xffffff),
-    .shadow = alpha(0x10101d, 0x24),
-};
+pub const light: Palette = palette(&glow.light, .{
+    .rail = .hex(0xe9ecf3),
+    .secondary = .hex(0x555b6c),
+    .faint = .hex(0x5d6476),
+    .button = alpha(0x101632, 0x16),
+    .shadow = alpha(0x101632, 0x24),
+});
+
+fn palette(c: *const glow.Colors, own: struct { rail: Color, secondary: Color, faint: Color, button: Color, shadow: Color }) Palette {
+    return .{
+        .canvas = c.bg,
+        .rail = own.rail,
+        .solid = c.flat,
+        .line = c.hair.withAlpha(0.8),
+        .edge = c.hair,
+        .fine = c.hair.withAlpha(0.5),
+        .ink = c.ink,
+        .label = c.txt,
+        .secondary = own.secondary,
+        .faint = own.faint,
+        .hover = c.fade,
+        .button = own.button,
+        .hot = c.hot,
+        .hot_ink = c.hot_ink,
+        .picked = c.sel,
+        .cool = c.cool,
+        .popup = c.pop,
+        .shadow = own.shadow,
+    };
+}
 
 fn alpha(rgb: u24, a: u8) Color {
     return .hexAlpha(rgb, @as(f32, @floatFromInt(a)) / 255);

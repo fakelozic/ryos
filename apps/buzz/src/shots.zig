@@ -285,7 +285,7 @@ fn tell(init: std.process.Init, home: []const u8, what: About, dark: bool, per12
 
 /// Every symbol as it is used: 14, 16 and 20 pixels wide, and once large.
 fn sheet(canvas: *draw.Canvas, c: *const @import("look.zig").Palette) void {
-    canvas.clear(canvas.whole(), c.bar);
+    canvas.clear(canvas.whole(), c.canvas);
     for (std.enums.values(symbols.Name), 0..) |name, i| {
         const x: f32 = @floatFromInt(20 + i % 6 * 156);
         const y: f32 = @floatFromInt(14 + i / 6 * 72);

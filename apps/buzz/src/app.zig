@@ -210,6 +210,8 @@ pub const App = struct {
     places: []const places_mod.Place = &.{},
     size: [2]f32 = .{ 958, 600 },
     look: look_mod.Look = .{},
+    /// Glow's light at the foot of the side; null until it is first shown.
+    light: ?zui.draw.glow.Painter = null,
 
     listing: list.Listing,
     order: std.ArrayList(u32) = .empty,
@@ -324,6 +326,7 @@ pub const App = struct {
         app.dropComing();
         app.dropBeside();
         app.scaled.deinit();
+        if (app.light) |*l| l.deinit();
         app.listing.deinit();
         app.order.deinit(app.gpa);
         app.find.deinit(app.gpa);

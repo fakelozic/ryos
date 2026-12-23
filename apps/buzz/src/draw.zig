@@ -20,6 +20,7 @@ const Layout = layout_mod.Layout;
 const Image = zui.draw.canvas.Image;
 const Symbol = symbols.Name;
 const draw = zui.draw;
+const glow = draw.glow;
 const text = zui.text;
 const Color = draw.Color;
 const Rect = draw.Rect;
@@ -74,10 +75,14 @@ const Pen = struct {
     }
     /// Where what is dragged would go.
     fn target(p: Pen, r: Rect, radius: f32) void {
-        p.canvas.box(r, .{ .radius = radius, .exponent = round, .fill = p.c.active, .border = .{ .width = 1, .color = p.c.gold.withAlpha(0.75) } });
+        p.canvas.box(r, .{ .radius = radius, .exponent = round, .fill = p.c.picked, .border = .{ .width = 1, .color = p.c.hot.withAlpha(0.75) } });
     }
     fn plate(p: Pen, r: Rect, radius: f32, color: Color) void {
         p.canvas.box(r, .{ .radius = radius, .exponent = round, .fill = color });
+    }
+    /// The line in front of what is picked, or shown.
+    fn mark(p: Pen, r: Rect) void {
+        p.plate(.{ .x = r.x, .y = r.y + r.h * 0.21, .w = 2, .h = r.h * 0.58 }, 1, p.c.hot);
     }
     /// A symbol `size` wide with its middle in the middle of `r`.
     fn symbol(p: Pen, n: Symbol, r: Rect, size: f32, color: Color) void {
@@ -207,8 +212,8 @@ fn paintButton(p: Pen, b: Button, lit: bool, open: bool, into: bool) void {
     const dim: f32 = if (b.off) 0.34 else 1;
     switch (b.how) {
         .tool => {
-            if (if (b.on) c.active else over) |fill| p.plate(b.r.inset(layout_mod.plate), 4, fill);
-            p.symbol(b.symbol.?, b.r, b.size, (if (b.on) c.gold else if (lit) c.ink else c.label).withAlpha(dim));
+            if (if (b.on) c.picked else over) |fill| p.plate(b.r.inset(layout_mod.plate), 4, fill);
+            p.symbol(b.symbol.?, b.r, b.size, (if (b.on) c.hot else if (lit) c.ink else c.label).withAlpha(dim));
         },
         .crumb => {
             if (into) p.target(b.r.inset(layout_mod.plate), 4) else if (over) |fill| p.plate(b.r.inset(layout_mod.plate), 4, fill);
@@ -217,8 +222,9 @@ fn paintButton(p: Pen, b: Button, lit: bool, open: bool, into: bool) void {
             if (!b.on) p.symbol(.forward, .{ .x = b.r.right() + 1, .y = b.r.y, .w = 12, .h = b.r.h }, 12, c.faint.withAlpha(0.75));
         },
         .place => {
-            if (into) p.target(rowPlate(b.r), 5) else if (if (b.on) c.active else over) |fill| p.plate(rowPlate(b.r), 5, fill);
-            p.symbol(b.symbol.?, .{ .x = b.r.x + p.l.place_pad, .y = b.r.y, .w = b.size, .h = b.r.h }, b.size, if (b.on or into) c.gold else c.secondary);
+            if (into) p.target(rowPlate(b.r), 5) else if (if (b.on) c.picked else over) |fill| p.plate(rowPlate(b.r), 5, fill);
+            if (b.on) p.mark(rowPlate(b.r));
+            p.symbol(b.symbol.?, .{ .x = b.r.x + p.l.place_pad, .y = b.r.y, .w = b.size, .h = b.r.h }, b.size, if (b.on or into) c.hot else c.secondary);
             const x = b.r.x + p.l.place_pad + b.size + p.l.place_gap;
             _ = p.write(.{ .face = if (b.on) strong else nav, .size = navSize(p.l) }, x, mid, if (b.on or lit) c.ink else c.label, b.words, b.r.right() - p.l.place_pad - x);
         },
@@ -227,14 +233,15 @@ fn paintButton(p: Pen, b: Button, lit: bool, open: bool, into: bool) void {
             const pad: f32 = if (full) 7 else 5;
             const icon: f32 = if (full) 21 else 19;
             const title = b.symbol != null;
-            if (into) p.target(rowPlate(b.r), 5) else if (if (b.on) c.active else over) |fill| p.plate(rowPlate(b.r), 5, fill);
+            if (into) p.target(rowPlate(b.r), 5) else if (if (b.on) c.picked else over) |fill| p.plate(rowPlate(b.r), 5, fill);
+            if (b.on) p.mark(rowPlate(b.r));
             const box: Rect = .{ .x = b.r.x + pad, .y = mid - icon / 2, .w = icon, .h = icon };
             if (b.symbol) |s| p.symbol(s, box, icon, c.ink) else drawIcon(p, &.{ "folder", "inode-directory" }, box, 1);
             const x = box.right() + @as(f32, if (full) 8 else 6);
             var end = b.r.right() - pad;
             if (!title and p.l.over(.w655)) {
                 end -= 13;
-                p.symbol(.forward, .{ .x = end, .y = b.r.y, .w = 13, .h = b.r.h }, 13, if (b.on) c.gold else c.secondary);
+                p.symbol(.forward, .{ .x = end, .y = b.r.y, .w = 13, .h = b.r.h }, 13, if (b.on) c.hot else c.secondary);
                 end -= 6;
             }
             _ = p.write(.{ .face = if (b.on or title) strong else plain, .size = if (full) 13.5 else 12.5 }, x, mid, if (b.on or title or lit) c.ink else c.label, b.words, end - x);
@@ -242,21 +249,21 @@ fn paintButton(p: Pen, b: Button, lit: bool, open: bool, into: bool) void {
         .heading => {
             if (over) |fill| p.plate(b.r, 5, fill);
             const w = p.write(.{ .face = medium, .size = 12 }, b.r.x + 5, mid, if (b.on or lit) c.label else c.secondary, b.words, null);
-            if (b.symbol) |s| p.symbol(s, .{ .x = b.r.x + 5 + w + 6, .y = b.r.y, .w = 14, .h = b.r.h }, 14, c.gold);
+            if (b.symbol) |s| p.symbol(s, .{ .x = b.r.x + 5 + w + 6, .y = b.r.y, .w = 14, .h = b.r.h }, 14, c.hot);
         },
         .small => {
             if (if (b.on) c.button else over) |fill| p.plate(b.r, 5, fill);
-            const color = if (b.act == .paste) c.gold else if (b.on or lit) c.ink else c.label;
+            const color = if (b.act == .paste) c.hot else if (b.on or lit) c.ink else c.label;
             if (b.words.len == 0) return p.symbol(b.symbol.?, b.r, b.size, color);
             const w = p.write(small, b.r.x + 6 + (if (b.how == .small and b.act == .sorting) b.size + 6 else 0), mid, color, b.words, b.r.w - 12 - b.size - 6);
             p.symbol(b.symbol.?, .{ .x = b.r.x + 6 + (if (b.act == .sorting) 0 else w + 6), .y = b.r.y, .w = b.size, .h = b.r.h }, b.size, color);
         },
         .word => {
             if (over) |fill| p.plate(b.r, 5, fill);
-            _ = p.write(.{ .face = strong, .size = 12 }, b.r.x + word_pad, mid, if (b.on) c.gold else if (lit) c.ink else c.label, b.words, null);
+            _ = p.write(.{ .face = strong, .size = 12 }, b.r.x + word_pad, mid, if (b.on) c.hot else if (lit) c.ink else c.label, b.words, null);
         },
         .accept => {
-            p.plate(b.r, 5, c.marked.withAlpha(if (b.off) 0.5 else 1));
+            p.plate(b.r, 5, c.picked.withAlpha(if (b.off) 0.5 else 1));
             if (lit) p.plate(b.r, 5, c.hover);
             _ = p.write(.{ .face = strong, .size = 12 }, b.r.x + accept_pad, mid, c.ink.withAlpha(if (b.off) 0.45 else 1), b.words, null);
         },
@@ -406,12 +413,12 @@ fn pathBox(app: *const App, l: *const Layout) Rect {
 fn bar(p: Pen) void {
     const app = p.app;
     const l = p.l;
-    p.fill(l.bar, p.c.bar);
+    p.fill(l.bar, p.c.canvas);
     p.line(l.bar, .bottom, p.c.line);
     for ([_]?f32{ l.rule, l.tools_rule }) |maybe| if (maybe) |x| p.line(.{ .x = x, .y = 10, .w = 1, .h = 14 }, .left, p.c.edge);
     if (app.editing == .path or !app.seeking()) return;
     const r = pathBox(app, l);
-    p.canvas.box(r, .{ .radius = 5, .exponent = round, .fill = p.c.canvas, .border = .{ .width = 1, .color = p.c.focus } });
+    p.canvas.box(r, .{ .radius = 5, .exponent = round, .fill = p.c.canvas, .border = .{ .width = 1, .color = p.c.hot } });
     p.symbol(.search, .{ .x = r.x + 8, .y = r.y, .w = 14, .h = r.h }, 14, p.c.secondary);
     const f = finding(app, l).?;
     if (app.find.text().len > 0) return typed(p, f, true);
@@ -500,7 +507,7 @@ pub fn caretIn(app: *const App, f: FieldAt, x: f32) usize {
 }
 
 fn field(p: Pen, f: FieldAt, on: bool) void {
-    p.canvas.box(f.box, .{ .radius = 5, .exponent = round, .fill = p.c.canvas, .border = .{ .width = 1, .color = if (on) p.c.focus else p.c.edge } });
+    p.canvas.box(f.box, .{ .radius = 5, .exponent = round, .fill = p.c.canvas, .border = .{ .width = 1, .color = if (on) p.c.hot else p.c.edge } });
     typed(p, f, on);
 }
 
@@ -514,7 +521,7 @@ fn typed(p: Pen, f: FieldAt, on: bool) void {
     const r = f.field.range();
     if (on and r[0] != r[1]) {
         const a = left + width(p.app, f.style, s[0..r[0]]);
-        p.plate(.{ .x = a, .y = mid - 9, .w = left + width(p.app, f.style, s[0..r[1]]) - a, .h = 18 }, 2, p.c.focus.withAlpha(0.32));
+        p.plate(.{ .x = a, .y = mid - 9, .w = left + width(p.app, f.style, s[0..r[1]]) - a, .h = 18 }, 2, p.c.hot.withAlpha(0.32));
     }
     _ = p.write(f.style, left, mid, p.c.ink, s, null);
     if (on and r[0] == r[1]) caret(p, left + width(p.app, f.style, s[0..f.field.caret]) + f.off, mid);
@@ -558,6 +565,7 @@ fn side(p: Pen) void {
     if (l.panes != .places) return;
     const was = p.clip(l.side);
     defer p.canvas.clip = was;
+    sideLight(p);
     for (p.app.places[0..p.app.places.len -| 1], 1..) |a, i| {
         const b = p.app.places[i];
         if (a.group == b.group or b.group == .disks) continue;
@@ -565,6 +573,29 @@ fn side(p: Pen) void {
         const r = l.placeAt(p.app.groups(&buf), i).offset(0, -p.app.side_top);
         p.line(.{ .x = r.x + 10, .y = r.y - 10, .w = r.w - 20, .h = 1 }, .top, p.c.line);
     }
+}
+
+/// Glow's light, at the foot of the side: where nothing is read, and only if the places leave it room.
+fn sideLight(p: Pen) void {
+    const l = p.l;
+    var buf: [@import("places.zig").most]layout_mod.Group = undefined;
+    const groups = p.app.groups(&buf);
+    const disks = std.mem.findScalar(layout_mod.Group, groups, .disks) orelse groups.len;
+    const top = if (disks > 0) l.placeAt(groups[0..disks], disks - 1).bottom() else l.side.y;
+    const below = if (disks < groups.len) l.placeAt(groups, disks).y else l.side.bottom();
+    // Above the disks it needs this much to look like light, and as much again to be all there.
+    const seen = @min(1, (below - top) / 24 - 1);
+    if (seen <= 0) return;
+
+    if (p.app.light == null) p.app.light = .{ .gpa = p.app.gpa };
+    const painter = &p.app.light.?;
+    const size = 0.5;
+    const high = glow.Picture.tall * size;
+    const box = (Rect{ .x = l.side.x, .y = l.side.bottom() - high, .w = l.side.w, .h = high }).snapped(p.canvas.scale);
+    const d = box.snap(p.canvas.scale);
+    painter.want(.{ .width = d.width(), .height = d.height(), .scale = p.canvas.scale.factor(), .dark = p.app.look.dark, .size = size }) catch return;
+    p.canvas.image(box, 0, 2, painter.image(), seen);
+    for (disks..groups.len) |i| p.plate(rowPlate(l.placeAt(groups, i)), 5, p.c.solid);
 }
 
 // ── The files ──
@@ -705,8 +736,8 @@ fn items(p: Pen) void {
         const i = app.item(row);
         const plate = if (l.view == .grid) r else rowPlate(r);
         if (into == row) p.target(plate, 5) else if (i.picked) {
-            p.plate(plate, 5, c.marked);
-            if (l.view == .list) p.plate(.{ .x = plate.x, .y = plate.y + plate.h * 0.21, .w = 2, .h = plate.h * 0.58 }, 1, c.focus);
+            p.plate(plate, 5, c.picked);
+            if (l.view == .list) p.mark(plate);
         } else if (app.hover == row and app.sweep == null and app.menu == null) p.plate(plate, 5, c.hover);
 
         const dim: f32 = if (away and i.picked or app.isCut(i)) 0.45 else if (i.name[0] == '.') 0.7 else 1;
@@ -737,7 +768,7 @@ fn items(p: Pen) void {
     if (app.sweep) |from| if (app.pointer) |at| {
         const y = from[1] - top;
         const box: Rect = .fromCorners(@min(from[0], at[0]), @min(y, at[1]), @max(from[0], at[0]), @max(y, at[1]));
-        if (box.w > 4 or box.h > 4) p.canvas.box(box, .{ .radius = 3, .exponent = round, .fill = c.focus.withAlpha(0.08), .border = .{ .width = 1, .color = c.focus.withAlpha(0.5) } });
+        if (box.w > 4 or box.h > 4) p.canvas.box(box, .{ .radius = 3, .exponent = round, .fill = c.hot.withAlpha(0.08), .border = .{ .width = 1, .color = c.hot.withAlpha(0.5) } });
     };
     if (app.barOf(l)) |t| {
         const on = app.grab != null or if (app.pointer) |at| at[0] >= t.x and l.items.contains(at[0], at[1]) else false;
@@ -1050,7 +1081,7 @@ fn peek(p: Pen) void {
     p.canvas.clip = was;
     const r = cardAt(app);
     p.canvas.shadow(r, 9, round, .{ .blur = 24, .dy = 8, .color = Color.black.withAlpha(0.2) });
-    p.canvas.box(r, .{ .radius = 9, .exponent = round, .fill = p.c.canvas, .border = .{ .width = 1, .color = p.c.edge } });
+    p.canvas.box(r, .{ .radius = 9, .exponent = round, .fill = p.c.popup, .border = .{ .width = 1, .color = p.c.edge } });
     const before = p.clip(r.inset(1));
     defer p.canvas.clip = before;
     _ = detail(p, .{ .x = r.x + 18, .y = r.y + 14, .w = r.w - 36, .h = r.h - 28 }, room);
@@ -1178,7 +1209,7 @@ fn filterButton(app: *const App, l: *const Layout, f: *FromRight) void {
 fn foot(p: Pen) void {
     const app = p.app;
     const l = p.l;
-    p.fill(.{ .y = l.note.y, .w = l.foot.w, .h = l.note.h + l.foot.h }, p.c.bar);
+    p.fill(.{ .y = l.note.y, .w = l.foot.w, .h = l.note.h + l.foot.h }, p.c.canvas);
     p.line(.{ .y = l.note.y, .w = l.foot.w, .h = 1 }, .top, p.c.line);
     if (l.note.h > 0) p.line(l.foot, .top, p.c.fine);
     var b: Buttons = .{};
@@ -1262,7 +1293,7 @@ fn dragged(p: Pen, d: *const drag_mod.Drag, x: f32, mid: f32, end: f32, buf: *[4
 fn busy(p: Pen, line: Rect, mid: f32, end: f32) void {
     const now = p.app.worker.now() orelse return;
     const done = @min(now.done, now.total);
-    if (now.total > 0) p.fill(.{ .y = line.y, .w = line.w * @as(f32, @floatCast(@as(f64, @floatFromInt(done)) / @as(f64, @floatFromInt(now.total)))), .h = 2 }, p.c.gold);
+    if (now.total > 0) p.fill(.{ .y = line.y, .w = line.w * @as(f32, @floatCast(@as(f64, @floatFromInt(done)) / @as(f64, @floatFromInt(now.total)))), .h = 2 }, p.c.hot);
     const verb = switch (now.kind) {
         .copy => "Copying",
         .move => "Moving",
@@ -1344,7 +1375,7 @@ fn panel(p: Pen, lines: []const app_mod.Line, box: Rect, from_: Rect, when: u64,
         if (l.symbol) |n| p.symbol(n, .{ .x = b.x + 9, .y = b.y, .w = 16, .h = b.h }, 16, c.secondary.withAlpha(alpha));
         var end = b.right() - 9;
         if (l.on) |n| {
-            p.symbol(n, .{ .x = end - 14, .y = b.y, .w = 14, .h = b.h }, 14, c.gold.withAlpha(alpha));
+            p.symbol(n, .{ .x = end - 14, .y = b.y, .w = 14, .h = b.h }, 14, c.hot.withAlpha(alpha));
             end -= 22;
         }
         if (l.more) {
@@ -1377,7 +1408,7 @@ fn carried(p: Pen) void {
     const corner = held(p, d, .{ x, y }, alpha);
     if (d.copies(app.mods.ctrl) and !(d.over != null and d.over.?.trash)) {
         const pill = badge(p, .{ .x = corner[0], .y = corner[1] - 10, .w = 18, .h = 18 }, alpha);
-        for ([_]Rect{ .{ .x = pill.x + 5, .y = pill.y + 8, .w = 8, .h = 2 }, .{ .x = pill.x + 8, .y = pill.y + 5, .w = 2, .h = 8 } }) |bar_| p.plate(bar_, 0, c.canvas.withAlpha(alpha));
+        for ([_]Rect{ .{ .x = pill.x + 5, .y = pill.y + 8, .w = 8, .h = 2 }, .{ .x = pill.x + 8, .y = pill.y + 5, .w = 2, .h = 8 } }) |bar_| p.plate(bar_, 0, c.hot_ink.withAlpha(alpha));
     }
 }
 
@@ -1434,7 +1465,7 @@ fn held(p: Pen, d: *const drag_mod.Drag, at: [2]f32, alpha: f32) [2]f32 {
         const w = width(app, style, s);
         const b = @max(18, @ceil(w + 11));
         const pill = badge(p, .{ .x = right_, .y = top.y - 8, .w = b, .h = 18 }, alpha);
-        _ = p.write(style, pill.x + (pill.w - w) / 2, pill.y + pill.h / 2, c.canvas.withAlpha(alpha), s, null);
+        _ = p.write(style, pill.x + (pill.w - w) / 2, pill.y + pill.h / 2, c.hot_ink.withAlpha(alpha), s, null);
     }
     return .{ right_, top.bottom() };
 }
@@ -1443,7 +1474,7 @@ fn badge(p: Pen, at: Rect, alpha: f32) Rect {
     var r = at;
     r.x = @min(r.x, p.app.size[0] - r.w - 3);
     p.canvas.box(r.inset(-1.5), .{ .radius = 10.5, .exponent = round, .fill = p.c.canvas.withAlpha(alpha) });
-    p.canvas.box(r, .{ .radius = 9, .exponent = round, .fill = p.c.focus.withAlpha(alpha) });
+    p.canvas.box(r, .{ .radius = 9, .exponent = round, .fill = p.c.hot.withAlpha(alpha) });
     return r;
 }
 const carried_px = 48;
@@ -1486,7 +1517,7 @@ pub fn paint(app: *App, canvas: *draw.Canvas) void {
     canvas.clear(canvas.whole(), p.c.canvas);
     items(p);
     // Let go anywhere in it, for the folder shown.
-    if (taker(app)) |at| if (at == .shown) canvas.box(l.items.inset(2), .{ .radius = 9, .exponent = round, .border = .{ .width = 1, .color = p.c.gold.withAlpha(0.75) } });
+    if (taker(app)) |at| if (at == .shown) canvas.box(l.items.inset(2), .{ .radius = 9, .exponent = round, .border = .{ .width = 1, .color = p.c.hot.withAlpha(0.75) } });
     side(p);
     info(p);
     // New panes come in out of the background.
