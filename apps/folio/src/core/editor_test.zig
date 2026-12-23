@@ -467,3 +467,55 @@ test "fuzz: the editor's input" {
 fn fuzzEditor(_: void, smith: *testing.Smith) anyerror!void {
     try editorRun(.{ .smith = smith }, 400);
 }
+
+test "the app's own `:` commands come back with their argument, shortened as Vim shortens them" {
+    var doc: Document = try .init(testing.allocator, "a\n");
+    defer doc.deinit();
+    var shared: Shared = .init(testing.allocator);
+    defer shared.deinit();
+    var e: Editor = .init(testing.allocator, &doc, &shared);
+    defer e.deinit();
+    const Name = Editor.Command.Name;
+    for ([_]struct { []const u8, Name, bool, []const u8 }{
+        .{ "bn", .next, false, "" },
+        .{ "bnext", .next, false, "" },
+        .{ "bp", .previous, false, "" },
+        .{ "bNext", .previous, false, "" },
+        .{ "qa!", .quit_all, true, "" },
+        .{ "wa", .write_all, false, "" },
+        .{ "xa", .write_quit_all, false, "" },
+        .{ "e a b.md", .edit, false, "a b.md" },
+        .{ "edit! x", .edit, true, "x" },
+        .{ "new day/one.md", .new, false, "day/one.md" },
+        .{ "font inter", .font, false, "inter" },
+        .{ "font", .font, false, "" },
+        .{ "colo  rose pine ", .theme, false, "rose pine" },
+        .{ "Zen", .zen, false, "" },
+        .{ "Ex", .explore, false, "" },
+        .{ "help", .help, false, "" },
+        .{ "se nonu", .set, false, "nonu" },
+    }) |c| {
+        _ = try e.input(.{ .text = ":" });
+        _ = try e.input(.{ .text = c[0] });
+        const got = (try e.input(.named(.enter))).command;
+        try testing.expectEqual(c[1], got.name);
+        try testing.expectEqual(c[2], got.force);
+        try testing.expectEqualStrings(c[3], got.argument);
+        try testing.expect(e.idle());
+    }
+    _ = try e.input(.{ .text = ":w other name.md" });
+    const s = (try e.input(.named(.enter))).save;
+    try testing.expectEqualStrings("other name.md", s.to.?);
+    for ([_][]const u8{ ":bn x", ":qa now", ":q x" }) |line| {
+        _ = try e.input(.{ .text = line });
+        try testing.expectEqual(Editor.Effect.none, try e.input(.named(.enter)));
+        try testing.expect(std.mem.startsWith(u8, e.message.text(), "E488"));
+    }
+    // Nothing that is half done counts as idle.
+    for ([_][]const u8{ "d", "3", "v", ":", "i" }) |keys| {
+        _ = try e.input(.{ .text = keys });
+        try testing.expect(!e.idle());
+        _ = try e.input(.named(.escape));
+        try testing.expect(e.idle());
+    }
+}

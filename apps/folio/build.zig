@@ -103,9 +103,7 @@ pub fn build(b: *std.Build) void {
 
     // --- app (owner: app agent) ---------------------------------------------------------------
     {
-        // JetBrains Mono for tests and shots (src/test_fonts.zig); the app loads system fonts.
-        app.addAnonymousImport("jetbrains_regular", .{ .root_source_file = b.path("assets/fonts/JetBrainsMono-Regular.ttf") });
-        app.addAnonymousImport("jetbrains_bold", .{ .root_source_file = b.path("assets/fonts/JetBrainsMono-Bold.ttf") });
+        addFonts(b, app);
 
         const tests = b.addTest(.{ .name = "app", .root_module = app, .filters = filters });
         const step = b.step("test-app", "Run the app tests (headless)");
@@ -121,8 +119,7 @@ pub fn build(b: *std.Build) void {
         });
         shots_mod.addImport("zui", zui);
         shots_mod.addImport("core", core);
-        shots_mod.addAnonymousImport("jetbrains_regular", .{ .root_source_file = b.path("assets/fonts/JetBrainsMono-Regular.ttf") });
-        shots_mod.addAnonymousImport("jetbrains_bold", .{ .root_source_file = b.path("assets/fonts/JetBrainsMono-Bold.ttf") });
+        addFonts(b, shots_mod);
         const shots = b.addExecutable(.{ .name = "folio-shots", .root_module = shots_mod });
         const run_shots = b.addRunArtifact(shots);
         run_shots.addFileArg(b.path("fixtures/journal/binsar.md"));
@@ -149,8 +146,7 @@ pub fn build(b: *std.Build) void {
         bench_mod.addImport("zui", zui);
         bench_mod.addImport("core", core);
         bench_mod.addOptions("build_options", version);
-        bench_mod.addAnonymousImport("jetbrains_regular", .{ .root_source_file = b.path("assets/fonts/JetBrainsMono-Regular.ttf") });
-        bench_mod.addAnonymousImport("jetbrains_bold", .{ .root_source_file = b.path("assets/fonts/JetBrainsMono-Bold.ttf") });
+        addFonts(b, bench_mod);
         const bench = b.addExecutable(.{ .name = "folio-bench", .root_module = bench_mod });
         const commit = b.addSystemCommand(&.{ "sh", "-c", "c=$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown); " ++
             "[ -z \"$(git status --porcelain -- . 2>/dev/null)\" ] || c=\"$c with changes\"; echo \"$c\"" });
@@ -170,6 +166,17 @@ pub fn build(b: *std.Build) void {
             for (dep.dependencies.items) |inner| {
                 if (inner.cast(std.Build.Step.Run)) |run_step| run_step.setEnvironmentVariable("FOLIO_CHECK_RUN", id);
             }
+        }
+    }
+}
+
+/// The faces `src/view/fonts.zig` embeds.
+fn addFonts(b: *std.Build, module: *std.Build.Module) void {
+    for ([_][2][]const u8{ .{ "jb", "JetBrainsMono" }, .{ "inter", "Inter" }, .{ "geist", "Geist" }, .{ "ubuntu", "Ubuntu" } }) |family| {
+        for ([_][2][]const u8{ .{ "regular", "Regular" }, .{ "bold", "Bold" }, .{ "italic", "Italic" } }) |style| {
+            module.addAnonymousImport(b.fmt("font_{s}_{s}", .{ family[0], style[0] }), .{
+                .root_source_file = b.path(b.fmt("assets/fonts/{s}-{s}.ttf", .{ family[1], style[1] })),
+            });
         }
     }
 }

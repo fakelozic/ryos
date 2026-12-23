@@ -267,12 +267,15 @@ const Runner = struct {
         switch (effect) {
             .none => {},
             .quit => r.quit = true,
+            // The app's: nothing here has more than one file.
+            .command => {},
             .copy => |t| {
                 r.clipboard.clearRetainingCapacity();
                 try r.clipboard.appendSlice(r.gpa, t);
             },
             .paste => |p| try e.pasted(r.clipboard.items, p),
             .save => |s| {
+                if (s.to != null) return e.say(.err, "There is one file here", .{});
                 if (r.fail_next_save) {
                     r.fail_next_save = false;
                     e.say(.err, "The disk is full", .{});

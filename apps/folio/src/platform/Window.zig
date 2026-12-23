@@ -83,9 +83,10 @@ painted: u64 = 0,
 /// How many times the view was drawn into the list (`build`): tests check that nothing is built
 /// that can't be shown.
 builds: u64 = 0,
-/// Whether the title shows unsaved changes (`App.title`), and how often it was set again since
-/// the window opened (tests check it is sent only on a change).
-titled_dirty: bool = false,
+/// The title the window has (`App.title`), and how often it was set again since the window opened
+/// (tests check it is sent only on a change).
+titled: [300]u8 = undefined,
+titled_len: usize = 0,
 retitles: u64 = 0,
 /// Since when frames have been failing (monotonic ns), and how many failed in all.
 failing_since: ?u64 = null,
@@ -96,6 +97,8 @@ give_up_after: u64 = give_up_ns,
 stops: ?struct { fd: sys.fd_t, slot: usize } = null,
 /// The stop signal that ended the loop.
 stopped_by: ?u32 = null,
+/// Tells when a folder or an open file changed (`watchFiles`).
+files: ?struct { fd: sys.fd_t, slot: usize } = null,
 /// The clipboard, and the text on its way from another app (`useClipboard`).
 clip: ?struct { it: *input.Clipboard, loop: *surface.Loop, slot: usize, reading: ?struct { it: input.clipboard.Reading, slot: usize } = null } = null,
 /// The last left press, to count the clicks in one place.
@@ -117,13 +120,12 @@ pub fn init(w: *Window, gpa: std.mem.Allocator, display: *surface.Display, seat:
         .damage = .init(gpa),
         .renderer = .{ .fonts = app.view.fonts, .cache = cache },
         .started_ns = sys.monoNs(),
-        .titled_dirty = app.tab.doc.dirty(),
     };
     errdefer w.list.deinit();
     errdefer w.damage.deinit();
-    var buf: [300]u8 = undefined;
+    w.titled_len = app.title(&w.titled).len;
     try w.toplevel.init(display, .{
-        .title = app.title(&buf),
+        .title = w.titled[0..w.titled_len],
         .app_id = "folio",
         .size = options.size,
         .min_size = least_size,
@@ -143,6 +145,12 @@ pub fn deinit(w: *Window) void {
 /// Ends the loop when a stop signal comes: `fd` is from `zui.os.signals.block`.
 pub fn watchStops(w: *Window, loop: *surface.Loop, fd: sys.fd_t) !void {
     w.stops = .{ .fd = fd, .slot = try loop.add(fd, std.os.linux.POLL.IN) };
+}
+
+/// Hears from the app's watch over folders and files, if it has one.
+pub fn watchFiles(w: *Window, loop: *surface.Loop) !void {
+    const fd = if (w.app.watch) |watch| watch.fd orelse return else return;
+    w.files = .{ .fd = fd, .slot = try loop.add(fd, std.os.linux.POLL.IN) };
 }
 
 /// Copies to and pastes from `clipboard`, which is on the seat's connection.
@@ -251,7 +259,10 @@ fn take(w: *Window, event: input.Event) !void {
         },
         .focus => |f| {
             if (w.trace != null) std.debug.print("folio: keyboard focus {s} surface {d} (window {d})\n", .{ if (f.in) "in" else "out", f.surface, w.toplevel.surface.id });
-            if (f.surface == w.toplevel.surface.id) w.focused = f.in;
+            if (f.surface == w.toplevel.surface.id) {
+                w.focused = f.in;
+                if (f.in) w.app.lookAround();
+            }
         },
         .keymap => |mode| if (w.trace != null) std.debug.print("folio: keymap: keys read {s}\n", .{@tagName(mode)}),
         else => {},
@@ -260,11 +271,15 @@ fn take(w: *Window, event: input.Event) !void {
 
 fn pointer(w: *Window, f: *const input.pointer.Frame) !void {
     const window = w.toplevel.surface.id;
-    if (f.left == window) w.edge = 0;
+    if (f.left == window) {
+        w.edge = 0;
+        w.app.pointAway();
+    }
     if (f.surface == window) w.edge = chrome.edgeAt(&w.toplevel, f.x, f.y);
     if (f.target() != window) return;
     // The edges resize before anything inside sees the press.
     for (f.buttons()) |b| {
+        if (b.code == input.pointer.button.middle and b.pressed and w.edge == 0) w.app.pressMiddle(b.x, b.y);
         if (b.code != input.pointer.button.left) continue;
         if (!b.pressed) {
             w.app.release();
@@ -277,7 +292,7 @@ fn pointer(w: *Window, f: *const input.pointer.Frame) !void {
         }
     }
     if (f.cancelled) w.app.release();
-    if (f.moved or f.entered) w.app.hover(f.x, f.y);
+    if (f.moved or f.entered) w.app.pointTo(f.x, f.y);
     if (f.moved) w.app.dragTo(f.x, f.y);
     if (f.surface == window) {
         // The I-beam only where a click places the cursor.
@@ -320,6 +335,7 @@ pub fn update(w: *Window, loop: *surface.Loop) !void {
         w.takeCommits();
     }
     w.stepClipboard(now);
+    if (w.files) |f| if (loop.ready(f.slot) != 0) w.app.watchTold(now);
     if (w.app.quit) return loop.stop();
     loop.wakeAt(w.app.tick(now));
     try w.retitle();
@@ -341,14 +357,15 @@ pub fn update(w: *Window, loop: *surface.Loop) !void {
     loop.wakeAt(w.seat.deadline());
 }
 
-/// Sets the title again when the text became saved or unsaved since it was last set (review
-/// A13): once a change, not once a key. A request that fails is tried again on the next pass.
+/// Sets the title again when it is another now: another file, or saved or not (review A13). Once a
+/// change, not once a key. A request that fails is tried again on the next pass.
 fn retitle(w: *Window) !void {
-    const dirty = w.app.tab.doc.dirty();
-    if (dirty == w.titled_dirty) return;
     var buf: [300]u8 = undefined;
-    try w.toplevel.setTitle(w.app.title(&buf));
-    w.titled_dirty = dirty;
+    const now = w.app.title(&buf);
+    if (std.mem.eql(u8, now, w.titled[0..w.titled_len])) return;
+    try w.toplevel.setTitle(now);
+    @memcpy(w.titled[0..now.len], now);
+    w.titled_len = now.len;
     w.retitles += 1;
 }
 
@@ -455,7 +472,7 @@ const Rig = struct {
         try r.tmp.dir.writeFile(io, .{ .sub_path = "note.md", .data = bytes });
         const opened = try core.disk.load(io, gpa, r.tmp.dir, "note.md");
         defer gpa.free(opened.bytes);
-        try r.app.init(gpa, io, r.tmp.dir, "note.md", opened.bytes, opened.identity, &r.fonts, "JetBrains Mono");
+        try r.app.init(gpa, io, r.tmp.dir, "note.md", opened.bytes, opened.identity, &r.fonts);
         errdefer r.app.deinit();
 
         r.comp.frames = frames;
@@ -710,10 +727,10 @@ test "the compositor's close on a dirty document asks; Cancel keeps the window" 
     try r.typeAscii("ix");
     try r.comp.send(&r.display.conn, surface.testing.Compositor.askClose, .{});
     try r.pump();
-    try testing.expect(r.app.prompt != null and !r.app.quit);
+    try testing.expect(r.app.asked() != null and !r.app.quit);
     try r.typeAscii("c");
     try r.pump();
-    try testing.expect(r.app.prompt == null and !r.app.quit);
+    try testing.expect(r.app.asked() == null and !r.app.quit);
     // The "c" that cancelled typed nothing.
     const got = try r.docText();
     defer testing.allocator.free(got);
@@ -990,18 +1007,18 @@ test "Enter held on the close prompt's Cancel types nothing once it closes, thro
     try r.typeAscii("ix");
     try r.comp.send(&r.display.conn, surface.testing.Compositor.askClose, .{});
     try r.pump();
-    try testing.expect(r.app.prompt != null);
+    try testing.expect(r.app.asked() != null);
     const Ev = p.wl_keyboard.Event;
     const post = input.testing.Compositor.postKeyboard;
     try r.seat_h.send(post, .{Ev{ .repeat_info = .{ .rate = 100, .delay = 30 } }});
     try r.tap(@backingInt(input.keys.Key.up));
     try r.pumpSeat();
-    try testing.expect(r.app.prompt.? == .cancel);
+    try testing.expect(r.app.asked().? == .cancel);
     // Enter down and held well past the repeat delay.
     try r.seat_h.send(post, .{Ev{ .key = .{ .serial = r.next(), .time = 0, .key = codeOf('\n'), .state = 1 } }});
     try r.pumpSeat();
     try r.pump();
-    try testing.expect(r.app.prompt == null and !r.app.quit);
+    try testing.expect(r.app.asked() == null and !r.app.quit);
     var repeats: usize = 0;
     for (0..8) |_| {
         const at = r.loop.deadline orelse break;
@@ -1179,7 +1196,7 @@ test "the title is set again when the text becomes unsaved or saved, not on ever
     try r.typeAscii("ix");
     try r.pump();
     try testing.expectEqual(1, r.window.retitles);
-    try testing.expect(r.window.titled_dirty);
+    try testing.expectEqualStrings("note.md * \u{2014} folio", r.window.titled[0..r.window.titled_len]);
     try r.typeAscii("yz");
     try r.pump();
     try testing.expectEqual(1, r.window.retitles);
@@ -1191,12 +1208,12 @@ test "the title is set again when the text becomes unsaved or saved, not on ever
     try r.pump();
     try testing.expect(!r.app.tab.doc.dirty());
     try testing.expectEqual(2, r.window.retitles);
-    try testing.expect(!r.window.titled_dirty);
+    try testing.expectEqualStrings("note.md \u{2014} folio", r.window.titled[0..r.window.titled_len]);
     // Undo: unsaved again.
     try r.typeAscii("u");
     try r.pump();
     try testing.expectEqual(3, r.window.retitles);
-    try testing.expect(r.window.titled_dirty);
+    try testing.expectEqualStrings("note.md * \u{2014} folio", r.window.titled[0..r.window.titled_len]);
 }
 
 test "the clipboard over the wire: another app's text comes in pieces while typing goes on, and ours goes out" {

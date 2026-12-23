@@ -264,7 +264,7 @@ const Scratch = struct {
 
 /// A text in one piece, or in two around a gap, for tests.
 pub const Flat = struct {
-    gpa: std.mem.Allocator = std.testing.allocator,
+    gpa: std.mem.Allocator = if (builtin.is_test) std.testing.allocator else .failing,
     text: []const u8,
     /// Where the text is cut in two, to test windows across a gap.
     cut: ?usize = null,

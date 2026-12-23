@@ -338,6 +338,11 @@ pub fn markSaved(d: *Document, state: u64) void {
     d.saved_state = state;
 }
 
+/// No text of this document is on disk any more: it counts as changed until it is saved.
+pub fn markLost(d: *Document) void {
+    d.saved_state = null;
+}
+
 /// Opens the last undo step again, so the next edits join it. Its end is `commit`, as after `begin`.
 /// False (and nothing is open) when there is none to go on with: something was undone, or the step
 /// isn't what made this content.

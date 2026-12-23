@@ -75,14 +75,44 @@ pub const Effect = union(enum) {
     /// Write the document (`:w`, `:w!`, `:wq`, `:x`, Ctrl+S). `force` is `!`: write even when the
     /// disk changed or a safe replace isn't possible. `then_quit` for `:wq` and `:x`: quit only if
     /// the write succeeds.
-    save: struct { force: bool = false, then_quit: bool = false },
-    /// Close the window (`:q` on a clean document, `:q!`, `:x` on a clean one). A `:q` on a dirty
+    /// `to`: the file named (`:w other.md`).
+    save: struct { force: bool = false, then_quit: bool = false, to: ?[]const u8 = null },
+    /// Close the file (`:q` on a clean document, `:q!`, `:x` on a clean one). A `:q` on a dirty
     /// document never gets here: the editor refuses it with a message, as Vim does.
     quit,
+    /// One of the app's own commands. Its argument is valid until the next input.
+    command: Command,
     /// Put this text in the clipboard. Valid until the next input.
     copy: []const u8,
     /// Read the clipboard and give its text to `pasted` with this.
     paste: Paste,
+};
+
+/// A `:` command that isn't about this document alone.
+pub const Command = struct {
+    name: Name,
+    /// Given with a `!`.
+    force: bool = false,
+    argument: []const u8 = "",
+
+    pub const Name = enum {
+        write_all,
+        quit_all,
+        write_quit_all,
+        edit,
+        new,
+        next,
+        previous,
+        rename,
+        @"export",
+        font,
+        theme,
+        zen,
+        explore,
+        files,
+        help,
+        set,
+    };
 };
 
 pub const Paste = struct {
@@ -190,6 +220,15 @@ pub fn deinit(e: *Editor) void {
     e.command.deinit(e.gpa);
     e.pending.deinit(e.gpa);
     e.* = undefined;
+}
+
+/// Escape would do nothing here: there is nothing to cancel, end or let go of.
+pub fn idle(e: *const Editor) bool {
+    return switch (e.mode) {
+        .normal => e.pending.items.len == 0,
+        .insert => !e.shared.vim_keys and e.anchor == null and !e.shared.marked,
+        .visual, .visual_line, .command => false,
+    };
 }
 
 /// One key or piece of typed text. Text is read one character at a time in the mode each
@@ -2021,6 +2060,7 @@ fn insertKey(e: *Editor, k: Key) !void {
             e.cursor = w;
             try e.editKey(.delete);
         } else try e.editKey(.delete),
+        .f1 => {},
         else => {
             const before = e.cursor;
             const want = e.want_col;
@@ -2238,10 +2278,17 @@ fn execute(e: *Editor, typed_line: []const u8) Effect {
     const bang = name_end < cmd.len and cmd[name_end] == '!';
     const rest = std.mem.trim(u8, cmd[name_end + @intFromBool(bang) ..], " \t");
 
+    for (app_commands) |c| if (abbrev(name, c.short, c.full)) {
+        if (rest.len > 0 and !c.takes) {
+            e.say(.err, "E488: Trailing characters: {s}", .{rest});
+            return .none;
+        }
+        return .{ .command = .{ .name = c.name, .force = bang, .argument = rest } };
+    };
     const Ex = enum { write, quit, wq, xit, unmark };
     const ex: Ex = if (abbrev(name, "w", "write"))
         .write
-    else if (abbrev(name, "q", "quit"))
+    else if (abbrev(name, "q", "quit") or abbrev(name, "bd", "bdelete") or abbrev(name, "clo", "close"))
         .quit
     else if (std.mem.eql(u8, name, "wq"))
         .wq
@@ -2256,10 +2303,9 @@ fn execute(e: *Editor, typed_line: []const u8) Effect {
     if (rest.len > 0) {
         if (ex == .quit or ex == .unmark) {
             e.say(.err, "E488: Trailing characters: {s}", .{rest});
-        } else {
-            e.say(.err, "Writing to another file isn't supported yet: {s}", .{rest});
+            return .none;
         }
-        return .none;
+        return .{ .save = .{ .force = bang, .then_quit = ex != .write, .to = rest } };
     }
     switch (ex) {
         .write => return .{ .save = .{ .force = bang } },
@@ -2276,6 +2322,30 @@ fn execute(e: *Editor, typed_line: []const u8) Effect {
         },
     }
 }
+
+/// The app's own commands. Vim's names where it has them, else the ones of the approved design.
+const app_commands = [_]struct { short: []const u8, full: []const u8, name: Command.Name, takes: bool = false }{
+    .{ .short = "wa", .full = "wall", .name = .write_all },
+    .{ .short = "qa", .full = "qall", .name = .quit_all },
+    .{ .short = "wqa", .full = "wqall", .name = .write_quit_all },
+    .{ .short = "xa", .full = "xall", .name = .write_quit_all },
+    .{ .short = "e", .full = "edit", .name = .edit, .takes = true },
+    .{ .short = "new", .full = "new", .name = .new, .takes = true },
+    .{ .short = "ene", .full = "enew", .name = .new },
+    .{ .short = "tabnew", .full = "tabnew", .name = .new, .takes = true },
+    .{ .short = "bn", .full = "bnext", .name = .next },
+    .{ .short = "bp", .full = "bprevious", .name = .previous },
+    .{ .short = "bN", .full = "bNext", .name = .previous },
+    .{ .short = "rename", .full = "rename", .name = .rename, .takes = true },
+    .{ .short = "export", .full = "export", .name = .@"export", .takes = true },
+    .{ .short = "font", .full = "font", .name = .font, .takes = true },
+    .{ .short = "colo", .full = "colorscheme", .name = .theme, .takes = true },
+    .{ .short = "Z", .full = "Zen", .name = .zen },
+    .{ .short = "Ex", .full = "Explore", .name = .explore },
+    .{ .short = "Files", .full = "Files", .name = .files },
+    .{ .short = "h", .full = "help", .name = .help },
+    .{ .short = "se", .full = "set", .name = .set, .takes = true },
+};
 
 /// `name` is `full` or a shortening of it at least as long as `short` (`:wri` for `:write`).
 fn abbrev(name: []const u8, short: []const u8, full: []const u8) bool {

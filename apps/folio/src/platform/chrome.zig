@@ -336,30 +336,52 @@ test "the edges resize, the inside doesn't" {
 
 const BandCase = struct { width: f32, height: f32, scale: draw.Scale };
 
-/// The band around the tab (top left) and the mode badge (bottom left) of a view `w` by `h`,
-/// drawn at `scale`.
-fn viewBands(w: f32, h: f32, scale: draw.Scale) ![2]Band {
-    const View = @import("../view/View.zig");
-    const core = @import("core");
-    const gpa = std.testing.allocator;
-    var fonts = @import("../test_fonts.zig").fonts();
-    var doc: core.Document = try .init(gpa, "x\n");
-    defer doc.deinit();
-    var view: View = .init(gpa, &fonts, "JetBrains Mono");
-    defer view.deinit();
-    view.resize(&doc, w, h);
-    const window = draw.canvas.Shape.init((draw.Rect{ .w = w, .h = h }).snap(scale), scale.px(radius), exponent);
-    const tab = draw.canvas.Shape.init(view.tabRect("notes.md").snap(scale), scale.px(view.m.tab_radius), View.curve_exponent);
-    const badge = draw.canvas.Shape.init(view.badgeRect(.insert, true).snap(scale), scale.px(view.m.badge_radius), View.badge_exponent);
-    return .{ band(window, tab, .top_left), band(window, badge, .bottom_left) };
-}
+/// The app whose corners are measured: the panel's button is in the top left one, under the pointer so
+/// that its box shows, and the mode in the bottom left.
+const Corners = struct {
+    fonts: @import("zui").text.Fonts,
+    app: App,
+    list: draw.List,
 
-test "the window's corner keeps an even band around the tab and the mode badge" {
+    const App = @import("../App.zig");
+    const Shell = @import("../view/Shell.zig");
+
+    fn init(c: *Corners) !void {
+        const gpa = std.testing.allocator;
+        c.fonts = @import("../test_fonts.zig").fonts();
+        try c.app.init(gpa, std.testing.io, std.Io.Dir.cwd(), "", "x\n", null, &c.fonts);
+        c.list = .init(gpa);
+    }
+
+    fn deinit(c: *Corners) void {
+        c.list.deinit();
+        c.app.deinit();
+    }
+
+    /// The bands at a window `w` by `h`, drawn at `scale`.
+    fn bands(c: *Corners, w: f32, h: f32, scale: draw.Scale) ![2]Band {
+        if (c.app.size[0] != w or c.app.size[1] != h) {
+            c.app.resize(w, h);
+            try c.app.paint(&c.list);
+            c.app.presented();
+        }
+        const m = &c.app.view.m;
+        const window = draw.canvas.Shape.init((draw.Rect{ .w = w, .h = h }).snap(scale), scale.px(radius), exponent);
+        const panel = draw.canvas.Shape.init(c.app.shell.rectOf(.panel).?.snap(scale), scale.px(m.tab_radius), Shell.curve);
+        const mode = draw.canvas.Shape.init(c.app.shell.rectOf(.mode).?.snap(scale), scale.px(m.badge_radius), Shell.curve);
+        return .{ band(window, panel, .top_left), band(window, mode, .bottom_left) };
+    }
+};
+
+test "the window's corner keeps an even band around the first button and the mode" {
+    var c: Corners = undefined;
+    try c.init();
+    defer c.deinit();
     const scales = [_]draw.Scale{ .one, .{ .per120 = 150 }, .whole(2) };
     // The reference's three widths: the band's middle is the mean of its sides, within half a
     // device pixel.
     for ([_][2]f32{ .{ 1280, 800 }, .{ 920, 724 }, .{ 728, 724 } }) |size| for (scales) |scale| {
-        for (try viewBands(size[0], size[1], scale)) |b| {
+        for (try c.bands(size[0], size[1], scale)) |b| {
             const mean = (b.side_x + b.side_y) / 2;
             if (@abs(b.diagonal - mean) > 0.5) std.debug.print("{d}x{d} at {d}: {any}\n", .{ size[0], size[1], scale.factor(), b });
             try std.testing.expect(@abs(b.diagonal - mean) <= 0.5);
@@ -372,7 +394,7 @@ test "the window's corner keeps an even band around the tab and the mode badge" 
     // follow the width, so only the ends of that range are tested against the mean above.)
     var w: f32 = 600;
     while (w <= 2000) : (w += 7) for (scales) |scale| {
-        for (try viewBands(w, 700, scale)) |b| {
+        for (try c.bands(w, 700, scale)) |b| {
             if (!(b.least >= @min(b.side_x, b.side_y) - 0.5 and b.most <= @max(b.side_x, b.side_y) + 0.5))
                 std.debug.print("{d} wide at {d}: {any}\n", .{ w, scale.factor(), b });
             try std.testing.expect(b.least >= @min(b.side_x, b.side_y) - 0.5);

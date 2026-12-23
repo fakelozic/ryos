@@ -16,6 +16,8 @@ pub const Named = enum {
     end,
     page_up,
     page_down,
+    /// The app's: the editor does nothing with it.
+    f1,
 };
 
 pub const Mods = packed struct(u8) {

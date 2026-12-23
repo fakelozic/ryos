@@ -19,6 +19,8 @@
 const std = @import("std");
 const zui = @import("zui");
 const core = @import("core");
+const Entries = @import("workspace/entries.zig").Entries;
+const escape = @import("workspace/escape.zig");
 
 const linux = std.os.linux;
 const os = zui.os;
@@ -156,6 +158,13 @@ pub fn retry(s: *Slot, t: Trouble, now: u64) void {
     s.since = now +| again_ns;
 }
 
+/// The file has another name now: the copy has to say so.
+pub fn renamed(s: *Slot, now: u64) void {
+    if (s.version == null) return;
+    s.version = null;
+    s.since = now;
+}
+
 pub fn busy(r: *const Recovery, s: *const Slot) bool {
     return s.id != 0 and !os.sync.Counter.reached(r.done.get(), s.ticket);
 }
@@ -198,7 +207,7 @@ fn holds(r: *Recovery, s: *const Slot, doc: *const Document) bool {
 
 fn store(r: *Recovery, s: *Slot, doc: *const Document, path: []const u8) !void {
     try r.start();
-    const head = try std.fmt.allocPrint(r.gpa, magic ++ "\npath {f}\n", .{Escaped{ .bytes = path }});
+    const head = try std.fmt.allocPrint(r.gpa, magic ++ "\npath {f}\n", .{escape.Escaped{ .bytes = path }});
     errdefer r.gpa.free(head);
     const bom: []const u8 = if (doc.bom) "\xEF\xBB\xBF" else "";
     const parts = doc.bytes(.{ .start = 0, .end = doc.len() });
@@ -351,6 +360,8 @@ pub const Found = struct {
     size: u64,
     /// When it was written (wall clock, ns).
     time: i64,
+    /// Someone was asked about it, and wants to decide later.
+    asked: bool = false,
 
     /// Its text, whole, or an error when it isn't there or was damaged since. From `gpa`.
     pub fn read(f: *const Found, gpa: std.mem.Allocator) ![]u8 {
@@ -435,9 +446,10 @@ pub fn scan(r: *Recovery) Left {
 }
 
 fn scanInto(r: *Recovery, left: *Left, root: sys.Path) !void {
-    var it: Entries = try .open(root.z());
+    var it: Entries = try .open(root.z(), false);
     defer it.close();
-    while (it.next()) |name| {
+    while (it.next()) |e| {
+        const name = e.name;
         if (r.folder) |f| if (std.mem.eql(u8, std.fs.path.basename(f.slice()), name)) continue;
         const folder = sys.Path.join(&.{ root.slice(), name }) catch continue;
         r.scanFolder(left, folder) catch continue;
@@ -456,9 +468,10 @@ fn scanFolder(r: *Recovery, left: *Left, folder: sys.Path) !void {
     if (!try sys.tryLock(fd)) return;
     var any = false;
     {
-        var it: Entries = try .open(folder.z());
+        var it: Entries = try .open(folder.z(), false);
         defer it.close();
-        while (it.next()) |name| {
+        while (it.next()) |e| {
+            const name = e.name;
             if (!std.mem.endsWith(u8, name, ".copy")) continue;
             any = true;
             const path = sys.Path.join(&.{ folder.slice(), name }) catch continue;
@@ -493,7 +506,7 @@ fn look(r: *Recovery, path: sys.Path) !?Found {
     }
     const h = Header.parse(buf[0..n]) catch return null;
     if (st.size != h.end + h.size) return null;
-    const file = try unescape(r.gpa, h.path);
+    const file = try escape.unescape(r.gpa, h.path);
     errdefer r.gpa.free(file);
     return .{ .copy = try r.gpa.dupe(u8, path.slice()), .path = file, .hash = h.hash, .size = h.size, .time = print.mtime_ns };
 }
@@ -526,31 +539,6 @@ const Header = struct {
     }
 };
 
-/// A path on one line, as in an address: `%` and two digits for a byte that isn't plain.
-const Escaped = struct {
-    bytes: []const u8,
-
-    pub fn format(e: Escaped, w: *std.Io.Writer) !void {
-        for (e.bytes) |c| if (c > ' ' and c < 0x7f and c != '%') try w.writeByte(c) else try w.print("%{X:0>2}", .{c});
-    }
-};
-
-fn unescape(gpa: std.mem.Allocator, text: []const u8) ![]u8 {
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(gpa);
-    var i: usize = 0;
-    while (i < text.len) : (i += 1) {
-        if (text[i] != '%') {
-            try out.append(gpa, text[i]);
-            continue;
-        }
-        if (i + 2 >= text.len) return error.Damaged;
-        try out.append(gpa, std.fmt.parseInt(u8, text[i + 1 ..][0..2], 16) catch return error.Damaged);
-        i += 2;
-    }
-    return out.toOwnedSlice(gpa);
-}
-
 fn readFile(gpa: std.mem.Allocator, path: []const u8) ![]u8 {
     const p = try sys.Path.from(path);
     // The text, and more header than there can be.
@@ -559,8 +547,8 @@ fn readFile(gpa: std.mem.Allocator, path: []const u8) ![]u8 {
 
 /// Removes what a folio leaves besides copies, then the folder, which stays if a copy is in it.
 fn removeFolder(folder: []const u8) void {
-    var it: Entries = Entries.open((sys.Path.from(folder) catch return).z()) catch return;
-    while (it.next()) |name| if (std.mem.endsWith(u8, name, ".copy")) return it.close();
+    var it: Entries = Entries.open((sys.Path.from(folder) catch return).z(), false) catch return;
+    while (it.next()) |e| if (std.mem.endsWith(u8, e.name, ".copy")) return it.close();
     it.close();
     for ([_][]const u8{ "new", "lock" }) |name| {
         const p = sys.Path.join(&.{ folder, name }) catch return;
@@ -568,36 +556,6 @@ fn removeFolder(folder: []const u8) void {
     }
     _ = linux.unlinkat(linux.AT.FDCWD, (sys.Path.from(folder) catch return).z(), linux.AT.REMOVEDIR);
 }
-
-/// The names in a folder.
-const Entries = struct {
-    fd: sys.fd_t,
-    buf: [4096]u8 align(8) = undefined,
-    len: usize = 0,
-    at: usize = 0,
-
-    fn open(path: [*:0]const u8) !Entries {
-        return .{ .fd = try sys.open(path, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .NOFOLLOW = true }, 0) };
-    }
-
-    fn close(it: *Entries) void {
-        sys.close(it.fd);
-    }
-
-    fn next(it: *Entries) ?[]const u8 {
-        while (true) {
-            if (it.at >= it.len) {
-                it.len = sys.check(linux.getdents64(it.fd, &it.buf, it.buf.len)) catch return null;
-                it.at = 0;
-                if (it.len == 0) return null;
-            }
-            const e: *align(1) linux.dirent64 = @ptrCast(&it.buf[it.at]);
-            const name = std.mem.span(@as([*:0]const u8, @ptrCast(&it.buf[it.at + @offsetOf(linux.dirent64, "name")])));
-            it.at += e.reclen;
-            if (!std.mem.eql(u8, name, ".") and !std.mem.eql(u8, name, "..")) return name;
-        }
-    }
-};
 
 // ── Tests ──
 
