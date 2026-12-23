@@ -22,21 +22,10 @@ const Outline = struct {
     count: u32 = 0,
     ends: [16]u32 = undefined,
     strokes: u32 = 0,
-    /// Which points are on an upright line, and which on a level one.
-    straight: [most][2]bool = @splat(@splat(false)),
 
     fn add(o: *Outline, p: [2]f32) void {
         o.points[o.count] = p;
         o.count += 1;
-    }
-    /// A straight line from the last point.
-    fn line(o: *Outline, p: [2]f32) void {
-        const from = o.points[o.count - 1];
-        o.add(p);
-        for (0..2) |i| if (from[i] == p[i] and from[1 - i] != p[1 - i]) {
-            o.straight[o.count - 2][i] = true;
-            o.straight[o.count - 1][i] = true;
-        };
     }
     fn lift(o: *Outline) void {
         if (o.count == (if (o.strokes == 0) 0 else o.ends[o.strokes - 1])) return;
@@ -61,23 +50,22 @@ pub fn add(list: *draw.List, s: draw.Scale, n: Name, box: draw.Rect, color: draw
         else => if (heavy) 2.4 else 1.7,
     };
     const r: draw.Rect = .{ .x = s.snap(box.x) / s.factor(), .y = s.snap(box.y) / s.factor(), .w = box.w, .h = box.h };
-    var points = o.points;
-    sharpen(points[0..o.count], o.straight[0..o.count], width, r.w * s.factor() / field);
     var contours: [16][]const [2]f32 = undefined;
     var from: usize = 0;
     for (o.ends[0..o.strokes], contours[0..o.strokes]) |end, *c| {
-        c.* = points[from..end];
+        c.* = o.points[from..end];
         from = end;
     }
-    try list.path(r, .{ field, field }, contours[0..o.strokes], .{ .stroke = color, .stroke_width = width * r.w / field });
+    try list.path(r, .{ field, field }, contours[0..o.strokes], .{ .stroke = color, .stroke_width = width * r.w / field, .sharp = sharpness(n, width * r.w / field * s.factor()) });
 }
 
-/// Moves straight lines `width` thick to the nearest whole pixels, of which there are `k` to one of
-/// the field: in the middle of one, or between two where they are about two wide.
-fn sharpen(points: [][2]f32, straight: []const [2]bool, width: f32, k: f32) void {
-    const middle: f32 = if (@mod(@round(width * k), 2) == 1) 0.5 else 0;
-    for (points, straight) |*p, is| for (p, is) |*v, yes| {
-        if (yes) v.* = (@round(v.* * k - middle) + middle) / k;
+/// Straight lines a whole number of pixels thick have no grey beside them. Halfway there where that
+/// would take more than a fifth of them, and they would look thin beside the words. Round and slanted
+/// ones have grey beside them whatever they are, and would only get fainter.
+fn sharpness(n: Name, thick: f32) f32 {
+    return switch (n) {
+        .close, .search => 0.5,
+        else => if (@max(1, @round(thick)) < 0.8 * thick) 0.75 else 1,
     };
 }
 
@@ -113,7 +101,7 @@ fn trace(d: []const u8) Outline {
         r.i += 1;
         if (c == 'z' or c == 'Z') {
             at = start;
-            o.line(at);
+            o.add(at);
             o.lift();
             continue;
         }
@@ -129,15 +117,15 @@ fn trace(d: []const u8) Outline {
                 },
                 'l' => {
                     at = .{ by[0] + first, by[1] + r.number().? };
-                    o.line(at);
+                    o.add(at);
                 },
                 'h' => {
                     at[0] = by[0] + first;
-                    o.line(at);
+                    o.add(at);
                 },
                 'v' => {
                     at[1] = by[1] + first;
-                    o.line(at);
+                    o.add(at);
                 },
                 'q' => {
                     const mid: [2]f32 = .{ by[0] + first, by[1] + r.number().? };

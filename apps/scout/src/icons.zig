@@ -42,43 +42,26 @@ fn renderSvg(data: []const u8, px: u32, out: []u32) bool {
     return good;
 }
 
-/// Shrinks straight-alpha RGBA to fit `px` × `px`, each pixel the average of what it covers.
-fn shrink(rgba: []const u8, w: u32, h: u32, px: u32, out: []u32) void {
+/// Fits straight-alpha RGBA in the middle of `px` × `px`, as sharp as it can be that small.
+fn fit(gpa: std.mem.Allocator, rgba: []const u8, w: u32, h: u32, px: u32, out: []u32) error{OutOfMemory}!void {
     @memset(out, 0);
     if (w == 0 or h == 0) return;
-    const step = @as(f32, @floatFromInt(@max(w, h))) / @as(f32, @floatFromInt(px));
-    const wide = @as(f32, @floatFromInt(w)) / step;
-    const tall = @as(f32, @floatFromInt(h)) / step;
-    const left = @floor((@as(f32, @floatFromInt(px)) - wide) / 2);
-    const top = @floor((@as(f32, @floatFromInt(px)) - tall) / 2);
-    for (0..px) |y| for (0..px) |x| {
-        const sx = (@as(f32, @floatFromInt(x)) - left) * step;
-        const sy = (@as(f32, @floatFromInt(y)) - top) * step;
-        const x0 = std.math.clamp(sx, 0, @as(f32, @floatFromInt(w)));
-        const x1 = std.math.clamp(sx + step, 0, @as(f32, @floatFromInt(w)));
-        const y0 = std.math.clamp(sy, 0, @as(f32, @floatFromInt(h)));
-        const y1 = std.math.clamp(sy + step, 0, @as(f32, @floatFromInt(h)));
-        if (x1 <= x0 or y1 <= y0) continue;
-        var sum: [4]f32 = @splat(0);
-        var j: usize = @intFromFloat(@floor(y0));
-        while (j < h and @as(f32, @floatFromInt(j)) < y1) : (j += 1) {
-            const jf: f32 = @floatFromInt(j);
-            const down = @min(y1, jf + 1) - @max(y0, jf);
-            var i: usize = @intFromFloat(@floor(x0));
-            while (i < w and @as(f32, @floatFromInt(i)) < x1) : (i += 1) {
-                const f: f32 = @floatFromInt(i);
-                const k = down * (@min(x1, f + 1) - @max(x0, f));
-                const p = rgba[(j * w + i) * 4 ..][0..4];
-                const a = @as(f32, @floatFromInt(p[3])) / 255 * k;
-                for (0..3) |c| sum[c] += @as(f32, @floatFromInt(p[c])) * a;
-                sum[3] += 255 * a;
-            }
-        }
-        const all = step * step;
-        var v: [4]u32 = undefined;
-        for (&v, sum) |*o, s| o.* = @intFromFloat(@min(255, s / all + 0.5));
-        out[y * px + x] = v[3] << 24 | @min(v[0], v[3]) << 16 | @min(v[1], v[3]) << 8 | @min(v[2], v[3]);
-    };
+    const from = try gpa.alloc(u32, @as(usize, w) * h);
+    defer gpa.free(from);
+    for (from, 0..) |*o, i| {
+        const p = rgba[i * 4 ..][0..4];
+        const a: u32 = p[3];
+        o.* = a << 24 | (p[0] * a + 127) / 255 << 16 | (p[1] * a + 127) / 255 << 8 | (p[2] * a + 127) / 255;
+    }
+    const long: u64 = @max(w, h);
+    const wide: u32 = @intCast(@max(1, (@as(u64, w) * px + long / 2) / long));
+    const tall: u32 = @intCast(@max(1, (@as(u64, h) * px + long / 2) / long));
+    const small = try gpa.alloc(u32, @as(usize, wide) * tall);
+    defer gpa.free(small);
+    try zui.draw.resize.resize(gpa, small, wide, tall, .{ .pixels = from, .width = w, .height = h }, zui.draw.resize.crisp);
+    const left = (px - wide) / 2;
+    const top = (px - tall) / 2;
+    for (0..tall) |y| @memcpy(out[(y + top) * px + left ..][0..wide], small[y * wide ..][0..wide]);
 }
 
 /// What a row is, for its icon.
@@ -279,6 +262,8 @@ const Maker = struct {
         const version = sys.versionAt(found.path.z());
         var h: std.hash.Wyhash = .init(px);
         h.update(found.path.slice());
+        // Not those kept from when they were made less sharp.
+        if (found.format == .png) h.update("sharp");
         switch (version) {
             .file => |f| for ([_]u64{ f.ino, f.size, @bitCast(f.mtime_ns) }) |v| h.update(std.mem.asBytes(&v)),
             else => return null,
@@ -297,7 +282,7 @@ const Maker = struct {
             .png => {
                 var p = zui.draw.png.decode(m.gpa, data) catch return null;
                 defer p.deinit(m.gpa);
-                shrink(p.rgba, p.width, p.height, px, pixels);
+                fit(m.gpa, p.rgba, p.width, p.height, px, pixels) catch return null;
             },
             .other => return null,
         }
@@ -326,12 +311,13 @@ fn themeName(a: std.mem.Allocator, env: sys.Environ) ?[]const u8 {
     return null;
 }
 
-test "a picture shrinks to its average, its sides kept clear when it isn't square" {
+test "a picture shrinks as light as it was, its sides kept clear when it isn't square" {
     var from: [4 * 2 * 4]u8 = @splat(255);
     for (0..8) |i| from[i * 4] = if (i % 2 == 0) 0 else 200;
     var out: [4]u32 = undefined;
-    shrink(&from, 4, 2, 2, &out);
-    try std.testing.expectEqual(@as(u32, 0xff64ffff), out[0]);
-    try std.testing.expectEqual(out[0], out[1]);
+    try fit(std.testing.allocator, &from, 4, 2, 2, &out);
+    // Red is 100 between them, and the rest as it was.
+    for (out[0..2]) |p| try std.testing.expectEqual(@as(u32, 0xff00ffff), p & 0xff00ffff);
+    try std.testing.expectApproxEqAbs(200, @as(f32, @floatFromInt((out[0] >> 16 & 0xff) + (out[1] >> 16 & 0xff))), 2);
     try std.testing.expectEqual(@as(u32, 0), out[2] >> 24);
 }

@@ -347,7 +347,6 @@ const Main = struct {
         }
         loop.wakeAt(s.deadline());
         loop.wakeAt(m.seat.deadline());
-        loop.wakeAt(m.clipboard.deadline());
         if (m.ui.deadline()) |t| if (t > now) loop.wakeAt(t);
     }
 };
