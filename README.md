@@ -1,13 +1,18 @@
 # RyOS
 
-RyOS is a personal Linux system in the making. It will be based on Arch Linux and have its own
-window program, written in Zig. That part isn't published yet.
+RyOS is a personal Linux system in the making: Arch Linux underneath, and a very light desktop of
+its own on top.
 
-This repository holds the [desktop apps](#desktop-apps). They build separately and can run in an
-existing Wayland session.
+What works out of sight stays as others made it well: the Linux kernel, the drivers, sound, the
+network. What you see and touch is made here, in Zig:
 
-The first attempt, a shell on Fedora and Hyprland, is no longer developed. Its code is still here,
-under [the old shell](#the-old-shell).
+| Part | State |
+|---|---|
+| The window program: windows, snapping, motion and the look, with good support for NVIDIA cards | Being built and tried out. Not published yet. |
+| The [desktop apps](#desktop-apps) in this repository | Usable today, in an existing Wayland session. |
+| Panel, notifications, lock screen, settings | Not started. |
+
+The terminal will be [Ghostty](https://ghostty.org), which is written in Zig too.
 
 ## Desktop apps
 
@@ -40,51 +45,6 @@ Buzz, Glance, Tally, Noon and Scout use the desktop's fonts, preferring KDE sett
 and falling back to fontconfig. Folio brings its own. Every app has a desktop entry
 and icons in its `packaging/` directory. Building an app leaves it in `zig-out/bin/`.
 
-## The old shell
-
-This is the first attempt at RyOS: a panel, launcher, notifications, lock screen and Settings for
-Hyprland on Fedora. It is no longer developed, and its [design](design/prototype.src.html),
-[plan](PLAN.md) and [integration notes](docs/DE_CONTRACTS.md) don't describe the new RyOS.
-
-### Build it
-
-From the repository root, install the development packages for libxkbcommon, PAM,
-libpng, libjpeg-turbo, librsvg2 and Cairo. Then run the shell build and tests.
-
-```sh
-zig build
-zig build test
-```
-
-The shell uses the icon theme selected in Settings. The default is Papirus-Dark
-(`papirus-icon-theme-dark` on Fedora), with hicolor as a fallback. Install an emoji
-font such as `google-noto-color-emoji-fonts` if emoji appear as boxes.
-
-### Shell commands
-
-The shell binary is `zig-out/bin/ryos`. Running it without arguments starts the shell.
-The following examples assume `ryos` is on your PATH.
-
-| Command | Action |
-|---|---|
-| `ryos settings` | Open Settings. Add `--new` to open another window. |
-| `ryos theme list` | List theme IDs. An asterisk marks the active theme. |
-| `ryos theme next` | Switch to the next theme. |
-| `ryos icon NAME 48` | Check how the current icon theme resolves a 48-pixel icon. |
-| `ryos launcher` | Toggle the launcher in a running shell. |
-| `ryos show-desktop` | Hide or restore windows on the current desktop. |
-
-### Try a nested desktop
-
-Build Hyprland with [scripts/hypr/build.sh](scripts/hypr/build.sh) first. From an
-existing Wayland session, run `scripts/nested.sh` to open RyOS in a window. Stop it
-with `systemctl --user stop ryos-nested.scope`.
-
-The nested session uses a separate home directory and session bus. The script clears
-its working directories on each launch. If you override `RYOS_NESTED` or
-`RYOS_NESTED_RUN`, use dedicated directories with nothing you need to keep.
-
 ## Licence
 
-The code is [GPL-3.0](LICENSE). Inter and JetBrains Mono Nerd Font use the SIL Open
-Font License 1.1. See [assets](assets/) for the font licences.
+The code is [GPL-3.0](LICENSE).
