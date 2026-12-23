@@ -23,6 +23,7 @@
 const std = @import("std");
 const zui = @import("zui");
 const draw = zui.draw;
+const glow = draw.glow;
 const text = zui.text;
 const motion = zui.motion;
 const Ui = zui.Ui;
@@ -33,7 +34,6 @@ const ms = motion.ms;
 const engine = @import("engine.zig");
 const history = @import("history.zig");
 const theme = @import("theme.zig");
-const glow = @import("glow.zig");
 const fonts_mod = @import("fonts.zig");
 const label_mod = @import("label.zig");
 const Face = fonts_mod.Face;

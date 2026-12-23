@@ -9,7 +9,7 @@
 //!   in papaya (#FF8000), the one thing that stands out.
 //! - **Dot**: round keys with faces, JetBrains Mono digits, a red "=".
 //! - **Glow** (2026-12-23): Watchtower's colours (its `src/look.zig`): a blue-grey night or a pale
-//!   day, blue operators, one orange "=", and its grained light behind the keys (`glow.zig`).
+//!   day, blue operators, one orange "=", and its grained light behind the keys (`zui.draw.glow`).
 //!
 //! Every label reads at 4.5:1 or better on what it sits on (WCAG AA), checked in the tests. WCAG
 //! passes dark pairs that read poorly, so the dark looks' grey text and Quiet's dark operators
