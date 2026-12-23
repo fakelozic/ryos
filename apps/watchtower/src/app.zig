@@ -505,24 +505,48 @@ pub const App = struct {
         // The tree: each app's first processes, and what they started.
         var by: std.AutoHashMapUnmanaged(u32, *Item) = .empty;
         for (procs.items) |p| try by.put(a, p.pid, p);
+        const under: Under = try .of(a, procs.items);
         for (apps.items) |i| for (procs.items) |p| {
             if (p.app != i) continue;
             if (by.get(p.parent)) |q| if (q.app == i and q != p) continue;
-            try app.branch(p, 0, procs.items, &f, o.look);
+            try app.branch(p, 0, &under, &f, o.look);
         };
     }
 
+    /// Whom each process started, in the order of the list: looking through all of them for each one
+    /// took a second with 20,000.
+    const Under = struct {
+        procs: []const *Item,
+        /// The first one under a pid, and after each the next one under the same: places in `procs`.
+        first: std.AutoHashMapUnmanaged(u32, u32) = .empty,
+        next: []?u32,
+
+        fn of(a: std.mem.Allocator, procs: []const *Item) error{OutOfMemory}!Under {
+            var u: Under = .{ .procs = procs, .next = try a.alloc(?u32, procs.len) };
+            var i: u32 = @intCast(procs.len);
+            while (i > 0) {
+                i -= 1;
+                const got = try u.first.getOrPut(a, procs[i].parent);
+                u.next[i] = if (got.found_existing) got.value_ptr.* else null;
+                got.value_ptr.* = i;
+            }
+            return u;
+        }
+    };
+
     /// A process and all it started. Gives nothing where nothing fits the search.
-    fn branch(app: *App, p: *Item, depth: u8, procs: []const *Item, f: *const columns.Filter, l: columns.Look) error{OutOfMemory}!void {
+    fn branch(app: *App, p: *Item, depth: u8, all_under: *const Under, f: *const columns.Filter, l: columns.Look) error{OutOfMemory}!void {
         const place = app.rows.items.len;
         const all = f.count == 0;
         const open = !all or !app.shut.contains(p.id);
         try app.rows.append(app.gpa, .{ .item = p, .depth = depth, .open = open });
         var under: u32 = 0;
-        for (procs) |q| {
-            if (q.parent != p.pid or q.app != p.app or q == p) continue;
+        var at_ = all_under.first.get(p.pid);
+        while (at_) |i| : (at_ = all_under.next[i]) {
+            const q = all_under.procs[i];
+            if (q.app != p.app or q == p) continue;
             under += 1;
-            if (open and depth < 40) try app.branch(q, depth + 1, procs, f, l);
+            if (open and depth < 40) try app.branch(q, depth + 1, all_under, f, l);
         }
         app.rows.items[place].under = under;
         if (!all and app.rows.items.len == place + 1 and !f.matches(l, p)) app.rows.items.len = place;
@@ -794,8 +818,11 @@ pub const App = struct {
         }
         order.items.len = n;
         if (i.app != null) return;
+        var known: std.AutoHashMapUnmanaged(u64, void) = .empty;
+        defer known.deinit(app.gpa);
+        for (order.items) |id| try known.put(app.gpa, id, {});
         for (app.model.procs.items) |p| {
-            if (p.app != i or !app.there(p) or std.mem.findScalar(u64, order.items[0..n], p.id) != null) continue;
+            if (p.app != i or !app.there(p) or known.contains(p.id)) continue;
             try order.append(app.gpa, p.id);
         }
         // The busiest of the new ones first.

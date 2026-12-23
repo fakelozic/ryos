@@ -1590,6 +1590,41 @@ test "hardware: long names, and names that end in numbers, are no two things of 
     try r.p.frame();
 }
 
+test "the tree: everybody once, under who started it, and four times as many take about four times as long" {
+    var app: App = try .init(testing.allocator);
+    defer app.deinit();
+    app.setMode(.tree);
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var took: [2]u64 = undefined;
+    for (&took, [_]u32{ 2000, 8000 }) |*best, n| {
+        var s: read.Sample = .{ .arena = .init(testing.allocator) };
+        defer s.arena.deinit();
+        const procs = try a.alloc(read.Proc, n);
+        // The first ten are nobody's; each of the others was started by one of those before it.
+        for (procs, 0..) |*p, i| p.* = .{ .id = n + i, .pid = @intCast(i + 2), .parent = @intCast(if (i < 10) 1 else 2 + i / 10), .app = 0, .name = "made up", .started = 1, .v = @splat(0) };
+        var apps = [_]read.App{.{ .id = 1 << 63, .name = "App", .icon = "", .kind = .app, .v = @splat(0), .parts = n }};
+        s.apps = &apps;
+        s.procs = procs;
+        try app.take(&s, 0);
+        best.* = std.math.maxInt(u64);
+        for (0..5) |_| {
+            const from = zui.os.sys.monoNs();
+            try app.fill();
+            best.* = @min(best.*, zui.os.sys.monoNs() - from);
+        }
+        try testing.expectEqual(n, app.rows.items.len);
+        var above: [41]u32 = undefined;
+        for (app.rows.items) |r| {
+            try testing.expectEqual(if (r.depth == 0) 1 else above[r.depth - 1], r.item.parent);
+            above[r.depth] = r.item.pid;
+        }
+    }
+    // With each looking through all of them it was sixteen times.
+    try testing.expect(took[1] < 10 * took[0]);
+}
+
 test "the menus: a press beside one only closes it, and the columns stay to pick more" {
     var r: Rig = .{};
     try r.start(.{ .name = "t", .seconds = 8 });
