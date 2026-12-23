@@ -1,6 +1,6 @@
 .{
     .name = .scout,
-    .version = "0.0.2",
+    .version = "0.0.3",
     .fingerprint = 0x1768816479a52347,
     .minimum_zig_version = "0.17.1",
     .dependencies = .{

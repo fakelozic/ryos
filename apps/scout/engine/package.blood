@@ -1,8 +1,0 @@
-/// The part of Search without a window: it keeps the list of names and answers what is typed.
-Package {
-    name: "scout"
-    src: "."
-    entry: "scout.main"
-    caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler]
-    ffi: Ffi { symbols: ["statx", "open", "getdents64", "read", "close", "getpid"] }
-}

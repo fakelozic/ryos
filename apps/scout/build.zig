@@ -1,9 +1,9 @@
-//! `zig build -Doptimize=safe` builds scout into zig-out/bin, `zig build test` runs every unit
+//! `zig build -Doptimize=safe` builds scout and scout-engine into zig-out/bin, `zig build test` runs every unit
 //! test, `zig build shots -- DIR` draws the window with made-up files into DIR. Links glibc, for the libraries it
 //! loads while running: libxkbcommon, and librsvg for icons.
 //!
-//! The part that reads the folders and looks through the names is written in Blood; it is built on
-//! its own (engine/README.md).
+//! The part that reads the folders and looks through the names is a program of its own (engine/),
+//! without the C library: it starts quicker and takes less memory.
 
 const std = @import("std");
 
@@ -35,6 +35,14 @@ pub fn build(b: *std.Build) void {
     exe.pie = true;
     b.installArtifact(exe);
 
+    const engine_module = b.createModule(.{ .root_source_file = b.path("engine/main.zig"), .target = target, .optimize = optimize, .strip = strip });
+    // Of zui only the part that talks to Linux. The window asks for the C library by itself.
+    const os = zui.import_table.get("os").?;
+    os.link_libc = false;
+    engine_module.addImport("os", os);
+    const engine = b.addExecutable(.{ .name = "scout-engine", .root_module = engine_module });
+    b.installArtifact(engine);
+
     const shots = b.addExecutable(.{ .name = "shots", .root_module = Make.module(b, "src/scenes.zig", target, optimize, zui, false) });
     const run = b.addRunArtifact(shots);
     run.addPassthruArgs();
@@ -44,5 +52,7 @@ pub fn build(b: *std.Build) void {
     const tests = b.addTest(.{ .root_module = module, .filters = filters });
     const test_step = b.step("test", "Run every unit test, and build the app");
     test_step.dependOn(&b.addRunArtifact(tests).step);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_module, .filters = filters })).step);
     test_step.dependOn(&exe.step);
+    test_step.dependOn(&engine.step);
 }

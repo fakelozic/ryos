@@ -37,17 +37,15 @@ service.
 Close Scout before deleting either file. Removing the index forces a rebuild.
 Removing the picks clears your launch history.
 
-## Build both programs
+## Build
 
-The window uses Zig 0.17.1 and zui. The [search engine](engine/README.md) uses
-Blood 0.0.19. Both executables must be in the same directory. From this directory,
-run the following commands on Linux.
+Scout needs Zig 0.17.1 and Linux. It is made of two programs, the window (`scout`) and the
+[search engine](engine/README.md) (`scout-engine`). One build makes both, and both must
+stay in the same directory.
 
 ```sh
 zig build -Doptimize=safe
 zig build test
-(cd engine && blood build scout.main --release --opt s -o scout-engine)
-cp engine/scout-engine zig-out/bin/
 ./zig-out/bin/scout
 ```
 

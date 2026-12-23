@@ -38,8 +38,8 @@ zig build test
 ```
 
 For another app, change the directory and executable name. Keep the repository layout
-intact because Buzz imports Glance's image decoder. Scout also needs a
-[separately built search engine](apps/scout/engine/README.md).
+intact because Buzz imports Glance's image decoder. Scout's build also makes its
+[search engine](apps/scout/engine/README.md); keep the two programs together.
 
 Buzz, Glance, Tally, Noon and Scout use the desktop's fonts, preferring KDE settings
 and falling back to fontconfig. Folio brings its own. Every app has a desktop entry

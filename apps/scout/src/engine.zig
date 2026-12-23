@@ -1,6 +1,6 @@
-//! The other half of Search, `scout-engine`: a program written in Blood (../engine). It is started
+//! The other half of Search, `scout-engine`: a program of its own (../engine). It is started
 //! twice: once to answer questions while the window is open, and once to read the folders again,
-//! which ends by itself. Both ends of what is said are in ../engine/serve.blood.
+//! which ends by itself. Both ends of what is said are in ../engine/serve.zig.
 
 const std = @import("std");
 const zui = @import("zui");
