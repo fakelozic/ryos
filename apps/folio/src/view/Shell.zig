@@ -102,8 +102,12 @@ pub const Scene = struct {
     mode: Mode,
     /// The file in front as the status bar says it ("journal/binsar.md").
     label: []const u8,
+    /// Said until the next key: beside the file's name where it fits, else on lines of its own over the text.
     message: []const u8 = "",
     trouble: bool = false,
+    /// Where the link under the pointer goes. Said in the status bar only, as far as it fits: it comes and goes
+    /// with the pointer, and must not cover the link.
+    address: []const u8 = "",
     family: Family,
     /// Null while they are being counted.
     words: ?usize = null,
@@ -187,6 +191,8 @@ tabs_most: f32 = 0,
 /// Bring the file in front, or its tab, into view with the next frame.
 show_file: bool = true,
 show_tab: bool = true,
+/// The name of the row under the pointer doesn't fit, in the frame being drawn.
+row_cut: bool = false,
 /// Where the text of a dialog's line begins, in the frame drawn last and in the one on screen.
 field_drawn: f32 = 0,
 field_x: f32 = 0,
@@ -257,7 +263,7 @@ fn zone(s: *Shell, target: Target, rect: Rect) error{OutOfMemory}!void {
 // ── Elements ──
 
 /// The parts of a frame, for the damage tracker: a part with the same key is compared with its last self.
-const Part = enum(u16) { ground = 1, bar, tab, theme, side, home, base, row, mode, file, right, over, item, field, tip };
+const Part = enum(u16) { ground = 1, bar, tab, theme, side, home, base, row, mode, file, right, over, item, field, tip, message };
 
 fn element(list: *draw.List, part: Part, n: usize) error{OutOfMemory}!void {
     try list.element(@as(u64, @backingInt(part)) << 40 | @min(n, (1 << 40) - 1));
@@ -283,6 +289,24 @@ const Pen = struct {
     fn put(p: *const Pen, face: text.FaceId, size: f32, x: f32, y: f32, h: f32, color: Color, words: []const u8, most: ?f32) !f32 {
         if (most) |w| if (w <= 0) return 0;
         return text.addText(p.list, p.s.fonts, .{ .face = face, .size = size }, x, lettering.inButton(p.s.fonts, face, size, y, h), color, words, most);
+    }
+
+    /// `put` for a path or a name with one: when it is too long its beginning goes ("\u{2026}/deep/note.md"), for the
+    /// name at its end says the most.
+    fn putPath(p: *const Pen, face: text.FaceId, size: f32, x: f32, y: f32, h: f32, color: Color, path: []const u8, most: f32) !f32 {
+        const style: text.Style = .{ .face = face, .size = size };
+        if (most <= 0) return 0;
+        if (p.width(face, size, path) <= most) return p.put(face, size, x, y, h, color, path, null);
+        const dots = p.width(face, size, "\u{2026}");
+        var rest = path;
+        while (std.mem.findScalarPos(u8, rest, @min(1, rest.len), '/')) |i| {
+            rest = rest[i..];
+            if (dots + text.measure(p.s.fonts, style, rest) > most) continue;
+            _ = try p.put(face, size, x, y, h, color, "\u{2026}", null);
+            return dots + try p.put(face, size, x + dots, y, h, color, rest, null);
+        }
+        // Not even the name fits.
+        return p.put(face, size, x, y, h, color, std.fs.path.basename(path), most);
     }
 
     fn icon(p: *const Pen, which: Icon, x: f32, y: f32, h: f32, size: f32, color: Color) !void {
@@ -312,6 +336,7 @@ const icon_em = 1.26;
 /// between, under what lies over it.
 pub fn paint(s: *Shell, list: *draw.List, m: *const Metrics, scene: *const Scene, context: anytype, comptime drawText: fn (@TypeOf(context), *draw.List) error{OutOfMemory}!void) error{OutOfMemory}!void {
     s.drawing.clearRetainingCapacity();
+    s.row_cut = false;
     const p: Pen = .{ .s = s, .list = list, .m = m, .t = scene.theme, .scene = scene };
     list.reset();
     try element(list, .ground, 0);
@@ -324,7 +349,9 @@ pub fn paint(s: *Shell, list: *draw.List, m: *const Metrics, scene: *const Scene
     try s.zone(.text, area);
     if (!focus) try paintBar(&p);
     try drawText(context, list);
-    if (!focus) try paintStatus(&p);
+    if (focus) {
+        if (scene.message.len > 0) try paintMessage(&p);
+    } else try paintStatus(&p);
     if (m.side_w > 0) try paintSide(&p);
     switch (scene.over) {
         .none => {},
@@ -567,6 +594,9 @@ fn paintRows(p: *const Pen, tree: *const Tree, area: Rect) !void {
     const em = m.small;
     const x0 = m.inset + 6;
     const icon_w = icon_em * em;
+    const step = 1.12 * em;
+    // Very deep rows go in by less, and no further than leaves room for some of their names.
+    const deepest: usize = @intFromFloat(@max(@floor((area.w - 8 - m.inset - x0 - 3.3 * em - 7 * em) / step), 1));
     const slash = std.mem.findScalarLast(u8, p.scene.current, '/');
     const folder = if (slash) |i| p.scene.current[0..i] else "";
     const name = if (slash) |i| p.scene.current[i + 1 ..] else p.scene.current;
@@ -587,18 +617,20 @@ fn paintRows(p: *const Pen, tree: *const Tree, area: Rect) !void {
         // By their place on screen: scrolling moves rows through the same elements.
         try element(p.list, .row, i);
         try p.list.pushClip(area);
-        const depth: f32 = @floatFromInt(row.depth);
-        for (0..row.depth) |d| {
-            const lx = x0 + 0.46 * em + @as(f32, @floatFromInt(d)) * 1.12 * em;
+        const depth = @min(row.depth, deepest);
+        const beyond = @min(@as(f32, @floatFromInt(row.depth - depth)) * 3, 2 * em);
+        for (0..depth) |d| {
+            const lx = x0 + 0.46 * em + @as(f32, @floatFromInt(d)) * step;
             try p.list.box(.{ .x = @floor(lx), .y = y, .w = 1, .h = row_h }, .{ .fill = t.line }, null);
         }
-        const x = x0 + depth * 1.12 * em;
+        const x = x0 + @as(f32, @floatFromInt(depth)) * step + beyond;
         if (item.kind) |kind| {
             const picked = name.len > 0 and std.mem.eql(u8, item.name, name) and std.mem.eql(u8, row.folder.path, folder);
             const ix = x + 1.44 * em;
             try p.icon(kindIcon(kind), ix, y, row_h, icon_w, if (picked) t.accent else kindColor(t, kind));
             const nx = ix + icon_w + 0.52 * em;
             const most = area.w - 8 - m.inset - nx;
+            if (on) s.row_cut = p.width(if (picked) bold else regular, em, item.name) > most;
             if (picked) {
                 const nw = @min(p.width(bold, em, item.name), most);
                 const lh = 1.3 * em + 2;
@@ -612,7 +644,9 @@ fn paintRows(p: *const Pen, tree: *const Tree, area: Rect) !void {
             try p.icon(if (open) .opened else .folder, x + em + gap, y, row_h, icon_w, t.accent);
             const nx = x + em + gap + icon_w + gap;
             const problem = if (item.folder) |f| f.problem != null else false;
-            _ = try p.put(regular, em, nx, y, row_h, if (problem) t.dim else t.text, item.name, area.w - 8 - m.inset - nx);
+            const most = area.w - 8 - m.inset - nx;
+            if (on) s.row_cut = p.width(regular, em, item.name) > most;
+            _ = try p.put(regular, em, nx, y, row_h, if (problem) t.dim else t.text, item.name, most);
         }
         try p.list.popClip();
         try s.zone(target, (Rect{ .x = m.inset, .y = y, .w = area.w - 2 * m.inset, .h = row_h }).intersect(area));
@@ -715,22 +749,45 @@ fn paintStatus(p: *const Pen) !void {
     try element(p.list, .file, 0);
     const from = badge.right() + m.foot_gap - 0.35 * f;
     const most = if (thin) 0.38 * m.width else if (m.width <= 800) 0.25 * m.width else m.width;
-    const said = sc.message.len > 0;
     const room = x - m.foot_gap - from;
-    // A long message gets at least half of it.
-    const for_label = if (said and !thin) @max(room / 2, room - m.foot_gap - p.width(regular, f, sc.message)) else room;
-    const w = try p.put(regular, f, from, y, h, t.text, sc.label, @min(most, for_label));
-    if (!said) return;
-    const color = if (sc.trouble) t.red else t.aqua;
-    if (thin) {
-        // Over the text, at the bottom right.
-        const mw = @min(p.width(regular, f, sc.message), m.width - 16);
-        const mh = 1.55 * f;
-        const r: Rect = .{ .x = m.width - 8 - mw, .y = m.height - 32 - mh, .w = mw, .h = mh };
-        try p.list.box(r, .{ .fill = t.side }, null);
-        _ = try p.put(regular, f, r.x, r.y, mh, color, sc.message, mw + 0.5);
-    } else _ = try p.put(regular, f, from + w + m.foot_gap, y, h, color, sc.message, x - m.foot_gap - (from + w + m.foot_gap));
+    if (sc.address.len > 0) {
+        // It gets at least half of the room.
+        const for_label = @max(room / 2, room - m.foot_gap - p.width(regular, f, sc.address));
+        const w = if (thin) 0 else m.foot_gap + try p.putPath(regular, f, from, y, h, t.text, sc.label, @min(most, for_label));
+        _ = try p.put(regular, f, from + w, y, h, t.aqua, sc.address, room - w);
+        return;
+    }
+    const w = try p.putPath(regular, f, from, y, h, t.text, sc.label, @min(most, room));
+    if (sc.message.len == 0) return;
+    const left = room - w - m.foot_gap;
+    if (p.width(regular, f, sc.message) <= left) {
+        _ = try p.put(regular, f, from + w + m.foot_gap, y, h, if (sc.trouble) t.red else t.aqua, sc.message, null);
+    } else try paintMessage(p);
 }
+
+/// The message on lines of its own, where the `:` line is: over the text, so that nothing moves.
+fn paintMessage(p: *const Pen) !void {
+    const m = p.m;
+    const t = p.t;
+    const sc = p.scene;
+    const style: text.Style = .{ .face = regular, .size = m.doc };
+    var buf: [message_lines][]const u8 = undefined;
+    const n = text.wrap(p.s.fonts, style, sc.message, @max(m.main_w - 2 * m.cmd_pad_h, 1), &buf);
+    const h = m.cmdHeight() + @as(f32, @floatFromInt(n -| 1)) * m.line_h;
+    // A `:` line being typed stays in view.
+    const bottom = m.footerTop() - if (sc.mode == .command) m.cmdHeight() else 0;
+    const y = bottom - h;
+    try element(p.list, .message, 0);
+    try p.list.box(.{ .x = m.main_x, .y = y, .w = m.main_w, .h = h }, .{ .fill = t.side }, null);
+    try p.list.box(.{ .x = m.main_x, .y = y, .w = m.main_w, .h = 1 }, .{ .fill = t.line }, null);
+    for (buf[0..n], 0..) |line, i| {
+        const top = lettering.top(p.s.fonts, regular, m.doc, y + 1 + m.cmd_pad_v + @as(f32, @floatFromInt(i)) * m.line_h, m.line_h);
+        _ = try text.addText(p.list, p.s.fonts, style, m.main_x + m.cmd_pad_h, top, if (sc.trouble) t.red else t.text, line, m.main_w - 2 * m.cmd_pad_h);
+    }
+}
+
+/// More lines than any message has in the narrowest window.
+const message_lines = 8;
 
 // ── Menus ──
 
@@ -847,24 +904,55 @@ const dialog_pad: f32 = 1 + 6;
 
 /// The reference's `#dialog`: `min(94%, 555px)` wide, 14% from the top, in the middle.
 fn dialog(p: *const Pen, h: f32) !Rect {
-    const w = @min(0.94 * p.m.width, 555);
+    const w = dialogWidth(p.m);
     const r: Rect = .{ .x = @round((p.m.width - w) / 2), .y = @round(@min(0.14 * p.m.height, @max(p.m.height - h, 0))), .w = w, .h = h };
     try shade(p);
     try sheet(p, r, deep);
     return r;
 }
 
-/// A line of text with buttons under it.
+/// What a dialog says, on as many lines as it takes.
+const Words = struct {
+    buf: [6][]const u8,
+    n: usize,
+
+    fn init(p: *const Pen, words: []const u8) Words {
+        var w: Words = .{ .buf = undefined, .n = 0 };
+        w.n = text.wrap(p.s.fonts, .{ .size = p.m.small }, words, width(p.m), &w.buf);
+        return w;
+    }
+
+    fn width(m: *const Metrics) f32 {
+        return @max(dialogWidth(m) - 2 * (dialog_pad + m.small), 1);
+    }
+
+    fn lines(w: *const Words) f32 {
+        return @floatFromInt(w.n);
+    }
+
+    fn put(w: *const Words, p: *const Pen, x: f32, y: f32, line_h: f32) !void {
+        for (w.buf[0..w.n], 0..) |line, i|
+            _ = try text.addText(p.list, p.s.fonts, .{ .size = p.m.small }, x, y + @as(f32, @floatFromInt(i)) * line_h, p.t.muted, line, width(p.m));
+    }
+};
+
+fn dialogWidth(m: *const Metrics) f32 {
+    return @min(0.94 * m.width, 555);
+}
+
+/// Text with buttons under it.
 fn paintQuestion(p: *const Pen, q: *const Over.Question) !void {
     const t = p.t;
     const em = p.m.small;
     const text_h = 1.3 * em;
     const row_h = 2 * 0.48 * em + text_h;
     const pad = dialog_pad;
-    const box = try dialog(p, 2 * pad + 2 * em + text_h + @as(f32, @floatFromInt(q.labels.len)) * row_h);
-    _ = try text.addText(p.list, p.s.fonts, .{ .size = em }, box.x + pad + em, box.y + pad + em, t.muted, q.title, box.w - 2 * (pad + em));
+    const title: Words = .init(p, q.title);
+    const title_h = 2 * em + text_h * title.lines();
+    const box = try dialog(p, 2 * pad + title_h + @as(f32, @floatFromInt(q.labels.len)) * row_h);
+    try title.put(p, box.x + pad + em, box.y + pad + em, text_h);
     for (q.labels, 0..) |label, i| {
-        const r: Rect = .{ .x = box.x + pad, .y = box.y + pad + 2 * em + text_h + @as(f32, @floatFromInt(i)) * row_h, .w = box.w - 2 * pad, .h = row_h };
+        const r: Rect = .{ .x = box.x + pad, .y = box.y + pad + title_h + @as(f32, @floatFromInt(i)) * row_h, .w = box.w - 2 * pad, .h = row_h };
         try element(p.list, .item, i);
         const on = q.picked == i;
         if (on) try p.list.box(r, .{ .radius = 4, .exponent = draw.circle_exponent, .fill = t.sel }, null);
@@ -922,7 +1010,8 @@ fn paintList(p: *const Pen, l: *const Over.List) !void {
     const row_h = listRow(em);
     const room = listRoom(p.m);
     const shown = @min(l.rows.len - l.first, room);
-    const note_h = if (l.note.len > 0) 2 * em + lineH(em) else 0;
+    const note: Words = .init(p, l.note);
+    const note_h = if (note.n > 0) 2 * em + lineH(em) * note.lines() else 0;
     const label_h = labelH(em);
     const list_h = if (shown > 0) 4 + @as(f32, @floatFromInt(shown)) * row_h else 0;
     const foot_h = if (l.foot.len > 0) row_h else 0;
@@ -953,7 +1042,8 @@ fn paintList(p: *const Pen, l: *const Over.List) !void {
     }
     var y = box.y + pad + label_h;
     if (l.note.len > 0) {
-        _ = try p.put(regular, em, box.x + pad + em, y, note_h, t.muted, l.note, box.w - 2 * (pad + em));
+        for (note.buf[0..note.n], 0..) |line, i|
+            _ = try p.put(regular, em, box.x + pad + em, y + em + @as(f32, @floatFromInt(i)) * lineH(em), lineH(em), t.muted, line, Words.width(p.m));
         y += note_h;
     }
     y += 4;
@@ -977,8 +1067,10 @@ fn paintList(p: *const Pen, l: *const Over.List) !void {
         const size = 0.93 * em;
         const hint_w = p.width(regular, size, row.hint);
         const end = r.right() - 0.9 * em - if (hint_w > 0) hint_w + em else 0;
-        x += try p.put(regular, em, x, y, row_h, color, row.name, end - x);
         const gap = p.width(regular, em, "   ");
+        // What was found in a note is what one looks for: a long path leaves it half of the line.
+        const for_more = if (row.more.len > 0) @min(gap + p.width(regular, em, row.more), (end - x) / 2) else 0;
+        x += try p.putPath(regular, em, x, y, row_h, color, row.name, end - x - for_more);
         if (row.more.len > 0 and end - x > 2 * gap) _ = try p.put(regular, em, x + gap, y, row_h, color, row.more, end - x - gap);
         _ = try p.put(regular, size, r.right() - 0.9 * em - hint_w, y, row_h, t.muted, row.hint, null);
         try p.s.zone(.{ .item = @intCast(i) }, r);
@@ -997,9 +1089,15 @@ fn paintTip(p: *const Pen) !void {
     const m = p.m;
     const about = p.s.drawingRect(p.scene.hover);
     if (about.w == 0) return;
+    // A row says its name itself where there is room.
+    if (p.scene.hover == .row and !p.s.row_cut) return;
     const size = 0.95 * m.small;
-    const h = 2 * 0.4 * size + lineH(size);
-    const w = p.width(regular, size, p.scene.tip) + 1.4 * size;
+    const style: text.Style = .{ .face = regular, .size = size };
+    var lines: [6][]const u8 = undefined;
+    const n = text.wrap(p.s.fonts, style, p.scene.tip, @max(m.width - 8 - 1.4 * size, 1), &lines);
+    const h = 2 * 0.4 * size + lineH(size) * @as(f32, @floatFromInt(n));
+    var w: f32 = 0;
+    for (lines[0..n]) |line| w = @max(w, @min(p.width(regular, size, line) + 1.4 * size, m.width - 8));
     const below = about.bottom() + 4 + h <= m.height;
     const r: Rect = .{
         .x = @round(std.math.clamp(about.x + (about.w - w) / 2, 4, @max(m.width - w - 4, 4))),
@@ -1009,5 +1107,6 @@ fn paintTip(p: *const Pen) !void {
     };
     try element(p.list, .tip, 0);
     try p.list.box(r, .{ .radius = 5, .exponent = curve, .fill = p.t.side, .border = .{ .width = 1, .color = p.t.dialogBorder() } }, light);
-    _ = try p.put(regular, size, r.x + 0.7 * size, r.y, h, p.t.text, p.scene.tip, null);
+    for (lines[0..n], 0..) |line, i|
+        _ = try p.put(regular, size, r.x + 0.7 * size, r.y + 0.4 * size + @as(f32, @floatFromInt(i)) * lineH(size), lineH(size), p.t.text, line, w - 1.4 * size + 0.5);
 }

@@ -10,10 +10,9 @@
 //!   zig build bench -Doptimize=ReleaseSafe   what each input costs while writing (src/bench.zig)
 //!   scripts/check.sh              everything to run before a commit
 //!
-//! Two parts with one owner each while F1 is built (PLAN.md §7):
+//! Two parts:
 //!   core  src/core/**   documents, editor commands, disk. Imports zui for text helpers only.
 //!   app   src/**        everything else: the zui window, input routing, drawing.
-//! Each part adds its own steps inside its own section below. Don't edit the other section.
 
 const std = @import("std");
 

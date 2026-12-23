@@ -12,6 +12,7 @@ inside scripts/window-sandbox.sh only (desk.py refuses elsewhere). The binary is
            Mutter has no way to read it)
   killed   type, SIGKILL after the recovery delay, open again: "r" puts the text back, :wq saves it
   stopped  type, SIGTERM at once: the same, and stderr says it is kept
+  unnamed  the same twice with a text that has no name yet: it comes back each time
   select   drag over a word, Ctrl+C, "+p after the last line
   folder   open a folder, click two files in the tree, type in both, save; `folio` alone brings the
            tabs back with the last one in front, and Ctrl+Tab goes to the other
@@ -20,6 +21,7 @@ inside scripts/window-sandbox.sh only (desk.py refuses elsewhere). The binary is
            only after a question; back in the first note nothing has changed
   outside  another program changes the open file: it is loaded again by itself, and shown
   theme    Alt+T changes the colours at once, and the next start keeps them
+  keys     every key the menu and the tips name for opening something opens it, and it goes away again
   idle     with a folder open and nothing happening: no wakeups and no CPU for 5 s
 
 Prints PASS or FAIL per check and exits 1 if any failed. Pictures and logs go to /out."""
@@ -273,6 +275,47 @@ def stopped():
     back("stopped", path, "not saved yet ")
 
 
+def unnamed():
+    """Text without a name comes back, twice, and a stop signal waits for the loop in every thread."""
+    base = f"{work}/unnamed"
+    os.makedirs(base, exist_ok=True)
+    app, (x0, y0, w, h) = start(base, "unnamed")
+    held(ALT, CODES["n"])
+    time.sleep(0.2)
+    desk.key(ENTER)
+    desk.key(CODES["i"])
+    type_text("one ")
+    app.terminate()
+    first = app.wait()
+    app = subprocess.Popen(["/out/folio"], stderr=open(f"/out/unnamed2-{which}.err", "w"), env=dict(os.environ, FOLIO_TRACE="1"))
+    time.sleep(2)
+    desk.click(x0 + w // 2, y0 + h - 10)
+    save_png(desk.shot(), f"/out/unnamed-{which}.png")
+    desk.key(CODES["r"])
+    time.sleep(0.3)
+    # SIGTERM, SIGINT and SIGHUP wait for the loop in every thread, or one of them ends folio by itself.
+    stops = 1 << 14 | 1 << 1 | 1 << 0
+    masks = []
+    for t in os.listdir(f"/proc/{app.pid}/task"):
+        line = next(x for x in open(f"/proc/{app.pid}/task/{t}/status") if x.startswith("SigBlk"))
+        masks.append(int(line.split()[1], 16) & stops == stops)
+    desk.key(CODES["i"])
+    type_text("two ")
+    app.terminate()
+    second = app.wait()
+    app = subprocess.Popen(["/out/folio"], stderr=open(f"/out/unnamed3-{which}.err", "w"), env=dict(os.environ, FOLIO_TRACE="1"))
+    time.sleep(2)
+    desk.click(x0 + w // 2, y0 + h - 10)
+    desk.key(CODES["r"])
+    command("w kept")
+    command("qa")
+    status = finish(app)
+    found = {n: open(f"{base}/{n}").read() for n in os.listdir(base)}
+    got = "".join(found.values())
+    right = "one" in got and "two" in got and len(masks) > 1 and all(masks) and [first, second, status] == [143, 143, 0]
+    check("unnamed", right, f"exits {first} {second} {status}, threads that wait {masks}, files {found}")
+
+
 def select():
     path = f"{work}/select.md"
     with open(path, "w") as f:
@@ -468,6 +511,41 @@ def theme():
     check("theme", first != second and second == third and fourth == first and status == 0, f"exit {status}, grounds {first} {second} {third} {fourth}")
 
 
+def keys():
+    with open(f"{work}/keys.md", "w") as f:
+        f.write("# Keys\n\nfor *all* of them #tag\n")
+    app, (x0, y0, w, h) = start(f"{work}/keys.md", "keys")
+
+    def shot():
+        time.sleep(0.5)
+        return desk.shot()[y0 : y0 + h, x0 : x0 + w].copy()
+
+    wrong = []
+    before = shot()
+    # How it opens, and how it goes away (Escape when it says nothing).
+    for name, down, up in (
+        ("F1", (59,), None),
+        ("F1 again", (59,), (59,)),
+        ("Ctrl P", (CTRL, CODES["p"]), None),
+        ("Ctrl O", (CTRL, CODES["o"]), None),
+        ("Ctrl B", (CTRL, CODES["b"]), (CTRL, CODES["b"])),
+        ("Alt J", (ALT, CODES["j"]), None),
+        ("Alt #", (ALT, SHIFT, 4), None),
+        ("Alt N", (ALT, CODES["n"]), None),
+        ("Alt R", (ALT, CODES["r"]), (ALT, CODES["r"])),
+        ("Alt Z", (ALT, CODES["z"]), (ALT, CODES["z"])),
+    ):
+        held(*down)
+        if (shot() == before).mean() > 0.999:
+            wrong.append(f"{name} opens nothing")
+        held(*(up or (ESC,)))
+        if not (shot() == before).all():
+            wrong.append(f"{name} leaves something behind")
+    command("q")
+    status = finish(app)
+    check("keys", not wrong and status == 0, f"exit {status}, {', '.join(wrong) or 'all ten'}")
+
+
 def idle():
     app, _ = start(f"{work}/ws", "idle")
     # The counting of words, the session and the tip are over by now.
@@ -490,7 +568,7 @@ def idle():
     check("idle", a == b, f"in 5 s {b[0] - a[0]} ticks of CPU, {b[1] - a[1]} wakeups")
 
 
-for test in (typing, click, wheel, title, killed, stopped, select, folder, find, reading, outside, theme, idle):
+for test in (typing, click, wheel, title, killed, stopped, unnamed, select, folder, find, reading, outside, theme, keys, idle):
     try:
         test()
     except Exception as e:  # one broken check mustn't hide the others

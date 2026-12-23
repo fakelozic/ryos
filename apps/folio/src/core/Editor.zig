@@ -312,8 +312,8 @@ pub fn takeFile(e: *Editor, file: []const u8) !void {
     {
         defer d.commit() catch unreachable;
         try d.replace(.{ .start = same, .end = from }, new[same .. new.len - tail]);
+        d.setBom(bom);
     }
-    d.bom = bom;
     if (e.cursor >= from) {
         e.cursor = e.cursor - from + (new.len - tail);
     } else if (e.cursor > same) e.cursor = e.atSpot(at);
@@ -1637,7 +1637,11 @@ pub fn hold(e: *Editor) ?Range {
     if (e.mode == .command) e.closePrompt();
     e.pending.clearRetainingCapacity();
     const r = e.selection();
-    if (r == null) e.breakInsert();
+    if (r == null) {
+        // What is put in goes after an indent, as if typed.
+        e.auto_indent = null;
+        e.breakInsert();
+    }
     e.keepWhole();
     return r;
 }
@@ -1695,6 +1699,8 @@ pub fn insertWord(e: *Editor, word: []const u8) !void {
     if (e.mode == .command) e.closePrompt();
     defer e.keepWhole();
     const d = e.doc;
+    // It goes after an indent, as if typed.
+    e.auto_indent = null;
     var at = e.cursor;
     if (e.selection()) |r| {
         // Whole lines end with their line break.
@@ -2182,6 +2188,8 @@ fn insertKey(e: *Editor, k: Key) !void {
             '[' => if (e.shared.vim_keys) try e.finishInsert(),
             'f' => if (!e.shared.vim_keys) e.openPrompt(.forward),
             'g' => if (!e.shared.vim_keys) {
+                // First, as an indent that goes moves what is after it.
+                e.breakInsert();
                 if (e.go(.{ .search_next = .{ .reverse = k.mods.shift } }, 1, null)) |w| e.showFound(w.at);
             },
             else => {},

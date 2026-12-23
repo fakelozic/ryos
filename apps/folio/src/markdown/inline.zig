@@ -76,6 +76,8 @@ pub const Parser = struct {
     nodes: std.ArrayList(Node) = .empty,
     runs: std.ArrayList(Run) = .empty,
     brackets: std.ArrayList(Bracket) = .empty,
+    /// The first so many can't begin a link any more.
+    done: usize = 0,
     /// The first and the last run that still can pair.
     first: u32 = none,
     last: u32 = none,
@@ -93,6 +95,7 @@ pub const Parser = struct {
         p.nodes.clearRetainingCapacity();
         p.runs.clearRetainingCapacity();
         p.brackets.clearRetainingCapacity();
+        p.done = 0;
         p.first = none;
         p.last = none;
         if (text.len > std.math.maxInt(u32) - 1) return &.{};
@@ -264,6 +267,7 @@ pub const Parser = struct {
     /// A `]` at `at`: a link or an image if it closes one. Returns where to go on.
     fn close(p: *Parser, gpa: std.mem.Allocator, text: []const u8, at: usize, labels: ?Labels) error{OutOfMemory}!usize {
         const b = p.brackets.pop() orelse return at + 1;
+        p.done = @min(p.done, p.brackets.items.len);
         if (!b.active) return at + 1;
         const in: usize = b.at + @as(usize, if (b.image) 2 else 1);
         var node: Node = .{ .kind = if (b.image) .image else .link, .start = b.at, .end = 0, .in_start = @intCast(in), .in_end = @intCast(at) };
@@ -289,9 +293,10 @@ pub const Parser = struct {
             node.in_end = node.end;
         } else {
             // No links in links.
-            for (p.brackets.items) |*o| if (!o.image) {
+            for (p.brackets.items[p.done..]) |*o| if (!o.image) {
                 o.active = false;
             };
+            p.done = p.brackets.items.len;
         }
         try p.nodes.append(gpa, node);
         return node.end;
@@ -635,16 +640,21 @@ test "whatever is typed, the nodes lie in the text and in one another" {
     }
 }
 
+fn known(_: *const anyopaque, _: []const u8) bool {
+    return true;
+}
+
 test "texts made to be slow aren't" {
     const zui = @import("zui");
     var p: Parser = .{};
     defer p.deinit(testing.allocator);
     const all = try testing.allocator.alloc(u8, 200_000);
     defer testing.allocator.free(all);
-    for ([_][]const u8{ "*a ", "**a", "a**b", "*a_ ", "[", "[a](", "](", "![", "`a``b```", "<a ", "<!--", "<a \"", "[a](b \"", "[a](<", "~~a ", "_a*", "https://", "\\", "<", "[a", "[]", "*[" }) |s| {
+    for ([_][]const u8{ "*a ", "**a", "a**b", "*a_ ", "[", "[a](", "](", "![", "`a``b```", "<a ", "<!--", "<a \"", "[a](b \"", "[a](<", "~~a ", "_a*", "https://", "\\", "<", "[a", "[]", "*[", "[a][", "![[a]", "[a][a" }) |s| {
         for (all, 0..) |*c, i| c.* = s[i % s.len];
         const before = zui.os.sys.monoNs();
         _ = try p.parse(testing.allocator, all, null);
+        _ = try p.parse(testing.allocator, all, .{ .ctx = &p, .has = known });
         const took = zui.os.sys.monoNs() - before;
         // It takes a few ms; a quadratic one minutes.
         if (took > 3 * std.time.ns_per_s) {

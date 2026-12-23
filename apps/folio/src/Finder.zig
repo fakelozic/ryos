@@ -176,6 +176,8 @@ pub fn note(f: *const Finder) []const u8 {
     if (f.rows.items.items.len > 0) return "";
     if (!f.done or f.old) return if (f.slow) "Searching\u{2026}" else "";
     if (f.what == .tag and f.words().len == 0) return "There are no tags yet: type a new one";
+    // Every note is listed when nothing is asked.
+    if (f.what == .notes and f.words().len == 0) return "There are no notes here yet";
     return "No matches";
 }
 

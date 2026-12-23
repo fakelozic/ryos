@@ -119,6 +119,12 @@ pub const World = struct {
         try w.frame();
     }
 
+    /// Whether `words` are on screen, as one piece of text drawn whole.
+    pub fn shows(w: *World, words: []const u8) bool {
+        for (w.list.commands.items) |*c| if (c.* == .text and std.mem.eql(u8, w.list.textOf(&c.text), words)) return true;
+        return false;
+    }
+
     /// Clicks file or folder `sub` in the tree.
     pub fn clickFile(w: *World, sub: []const u8) !void {
         const tree = &w.app.tree.?;
@@ -331,6 +337,47 @@ test "closing the window asks about every unsaved text, and a Cancel at the last
     try testing.expect(w.app.quit);
     try w.expectFile("n/a.md", "a\n");
     try w.expectFile("n/c.md", "c\n");
+}
+
+test "two clicks on the × of a tab close that one only, never the window with the other's text" {
+    var w: World = undefined;
+    try w.init(&.{ .{ "n/a.md", "a\n" }, .{ "n/b.md", "b\n" } });
+    defer w.deinit();
+    for ([_]bool{ false, true }) |middle| {
+        try w.start(.{ .files = &.{ "n/a.md", "n/b.md" } });
+        w.keys("iX\x1b");
+        try w.frame();
+        const r = w.app.shell.rectOf(.{ .tab_close = w.app.tabs.items[1].id }).?;
+        // Both before a frame without that tab is on screen.
+        for (0..2) |_| if (middle) w.app.pressMiddle(r.x + 5, r.y + 5) else {
+            _ = w.app.press(r.x + 5, r.y + 5, .{});
+            w.app.release();
+        };
+        try testing.expect(!w.app.quit);
+        try w.expectTabs(">a.md*");
+        w.keys(":q!\r");
+    }
+}
+
+test "undo brings the file's byte mark back with its text: what counts as saved is what the file holds" {
+    var w: World = undefined;
+    try w.init(&.{.{ "n/a.md", "\xEF\xBB\xBFa\n" }});
+    defer w.deinit();
+    try w.start(.{ .files = &.{"n/a.md"} });
+    // Its unsaved text from before the file had the mark.
+    try w.app.tab.ed.takeFile("a and more\n");
+    try testing.expect(w.app.tab.doc.dirty() and !w.app.tab.doc.bom);
+    w.keys("u");
+    try testing.expect(!w.app.tab.doc.dirty() and w.app.tab.doc.bom);
+    w.down('r', .r, .{ .ctrl = true });
+    try testing.expect(w.app.tab.doc.dirty() and !w.app.tab.doc.bom);
+    // Only the mark differs: that is a change too.
+    w.keys("u");
+    try w.app.tab.ed.takeFile("a\n");
+    try testing.expect(w.app.tab.doc.dirty());
+    w.keys(":w\r");
+    try w.expectFile("n/a.md", "a\n");
+    try testing.expect(!w.app.tab.doc.dirty());
 }
 
 test "closing one tab asks about that one; the last tab closes the window" {
@@ -1093,6 +1140,118 @@ test "every overlay fits into the smallest window, and what it shows can be clic
     }
 }
 
+test "F1 opens the help, and closes it" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .files = &.{"one/notes.md"} });
+    w.down(0xffbe, .f1, .{});
+    try testing.expect(w.app.over == .help);
+    w.down(0xffbe, .f1, .{});
+    try testing.expect(w.app.over == .none);
+}
+
+test "a message is never cut: beside the file's name where it fits, else on lines over the text; nothing moves" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .files = &.{"one/notes.md"} });
+    const long = "this can't be said in a few words because it names quite a number of things that went wrong, one after the other";
+    for ([_][2]f32{ .{ 420, 280 }, .{ 728, 724 }, .{ 1280, 800 } }) |size| for ([_]bool{ false, true }) |focus| {
+        w.app.resize(size[0], size[1]);
+        if (focus) w.alt('z');
+        try w.frame();
+        const area = w.app.shell.rectOf(.text).?;
+        w.app.say(.err, "short", .{});
+        try w.frame();
+        try testing.expect(w.shows("short"));
+        w.app.say(.err, long, .{});
+        try w.frame();
+        // All of its words are there, in their order.
+        var rest: []const u8 = long;
+        for (w.list.commands.items) |*c| if (c.* == .text) {
+            const line = w.list.textOf(&c.text);
+            if (line.len == 0 or !std.mem.startsWith(u8, rest, line)) continue;
+            rest = std.mem.trimStart(u8, rest[line.len..], " ");
+            const right = c.text.x + zui.text.measure(&w.fonts, .{ .face = c.text.face, .size = c.text.size }, line);
+            try testing.expect(c.text.x >= 0 and right <= size[0]);
+        };
+        try testing.expectEqualStrings("", rest);
+        try testing.expectEqual(area, w.app.shell.rectOf(.text).?);
+        // Gone with the next key.
+        w.keys("j");
+        try w.frame();
+        try testing.expect(w.app.tab.ed.message.text().len == 0);
+        if (focus) w.alt('z');
+    };
+}
+
+test "long names: a question says all of its words, and a tip has the whole name of a row that is cut" {
+    const long = "a very long name that somebody gave to a note about everything that happened in the summer.md";
+    var w: World = undefined;
+    try w.init(&.{ .{ long, "one\n" }, .{ "a/b/c/d/e/f/g/h/i/deep-note.md", "deep\n" }, .{ "x.md", "" } });
+    defer w.deinit();
+    try w.start(.{ .files = &.{long} });
+    w.app.resize(728, 724);
+    w.keys("ix\x1b:q\r");
+    w.keys("\x1b");
+    w.app.closeAsked();
+    try w.frame();
+    try testing.expect(w.app.over == .question);
+    var said: std.ArrayList(u8) = .empty;
+    defer said.deinit(gpa);
+    for (w.list.commands.items) |*c| if (c.* == .text) {
+        try said.appendSlice(gpa, w.list.textOf(&c.text));
+        try said.append(gpa, ' ');
+    };
+    try testing.expect(std.mem.find(u8, said.items, "Save changes to " ++ long ++ "?") != null);
+    w.keys("\x1b");
+
+    // The tip, only where the name is cut.
+    const tree = &w.app.tree.?;
+    for ([_][]const u8{ long, "x.md" }, [_]bool{ true, false }) |name, cut| {
+        try w.frame();
+        const r = w.app.shell.rectOf(.{ .row = .{ .version = tree.version, .index = @intCast(tree.rowOf(name).?) } }).?;
+        w.app.pointTo(r.x + 5, r.y + 5);
+        _ = w.app.tick(w.now);
+        w.now += std.time.ns_per_s;
+        _ = w.app.tick(w.now);
+        const before = w.list.commands.items.len;
+        try w.frame();
+        try testing.expect((w.list.commands.items.len > before) == cut);
+    }
+}
+
+test "a path too long for the finder is cut at its beginning, so that the note's name is seen" {
+    var w: World = undefined;
+    const deep = "the first folder/the second folder/the third folder/the fourth folder/the fifth folder/bottom.md";
+    try w.init(&.{.{ deep, "deep down\n" }});
+    defer w.deinit();
+    try w.start(.{ .folder = "" });
+    w.app.resize(728, 724);
+    w.ctrl('p');
+    try w.search();
+    try testing.expect(!w.shows(deep));
+    try testing.expect(w.shows("/the third folder/the fourth folder/the fifth folder/bottom.md"));
+    // What was found keeps its half of the line.
+    w.keys("deep");
+    try w.search();
+    try testing.expect(w.shows("deep down"));
+}
+
+test "a folder without notes says so in the finder" {
+    var w: World = undefined;
+    try w.init(&.{});
+    defer w.deinit();
+    try w.start(.{ .folder = "" });
+    w.ctrl('p');
+    try w.search();
+    try testing.expectEqualStrings("There are no notes here yet", w.app.over.find.note());
+    w.keys("x");
+    try w.search();
+    try testing.expectEqualStrings("No matches", w.app.over.find.note());
+}
+
 // ── The finder ──
 
 const pines = [_][2][]const u8{
@@ -1414,4 +1573,35 @@ test "what is found is marked right when leaving Insert takes an indent away" {
     try w.search();
     try testing.expectEqualStrings("two", w.marked());
     try testing.expectEqualStrings("two", w.app.tab.doc.slice(.{ .start = w.app.tab.ed.cursor, .end = w.app.tab.ed.cursor + 3 }));
+}
+
+test "a paste asked for by what waited for one goes before what was typed after it" {
+    var w: World = undefined;
+    try w.init(&pines);
+    defer w.deinit();
+    try w.start(.{ .folder = "" });
+    _ = w.app.openFile("home/todo.txt");
+    var nothing: u8 = 0;
+    w.app.clip = .{ .ctx = &nothing, .copy = undefined, .paste = Later.paste, .drop = Later.drop };
+    w.keys("O\x1b\"+p");
+    // One piece of text, as an input method gives it, and then another.
+    w.app.typed("\"+pAx", 1);
+    w.app.typed("y", 2);
+    w.app.pasteArrived("1");
+    w.app.pasteArrived("2");
+    try w.expectText("12xy\nnothing yet\n");
+}
+
+test "a name that isn't UTF-8 opens, and the window's title is text all the same" {
+    var w: World = undefined;
+    try w.init(&pines);
+    defer w.deinit();
+    try w.write("caf\xe9.md", "x\n");
+    try w.start(.{ .folder = "" });
+    var path: [4200]u8 = undefined;
+    try testing.expect(w.app.openFile(w.path(&path, "caf\xe9.md")));
+    try w.expectText("x\n");
+    var buf: [300]u8 = undefined;
+    try testing.expectEqualStrings("caf\u{fffd}.md \u{2014} folio", w.app.title(&buf));
+    try w.frame();
 }

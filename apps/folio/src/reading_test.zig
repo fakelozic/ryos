@@ -10,6 +10,7 @@ const View = @import("view/View.zig");
 const core = @import("core");
 
 const testing = std.testing;
+const reading = @import("reading.zig");
 const gpa = testing.allocator;
 const ks = zui.input.keys.keysym;
 
@@ -139,7 +140,7 @@ test "both views show the same passage" {
 
 var opened: []const u8 = "";
 var opened_buf: [200]u8 = undefined;
-fn openStub(_: std.Io, address: []const u8) anyerror!void {
+fn openStub(_: zui.os.Environ, address: []const u8) anyerror!void {
     opened = try std.fmt.bufPrint(&opened_buf, "{s}", .{address});
 }
 
@@ -478,4 +479,42 @@ test "a drag in the reading view goes on by words after a double click, and by w
     const got = (try r.copy()).?;
     defer gpa.free(got);
     try testing.expectEqualStrings("One two three four.\n\nFive six seven.", got);
+}
+
+test "a link opens with the desktop's program, which can be stopped by signals folio waits for itself" {
+    const sys = zui.os.sys;
+    const linux = std.os.linux;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [4096]u8 = undefined;
+    const dir = dir_buf[0..try tmp.dir.realPath(io, &dir_buf)];
+    var path_buf: [4200]u8 = undefined;
+    var out_buf: [4200]u8 = undefined;
+    const block = [_:null]?[*:0]const u8{
+        try std.fmt.bufPrintSentinel(&path_buf, "PATH={s}:/usr/bin:/bin", .{dir}, 0),
+        try std.fmt.bufPrintSentinel(&out_buf, "OUT={s}", .{dir}, 0),
+    };
+    const env: sys.Environ = .{ .block = &block };
+    const address = "https://example.org/a?b=1&c='$(d)'";
+    try testing.expectError(error.NoSetsid, reading.openAddress(.empty, address));
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "xdg-open",
+        .data = "#!/bin/sh\ngrep SigBlk /proc/self/status > \"$OUT/half\"\nprintf %s \"$1\" >> \"$OUT/half\"\nmv \"$OUT/half\" \"$OUT/whole\"\n",
+        .flags = .{ .permissions = .executable_file },
+    });
+    var old: linux.sigset_t = undefined;
+    _ = linux.sigprocmask(linux.SIG.BLOCK, null, &old);
+    defer _ = linux.sigprocmask(linux.SIG.SETMASK, &old, null);
+    const stops = try zui.os.signals.block();
+    defer sys.close(stops);
+    try reading.openAddress(env, address);
+    var buf: [400]u8 = undefined;
+    const got = for (0..1000) |_| {
+        break tmp.dir.readFile(io, "whole", &buf) catch {
+            sys.sleepNs(10 * std.time.ns_per_ms);
+            continue;
+        };
+    } else return error.NothingOpened;
+    try testing.expectEqualStrings("SigBlk:\t0000000000000000\n" ++ address, got);
 }

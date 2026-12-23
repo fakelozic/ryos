@@ -13,13 +13,13 @@ const most_lines = 100_000;
 
 pub fn toggle(a: *App, kind: format.Kind) void {
     if (!ready(a)) return;
-    words(a, kind) catch return a.say(.err, "E342: OutOfMemory", .{});
+    words(a, kind) catch return a.say(.err, "E342: Out of memory", .{});
     a.after(true);
 }
 
 pub fn toggleTask(a: *App) void {
     if (!ready(a)) return;
-    tasks(a) catch return a.say(.err, "E342: OutOfMemory", .{});
+    tasks(a) catch return a.say(.err, "E342: Out of memory", .{});
     a.after(true);
 }
 

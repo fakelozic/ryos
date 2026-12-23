@@ -348,7 +348,7 @@ pub fn openHit(a: *App, hit: *const Search.Hit, words: []const u8) void {
 }
 
 fn noMemory(a: *App) bool {
-    a.say(.err, "E342: OutOfMemory", .{});
+    a.say(.err, "E342: Out of memory", .{});
     return false;
 }
 
@@ -444,8 +444,8 @@ pub fn nameTrouble(err: anyerror) []const u8 {
 pub fn named(a: *App, what: App.Ask.What, words: []const u8) !void {
     switch (what) {
         .new => try newNote(a, words),
-        .save_as => try nameIt(a, words, false),
-        .@"export" => try exportCopy(a, words, false),
+        .save_as => try nameIt(a, words, .{}),
+        .@"export" => try exportCopy(a, words, .{}),
         .rename => try rename(a, words),
     }
     if (a.over == .ask) a.closeOver();
@@ -487,22 +487,23 @@ fn makeParent(full: []const u8) !void {
 }
 
 /// The text in front gets a file. One that is there is only replaced when forced.
-fn nameIt(a: *App, words: []const u8, force: bool) !void {
+fn nameIt(a: *App, words: []const u8, options: disk.SaveOptions) !void {
     const t = a.tab;
     const full = try resolveNote(a, words);
     defer a.gpa.free(full);
     if (byPath(a, full)) |other| if (other != t) return error.OpenElsewhere;
     try makeParent(full);
     const state = t.doc.state;
-    var report: disk.Report = .{};
-    const id = a.save_fn(a.io, a.gpa, a.dir, full, &t.doc, null, .{ .force = force, .report = &report }) catch |err| return switch (err) {
+    var own: disk.Report = .{};
+    const report = options.report orelse &own;
+    const id = a.save_fn(a.io, a.gpa, a.dir, full, &t.doc, null, .{ .force = options.force, .report = report }) catch |err| return switch (err) {
         error.ChangedOnDisk => error.AlreadyExists,
         else => err,
     };
     var buf: [4096]u8 = undefined;
     // Written: from here on it must count as such even if there is no memory for its name.
     t.setPath(base(a, &buf), full) catch return error.OutOfMemory;
-    saved(a, t, id, state, true, &report);
+    saved(a, t, id, state, true, report);
     relabel(a, t);
     remember(a, t);
     refreshAround(a, full);
@@ -510,7 +511,7 @@ fn nameIt(a: *App, words: []const u8, force: bool) !void {
 }
 
 /// Writes the text in front to another file. The tab stays with its own.
-pub fn exportCopy(a: *App, words: []const u8, force: bool) !void {
+pub fn exportCopy(a: *App, words: []const u8, options: disk.SaveOptions) !void {
     const t = a.tab;
     const full = try resolveWith(a, words, if (t.path.len == 0) ".md" else std.fs.path.extension(t.name));
     defer a.gpa.free(full);
@@ -519,7 +520,7 @@ pub fn exportCopy(a: *App, words: []const u8, force: bool) !void {
         if (other.doc.dirty()) return error.OpenElsewhere;
     }
     try makeParent(full);
-    const id = a.save_fn(a.io, a.gpa, a.dir, full, &t.doc, null, .{ .force = force }) catch |err| return switch (err) {
+    const id = a.save_fn(a.io, a.gpa, a.dir, full, &t.doc, null, options) catch |err| return switch (err) {
         error.ChangedOnDisk => error.AlreadyExists,
         else => err,
     };
@@ -532,7 +533,7 @@ pub fn exportCopy(a: *App, words: []const u8, force: bool) !void {
 /// Gives the file in front another name or place. Nothing is ever replaced by it.
 pub fn rename(a: *App, words: []const u8) !void {
     const t = a.tab;
-    if (t.path.len == 0) return nameIt(a, words, false);
+    if (t.path.len == 0) return nameIt(a, words, .{});
     const to = try resolveWith(a, words, std.fs.path.extension(t.name));
     defer a.gpa.free(to);
     if (std.mem.eql(u8, to, t.full)) return;
@@ -579,16 +580,34 @@ pub fn saveCommand(a: *App, force: bool, then_quit: bool, to: ?[]const u8) void 
         const full = resolveName(a, words) catch |err| return a.say(.err, "{s}", .{nameTrouble(err)});
         defer a.gpa.free(full);
         if (a.tab.path.len == 0 or !std.mem.eql(u8, full, a.tab.full)) {
-            (if (a.tab.path.len == 0) nameIt(a, words, force) else exportCopy(a, words, force)) catch |err| return switch (err) {
-                error.AlreadyExists => a.say(.err, "E13: File exists (add ! to override)", .{}),
-                else => a.say(.err, "{s}", .{nameTrouble(err)}),
-            };
+            writeTo(a, words, force) catch return;
             if (then_quit) startClosing(a, .{ .tab = a.tab.id }, false);
             return;
         }
     }
     if (then_quit) setClosing(a, .{ .tab = a.tab.id });
     afterSave(a, save(a, force));
+}
+
+/// The text in front to file `words`: its own from now on if it has none, else a copy. An error is said.
+fn writeTo(a: *App, words: []const u8, force: bool) !void {
+    var report: disk.Report = .{};
+    const options: disk.SaveOptions = .{ .force = force, .report = &report };
+    (if (a.tab.path.len == 0) nameIt(a, words, options) else exportCopy(a, words, options)) catch |err| {
+        // A write in place that failed and couldn't put the old text back: say where it is.
+        if (report.backup()) |b|
+            a.say(.err, "E667: Write failed, and the old text couldn't be put back. It is in {s}, beside the file", .{b})
+        else if (err == error.AlreadyExists)
+            a.say(.err, "E13: File exists (add ! to override)", .{})
+        else
+            a.say(.err, "{s}", .{nameTrouble(err)});
+        return err;
+    };
+}
+
+/// `:export NAME`.
+pub fn exportTo(a: *App, words: []const u8, force: bool) void {
+    writeTo(a, words, force) catch {};
 }
 
 /// How a save went. `asks`: a question or a name decides about it.
@@ -747,6 +766,8 @@ fn setClosing(a: *App, c: Closing) void {
 
 fn startClosing(a: *App, c: Closing, force: bool) void {
     _ = a.finishPaste();
+    // What was typed since the paste may have closed the window, or this tab.
+    if (a.quit) return;
     // A picker shows what it would do: back to what is.
     if (a.over != .none) a.dismiss();
     setClosing(a, c);
@@ -789,7 +810,9 @@ fn closeOn(a: *App) void {
     a.closing = null;
     defer c.deinit(a.gpa);
     switch (c) {
-        .tab => |id| if (a.tabs.items.len == 1) leave(a) else if (tabOf(a, id)) |t| removeTab(a, t),
+        // One that is gone (a second click on its ×, before a frame without it was seen) closes nothing:
+        // least of all the window, with the text that is left.
+        .tab => |id| if (tabOf(a, id)) |t| if (a.tabs.items.len == 1) leave(a) else removeTab(a, t),
         .window => leave(a),
         .folder => |path| enterFolder(a, path),
     }
@@ -1218,7 +1241,8 @@ fn restore(a: *App, i: usize) void {
             _ = noMemory(a);
             return;
         };
-        _ = bring(a, t.id);
+        // Never into another text. The copy is still there, for the next time.
+        if (!bring(a, t.id)) return;
     }
     const t = a.tab;
     t.ed.takeFile(text) catch |err| return a.say(.err, "The unsaved text couldn't be put back ({s})", .{@errorName(err)});

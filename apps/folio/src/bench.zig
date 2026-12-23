@@ -1,5 +1,5 @@
 //! `zig build bench -Doptimize=ReleaseSafe`: what each input costs Folio's own code while writing
-//! (PLAN §6 "Typical writing": a warm 100 KiB note at 1080p, edits, cursor travel scrolling
+//! (PLAN §6 "Typical writing": a warm 100 KiB note at 1080p, edits, cursor travel, scrolling
 //! and reading measured apart). One sample is one input as the window handles it: the app takes it, the view
 //! is painted into the draw list, zui's damage tracker compares it with the last list, and the
 //! damaged pixels are drawn again, all at 1920×1080, 1×. Not measured here: the compositor, the

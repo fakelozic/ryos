@@ -41,6 +41,8 @@ const Group = struct {
     before: u64,
     after: u64,
     cursor: usize,
+    /// `bom` before and after it: undoing brings back what the file had.
+    bom: [2]bool,
     /// The memory it holds, counted when it is committed (it doesn't change after).
     cost: usize = 0,
 
@@ -222,8 +224,17 @@ pub fn byteAt(d: *const Document, offset: usize) u8 {
 /// Opens an undo group: every edit until the matching `commit` undoes as one. `cursor` is where
 /// the cursor goes back to when the group is undone. Groups nest; only the outermost counts.
 pub fn begin(d: *Document, cursor: usize) void {
-    if (d.depth == 0) d.open = .{ .before = d.state, .after = d.state, .cursor = cursor };
+    if (d.depth == 0) d.open = .{ .before = d.state, .after = d.state, .cursor = cursor, .bom = .{ d.bom, d.bom } };
     d.depth += 1;
+}
+
+/// Whether the file has a byte mark, as a part of the open group. Without edits in the group it can't be
+/// undone, and the text counts as changed.
+pub fn setBom(d: *Document, bom: bool) void {
+    std.debug.assert(d.depth > 0);
+    if (d.bom == bom) return;
+    d.bom = bom;
+    if (d.open.?.edits.items.len == 0) d.markLost();
 }
 
 /// Closes the group `begin` opened. A group with no edits leaves no undo step.
@@ -237,6 +248,7 @@ pub fn commit(d: *Document) !void {
         g.edits.deinit(d.gpa);
         return;
     }
+    g.bom[1] = d.bom;
     // `replace` made room for it.
     g.cost = g.measure();
     d.undo_stack.appendAssumeCapacity(g);
@@ -300,6 +312,7 @@ pub fn undo(d: *Document) !?usize {
         changes = if (changes) |a| a.then(c) else c;
     }
     d.state = g.before;
+    d.bom = g.bom[0];
     d.logChange(changes.?);
     const cursor = g.cursor;
     d.redo_stack.appendAssumeCapacity(d.undo_stack.pop().?);
@@ -323,6 +336,7 @@ pub fn redo(d: *Document) !?usize {
     // Where the change began, as Vim has it.
     const at = g.edits.items[0].start;
     d.state = g.after;
+    d.bom = g.bom[1];
     d.logChange(changes.?);
     d.undo_stack.appendAssumeCapacity(d.redo_stack.pop().?);
     return @min(at, d.len());

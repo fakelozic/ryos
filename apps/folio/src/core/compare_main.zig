@@ -44,7 +44,7 @@ const Result = struct {
     }
 };
 
-/// The case in Folio's editor. `crlf`: the same text with CR LF line ends must come to the same.
+/// With `WHY` set: how often each line of `inFolio` said that there is nothing to compare.
 var why: [2000]u32 = @splat(0);
 
 fn skip(at: std.lang.SourceLocation) ?Result {
@@ -52,6 +52,7 @@ fn skip(at: std.lang.SourceLocation) ?Result {
     return null;
 }
 
+/// The case in Folio's editor. `crlf`: the same text with CR LF line ends must come to the same.
 /// Null: the keys went where the two differ on purpose, so there is nothing to compare.
 fn inFolio(gpa: Allocator, arena: Allocator, c: Case, crlf: bool) !?Result {
     const start = if (crlf) try std.mem.replaceOwned(u8, arena, c.text, "\n", "\r\n") else c.text;
@@ -151,9 +152,7 @@ fn inFolio(gpa: Allocator, arena: Allocator, c: Case, crlf: bool) !?Result {
     const text = try d.copy(arena, .{ .start = 0, .end = d.len() });
     const row = d.lineOf(e.cursor);
     const a = e.anchor orelse 0;
-    const reg = shared.register(0);
     const last = if (shared.last == .yanked) &shared.yanked else &shared.deleted;
-    _ = reg;
     return .{
         .text = if (crlf) try std.mem.replaceOwned(u8, arena, text, "\r\n", "\n") else text,
         .row = row,

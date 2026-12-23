@@ -682,13 +682,13 @@ fn paintRows(v: *View, list: *draw.List, s: Scene) !void {
                     } else {
                         const block: Rect = .{ .x = cx, .y = y, .w = c.w, .h = m.line_h };
                         try list.box(block, .{ .fill = t.blockOver(t.current) }, null);
-                        // The letter under the block, as the difference blend shows it.
+                        // The letter under the block.
                         const end = if (at < bytes.len) layout.clusterEnd(bytes, at) else at;
                         if (end > at and bytes[at] != '\t') {
                             try list.pushClip(block);
                             const look = l.lookAt(at).look;
                             const style = layout.faceOf(doc_style, look);
-                            _ = try text.addText(list, v.fonts, style, cx, base - v.fonts.get(style.face).ascent(m.doc), t.blockOver(t.tone(look.tone)), bytes[at..end], null);
+                            _ = try text.addText(list, v.fonts, style, cx, base - v.fonts.get(style.face).ascent(m.doc), t.letterUnder(t.tone(look.tone)), bytes[at..end], null);
                             try list.popClip();
                         }
                     }

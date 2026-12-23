@@ -344,7 +344,8 @@ pub fn update(w: *Window, loop: *surface.Loop) !void {
     if (w.files) |f| if (loop.ready(f.slot) != 0) w.app.watchTold(now);
     if (w.app.quit) return loop.stop();
     loop.wakeAt(w.app.tick(now));
-    try w.retitle();
+    // The connection is lost then; the next read says so.
+    w.retitle() catch {};
     const s = &w.toplevel.surface;
     _ = s.check(now);
     if (w.drawFrame()) |_| {
@@ -872,7 +873,8 @@ test "a held key repeats at the deadline the window asks for, and stops on relea
         r.loop.deadline = null;
         try r.pump();
         try testing.expectEqual(n, countA(&r));
-        try testing.expect(r.loop.deadline.? > sys.monoNs() - std.time.ns_per_ms);
+        // Not by the clock: a busy computer may have taken longer than a repeat to get here.
+        try testing.expect(r.loop.deadline.? > at);
     }
     // Let go: no more repeats, and nothing to wake for.
     try r.seat_h.send(post, .{Ev{ .key = .{ .serial = r.next(), .time = 0, .key = codeOf('a'), .state = 0 } }});

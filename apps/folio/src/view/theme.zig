@@ -1,6 +1,5 @@
 //! The six colour schemes of design/write.html, copied once into typed tokens. The names are the
-//! reference's CSS variables (`--bg`, `--strip`, ...). F1 draws with Gruvbox Hard only; the
-//! others are here so F3's theme picker only has to choose.
+//! reference's CSS variables (`--bg`, `--strip`, ...). `Alt T` and the theme list choose among them.
 //!
 //! The reference builds each scheme from the base `#app` values plus the scheme's own block, so a
 //! scheme that leaves a variable out keeps the base one (Tokyo Night keeps Gruvbox's `--on`).
@@ -61,6 +60,16 @@ pub const Theme = struct {
         };
     }
 
+    /// The letter under the block cursor, `color` without it: as the reference's blend shows it where that can
+    /// be read, else the clearer one of the scheme's own two. (The blend makes Rosé Pine Dawn's text as dark
+    /// as its block, and Gruvbox's headings nearly as light.)
+    pub fn letterUnder(t: *const Theme, color: Color) Color {
+        const block = t.blockOver(t.current);
+        const blended = t.blockOver(color);
+        if (contrast(blended, block) >= readable) return blended;
+        return if (contrast(t.bg, block) > contrast(t.text, block)) t.bg else t.text;
+    }
+
     /// The colour of a part of Markdown.
     pub fn tone(t: *const Theme, which: Tone) Color {
         return switch (which) {
@@ -83,6 +92,23 @@ pub const Theme = struct {
         return t.bg.mix(t.text, 0.16);
     }
 };
+
+/// The least contrast a letter needs (WCAG 2, for large text and signs).
+const readable = 3;
+
+/// How far apart two colours are to the eye, from 1 to 21 (WCAG 2).
+fn contrast(a: Color, b: Color) f32 {
+    const x = lightness(a);
+    const y = lightness(b);
+    return (@max(x, y) + 0.05) / (@min(x, y) + 0.05);
+}
+
+fn lightness(c: Color) f32 {
+    var sum: f32 = 0;
+    for ([_]f32{ c.r, c.g, c.b }, [_]f32{ 0.2126, 0.7152, 0.0722 }) |v, share|
+        sum += share * if (v <= 0.04045) v / 12.92 else std.math.pow(f32, (v + 0.055) / 1.055, 2.4);
+    return sum;
+}
 
 fn hex(h: u24) Color {
     return .hex(h);
@@ -262,4 +288,12 @@ test "the block cursor over Gruvbox's active line is the reference's difference 
     // Over the text colour itself only the 18% stays: the letter under the block goes dark.
     const g = gruvbox.blockOver(gruvbox.text);
     try std.testing.expectApproxEqAbs(gruvbox.text.r * 0.18, g.r, 0.001);
+}
+
+test "the letter under the block cursor can be read in every scheme" {
+    for (all) |t| for (std.enums.values(Tone)) |which| {
+        const letter = t.letterUnder(t.tone(which));
+        errdefer std.debug.print("{s}, {s}\n", .{ t.id, @tagName(which) });
+        try std.testing.expect(contrast(letter, t.blockOver(t.current)) >= readable);
+    };
 }

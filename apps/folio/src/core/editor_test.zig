@@ -543,3 +543,45 @@ test "the app's own `:` commands come back with their argument, shortened as Vim
         try testing.expect(e.idle());
     }
 }
+
+test "a word put in after an indent goes there, not into the line below" {
+    for ([_]bool{ true, false }) |vim_keys| {
+        var f: Fixture = try .init("    a\nbbb\n");
+        defer f.deinit();
+        const e = &f.ed;
+        f.shared.vim_keys = vim_keys;
+        try e.vimChanged();
+        if (vim_keys) _ = try e.input(.{ .text = "A" }) else _ = try e.input(.named(.end));
+        _ = try e.input(.named(.enter));
+        try testing.expectEqualStrings("    a\n    \nbbb\n", f.text());
+        try e.insertWord("#sea");
+        try testing.expectEqualStrings("    a\n    #sea\nbbb\n", f.text());
+        try testing.expectEqual(14, e.cursor);
+    }
+}
+
+test "the next match is selected right, also when an indent goes on the way" {
+    var f: Fixture = try .init("    a\nxx sea\n");
+    defer f.deinit();
+    const e = &f.ed;
+    f.shared.vim_keys = false;
+    try e.vimChanged();
+    try f.shared.needle.appendSlice(gpa, "sea");
+    _ = try e.input(.named(.end));
+    _ = try e.input(.named(.enter));
+    _ = try e.input(.chord('g', .{ .ctrl = true }));
+    try testing.expectEqualStrings("    a\n\nxx sea\n", f.text());
+    const r = e.selection().?;
+    try testing.expectEqualStrings("sea", f.doc.slice(r));
+}
+
+test "a task made on a new line keeps the indent the line got" {
+    var f: Fixture = try .init("- a\n    - [ ] b\nc\n");
+    defer f.deinit();
+    const e = &f.ed;
+    _ = try e.input(.{ .text = "jA" });
+    _ = try e.input(.named(.enter));
+    try testing.expectEqual(null, e.hold());
+    try testing.expectEqualStrings("- a\n    - [ ] b\n    \nc\n", f.text());
+    try testing.expectEqual(20, e.cursor);
+}

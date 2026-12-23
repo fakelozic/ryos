@@ -222,7 +222,7 @@ fn open(a: *App, ref: Reader.LinkRef) void {
 }
 
 fn noMemory(a: *App) void {
-    a.say(.err, "E342: OutOfMemory", .{});
+    a.say(.err, "E342: Out of memory", .{});
 }
 
 /// Goes where a link says. A page is only opened, and a file outside the folder only shown, once the person
@@ -291,7 +291,7 @@ pub fn answered(a: *App, choice: App.Choice) void {
     switch (choice) {
         .yes => if (link.web) {
             const f = a.open_fn orelse return;
-            f(a.io, link.to) catch |err| a.say(.err, "No program opened the link ({s})", .{@errorName(err)});
+            f(a.env, link.to) catch |err| a.say(.err, "No program opened the link ({s})", .{@errorName(err)});
         } else show(a, link.to, link.heading),
         .no => copyWords(a, link.to),
         .cancel => {},
@@ -299,15 +299,15 @@ pub fn answered(a: *App, choice: App.Choice) void {
 }
 
 /// Opens an address with the program the desktop has for it. It isn't waited for: `setsid -f` leaves at once.
-pub fn openAddress(io: std.Io, address: []const u8) anyerror!void {
-    var child = try std.process.spawn(io, .{
-        .argv = &.{ "setsid", "-f", "xdg-open", address },
-        .stdin = .ignore,
-        .stdout = .ignore,
-        .stderr = .ignore,
-    });
-    const end = try child.wait(io);
-    if (end != .exited or end.exited != 0) return error.NotStarted;
+/// zui starts it without the signals folio blocks for itself: a browser that had them blocked couldn't be stopped.
+pub fn openAddress(env: sys.Environ, address: []const u8) anyerror!void {
+    const spawn = zui.os.spawn;
+    const setsid = spawn.onPath(env, "setsid") orelse return error.NoSetsid;
+    const opener = spawn.onPath(env, "xdg-open") orelse return error.NoXdgOpen;
+    var buf: [8192]u8 = undefined;
+    const to = std.fmt.bufPrintSentinel(&buf, "{s}", .{address}, 0) catch return error.TooLong;
+    const pid = try spawn.spawn(setsid.z(), &.{ "setsid", "-f", opener.z(), to }, .{ .environ = env });
+    if (!(try spawn.wait(pid)).success()) return error.NotStarted;
 }
 
 /// "https" of "https://…". Null for a file.

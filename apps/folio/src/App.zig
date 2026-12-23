@@ -215,7 +215,7 @@ column_of: struct { tab: u32 = 0, version: u64 = 0, cursor: usize = std.math.max
 /// The link a question is about.
 asked_link: ?reading.Asked = null,
 /// Opens an address in another program. Null in tests: nothing does.
-open_fn: ?*const fn (io: Io, address: []const u8) anyerror!void = null,
+open_fn: ?*const fn (env: sys.Environ, address: []const u8) anyerror!void = null,
 /// The place the finder jumped to, marked for a moment.
 found: ?Found = null,
 /// There is no folder to show: one is asked for once nothing is left to offer.
@@ -361,7 +361,7 @@ pub fn useState(a: *App, env: sys.Environ) void {
 /// a modified window: "notes.txt * — KWrite"). Review A13.
 pub fn title(a: *const App, buf: []u8) []const u8 {
     const mark = if (a.tab.doc.dirty()) " *" else "";
-    return std.fmt.bufPrint(buf, "{s}{s} \u{2014} folio", .{ a.tab.name, mark }) catch "folio";
+    return std.fmt.bufPrint(buf, "{f}{s} \u{2014} folio", .{ std.unicode.fmtUtf8(a.tab.name), mark }) catch "folio";
 }
 
 /// Says something in the status bar.
@@ -416,7 +416,7 @@ pub fn relay(a: *App) void {
 }
 
 pub fn toggleFiles(a: *App) void {
-    if (a.tree == null) return a.say(.info, "Open a folder first: Ctrl O", .{});
+    if (a.tree == null) return a.say(.info, "Open a folder first: the menu has it", .{});
     // Someone who asks for the files in focus mode wants to see them.
     if (a.focus) {
         a.focus = false;
@@ -529,8 +529,9 @@ pub fn paint(a: *App, list: *draw.List) !void {
         },
         .label = t.label,
         // As in a browser: where the link under the pointer goes.
-        .message = if (address.len > 0) address else ed.message.text(),
-        .trouble = address.len == 0 and ed.message.kind == .err,
+        .address = address,
+        .message = ed.message.text(),
+        .trouble = ed.message.kind == .err,
         .family = t.family,
         .words = t.words.count(),
         .kind = t.kind,
@@ -690,11 +691,15 @@ fn run(a: *App, in: core.Input) void {
 }
 
 fn hold(a: *App, in: core.Input) void {
+    a.holdAt(a.queue.items.len, in);
+}
+
+fn holdAt(a: *App, at: usize, in: core.Input) void {
     const mine: core.Input = switch (in) {
         .text => |t| .{ .text = a.gpa.dupe(u8, t) catch return a.noMemory() },
         .key => in,
     };
-    a.queue.append(a.gpa, mine) catch {
+    a.queue.insert(a.gpa, at, mine) catch {
         if (mine == .text) a.gpa.free(mine.text);
         a.noMemory();
     };
@@ -744,7 +749,7 @@ pub fn finishPaste(a: *App) bool {
 }
 
 fn noMemory(a: *App) void {
-    a.say(.err, "E342: OutOfMemory", .{});
+    a.say(.err, "E342: Out of memory", .{});
     a.after(true);
 }
 
@@ -754,8 +759,8 @@ fn give(a: *App, in: core.Input) void {
     const opened = a.seen_now.opened;
     while (true) {
         const ed = &a.tab.ed;
-        const got = ed.step(left) catch |err| {
-            ed.say(.err, "E342: {s}", .{@errorName(err)});
+        const got = ed.step(left) catch {
+            ed.say(.err, "E342: Out of memory", .{});
             break;
         };
         switch (got.effect) {
@@ -769,8 +774,8 @@ fn give(a: *App, in: core.Input) void {
         if (got.rest.len == 0 or a.seen_now.opened != opened or a.quit) break;
         left = .{ .text = got.rest };
         if (a.waiting != null) {
-            // Ahead of anything else that waits: there is nothing yet.
-            a.hold(left);
+            // Ahead of anything else that waits.
+            a.holdAt(0, left);
             break;
         }
     }
@@ -793,7 +798,7 @@ fn command(a: *App, c: Editor.Command) void {
         .next => files.step(a, 1),
         .previous => files.step(a, -1),
         .rename => if (words.len == 0) a.askRename() else files.rename(a, words) catch |err| a.say(.err, "{s}", .{files.nameTrouble(err)}),
-        .@"export" => if (words.len == 0) a.askExport() else files.exportCopy(a, words, c.force) catch |err| a.say(.err, "{s}", .{files.nameTrouble(err)}),
+        .@"export" => if (words.len == 0) a.askExport() else files.exportTo(a, words, c.force),
         .font => if (words.len == 0) a.openFonts() else if (Family.from(words)) |f| a.setFont(f) else a.say(.err, "There is no font {s}: jb, inter, geist or ubuntu", .{words}),
         .theme => if (words.len == 0) a.openThemes() else for (themes.all, 0..) |t, i| {
             if (std.ascii.eqlIgnoreCase(t.id, words) or std.ascii.eqlIgnoreCase(t.name, words)) break a.setTheme(i);
@@ -1043,7 +1048,9 @@ fn askPlaceholder(what: Ask.What) []const u8 {
 fn askNote(what: Ask.What) []const u8 {
     return switch (what) {
         .new => "Enter alone starts a note without a name.",
-        .save_as, .@"export", .rename => "",
+        .save_as => "Enter saves the note under this name.",
+        .@"export" => "Enter writes a copy there, and this note stays open.",
+        .rename => "Enter gives the file this name.",
     };
 }
 
@@ -1064,7 +1071,7 @@ fn questionText(a: *const App, q: Question, buf: []u8) []const u8 {
             var short: [4100]u8 = undefined;
             // The end of a long one is cut, not the part that says whose it is.
             const to = if (l.web) l.to else a.shortPath(l.to, &short);
-            var cut = @min(to.len, 60);
+            var cut = @min(to.len, 160);
             while (cut > 0 and cut < to.len and to[cut] & 0xc0 == 0x80) cut -= 1;
             break :t std.fmt.bufPrint(buf, "{s} {s}{s}?", .{ if (l.web) "Open" else "Outside this folder: open", to[0..cut], if (cut < to.len) "\u{2026}" else "" });
         },
@@ -1342,7 +1349,7 @@ fn menuItems(a: *const App, out: *[menu_order.len]Shell.Over.Menu.Item) []const 
         .find => .{ .name = "Find in notes", .hint = "Ctrl P" },
         .open_files => .{ .name = "Open files\u{2026}", .hint = "Ctrl O" },
         .open_folder => .{ .name = "Open folder\u{2026}" },
-        .@"export" => .{ .name = "Export copy" },
+        .@"export" => .{ .name = "Export copy\u{2026}" },
         .tag => .{ .name = "Insert tag\u{2026}", .hint = "Alt #" },
         .read => .{ .name = if (a.tab.reading) "Edit" else "Read", .hint = "Alt R" },
         .focus => .{ .name = "Focus", .hint = "Alt Z" },
@@ -1629,6 +1636,8 @@ fn tipText(a: *const App) []const u8 {
         .font => "Font of this file   Alt J",
         .zen => "Focus   Alt Z",
         .tab => |id| if (files.tabOf(a, id)) |t| t.label else "",
+        // Shown only where the name is cut.
+        .row => |r| if (a.tree) |*tree| if (r.version == tree.version and r.index < tree.rows.items.len) tree.rows.items[r.index].item().name else "" else "",
         .tab_close => "Close",
         else => "",
     };
