@@ -98,7 +98,7 @@ pub const Painter = struct {
         const d = pic.scale;
         const across = @as(f32, @floatFromInt(w)) / d;
         const span = @max(1, @as(f32, @floatFromInt(h)) / d - base - top);
-        const step = (across - 2 * pic.side) / @as(f32, @floatFromInt(pic.steps));
+        const step = stepOf(across, pic.side, @floatFromInt(pic.steps));
         // It slides by one step at most.
         const reach: usize = @intFromFloat(@max(0, @ceil(step * d)) + 1);
         const shift: usize = @min(reach, @as(usize, @intFromFloat(@max(0, @round(pic.shift)))));
@@ -315,6 +315,11 @@ pub const Painter = struct {
         }
     }
 };
+
+/// How wide a step is, logical pixels: never nothing, however narrow the window.
+pub fn stepOf(across: f32, side: f32, steps: f32) f32 {
+    return @max(0.01, across - 2 * side) / steps;
+}
 
 /// Where the line is, from the picture's top, in logical pixels.
 pub fn lineY(height: f32, part: f32) f32 {

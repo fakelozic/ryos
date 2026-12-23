@@ -127,7 +127,7 @@ fn heading(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, W: f32
 fn picture(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, r: Rect, edge: f32) ?usize {
     const m = &app.model;
     const steps: f32 = @floatFromInt(@max(1, s.steps));
-    const step = (r.w - 2 * edge) / steps;
+    const step = glow.stepOf(r.w, edge, steps);
     const h = ui.handle("glow", r);
     var at: ?usize = null;
     if ((h.hovered or h.held) and app.menu == null and app.dialog == null) if (ui.pointer) |p| if (p.x >= edge - 14 and p.x <= r.w - edge + 14 and m.now > 1) {
@@ -191,6 +191,8 @@ fn picture(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, r: Rec
     hash.update(std.mem.asBytes(&[_]u32{ pic.width, pic.height, pic.blank, pic.steps, @bitCast(shift), @bitCast(edge), ui.info.scale.per120, @intFromBool(pal.light), @backingInt(pal.warm) }));
     const now = hash.final() | 1;
     if (now != app.painted) {
+        // One that fails takes the pixels of the last one with it.
+        app.painted = 0;
         app.painter.paint(&pic) catch return null;
         app.painted = now;
         app.paints += 1;

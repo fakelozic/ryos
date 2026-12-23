@@ -1110,6 +1110,28 @@ test "a second is painted a few times while it slides, then not at all" {
     try testing.expectEqual(before + n, r.app.paints);
 }
 
+test "a picture there was no memory for doesn't spoil the one before it" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 20 });
+    defer r.deinit();
+    r.h.advance(ms(1500));
+    try r.p.frame();
+    const size = r.h.size;
+    const p = &r.app.painter;
+    const want = try testing.allocator.dupe(u32, p.pixels);
+    defer testing.allocator.free(want);
+    var none: std.testing.FailingAllocator = .init(testing.allocator, .{ .fail_index = 0 });
+    p.gpa = none.allocator();
+    try r.h.resize(.{ size[0] + 40, size[1] });
+    r.h.ui.refresh();
+    try r.p.frame();
+    p.gpa = testing.allocator;
+    try r.h.resize(size);
+    r.h.ui.refresh();
+    try r.p.frame();
+    try testing.expectEqualSlices(u32, want, p.pixels);
+}
+
 test "a click on the picture shows that second, everywhere, until it goes live again" {
     var r: Rig = .{};
     try r.start(.{ .name = "t" });
@@ -1173,7 +1195,7 @@ test "a window far too small is drawn all the same" {
     var r: Rig = .{};
     try r.start(.{ .name = "t", .mood = .served, .seconds = 8 });
     defer r.deinit();
-    for ([_][2]u32{ .{ 200, 700 }, .{ 40, 900 }, .{ 900, 30 }, .{ 1, 1 } }) |size| {
+    for ([_][2]u32{ .{ 200, 700 }, .{ 40, 900 }, .{ 36, 700 }, .{ 900, 30 }, .{ 1, 1 } }) |size| {
         try r.h.resize(size);
         for (std.enums.values(app_mod.Page)) |page| {
             r.app.goTo(page);
