@@ -14,7 +14,8 @@
 //! **Whole or not at all.** A copy is written under another name, synced, then renamed. Its first
 //! lines say how long the text is and give its hash, so a damaged one is never offered as good.
 //!
-//! **Gone** when the file is saved, undone to what is saved, or closed without saving.
+//! **Gone** when the file is saved, undone to what is saved, or closed without saving. Folio can die just
+//! after a save and before that, so each save first notes beside the copy what the file will hold (`saving`).
 
 const std = @import("std");
 const zui = @import("zui");
@@ -30,6 +31,7 @@ const Document = core.Document;
 const Recovery = @This();
 
 const magic = "folio recovery 1";
+const mark_magic = "folio saved 1";
 /// After a copy that couldn't be written, the next try.
 const again_ns: u64 = 5 * std.time.ns_per_s;
 
@@ -51,6 +53,8 @@ pub const Slot = struct {
     since: ?u64 = null,
     /// The worker is done with this slot once it has done this many jobs.
     ticket: u32 = 0,
+    /// How often the text was about to be saved. A copy says after how many of these it was made.
+    saves: u32 = 0,
 };
 
 /// A failed write, for the app to show.
@@ -175,6 +179,32 @@ pub fn busy(r: *const Recovery, s: *const Slot) bool {
     return s.id != 0 and !os.sync.Counter.reached(r.done.get(), s.ticket);
 }
 
+/// `doc` is about to be written to `path`: notes beside its copy what that file will hold then. If folio dies
+/// before `forget`, the copy from before the save isn't offered: restoring it would take newer words away.
+/// Without the note it is, which only asks once too often.
+pub fn saving(r: *Recovery, s: *Slot, doc: *const Document, path: []const u8) void {
+    if (!s.there) return;
+    r.mark(s, doc, path) catch return;
+    s.saves += 1;
+}
+
+fn mark(r: *Recovery, s: *const Slot, doc: *const Document, path: []const u8) !void {
+    const parts = doc.bytes(.{ .start = 0, .end = doc.len() });
+    const text = try std.fmt.allocPrint(r.gpa, mark_magic ++ "\nsaves {d}\nhash {x:0>16}\npath {f}\n", .{ s.saves + 1, core.disk.hash(&.{ if (doc.bom) "\xEF\xBB\xBF" else "", parts[0], parts[1] }), escape.Escaped{ .bytes = path } });
+    defer r.gpa.free(text);
+    const folder = r.folder.?;
+    const new = try sys.Path.join(&.{ folder.slice(), "saved.new" });
+    try sys.removeIfThere(new.z());
+    {
+        const fd = try sys.open(new.z(), .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .NOFOLLOW = true }, 0o600);
+        defer sys.close(fd);
+        try sys.writeAll(fd, text);
+    }
+    var buf: [24]u8 = undefined;
+    const to = try sys.Path.join(&.{ folder.slice(), std.fmt.bufPrint(&buf, "{d}.saved", .{s.id}) catch unreachable });
+    try sys.rename(new.z(), to.z());
+}
+
 /// The text is safe elsewhere, or not wanted: its copy goes.
 pub fn forget(r: *Recovery, s: *Slot) void {
     s.since = null;
@@ -215,7 +245,7 @@ fn holds(r: *Recovery, s: *const Slot, doc: *const Document) bool {
 
 fn store(r: *Recovery, s: *Slot, doc: *const Document, path: []const u8) !void {
     try r.start();
-    const head = try std.fmt.allocPrint(r.gpa, magic ++ "\npath {f}\n", .{escape.Escaped{ .bytes = path }});
+    const head = try std.fmt.allocPrint(r.gpa, magic ++ "\npath {f}\nsaves {d}\n", .{ escape.Escaped{ .bytes = path }, s.saves });
     errdefer r.gpa.free(head);
     const bom: []const u8 = if (doc.bom) "\xEF\xBB\xBF" else "";
     const parts = doc.bytes(.{ .start = 0, .end = doc.len() });
@@ -289,6 +319,18 @@ fn copyPath(folder: []const u8, id: u32) !sys.Path {
 fn removeCopy(r: *Recovery, id: u32) void {
     const folder = r.folder orelse return;
     const path = copyPath(folder.slice(), id) catch return;
+    removeWithMark(path);
+}
+
+/// Where the note `saving` makes for the copy at `copy` is.
+fn markPath(copy: []const u8) !sys.Path {
+    var buf: [4200]u8 = undefined;
+    return .from(try std.fmt.bufPrint(&buf, "{s}.saved", .{copy[0 .. copy.len - ".copy".len]}));
+}
+
+fn removeWithMark(copy: sys.Path) void {
+    sys.removeIfThere(copy.z()) catch return;
+    const path = markPath(copy.slice()) catch return;
     sys.removeIfThere(path.z()) catch {};
 }
 
@@ -369,6 +411,9 @@ pub const Found = struct {
     size: u64,
     /// When it was written (wall clock, ns).
     time: i64,
+    /// Its text was about to be saved after this copy was made: if this file has this hash, it was.
+    saved: ?struct { path: []u8, hash: u64 } = null,
+    saves: u32,
     /// Someone was asked about it, and wants to decide later.
     asked: bool = false,
 
@@ -407,6 +452,7 @@ pub const Left = struct {
     fn freeItem(l: *Left, f: Found) void {
         l.gpa.free(f.copy);
         l.gpa.free(f.path);
+        if (f.saved) |m| l.gpa.free(m.path);
     }
 
     /// The newest copy of the file at `path`.
@@ -422,7 +468,7 @@ pub const Left = struct {
     /// Deletes copy `i`: it isn't wanted, or its text is what the file holds.
     pub fn discard(l: *Left, i: usize) void {
         const f = l.items.orderedRemove(i);
-        if (sys.Path.from(f.copy)) |p| sys.removeIfThere(p.z()) catch {} else |_| {}
+        if (sys.Path.from(f.copy)) |p| removeWithMark(p) else |_| {}
         l.freeItem(f);
     }
 };
@@ -443,6 +489,7 @@ pub fn adopt(r: *Recovery, left: *Left, i: usize, s: *Slot, version: u64) void {
     s.version = version;
     s.there = true;
     s.since = null;
+    s.saves = f.saves;
     left.freeItem(left.items.orderedRemove(i));
 }
 
@@ -485,7 +532,8 @@ fn scanFolder(r: *Recovery, left: *Left, folder: sys.Path) !void {
             if (!std.mem.endsWith(u8, name, ".copy")) continue;
             any = true;
             const path = sys.Path.join(&.{ folder.slice(), name }) catch continue;
-            const found = r.look(path) catch continue orelse continue;
+            var found = r.look(path) catch continue orelse continue;
+            r.lookForMark(&found) catch {};
             left.items.append(r.gpa, found) catch {
                 left.freeItem(found);
                 return error.OutOfMemory;
@@ -518,20 +566,38 @@ fn look(r: *Recovery, path: sys.Path) !?Found {
     if (st.size < h.end or st.size - h.end != h.size) return null;
     const file = try escape.unescape(r.gpa, h.path);
     errdefer r.gpa.free(file);
-    return .{ .copy = try r.gpa.dupe(u8, path.slice()), .path = file, .hash = h.hash, .size = h.size, .time = print.mtime_ns };
+    return .{ .copy = try r.gpa.dupe(u8, path.slice()), .path = file, .hash = h.hash, .size = h.size, .time = print.mtime_ns, .saves = h.saves };
+}
+
+/// Reads what `saving` noted beside a copy, if that was after the copy.
+fn lookForMark(r: *Recovery, f: *Found) !void {
+    const path = try markPath(f.copy);
+    const all = try os.private_file.readAlloc(r.gpa, path.z(), 1 << 16, null);
+    defer r.gpa.free(all);
+    var lines = std.mem.splitScalar(u8, all, '\n');
+    var values: [4][]const u8 = undefined;
+    for (&values, [_][]const u8{ mark_magic, "saves ", "hash ", "path " }) |*v, start_text| {
+        const line = lines.next() orelse return;
+        if (!std.mem.startsWith(u8, line, start_text)) return;
+        v.* = line[start_text.len..];
+    }
+    if (try std.fmt.parseInt(u32, values[1], 10) <= f.saves) return;
+    const hash = try std.fmt.parseInt(u64, values[2], 16);
+    f.saved = .{ .path = try escape.unescape(r.gpa, values[3]), .hash = hash };
 }
 
 const Header = struct {
     /// As written: with its odd bytes escaped.
     path: []const u8,
+    saves: u32,
     size: usize,
     hash: u64,
     /// Where the text starts.
     end: usize,
 
     fn parse(all: []const u8) error{Damaged}!Header {
-        var h: Header = .{ .path = "", .size = 0, .hash = 0, .end = 0 };
-        const starts = [_][]const u8{ magic, "path ", "size ", "hash ", "" };
+        var h: Header = .{ .path = "", .saves = 0, .size = 0, .hash = 0, .end = 0 };
+        const starts = [_][]const u8{ magic, "path ", "saves ", "size ", "hash ", "" };
         for (starts, 0..) |start_text, i| {
             const nl = std.mem.findScalarPos(u8, all, h.end, '\n') orelse return error.Damaged;
             const line = all[h.end..nl];
@@ -540,8 +606,9 @@ const Header = struct {
             const value = line[start_text.len..];
             switch (i) {
                 1 => h.path = value,
-                2 => h.size = std.fmt.parseInt(usize, value, 10) catch return error.Damaged,
-                3 => h.hash = std.fmt.parseInt(u64, value, 16) catch return error.Damaged,
+                2 => h.saves = std.fmt.parseInt(u32, value, 10) catch return error.Damaged,
+                3 => h.size = std.fmt.parseInt(usize, value, 10) catch return error.Damaged,
+                4 => h.hash = std.fmt.parseInt(u64, value, 16) catch return error.Damaged,
                 else => if (value.len > 0) return error.Damaged,
             }
         }
@@ -560,7 +627,14 @@ fn removeFolder(folder: []const u8) void {
     var it: Entries = Entries.open((sys.Path.from(folder) catch return).z(), false) catch return;
     while (it.next()) |e| if (std.mem.endsWith(u8, e.name, ".copy")) return it.close();
     it.close();
-    for ([_][]const u8{ "new", "lock" }) |name| {
+    // Notes whose copy is gone.
+    it = Entries.open((sys.Path.from(folder) catch return).z(), false) catch return;
+    while (it.next()) |e| if (std.mem.endsWith(u8, e.name, ".saved")) {
+        const p = sys.Path.join(&.{ folder, e.name }) catch continue;
+        sys.removeIfThere(p.z()) catch {};
+    };
+    it.close();
+    for ([_][]const u8{ "new", "saved.new", "lock" }) |name| {
         const p = sys.Path.join(&.{ folder, name }) catch return;
         sys.removeIfThere(p.z()) catch return;
     }
@@ -783,17 +857,17 @@ test "damaged copies and odd names in the folder are left out" {
     try dir.createDirPath(io, "folio/recovery/1-x");
     try dir.createDirPath(io, "folio/recovery/empty");
     try dir.writeFile(io, .{ .sub_path = "folio/recovery/file", .data = "" });
-    const good = "folio recovery 1\npath /a%20b\nsize 3\nhash " ++ comptime std.fmt.comptimePrint("{x:0>16}", .{std.hash.Wyhash.hash(0, "abc")}) ++ "\n\nabc";
+    const good = "folio recovery 1\npath /a%20b\nsaves 0\nsize 3\nhash " ++ comptime std.fmt.comptimePrint("{x:0>16}", .{std.hash.Wyhash.hash(0, "abc")}) ++ "\n\nabc";
     const files = [_][2][]const u8{
         .{ "lock", "" },
         .{ "1.copy", good },
         .{ "2.copy", good[0 .. good.len - 1] },
         .{ "3.copy", "" },
-        .{ "4.copy", "folio recovery 1\npath %4\nsize 0\nhash 0\n\n" },
-        .{ "5.copy", "folio recovery 1\npath /\nsize 99999999999999999999999\nhash 0\n\n" },
+        .{ "4.copy", "folio recovery 1\npath %4\nsaves 0\nsize 0\nhash 0\n\n" },
+        .{ "5.copy", "folio recovery 1\npath /\nsaves 0\nsize 99999999999999999999999\nhash 0\n\n" },
         .{ "6.copy", good[0 .. good.len - 3] ++ "abd" },
         .{ "7.txt", "?" },
-        .{ "8.copy", "folio recovery 1\npath /\nsize 18446744073709551615\nhash 0\n\nabc" },
+        .{ "8.copy", "folio recovery 1\npath /\nsaves 0\nsize 18446744073709551615\nhash 0\n\nabc" },
     };
     for (files) |f| {
         var buf: [100]u8 = undefined;

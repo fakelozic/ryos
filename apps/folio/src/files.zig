@@ -496,6 +496,7 @@ fn nameIt(a: *App, words: []const u8, options: disk.SaveOptions) !void {
     const state = t.doc.state;
     var own: disk.Report = .{};
     const report = options.report orelse &own;
+    if (a.recovery) |*rec| rec.saving(&t.copy, &t.doc, full);
     const id = a.save_fn(a.io, a.gpa, a.dir, full, &t.doc, null, .{ .force = options.force, .report = report }) catch |err| return switch (err) {
         error.ChangedOnDisk => error.AlreadyExists,
         else => err,
@@ -637,6 +638,7 @@ fn write(a: *App, t: *Tab, force: bool) Wrote {
     const state = t.doc.state;
     const new = t.identity == null;
     var report: disk.Report = .{};
+    if (a.recovery) |*rec| rec.saving(&t.copy, &t.doc, t.full);
     const id = a.save_fn(a.io, a.gpa, a.dir, t.path, &t.doc, t.identity, .{ .force = force, .report = &report }) catch |err| {
         if (err == error.ChangedOnDisk) {
             // Deleted: there is nothing of anyone's to lose.
@@ -644,6 +646,12 @@ fn write(a: *App, t: *Tab, force: bool) Wrote {
                 lost(a, t);
                 return write(a, t, force);
             }
+            // The other program wrote the very same text: there is nothing to choose.
+            const now = disk.identify(a.io, a.gpa, a.dir, t.path) catch null;
+            if (now) |id| if (id.hash == hashOf(t)) {
+                saved(a, t, id, state, false, &report);
+                return .yes;
+            };
             a.say(.err, "\"{s}\" was not written", .{t.name});
             a.askQuestion(.changed);
             return .asks;
@@ -1142,6 +1150,12 @@ fn gone(a: *App, t: *const Tab) bool {
     return if (disk.untouched(a.gpa, a.dir, t.path, &t.identity.?)) |_| false else |err| err == error.FileNotFound;
 }
 
+/// Of the bytes a save writes.
+fn hashOf(t: *const Tab) u64 {
+    const body = t.doc.bytes(.{ .start = 0, .end = t.doc.len() });
+    return disk.hash(&.{ if (t.doc.bom) "\xEF\xBB\xBF" else "", body[0], body[1] });
+}
+
 /// Looks whether another program changed `t`'s file, or took it away.
 fn look(a: *App, t: *Tab) void {
     if (t.asleep or t.path.len == 0) return;
@@ -1169,9 +1183,7 @@ fn look(a: *App, t: *Tab) void {
     const o = &found.file;
     // Untouched since it was the same as the file, or since there was no file.
     const untouched = if (t.identity != null) !t.doc.dirty() else t.doc.state == t.absent;
-    const body = t.doc.bytes(.{ .start = 0, .end = t.doc.len() });
-    const same = disk.hash(&.{ if (t.doc.bom) "\xEF\xBB\xBF" else "", body[0], body[1] }) == o.identity.hash;
-    if (same) {
+    if (hashOf(t) == o.identity.hash) {
         t.identity = o.identity;
         t.told_changed = false;
         t.doc.markSaved(t.doc.state);
@@ -1204,18 +1216,21 @@ pub fn offer(a: *App) void {
             break;
         };
         const f = &left.items.items[i];
-        if (f.path.len > 0) if (disk.identify(a.io, a.gpa, a.dir, f.path)) |id| {
-            if (id.hash == f.hash) {
-                left.discard(i);
-                continue;
-            }
-        } else |_| {};
+        if ((f.path.len > 0 and holds(a, f.path, f.hash)) or (if (f.saved) |m| holds(a, m.path, m.hash) else false)) {
+            left.discard(i);
+            continue;
+        }
         return a.askQuestion(.{ .restore = i });
     }
     if (!a.asks_folder) return;
     a.asks_folder = false;
     // Not over a text that just came back.
     if (a.tab.blank()) a.browse(.folder);
+}
+
+/// Whether the file at `path` is the text with this hash.
+fn holds(a: *App, path: []const u8, hash: u64) bool {
+    return if (disk.identify(a.io, a.gpa, a.dir, path)) |id| id.hash == hash else |_| false;
 }
 
 /// Copy `i` was asked about, and with it older ones of the same file.

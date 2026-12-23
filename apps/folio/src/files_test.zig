@@ -1605,3 +1605,82 @@ test "a name that isn't UTF-8 opens, and the window's title is text all the same
     try testing.expectEqualStrings("caf\u{fffd}.md \u{2014} folio", w.app.title(&buf));
     try w.frame();
 }
+
+/// Folio dies in the middle of a save: with the file written, or before that.
+const Dying = struct {
+    fn after(io: std.Io, g: std.mem.Allocator, dir: std.Io.Dir, path: []const u8, doc: *const core.Document, expected: ?disk.Identity, options: disk.SaveOptions) disk.SaveError!disk.Identity {
+        _ = try disk.save(io, g, dir, path, doc, expected, options);
+        return error.InputOutput;
+    }
+    fn before(_: std.Io, _: std.mem.Allocator, _: std.Io.Dir, _: []const u8, _: *const core.Document, _: ?disk.Identity, _: disk.SaveOptions) disk.SaveError!disk.Identity {
+        return error.InputOutput;
+    }
+};
+
+test "a copy older than a save isn't offered when folio died before it could take it away" {
+    // A file, then a text that gets its name by the save.
+    for ([_][]const u8{ ":w\r", ":w new.md\r" }, 0..) |line, i| {
+        var w: World = undefined;
+        try w.init(&pines);
+        defer w.deinit();
+        try w.start(.{ .folder = "" });
+        if (i == 0) _ = w.app.openFile("home/todo.txt") else w.keys(":enew\r\x1b");
+        w.keys("ione \x1b");
+        w.wait();
+        w.keys("itwo \x1b");
+        w.app.save_fn = Dying.after;
+        w.keys(line);
+        try testing.expect(w.app.tab.doc.dirty());
+        try w.start(.{ .folder = "" });
+        try testing.expect(w.app.over == .none);
+        try testing.expectEqual(0, w.app.left.?.items.items.len);
+        _ = w.app.openFile(if (i == 0) "home/todo.txt" else "home/new.md");
+        const text = w.app.tab.doc.slice(.{ .start = 0, .end = 8 });
+        try testing.expectEqualStrings("onetwo  ", text);
+    }
+}
+
+test "a copy is offered when the save after it didn't get through, or another program wrote the file since" {
+    for (0..2) |i| {
+        var w: World = undefined;
+        try w.init(&pines);
+        defer w.deinit();
+        try w.start(.{ .folder = "" });
+        _ = w.app.openFile("home/todo.txt");
+        w.keys("ione \x1b");
+        w.wait();
+        w.app.save_fn = if (i == 0) Dying.before else Dying.after;
+        w.keys(":w\r");
+        w.stop();
+        if (i == 1) try w.write("todo.txt", "theirs\n");
+        try w.start(.{ .folder = "" });
+        try testing.expect(w.app.over == .question and w.app.over.question.about == .restore);
+        w.keys("r");
+        try testing.expectEqualStrings("one ", w.app.tab.doc.slice(.{ .start = 0, .end = 4 }));
+        // Its copy came along, and the next save counts from there.
+        w.keys("itwo \x1b");
+        w.app.save_fn = Dying.after;
+        w.keys(":w!\r");
+        try w.start(.{ .folder = "" });
+        try testing.expect(w.app.over == .none);
+    }
+}
+
+test "saving over the very same text from another program asks nothing" {
+    var w: World = undefined;
+    try w.init(&pines);
+    defer w.deinit();
+    try w.start(.{ .folder = "" });
+    try w.write("same.md", "a\n");
+    _ = w.app.openFile("home/same.md");
+    w.keys("ib\x1b");
+    try w.write("same.md", "ba\n");
+    w.keys(":w\r");
+    try testing.expect(w.app.over == .none and !w.app.tab.doc.dirty());
+    w.keys("ic\x1b:w\r");
+    try testing.expect(w.app.over == .none and !w.app.tab.doc.dirty());
+    // Another text is asked about, as before.
+    try w.write("same.md", "other\n");
+    w.keys("id\x1b:w\r");
+    try testing.expect(w.app.over == .question and w.app.over.question.about == .changed);
+}
