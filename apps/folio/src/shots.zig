@@ -67,6 +67,7 @@ const shots = [_]Shot{
     .{ .name = "fonts-1280x800", .size = .{ 1280, 800 }, .setup = pickFont, .folder = true },
     .{ .name = "help-1280x800", .size = .{ 1280, 800 }, .setup = help, .folder = true },
     .{ .name = "open-1280x800", .size = .{ 1280, 800 }, .setup = browse, .folder = true },
+    .{ .name = "themes-first-1280x800", .size = .{ 1280, 800 }, .setup = themes, .folder = true },
     .{ .name = "new-1280x800", .size = .{ 1280, 800 }, .setup = newNote, .folder = true },
     .{ .name = "search-1280x800", .size = .{ 1280, 800 }, .setup = search, .folder = true },
     .{ .name = "tags-1280x800", .size = .{ 1280, 800 }, .setup = tagList, .folder = true },
@@ -194,8 +195,12 @@ fn menu(a: *App) !void {
     try rest(a, .{ .item = 3 });
 }
 
-fn pickTheme(a: *App) !void {
+fn themes(a: *App) !void {
     try enter(a, ":colo");
+}
+
+fn pickTheme(a: *App) !void {
+    try themes(a);
     for (0..5) |_| a.key(&.{ .key = .down, .state = .pressed, .sym = zui.input.keys.keysym.down, .serial = 2 });
 }
 

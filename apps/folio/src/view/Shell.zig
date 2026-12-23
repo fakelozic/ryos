@@ -140,7 +140,7 @@ pub const Over = union(enum) {
         picked: ?usize,
         pub const Item = struct { name: []const u8, hint: []const u8 = "" };
     };
-    /// `initial` has the check mark, `picked` is shown now.
+    /// `initial` is in use and has the line in front, `picked` is shown now.
     pub const Picker = struct { initial: usize, picked: usize };
     pub const Question = struct {
         title: []const u8,
@@ -848,10 +848,9 @@ fn pickerRow(p: *const Pen, box: Rect, k: Over.Picker, i: usize) !PickerRow {
     const r: Rect = .{ .x = box.x + 5, .y = box.y + 5 + @as(f32, @floatFromInt(i)) * h, .w = box.w - 10, .h = h };
     try element(p.list, .item, i);
     if (k.picked == i) try p.curved(r, 4, p.t.current);
-    const x = r.x + 0.8 * em;
-    if (k.initial == i) try p.icon(.check, x, r.y, h, icon_em * em, p.t.accent);
+    if (k.initial == i) try p.list.box(.{ .x = r.x, .y = r.y + 0.21 * h, .w = 2, .h = 0.58 * h }, .{ .radius = 1, .fill = p.t.accent }, null);
     try p.s.zone(.{ .item = @intCast(i) }, r);
-    return .{ .r = r, .x = x + 1.25 * em + 0.7 * em, .color = if (k.initial == i) p.t.accent else p.t.text };
+    return .{ .r = r, .x = r.x + 0.9 * em, .color = if (k.initial == i) p.t.accent else p.t.text };
 }
 
 fn pickerHeight(em: f32, n: usize) f32 {
@@ -861,7 +860,7 @@ fn pickerHeight(em: f32, n: usize) f32 {
 fn paintThemes(p: *const Pen, k: Over.Picker) !void {
     const m = p.m;
     const em = m.small;
-    const w = @min(264, 0.94 * m.width);
+    const w = @min(240, 0.94 * m.width);
     const box: Rect = .{ .x = m.width - m.inset - w, .y = menuTop(m), .w = w, .h = pickerHeight(em, theme_mod.all.len) };
     try sheet(p, box, light);
     for (theme_mod.all, 0..) |t, i| {
@@ -881,7 +880,7 @@ fn paintThemes(p: *const Pen, k: Over.Picker) !void {
 fn paintFonts(p: *const Pen, k: Over.Picker) !void {
     const m = p.m;
     const em = m.small;
-    const w = std.math.clamp(16 * em, 185, 245);
+    const w = std.math.clamp(14 * em, 165, 220);
     const h = pickerHeight(em, Family.count);
     const focus = m.parts.focus;
     const right: f32 = if (focus) 8 else if (m.width <= metrics.narrow) 6 else std.math.clamp(0.16 * m.width, 6, 11 * em);
