@@ -459,10 +459,16 @@ pub const About = struct {
         const now = facts_mod.One.at(o.path, false) catch |err| return v.fail(err);
         o.mode = now.mode;
         o.changed = now.changed;
-        if (now.mode == before and mode != before & 0o7777) v.note = "This disk has no permissions of its own";
+        if (now.mode == before and mode != before & 0o7777) v.note = "This drive ignores permission changes";
     }
     fn fail(v: *About, err: anyerror) void {
-        v.note = if (err == error.Denied) "You can’t change this" else if (err == error.ReadOnly) "This disk can only be read" else if (err == error.NotFound) "It isn’t there any more" else if (err == error.Changed) "It was replaced by another file" else "It couldn’t be changed";
+        v.note = switch (err) {
+            error.Denied => "Permission denied",
+            error.ReadOnly => "This drive is read-only",
+            error.NotFound => "Item no longer exists",
+            error.Changed => "Item replaced. Reopen Details.",
+            else => "Couldn’t change permissions",
+        };
     }
 
     fn inside(v: *About) !void {
@@ -486,7 +492,7 @@ pub const About = struct {
                 _ = s.done.pop();
             },
             .inside => |j| j.start(true) catch {
-                v.note = "It couldn’t be changed back";
+                v.note = "Couldn’t restore permissions";
             },
         }
     }
@@ -889,7 +895,7 @@ const Pen = struct {
         if (f.kind == .link) {
             const from = p.write(body, r.x, y + row_h / 2, p.c.secondary, "Points to", null) + 16;
             y += 3.5 + 18 * p.path(.{ .x = r.x + from, .y = y + 3.5, .w = r.w - from }, ink, f.target) + 3.5;
-            p.row(r, &y, "Original", if (f.original) |*o| (if (o.is(linux.S.IFDIR)) "Found" else try a.print("Found, {s}", .{list.size(&buf, o.size)})) else "Missing", "", ink);
+            p.row(r, &y, "Target", if (f.original) |*o| (if (o.is(linux.S.IFDIR)) "Found" else try a.print("Found, {s}", .{list.size(&buf, o.size)})) else "Missing", "", ink);
         } else {
             const size: [2]u64 = if (s.walks) .{ weight.size, weight.blocks } else f.total();
             // Until all of it is counted the number still grows.
@@ -905,7 +911,7 @@ const Pen = struct {
             if (f.free) |n| p.row(r, &y, "Free space", list.size(&buf, n), "", ink);
             if (f.kind == .file) try p.kindRows(r, &y, more);
         }
-        p.row(r, &y, "Where", f.where, "", ink);
+        p.row(r, &y, "Location", f.where, "", ink);
         if (f.kind == .many) {
             var span: [2]i64 = .{ one.modified, one.modified };
             for (f.all) |*o| span = .{ @min(span[0], o.modified), @max(span[1], o.modified) };
@@ -918,8 +924,8 @@ const Pen = struct {
         if (f.kind == .link) {
             p.cut(r, &y);
             if (f.original == null) {
-                _ = p.block(body, .{ .x = r.x, .y = y + 4, .w = r.w }, 19, 3, p.c.secondary, "The original was moved or deleted, so this symlink no longer works.", false);
-            } else _ = try p.button(r.x, y + 15, "Show details of the original", null, .original);
+                _ = p.block(body, .{ .x = r.x, .y = y + 4, .w = r.w }, 19, 3, p.c.secondary, "Buzz can’t reach the target of this link. Check the path above.", false);
+            } else _ = try p.button(r.x, y + 15, "Show target details", null, .original);
         } else if (f.media) {
             p.cut(r, &y);
             try p.metadata(r, y, more);
@@ -939,7 +945,7 @@ const Pen = struct {
             if (p.shape()) |s| p.row(r, y, "Dimensions", try p.a.print("{d} × {d}", .{ s[0], s[1] }), "", p.c.ink) else if (p.v.thumbs == null or !p.v.thumbs.?.hopeless(f.first().path, f.first().modified, f.first().size)) p.row(r, y, "Dimensions", "", "", p.c.ink);
         }
         if (isProgram(f.mime)) {
-            if (more == null or more.?.package.len > 0) p.row(r, y, "Comes with", if (more) |m| m.package else "", "", p.c.ink);
+            if (more == null or more.?.package.len > 0) p.row(r, y, "Package", if (more) |m| m.package else "", "", p.c.ink);
         } else p.row(r, y, "Opens with", if (more) |m| (if (m.opens.len > 0) m.opens else "None") else "", "", p.c.ink);
     }
 
@@ -973,7 +979,7 @@ const Pen = struct {
     fn space(p: Pen, r: Rect, y: *f32, w: *const facts_mod.Weight) void {
         const t = p.v.weighed.value(p.v.now);
         p.cut(r, y);
-        _ = p.write(title, r.x, y.* + row_h / 2, p.c.ink.withAlpha(t), "What takes up space", null);
+        _ = p.write(title, r.x, y.* + row_h / 2, p.c.ink.withAlpha(t), "Space by file type", null);
         y.* += row_h;
         var parts: [4]facts_mod.Weight.Part = undefined;
         var buf: [32]u8 = undefined;
@@ -1001,14 +1007,14 @@ const Pen = struct {
         try p.letters(r.x, y + 10.5);
         y += 28;
         if (f.kind == .link) {
-            _ = p.write(body, r.x, y + 9.5, p.c.label, "A symlink has no permissions of its own.", r.w);
-            _ = p.write(body, r.x, y + 28.5, p.c.label, if (f.original == null) "The original file is missing." else "The original file decides who can open it.", r.w);
-            if (f.original != null) _ = try p.button(r.x, y + 63, "Show details of the original", null, .original);
+            _ = p.write(body, r.x, y + 9.5, p.c.label, "The link uses its target’s permissions.", r.w);
+            _ = p.write(body, r.x, y + 28.5, p.c.label, if (f.original == null) "Buzz can’t reach the target." else "Open the target’s details to review access.", r.w);
+            if (f.original != null) _ = try p.button(r.x, y + 63, "Show target details", null, .original);
             return;
         }
         var buf: [256]u8 = undefined;
         const owner: ?[]const u8 = if (f.yours) null else if (one.uid == 0) "an administrator" else if (std.mem.eql(u8, f.owner, "nobody")) "its owner" else f.owner;
-        const say = if (f.mode()) |m| rights.say(&buf, w, m, f.you, owner) else if (f.yours) "These have different permissions." else "These have different permissions.\nOnly an administrator can edit them.";
+        const say = if (f.mode()) |m| rights.say(&buf, w, m, f.you, owner) else if (f.yours) "Permissions vary across this selection." else "Permissions vary across this selection.\nOnly an administrator can edit them.";
         var parts = std.mem.splitScalar(u8, say, '\n');
         while (parts.next()) |x| y += 19 * p.block(body, .{ .x = r.x, .y = y, .w = r.w }, 19, 2, p.c.label, x, false);
         y += 7;
@@ -1126,7 +1132,7 @@ const Pen = struct {
                 },
                 .inside => |j| {
                     const n = j.count.load(.monotonic);
-                    says = if (n == 0) "Everything inside was the same" else try p.a.print("Changed {s} item{s}", .{ try facts_mod.number(p.a, n), if (n == 1) "" else "s" });
+                    says = if (n == 0) "Permissions already matched" else try p.a.print("Changed {s} item{s}", .{ try facts_mod.number(p.a, n), if (n == 1) "" else "s" });
                 },
             }
         };
@@ -1182,19 +1188,19 @@ const Pen = struct {
         for (f.all) |*o| span = .{ @min(span[0], o.changed), @max(span[1], o.changed) };
         const Line = struct { []const u8, ?[]const u8, []const u8 };
         const lines = [_]Line{
-            .{ "File type", f.mime, "The type of file, as programs see it." },
-            .{ "Last change", if (many) try spread(a, span, now) else try facts_mod.moment(a, one.changed, now), "The last time anything changed: the contents, the name or the permissions." },
-            .{ "Inode", if (many) null else try a.print("{d}", .{one.ino}), "The file’s ID number on this disk." },
-            .{ "Hard links", if (many) null else try a.print("{d}", .{one.links}), "How many names this file has. Usually 1." },
-            .{ "Partition", f.partition, "The part of the disk where this is saved." },
-            .{ "File system", f.system, "The format of the disk. Compressed means files take up less space." },
-            .{ "Extra permissions", f.extra, "Permissions given to one specific person or group (ACL)." },
-            .{ "Attributes", f.attributes, "Special settings, such as a lock that stops anyone from changing the file." },
-            .{ "SELinux label", f.label, "A security label. It limits which programs can use this." },
-            .{ "Package", if (many) null else if (more) |m| m.package else " ", "The installed software this file came with." },
+            .{ "MIME type", f.mime, "Apps use this identifier to choose how to open a file." },
+            .{ "Last change", if (many) try spread(a, span, now) else try facts_mod.moment(a, one.changed, now), "When the contents or metadata last changed, including permissions (ctime)." },
+            .{ "Inode", if (many) null else try a.print("{d}", .{one.ino}), "This number identifies the item within its file system." },
+            .{ "Hard links", if (many) null else try a.print("{d}", .{one.links}), "The number of directory entries that refer to this inode." },
+            .{ "Mount", f.partition, "The device or source and the folder where it’s mounted." },
+            .{ "File system", f.system, "The file system type and any compression or read-only mount settings." },
+            .{ "Access list", f.extra, "Permissions for named users and groups in the access control list (ACL)." },
+            .{ "Attributes", f.attributes, "File system flags can restrict changes or control how data is stored." },
+            .{ "SELinux label", f.label, "SELinux uses this label to decide which programs can access the item." },
+            .{ "Package", if (many) null else if (more) |m| m.package else " ", "The installed package that supplied this file." },
         };
         var y = r.y + 13;
-        var tell: []const u8 = "Hover over a line to see what it means.";
+        var tell: []const u8 = "Hover over a row for an explanation.";
         for (lines, 0..) |l, i| {
             const value = l[1] orelse continue;
             const h: Hit = .{ .line = @intCast(i) };
@@ -1205,7 +1211,7 @@ const Pen = struct {
         }
         if (f.kind == .file and one.is(linux.S.IFREG)) {
             const mid = y + row_h / 2;
-            if (try p.lineRow(r, y, .{ .line = lines.len }, "SHA-256")) tell = "A fingerprint of the contents. Two identical files have the same one.";
+            if (try p.lineRow(r, y, .{ .line = lines.len }, "SHA-256")) tell = "Compare this checksum with the one published for your download.";
             if (sum) |x| {
                 const says = if (v.copied) "Copied" else "Copy";
                 const w = p.long(link, says);

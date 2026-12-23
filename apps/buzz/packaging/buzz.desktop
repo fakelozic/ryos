@@ -2,7 +2,7 @@
 Type=Application
 Name=Files
 GenericName=File Manager
-Comment=Look through folders
+Comment=Browse folders, preview files and manage permissions
 Exec=buzz %u
 Icon=buzz
 Terminal=false

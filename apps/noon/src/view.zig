@@ -51,7 +51,7 @@ pub fn view(ui: *Ui, app: *App) void {
     bar(ui, app, &pal, W);
 
     // What went wrong stays in sight until it is right again.
-    const wrong: []const u8 = if (app.store.failed) "Nothing can be saved, so new alarms won’t ring. Is the disk full?" else if (app.store.aside) "Your old alarms couldn’t be read. They are in ~/.local/share/noon/clock.unread" else "";
+    const wrong: []const u8 = if (app.store.failed) "Couldn’t save changes. New alarms may not ring." else if (app.store.aside) "Unreadable clock data kept in Noon’s data folder." else "";
     const strip: f32 = if (wrong.len > 0) 40 else 0;
     if (strip > 0) {
         look.element(ui, "wrong");

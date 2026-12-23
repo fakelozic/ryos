@@ -2,7 +2,7 @@
 Type=Application
 Name=Clock
 GenericName=Clock
-Comment=World times, alarms, a timer and a stopwatch
+Comment=Compare time zones, set alarms and use a timer or stopwatch
 Exec=noon
 Icon=noon
 Terminal=false

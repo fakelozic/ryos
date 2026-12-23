@@ -34,21 +34,22 @@ pub const Error = error{
 /// The end of "Couldn't copy x: …".
 pub fn say(err: anyerror) []const u8 {
     return switch (err) {
-        error.NotFound => "it isn't there any more",
+        error.NotFound => "the path no longer exists",
         error.Denied => "you don't have permission",
-        error.Exists => "there is one with that name already",
-        error.NoRoom => "the disk is full",
+        error.Exists => "that name is already in use",
+        error.NoRoom => "there isn’t enough free space",
         error.ReadOnly => "the disk is read-only",
         error.OtherDisk => "it's on another disk",
-        error.Busy => "something is using it",
+        error.Busy => "the item is in use",
         error.NotEmpty => "it isn't empty",
-        error.BadName => "that name doesn't work here",
+        error.BadName => "the name is too long or invalid",
         error.IntoItself => "a folder can't go inside itself",
-        error.TooBig => "the disk doesn't take files that big",
-        error.Changed => "it changed meanwhile",
-        error.Special => "it isn't a normal file",
-        error.OutOfMemory, error.TooManyOpen => "the computer ran out of memory",
-        else => "the disk gave an error",
+        error.TooBig => "the file exceeds the size limit",
+        error.Changed => "the item changed during the operation",
+        error.Special => "this file type isn’t supported",
+        error.OutOfMemory => "not enough memory",
+        error.TooManyOpen => "too many files are open",
+        else => "the file operation failed",
     };
 }
 

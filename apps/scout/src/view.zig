@@ -201,14 +201,14 @@ fn drawIcon(ui: *Ui, app: *App, pal: *const Pal, w: *const engine.Row, r: Rect) 
 fn nothing(ui: *Ui, app: *App, pal: *const Pal, r: Rect) void {
     look.element(ui, "nothing");
     const big, const small = switch (app.state) {
-        .broken => .{ "Search can't look right now.", "A part of it, scout-engine, is missing or stopped." },
+        .broken => .{ "Search is unavailable", "Check that scout-engine is installed next to scout." },
         else => blk: {
             // Nobody has answered yet; that takes a moment, and words would only flash by.
             if (!app.heard) return;
-            if (app.found_for.len == 0) break :blk .{ "What you open here comes first the next time.", "" };
+            if (app.found_for.len == 0) break :blk .{ "Open an item to see it here next time.", "" };
             // The names are only being read: the line below says so.
             if (app.state == .first_time) return;
-            break :blk .{ "Nothing found.", "Check the spelling, or type only part of the name." };
+            break :blk .{ "No matches", "Try a shorter name or check the spelling." };
         },
     };
     const mid = r.y + 118;
@@ -226,7 +226,7 @@ fn footer(ui: *Ui, app: *App, pal: *const Pal, r: Rect) void {
         return;
     }
     if (app.state == .first_time) {
-        _ = put(ui, s, "Reading the names of your files for the first time\u{2026}", x, mid, .left, r.w - 40, pal.txt);
+        _ = put(ui, s, "Indexing file names for the first time\u{2026}", x, mid, .left, r.w - 40, pal.txt);
         return;
     }
     if (app.rows.len == 0) return;

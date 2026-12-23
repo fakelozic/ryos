@@ -1,42 +1,82 @@
-# ryos
+# RyOS
 
-A personal desktop: Fedora Minimal + Hyprland (built from source) + a shell written in Zig:
-panel, launcher, notifications, lock screen and a Settings app, drawn to match
-`design/prototype.src.html`.
+RyOS is a personal Linux desktop built on Fedora Minimal and Hyprland. The Zig shell provides
+the panel, launcher, notifications, lock screen and Settings. The [desktop apps](#desktop-apps)
+build separately and can run in an existing Wayland session.
 
-Work in progress. See [PLAN.md](PLAN.md) and [docs/DE_CONTRACTS.md](docs/DE_CONTRACTS.md).
+The shell is in development. See the [desktop design](design/prototype.src.html),
+[plan](PLAN.md) and [desktop integration contracts](docs/DE_CONTRACTS.md).
 
-- Build: `zig build` (Zig 0.17), tests: `zig build test`. Needs the -devel packages of
-  libxkbcommon, pam, libpng, libjpeg-turbo, librsvg2 and cairo; app icons come from the icon
-  theme chosen in Settings (default Papirus-Dark: Fedora package papirus-icon-theme-dark;
-  else hicolor).
-- Fonts at run time: an emoji font (Fedora: google-noto-color-emoji-fonts), or Hyprland's own
-  dialogs and apps show boxes for emoji. Fedora Minimal and Cloud don't install one.
-- Try it nested: `scripts/nested.sh`
+## Desktop apps
 
-## Apps
+| App | Desktop name | What you can do |
+|---|---|---|
+| [Buzz](apps/buzz/README.md) | Files | Browse folders, preview files and inspect metadata and permissions with Alt+Enter. |
+| [Glance](apps/glance/README.md) | glance | Browse pictures in a folder, zoom in and rotate the view. |
+| [Tally](apps/tally/README.md) | Calculator | Switch between basic and scientific keys and reuse previous results. |
+| [Noon](apps/noon/README.md) | Clock | Compare time zones, set alarms, start a timer and track elapsed time. |
+| [Scout](apps/scout/README.md) | Search | Find apps, files and folders by name. On KDE, use Meta+Space with the desktop entry installed. |
+| [Folio](apps/folio/README.md) | Folio | Write Markdown and plain-text notes with or without Vim keys, search a folder of notes and read them without the markup. |
 
-Five apps for the desktop, each its own Zig package on [zui](https://github.com/fakelozic/zui)
-(each pins a zui commit in its `build.zig.zon`), built and tested apart from the shell: in the
-app's folder, `zig build -Doptimize=ReleaseSafe` and `zig build test`. They draw their own window
-corners, all the same shape, without a title bar.
+### Build one app
 
-- [`apps/buzz`](apps/buzz): files. Everyday folders at the side, or the folder above and a preview;
-  dark or light with the desktop. Thumbnails are made in a separate, locked-down process.
-  Details (Alt+Enter) has a window of its own: sizes, dates, metadata, permissions and more.
-  In a terminal, `buzz FOLDER` shows it and `buzz FILE` opens the file with its usual program;
-  `buzz --pick FILE` shows it in its folder.
-- [`apps/glance`](apps/glance): pictures ([README](apps/glance/README.md)).
-- [`apps/tally`](apps/tally): a calculator.
-- [`apps/noon`](apps/noon): the clock: world times, alarms, a timer and a stopwatch
-  ([README](apps/noon/README.md)). Alarms ring with the window closed, and nothing stays in memory.
-- [`apps/scout`](apps/scout): search: Meta+Space, a few letters, and the apps, files and folders
-  called that ([README](apps/scout/README.md)). The part that looks is written in Blood.
-- [`apps/folio`](apps/folio): a Vim-key editor for Markdown and plain-text notes, in progress
-  ([plan](apps/folio/PLAN.md)). It opens the file it's given: `folio FILE`.
+Use Zig 0.17.1. Each app pins [zui](https://github.com/fakelozic/zui) in its own
+`build.zig.zon`. From the repository root, try Buzz first.
 
-buzz, glance, tally, noon and scout use the desktop's fonts (KDE's choice, else fontconfig's defaults), and
-each has a `.desktop` file and icons in `packaging/`.
+```sh
+cd apps/buzz
+zig build -Doptimize=safe
+zig build test
+./zig-out/bin/buzz .
+```
 
-Fonts: Inter (SIL OFL 1.1) and JetBrains Mono Nerd Font (SIL OFL 1.1), licences in `assets/`.
-Code: GPL-3.0, see [LICENSE](LICENSE).
+For another app, change the directory and executable name. Keep the repository layout
+intact because Buzz imports Glance's image decoder. Scout also needs a
+[separately built search engine](apps/scout/engine/README.md).
+
+Buzz, Glance, Tally, Noon and Scout use the desktop's fonts, preferring KDE settings
+and falling back to fontconfig. Folio brings its own. Every app has a desktop entry
+and icons in its `packaging/` directory. Building an app leaves it in `zig-out/bin/`.
+
+## Build the shell
+
+From the repository root, install the development packages for libxkbcommon, PAM,
+libpng, libjpeg-turbo, librsvg2 and Cairo. Then run the shell build and tests.
+
+```sh
+zig build
+zig build test
+```
+
+The shell uses the icon theme selected in Settings. The default is Papirus-Dark
+(`papirus-icon-theme-dark` on Fedora), with hicolor as a fallback. Install an emoji
+font such as `google-noto-color-emoji-fonts` if emoji appear as boxes.
+
+### Shell commands
+
+The shell binary is `zig-out/bin/ryos`. Running it without arguments starts the shell.
+The following examples assume `ryos` is on your PATH.
+
+| Command | Action |
+|---|---|
+| `ryos settings` | Open Settings. Add `--new` to open another window. |
+| `ryos theme list` | List theme IDs. An asterisk marks the active theme. |
+| `ryos theme next` | Switch to the next theme. |
+| `ryos icon NAME 48` | Check how the current icon theme resolves a 48-pixel icon. |
+| `ryos launcher` | Toggle the launcher in a running shell. |
+| `ryos show-desktop` | Hide or restore windows on the current desktop. |
+
+### Try a nested desktop
+
+Build Hyprland with [scripts/hypr/build.sh](scripts/hypr/build.sh) first. From an
+existing Wayland session, run `scripts/nested.sh` to open RyOS in a window. Stop it
+with `systemctl --user stop ryos-nested.scope`.
+
+The nested session uses a separate home directory and session bus. The script clears
+its working directories on each launch. If you override `RYOS_NESTED` or
+`RYOS_NESTED_RUN`, use dedicated directories with nothing you need to keep.
+
+## Licence
+
+The code is [GPL-3.0](LICENSE). Inter and JetBrains Mono Nerd Font use the SIL Open
+Font License 1.1. See [assets](assets/) for the font licences.

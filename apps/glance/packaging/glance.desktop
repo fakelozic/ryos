@@ -2,7 +2,7 @@
 Type=Application
 Name=glance
 GenericName=Image Viewer
-Comment=Look at pictures
+Comment=View pictures, browse a folder and play animated GIFs
 Exec=glance %F
 Icon=glance
 Terminal=false

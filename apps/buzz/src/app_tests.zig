@@ -170,7 +170,7 @@ test "copy, cut, rename, new folder" {
     b.write("deep");
     b.key(.enter, false);
     b.settle();
-    try testing.expectEqualStrings("Couldn't rename trip: there is one with that name already", b.app.note[0..b.app.note_len]);
+    try testing.expectEqualStrings("Couldn't rename trip: that name is already in use", b.app.note[0..b.app.note_len]);
     // The folder itself goes: up to the next one there is.
     b.app.go(try r.at("docs/trip"), .new);
     _ = linux.unlinkat(cwd, try r.at("docs/trip"), linux.AT.REMOVEDIR);

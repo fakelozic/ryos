@@ -200,16 +200,16 @@ test "details: what was replaced or is gone isn't changed" {
     p.r.rest();
     _ = try fs.ok(linux.unlink(path));
     p.choose(2, 0);
-    try testing.expectEqualStrings("It isn’t there any more", p.r.v.note);
+    try testing.expectEqualStrings("Item no longer exists", p.r.v.note);
     _ = try fs.ok(linux.symlinkat("other", linux.AT.FDCWD, path));
     p.choose(2, 0);
-    try testing.expectEqualStrings("It was replaced by another file", p.r.v.note);
+    try testing.expectEqualStrings("Item replaced. Reopen Details.", p.r.v.note);
     try testing.expectEqual(0o644, (try fs.info(linux.AT.FDCWD, other)).mode & 0o777);
     // Another file of the same name, as many programs save.
     _ = try fs.ok(linux.rename(other, path));
     p.r.v.note = "";
     p.choose(2, 0);
-    try testing.expectEqualStrings("It was replaced by another file", p.r.v.note);
+    try testing.expectEqualStrings("Item replaced. Reopen Details.", p.r.v.note);
     try testing.expectEqual(0o644, try p.mode("a.txt"));
     try testing.expectEqual(0, p.r.v.subject.done.items.len);
     _ = p.r.v.press(.{ .tab = 0 });

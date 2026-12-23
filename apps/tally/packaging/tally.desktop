@@ -2,7 +2,7 @@
 Type=Application
 Name=Calculator
 GenericName=Calculator
-Comment=Type a sum, see the answer
+Comment=Calculate percentages, use scientific functions and reuse results
 Exec=tally
 Icon=tally
 Terminal=false

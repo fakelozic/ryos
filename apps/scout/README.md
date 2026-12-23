@@ -1,38 +1,55 @@
-# Scout, the search
+# Scout
 
-Press Meta+Space, type a few letters, and the apps, files and folders called that are there. In the
-menu it is called Search.
+Scout appears as **Search** in the app menu. On KDE, install the desktop entry to
+use **Meta+Space**. On other desktops, assign a shortcut to `scout`.
 
-- **Enter** opens what is picked, **Ctrl+Enter** shows it in its folder, **Esc** closes. So does
-  Meta+Space again, or a click somewhere else.
-- Several words may be anywhere in the name or in the folders above it: `zui readme`.
-- The first letters of an app's words do too (`vsc`), and a small slip is forgiven (`fierfox`).
-- What you open here comes first the next time, and is what you see before you type.
+Type part of an app, file or folder name. For example, `zui readme` can find a README
+inside a zui folder. Scout also recognises app initials such as `vsc` and allows
+small spelling mistakes such as `fierfox`.
 
-It looks for names only, not for words inside files, and only in your home folder. Hidden folders are
-left out (but not `~/.config`), and so is what programs make for themselves: `node_modules`, caches.
+| Keys | Action |
+|---|---|
+| Up or Down | Select a result |
+| Enter | Launch the app or open the item |
+| Ctrl+Enter | Show the selected item in its folder |
+| Esc or the launcher shortcut | Close Search |
 
-## How it is fast with nothing running
+Clicking outside the search panel also closes it. On GNOME, Scout opens in a small
+window. It uses [Buzz](../buzz/README.md) to open files and folders when available,
+with `xdg-open` as a fallback.
 
-With the card closed, no part of it stays in memory. It is two programs:
+## What gets searched
 
-- `scout` (Zig, with zui) is the card.
-- `scout-engine` (`engine/`) is written in [Blood](https://github.com/anomalyco/blood), a new language
-  this app tries out. The card starts it twice: once to answer what is typed, from the list of names
-  it wrote down the last time, and once to read the folders again for a new list, which ends by
-  itself. The card then shows what is new.
+Scout matches names and parent paths. It does not read file contents for search.
+The file index covers your home directory and skips most hidden folders, caches
+and `node_modules`. It searches a limited number of levels inside `~/.config`.
 
-The list is `~/.cache/scout/names`, what you opened is in `~/.local/share/scout/picks`. Only you can
-read them, nothing is sent anywhere, and both can be deleted.
+On launch, Scout searches the last saved index while a second process scans for
+changes. Results refresh when that scan finishes. Recently opened items appear
+before you type and influence future rankings. Scout needs no persistent background
+service.
 
-If the engine stops, the card starts it again.
+| Local file | What it stores |
+|---|---|
+| `~/.cache/scout/names` | The file and folder index |
+| `~/.local/share/scout/picks` | Results you opened through Scout |
 
-## Build
+Close Scout before deleting either file. Removing the index forces a rebuild.
+Removing the picks clears your launch history.
 
-`zig build -Doptimize=safe` and `zig build test` for the card, `zig build shots -- DIR` for a picture of
-every state without opening a window. The engine: see [engine/README.md](engine/README.md). Both programs
-have to be in the same folder.
+## Build both programs
 
-Files are opened with [Buzz](../buzz) where it is there, else with `xdg-open`. Meta+Space comes from
-`packaging/scout.desktop`, which KDE reads. Elsewhere, have the desktop start `scout` on a key.
-On GNOME, which can't show a card over everything, it is a small window.
+The window uses Zig 0.17.1 and zui. The [search engine](engine/README.md) uses
+Blood 0.0.19. Both executables must be in the same directory. From this directory,
+run the following commands on Linux.
+
+```sh
+zig build -Doptimize=safe
+zig build test
+(cd engine && blood build scout.main --release --opt s -o scout-engine)
+cp engine/scout-engine zig-out/bin/
+./zig-out/bin/scout
+```
+
+If the window opens without results, check for `scout-engine` beside `scout`.
+Run `zig build shots -- zig-out/shots` to render the interface with sample results.

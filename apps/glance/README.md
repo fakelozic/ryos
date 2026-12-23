@@ -1,23 +1,37 @@
-# glance
+# Glance
 
-A small picture viewer for Wayland, in Zig on [zui](https://github.com/fakelozic/zui). The window is the picture.
+Glance is a Wayland image viewer for PNG, JPEG, WebP and GIF, including animated GIFs.
+Open a picture from your file manager or pass its path to `glance`. Use the arrow keys
+to browse other pictures in the same folder.
 
-PNG, JPEG, WebP and GIF (moving ones too). The first three go through the system's libpng, libjpeg-turbo
-and libwebp, loaded only when a file needs them. On Fedora those are the packages `libpng`, `turbojpeg` and
-`libwebp`: `libjpeg-turbo` alone lacks the TurboJPEG library glance uses. libxkbcommon, loaded at start if it
-is there, tells which keys type + and −; without it they are where US keyboards have them.
+## Build and run
 
-| | |
+From this directory, use Zig 0.17.1 on Linux.
+
+```sh
+zig build -Doptimize=safe
+zig build test
+./zig-out/bin/glance /path/to/picture.jpg
+```
+
+Glance loads image libraries as needed. On Fedora, install `libpng`, `turbojpeg`
+and `libwebp`. If PNGs open but JPEGs fail, check for `turbojpeg` specifically.
+The `libjpeg-turbo` package alone lacks the TurboJPEG library Glance uses.
+
+## Controls
+
+| Action | Keys or pointer |
 |---|---|
-| → ← Space Backspace, side buttons, the window's left and right edge | next, previous picture in the folder |
-| Home End | first, last |
-| wheel, + − (the keys that type them on your layout, and the keypad), with or without Ctrl | zoom |
-| double-click, 1 / 0 (Ctrl+0 too) | 100 % / fit |
-| drag | pan when zoomed in, else move the window |
-| R, Shift+R | turn (the file stays as it is) |
-| F, F11, Enter | fullscreen |
-| I | keep the caption |
-| Esc, Q | close |
+| Next or previous picture | Right or Left, Space or Backspace, mouse side buttons, or click a window edge |
+| First or last picture | Home or End |
+| Zoom | Mouse wheel or + and −, with or without Ctrl |
+| Actual size or fit to window | 1 for 100%, 0 or Ctrl+0 to fit, double-click to switch |
+| Pan | Drag while zoomed in. Otherwise, dragging moves the window. |
+| Rotate the view without editing the file | R or Shift+R |
+| Toggle fullscreen | F, F11 or Enter |
+| Keep the caption visible | I |
+| Leave fullscreen | Esc |
+| Close | Q, Ctrl+W or Esc outside fullscreen |
 
-    zig build -Doptimize=safe    # zig-out/bin/glance
-    zig build test
+With libxkbcommon installed, the zoom keys follow your keyboard layout. Otherwise,
+Glance uses their positions on a US keyboard. The numeric keypad also works.

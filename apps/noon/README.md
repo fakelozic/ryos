@@ -1,33 +1,46 @@
-# Noon, the clock
+# Noon
 
-The world's times, alarms, a timer and a stopwatch. In the menu it is called Clock.
+Open **Clock** in the app menu to compare time zones, set alarms, run a countdown
+or start a stopwatch.
 
-- **World**: your day as the sun makes it, with every city where its clocks stand in it. The slider
-  looks at another time.
-- **Alarms**: once or on some days of the week. Snooze is ten minutes.
-- **Timer** and **Stopwatch**: they go on with the window closed.
+- **World** shows local time and daylight for your cities. Move the slider to see
+  what time a meeting would be in each city.
+- **Alarms** can ring once or on selected days of the week. Snooze adds ten minutes.
+- **Timer** and **Stopwatch** keep track of elapsed time even if you close the window.
 
-Build and test: `zig build -Doptimize=safe`, `zig build test`. `zig build shots -- DIR` writes a
-picture of every page without opening a window. `zig build zones` compares the time zones with
-Python's.
+## When the window is closed
 
-## How it rings with nothing running
+Noon schedules alarms and timers with your systemd user session. It writes
+`noon.timer` and `noon.service` to `~/.config/systemd/user/`. When a reminder is due,
+systemd starts `noon --ring` to play the sound and show the alert. That process
+exits when you dismiss or snooze the alert. Noon removes the units when there is
+nothing left to schedule.
 
-With the window closed, no part of it stays in memory. It writes `noon.timer` and `noon.service`
-into `~/.config/systemd/user`, and systemd, which runs anyway, starts `noon --ring` when something is
-due. That plays the sound and shows the card, and ends once it is answered. With nothing to ring the
-files are gone too.
+- Stay signed in to hear alarms. You can hear them with the screen locked, but
+  you need to unlock it to press **Stop**.
+- Waking from sleep depends on system support. A powered-off PC cannot ring.
+- Alarms more than 30 minutes overdue appear as missed.
+- Without systemd, leave the window open. Noon warns you when it cannot schedule reminders.
+- Changing the system clock preserves the time left on a countdown. Noon also
+  corrects alarm records if the clock was set too far ahead.
 
-- It rings while you are logged in, also with the screen locked (then you hear it; "Stop" needs the
-  screen unlocked).
-- It can wake a PC that sleeps, where the PC allows it. It can't turn one on.
-- What was due more than half an hour ago doesn't ring; it is shown as missed.
-- Without systemd it rings only while the window is open, and says so.
-- When the PC's clock is set, a timer still has as long to go, and nothing that was stopped by the
-  wrong clock stays silent.
+Noon saves its state in `$XDG_DATA_HOME/noon/clock` (usually
+`~/.local/share/noon/clock`). If the file is unreadable, Noon tries to keep a
+copy in the same folder before saving new changes. Look for `clock.unread`
+or a numbered copy such as `clock.unread-2` if an older backup exists.
 
-Everything it keeps is in `~/.local/share/noon/clock`, a small text file. If that can't be read, it is
-kept as `clock.unread` and never written over.
+## Build and test
+
+From this directory, use Zig 0.17.1 on Linux with Wayland.
+
+```sh
+zig build -Doptimize=safe
+zig build test
+./zig-out/bin/noon
+```
+
+Run `zig build shots -- zig-out/shots` to render sample screens without a window.
+Run `zig build zones` to compare Noon's time zone calculations with Python's.
 
 ## Where things come from
 

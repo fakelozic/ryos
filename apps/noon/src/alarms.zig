@@ -116,10 +116,10 @@ pub fn view(b: *Body) void {
     const room = b.right - 52 - b.x;
     if (!app.rings_closed) {
         _ = put(ui, style(.medium, 13.5), "Keep this window open", b.x, mid - 9, .left, room, pal.hot);
-        _ = put(ui, style(.text, 12), "This PC can’t start alarms by itself, so they only ring while the window is open.", b.x, mid + 9.5, .left, room, pal.sub);
+        _ = put(ui, style(.text, 12), "Alarms can’t ring after you close Clock.", b.x, mid + 9.5, .left, room, pal.sub);
     } else {
-        _ = put(ui, style(.medium, 13.5), "Wake the PC for an alarm", b.x, mid - 9, .left, room, pal.ink);
-        _ = put(ui, style(.text, 12), if (app.can_wake) "Works when the PC sleeps. It can’t ring when the PC is turned off." else "This PC can’t be woken up. Alarms ring only while it is on.", b.x, mid + 9.5, .left, room, pal.sub);
+        _ = put(ui, style(.medium, 13.5), "Wake the PC for alarms", b.x, mid - 9, .left, room, pal.ink);
+        _ = put(ui, style(.text, 12), if (app.can_wake) "Works during sleep. The PC must stay powered on." else "Alarms can’t wake this PC. Keep it awake.", b.x, mid + 9.5, .left, room, pal.sub);
         if (app.can_wake) if (b.switch_("wake switch", 0, mid, app.state().wake)) app.setWake(!app.state().wake);
     }
     b.y += 54;
