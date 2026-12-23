@@ -298,7 +298,6 @@ const Main = struct {
         };
         loop.wakeAt(s.deadline());
         loop.wakeAt(m.seat.deadline());
-        loop.wakeAt(m.clip.deadline());
         if (m.ui.deadline()) |t| if (t > now) loop.wakeAt(t);
     }
 

@@ -70,6 +70,12 @@ pub fn add(list: *draw.List, icon: Icon, rect: draw.Rect, color: draw.Color) err
                 .fill = .transparent,
                 .stroke = color,
                 .stroke_width = width * k,
+                // Its straight lines on whole pixels.
+                .sharp = switch (i) {
+                    // Nothing in these is straight: they would only get fainter.
+                    .search, .help, .close, .right, .down, .up, .moon, .check => 0.5,
+                    else => 1,
+                },
             });
         },
     }

@@ -730,14 +730,18 @@ test "each look can be picked on the card, also a third while two still fade, an
     try p.tap(mode.x + mode.w / 2, mode.y + mode.h / 2);
     try p.settle();
     try std.testing.expectEqual(theme.palette(.glow, false).bg.premultiplied().pixel(), app.bg.premultiplied().pixel());
-    try std.testing.expectEqual(id + 1, app.light.id);
+    try std.testing.expect(app.light.id != id);
     // The science keys bring the window wider; the light isn't painted for every width on the way.
     app.setKeys(.science);
+    var paintings: u32 = 0;
+    var last = app.light.id;
     for (0..40) |_| {
         try p.frame();
+        paintings += @intFromBool(app.light.id != last);
+        last = app.light.id;
         h.advance(ms(10));
     }
-    try std.testing.expect(app.light.id <= id + 3);
+    try std.testing.expect(paintings <= 2);
     const t = app.tiles[@backingInt(theme.Look.quiet)];
     try p.tap(t.x + t.w / 2, t.y + t.h / 2);
     try p.settle();

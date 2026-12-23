@@ -139,7 +139,7 @@ pub fn add(list: *draw.List, fonts: *const text.Fonts, cache: *Cache, label: Lab
         .back => |size| {
             // Centred by its weight, not its box (`tag_lean`).
             const box: draw.Rect = .{ .x = cx - size / 2 - tag_lean * size / 24, .y = cy - size / 2, .w = size, .h = size };
-            const style: draw.list.PathStyle = .{ .stroke = color, .stroke_width = 1.6 * size / 24, .closed = true };
+            const style: draw.list.PathStyle = .{ .stroke = color, .stroke_width = 1.6 * size / 24, .closed = true, .sharp = 0.5 };
             try list.path(box, .{ 24, 24 }, &.{&tag}, style);
             var open = style;
             open.closed = false;

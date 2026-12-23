@@ -207,7 +207,6 @@ fn dropReading(w: *Window) void {
 fn stepClipboard(w: *Window, now: u64) void {
     const c = if (w.clip) |*c| c else return;
     c.it.step(now);
-    c.loop.wakeAt(c.it.deadline());
     const reading = if (c.reading) |*r| r else return;
     const whole = reading.it.step(now) catch |err| {
         w.dropReading();
