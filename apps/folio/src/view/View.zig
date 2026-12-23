@@ -34,8 +34,16 @@ const LineLayout = layout.LineLayout;
 
 const View = @This();
 
-/// The close prompt's three answers, in the order shown.
-pub const Choice = enum { save, discard, cancel };
+/// A question over everything else, with three answers.
+pub const Prompt = struct {
+    title: []const u8,
+    /// In the order shown. Each is also picked by its first letter.
+    labels: *const [3][]const u8,
+    picked: Choice,
+};
+
+/// Do it, don't, or leave things as they are (Escape).
+pub const Choice = enum { yes, no, cancel };
 
 /// What the view shows besides the document.
 pub const Scene = struct {
@@ -45,8 +53,8 @@ pub const Scene = struct {
     name: []const u8,
     /// The status bar's name for the file: its folder and name ("journal/binsar.md").
     label: []const u8,
-    /// The close prompt, when it is up: the choice selected.
-    prompt: ?Choice = null,
+    /// The question, when one is up.
+    prompt: ?Prompt = null,
 };
 
 /// The faces `fonts` must hold: regular, then bold.
@@ -566,7 +574,7 @@ pub fn paint(v: *View, list: *draw.List, s: Scene) error{OutOfMemory}!void {
     try v.paintRows(list, s);
     if (s.ed.mode == .command) try v.paintCommand(list, s.ed);
     try v.paintStatus(list, s);
-    if (s.prompt) |choice| try v.paintPrompt(list, s.name, choice);
+    if (s.prompt) |*p| try v.paintPrompt(list, p);
     v.painted = v.place(s.prompt != null);
 }
 
@@ -886,7 +894,7 @@ pub fn promptGeometry(v: *const View) PromptGeometry {
     return .{ .box = box, .title_top = box.y + pad + em, .first = box.y + pad + 2 * em + text_h, .button_h = button_h, .pad = pad };
 }
 
-fn paintPrompt(v: *View, list: *draw.List, name: []const u8, choice: Choice) !void {
+fn paintPrompt(v: *View, list: *draw.List, p: *const Prompt) !void {
     const m = &v.m;
     const t = v.theme;
     const g = v.promptGeometry();
@@ -903,15 +911,13 @@ fn paintPrompt(v: *View, list: *draw.List, name: []const u8, choice: Choice) !vo
         .fill = t.side,
         .border = .{ .width = 1, .color = t.dialogBorder() },
     }, .{ .dy = 8, .blur = 24, .color = Color.black.withAlpha(shade_alpha) });
-    var buf: [300]u8 = undefined;
-    const title = std.fmt.bufPrint(&buf, "Save changes to {s}?", .{name}) catch "Save changes?";
-    _ = try text.addText(list, v.fonts, style, g.box.x + g.pad + em, g.title_top, t.muted, title, g.box.w - 2 * (g.pad + em));
-    const labels = [_][]const u8{ "Save", "Discard", "Cancel" };
-    const hints = [_][]const u8{ "s", "d", "c  Esc" };
+    _ = try text.addText(list, v.fonts, style, g.box.x + g.pad + em, g.title_top, t.muted, p.title, g.box.w - 2 * (g.pad + em));
     const hint_style: text.Style = .{ .size = 0.93 * em };
-    for (labels, hints, 0..) |label, hint, i| {
+    for (p.labels, 0..) |label, i| {
         const r = g.button(i);
-        const selected = @backingInt(choice) == i;
+        const selected = @backingInt(p.picked) == i;
+        var hint_buf: [8]u8 = undefined;
+        const hint = std.fmt.bufPrint(&hint_buf, "{c}{s}", .{ std.ascii.toLower(label[0]), if (i == 2) "  Esc" else "" }) catch unreachable;
         if (selected) try list.box(r, .{ .radius = 4, .exponent = draw.circle_exponent, .fill = t.sel }, null);
         const top = v.buttonTop(face_regular, em, r.y, r.h);
         _ = try text.addText(list, v.fonts, style, r.x + 0.9 * em, top, if (selected) t.accent else t.text, label, null);
@@ -1241,7 +1247,7 @@ test "the close prompt has the reference's --curve corners; its buttons stay rou
     var list: draw.List = .init(std.testing.allocator);
     defer list.deinit();
     var scene = f.scene();
-    scene.prompt = .discard;
+    scene.prompt = .{ .title = "Save changes to binsar.md?", .labels = &.{ "Save", "Discard", "Cancel" }, .picked = .no };
     try f.view.paint(&list, scene);
     const g = f.view.promptGeometry();
     var dialog: ?draw.canvas.BoxStyle = null;

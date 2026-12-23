@@ -244,6 +244,41 @@ pub fn step(e: *Editor, in: Input) !Step {
     }
 }
 
+/// Puts `file` (a whole file, as from the disk) in place of the text, as one step to undo: a file that
+/// changed, or a recovery copy. Only what differs is replaced, so the cursor stays with its text.
+/// On error nothing changed.
+pub fn takeFile(e: *Editor, file: []const u8) !void {
+    const d = e.doc;
+    e.pending.clearRetainingCapacity();
+    if (e.mode == .command) e.closePrompt();
+    if (e.mode.selects()) e.endVisual();
+    e.anchor = null;
+    e.breakInsert();
+    defer {
+        e.forget();
+        e.settle();
+        e.keepWhole();
+    }
+    const bom = std.mem.startsWith(u8, file, "\xEF\xBB\xBF");
+    const new = if (bom) file[3..] else file;
+    const n = @min(d.len(), new.len);
+    var same: usize = 0;
+    while (same < n and d.byteAt(same) == new[same]) same += 1;
+    var tail: usize = 0;
+    while (tail < n - same and d.byteAt(d.len() - 1 - tail) == new[new.len - 1 - tail]) tail += 1;
+    const from = d.len() - tail;
+    const at = e.spot(e.cursor);
+    d.begin(e.cursor);
+    {
+        defer d.commit() catch unreachable;
+        try d.replace(.{ .start = same, .end = from }, new[same .. new.len - tail]);
+    }
+    d.bom = bom;
+    if (e.cursor >= from) {
+        e.cursor = e.cursor - from + (new.len - tail);
+    } else if (e.cursor > same) e.cursor = e.atSpot(at);
+}
+
 /// Turns the Vim keys on or off for this document (after `Shared.vim_keys` changed).
 pub fn vimChanged(e: *Editor) !void {
     e.pending.clearRetainingCapacity();

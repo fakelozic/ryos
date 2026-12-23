@@ -13,11 +13,16 @@
 //! **Closing** is never silent while the document has unsaved changes: the compositor's close
 //! button and the tab's × ask "Save changes to binsar.md?" (Save, Discard, Cancel; keys s, d, c
 //! and Escape). `:q!` is the one way to close without asking, as in Vim.
+//!
+//! **Unsaved text** is copied to folio's own folder while it is typed (Recovery.zig). A copy left by
+//! a folio that died is offered when its file is opened: Restore puts it in as one step to undo,
+//! Later leaves it for the next time. Nothing on the disk changes by it.
 
 const std = @import("std");
 const zui = @import("zui");
 const core = @import("core");
 const Tab = @import("Tab.zig");
+const Recovery = @import("Recovery.zig");
 const View = @import("view/View.zig");
 const keys = @import("platform/keys.zig");
 
@@ -28,6 +33,7 @@ const Document = core.Document;
 const Editor = core.Editor;
 const Shared = core.Shared;
 const disk = core.disk;
+const sys = zui.os.sys;
 
 const App = @This();
 
@@ -51,6 +57,20 @@ pub const Clip = struct {
     pub const Pasted = union(enum) { none, now: []u8, later };
 };
 
+pub const Question = enum {
+    /// Save before closing?
+    close,
+    /// Put back what an earlier folio didn't save?
+    restore,
+
+    fn labels(q: Question) *const [3][]const u8 {
+        return switch (q) {
+            .close => &.{ "Save", "Discard", "Cancel" },
+            .restore => &.{ "Restore", "Discard", "Later" },
+        };
+    }
+};
+
 /// How often the text scrolls while a selection is dragged past the editor's edge.
 const autoscroll_ns: u64 = 16 * std.time.ns_per_ms;
 
@@ -65,8 +85,14 @@ tabs: std.ArrayList(*Tab) = .empty,
 tab: *Tab,
 view: View,
 save_fn: SaveFn = disk.save,
-/// The close prompt, when up: the answer selected.
+/// A question, when one is up: the answer selected, and what it is about.
 prompt: ?View.Choice = null,
+question: Question = .close,
+/// Copies of unsaved text (`useRecovery`), and the ones a folio before this left.
+recovery: ?Recovery = null,
+left: ?Recovery.Left = null,
+/// A copy couldn't be written, and the person was told.
+troubled: bool = false,
 /// Set when the window should close.
 quit: bool = false,
 /// Set when the view must be drawn again; the window clears it.
@@ -103,6 +129,9 @@ pub fn init(a: *App, gpa: std.mem.Allocator, io: Io, dir: Io.Dir, path: []const 
 }
 
 pub fn deinit(a: *App) void {
+    // Copies of text that is still unsaved stay.
+    if (a.left) |*l| l.deinit();
+    if (a.recovery) |*rec| rec.deinit();
     a.dropQueue();
     a.queue.deinit(a.gpa);
     for (a.tabs.items) |t| {
@@ -119,7 +148,9 @@ fn addTab(a: *App, path: []const u8, bytes: []const u8, identity: ?disk.Identity
     try a.tabs.ensureUnusedCapacity(a.gpa, 1);
     const t = try a.gpa.create(Tab);
     errdefer a.gpa.destroy(t);
-    try t.init(a.gpa, &a.shared, path, bytes, identity);
+    var buf: [4096]u8 = undefined;
+    const folder = (if (a.dir.handle == std.posix.AT.FDCWD) sys.currentFolder(&buf) else sys.pathOf(a.dir.handle, &buf)) catch "";
+    try t.init(a.gpa, &a.shared, folder, path, bytes, identity);
     t.ed.rows = .{ .ctx = a, .move = rowMove, .edge = rowEdge };
     a.tabs.appendAssumeCapacity(t);
     return t;
@@ -155,7 +186,9 @@ pub fn resize(a: *App, width: f32, height: f32) void {
 
 /// Fills `list` with the view.
 pub fn paint(a: *App, list: *draw.List) !void {
-    try a.view.paint(list, .{ .doc = &a.tab.doc, .ed = &a.tab.ed, .name = a.tab.name, .label = a.tab.label, .prompt = a.prompt });
+    var buf: [300]u8 = undefined;
+    const prompt: ?View.Prompt = if (a.prompt) |picked| .{ .title = a.questionText(&buf), .labels = a.question.labels(), .picked = picked } else null;
+    try a.view.paint(list, .{ .doc = &a.tab.doc, .ed = &a.tab.ed, .name = a.tab.name, .label = a.tab.label, .prompt = prompt });
 }
 
 /// The last list painted is on screen now: clicks and the pointer go by it (`View.presented`).
@@ -237,10 +270,8 @@ fn give(a: *App, in: core.Input) void {
         };
         switch (got.effect) {
             .none => {},
-            .save => |s| if (a.save(s.force) and s.then_quit) {
-                a.quit = true;
-            },
-            .quit => a.quit = true,
+            .save => |s| if (a.save(s.force) and s.then_quit) a.leave(),
+            .quit => a.leave(),
             .copy => |text| if (a.clip) |c| c.copy(c.ctx, text) catch |err| ed.say(.err, "The text couldn't be copied for other apps ({s})", .{@errorName(err)}),
             .paste => |p| a.paste(p),
         }
@@ -322,7 +353,14 @@ pub fn after(a: *App, reveal: bool) void {
         a.view.reveal(&t.doc, if (t.ed.preview) |p| p.start else t.ed.cursor);
     }
     t.ed.view_rows = a.view.rowsShown();
+    a.note(t);
     a.changed = true;
+}
+
+/// Tells the recovery copies that `t` may have changed.
+fn note(a: *App, t: *Tab) void {
+    if (a.quit) return;
+    if (a.recovery) |*rec| rec.note(&t.copy, &t.doc, sys.monoNs());
 }
 
 // ── Pointer ──
@@ -387,6 +425,38 @@ pub fn release(a: *App) void {
 
 /// Work that is due by the clock. Returns when to call again, or null.
 pub fn tick(a: *App, now: u64) ?u64 {
+    var next: ?u64 = null;
+    for ([_]?u64{ a.scrollOn(now), a.keepCopies(now) }) |t| if (t) |at| {
+        next = @min(next orelse at, at);
+    };
+    return next;
+}
+
+/// Writes the recovery copies that are due, and says so once when they can't be written.
+fn keepCopies(a: *App, now: u64) ?u64 {
+    const rec = if (a.recovery) |*rec| rec else return null;
+    var next: ?u64 = null;
+    var failed = false;
+    while (rec.trouble()) |t| {
+        failed = true;
+        for (a.tabs.items) |tab| Recovery.retry(&tab.copy, t, now);
+        if (a.troubled) continue;
+        a.troubled = true;
+        const full = std.mem.eql(u8, t.name, "NOSPC") or std.mem.eql(u8, t.name, "DQUOT");
+        a.tab.ed.say(.err, "Unsaved text can't be kept safe: {s}. Save your work", .{if (full) "the disk is full" else t.name});
+        a.changed = true;
+    }
+    var all_kept = !failed;
+    for (a.tabs.items) |tab| {
+        if (rec.tick(&tab.copy, &tab.doc, tab.full, now)) |at| next = @min(next orelse at, at);
+        if (rec.busy(&tab.copy) or tab.copy.since != null) all_kept = false;
+    }
+    if (all_kept) a.troubled = false;
+    return next;
+}
+
+/// While a selection is dragged past the edge the text scrolls.
+fn scrollOn(a: *App, now: u64) ?u64 {
     if (a.drag) |*d| if (d.due) |due| {
         if (now < due) return due;
         const r = a.view.editorRect();
@@ -476,17 +546,87 @@ pub fn wheel(a: *App, x: f32, y: f32, steps120: i32, dy: f32) void {
     if (before[0] != a.view.top_line or before[1] != a.view.top_y) a.changed = true;
 }
 
+// ── Unsaved text of an earlier folio ──
+
+/// Starts keeping copies of unsaved text, and looks for ones left behind. A copy of the open file
+/// is offered. Once, after `init`; the app must not move after it.
+pub fn useRecovery(a: *App, env: sys.Environ) void {
+    a.recovery = .init(a.gpa, env);
+    a.left = a.recovery.?.scan();
+    a.offer();
+}
+
+/// Asks about the copy left of the file in front, unless it holds just what the file does.
+fn offer(a: *App) void {
+    const left = if (a.left) |*l| l else return;
+    const t = a.tab;
+    if (t.full.len == 0) return;
+    while (left.of(t.full)) |i| {
+        const id = t.identity orelse break;
+        if (left.items.items[i].hash != id.hash) break;
+        left.discard(i);
+    } else return;
+    a.question = .restore;
+    a.prompt = .yes;
+    a.changed = true;
+}
+
+fn restore(a: *App) void {
+    const left = if (a.left) |*l| l else return;
+    const t = a.tab;
+    const i = left.of(t.full) orelse return;
+    const found = &left.items.items[i];
+    const text = found.read(a.gpa) catch |err| return t.ed.say(.err, "The unsaved text can't be read ({s}). It is still in {s}", .{ @errorName(err), found.copy });
+    defer a.gpa.free(text);
+    t.ed.takeFile(text) catch |err| return t.ed.say(.err, "The unsaved text couldn't be put back ({s})", .{@errorName(err)});
+    a.recovery.?.adopt(left, i, &t.copy, t.doc.version);
+    t.ed.say(.info, "Your unsaved text is back. Save to keep it", .{});
+}
+
+/// Folio has to stop: every text that isn't saved goes into its copy. Returns the first tab whose
+/// text couldn't be kept there.
+pub fn keepAll(a: *App) ?*Tab {
+    var lost: ?*Tab = null;
+    for (a.tabs.items) |t| {
+        if (!t.doc.dirty()) continue;
+        if (a.recovery) |*rec| if (rec.keepNow(&t.copy, &t.doc, t.full)) continue;
+        if (lost == null) lost = t;
+    }
+    return lost;
+}
+
+// ── Questions ──
+
+fn questionText(a: *const App, buf: []u8) []const u8 {
+    const name = a.tab.name;
+    return switch (a.question) {
+        .close => std.fmt.bufPrint(buf, "Save changes to {s}?", .{name}) catch "Save changes?",
+        .restore => t: {
+            const i = a.left.?.of(a.tab.full) orelse break :t "";
+            const newer = if (a.tab.identity) |id| id.mtime_ns > a.left.?.items.items[i].time else false;
+            break :t (if (newer)
+                std.fmt.bufPrint(buf, "{s} was changed after folio stopped. Restore its unsaved text?", .{name})
+            else
+                std.fmt.bufPrint(buf, "Restore unsaved text of {s}?", .{name})) catch "Restore the unsaved text?";
+        },
+    };
+}
+
 // ── Closing ──
+
+/// Closes the window. What isn't saved now isn't wanted.
+fn leave(a: *App) void {
+    if (a.recovery) |*rec| for (a.tabs.items) |t| rec.forget(&t.copy);
+    a.quit = true;
+}
 
 /// The compositor's close button (or the tab's ×): closes a clean document, asks about a dirty
 /// one.
 pub fn closeAsked(a: *App) void {
     if (a.prompt != null) return;
-    if (!a.tab.doc.dirty()) {
-        a.quit = true;
-        return;
-    }
-    a.prompt = .save;
+    if (!a.tab.doc.dirty()) return a.leave();
+    a.question = .close;
+    a.prompt = .yes;
     a.changed = true;
 }
 
@@ -496,16 +636,21 @@ fn promptKey(a: *App, k: *const input.KeyEvent, choice: View.Choice) void {
     if (k.mods.ctrl or k.mods.alt or k.mods.super) return;
     const sym = k.sym;
     const ks = input.keys.keysym;
-    if (k.isKey(.s)) return a.answer(.save);
-    if (k.isKey(.d)) return a.answer(.discard);
-    if (k.isKey(.c) or sym == ks.escape or k.key == .escape) return a.answer(.cancel);
+    if (sym == ks.escape or k.key == .escape) return a.answer(.cancel);
     if (sym == ks.enter or sym == ks.kp_enter or k.key == .enter) return a.answer(choice);
     const i: u8 = @backingInt(choice);
     const back = (sym == ks.left_tab) or (sym == ks.tab and k.mods.shift) or sym == ks.up or k.isKey(.k);
     const on = (sym == ks.tab and !k.mods.shift) or sym == ks.down or k.isKey(.j);
     if (back) a.prompt = @fromBackingInt(@intCast(if (i == 0) 2 else i - 1));
     if (on) a.prompt = @fromBackingInt(@intCast(if (i == 2) 0 else i + 1));
-    if (back or on) a.changed = true;
+    if (back or on) {
+        a.changed = true;
+        return;
+    }
+    for (a.question.labels(), 0..) |label, n| {
+        const letter = std.meta.stringToEnum(input.keys.Key, &.{std.ascii.toLower(label[0])}) orelse continue;
+        if (k.isKey(letter)) return a.answer(@fromBackingInt(@intCast(n)));
+    }
 }
 
 /// Carries out the prompt's answer. Save closes only when the write succeeds; otherwise the
@@ -513,12 +658,17 @@ fn promptKey(a: *App, k: *const input.KeyEvent, choice: View.Choice) void {
 pub fn answer(a: *App, choice: View.Choice) void {
     a.prompt = null;
     a.changed = true;
-    switch (choice) {
-        .save => if (a.save(false)) {
-            a.quit = true;
+    switch (a.question) {
+        .close => switch (choice) {
+            .yes => if (a.save(false)) a.leave(),
+            .no => a.leave(),
+            .cancel => {},
         },
-        .discard => a.quit = true,
-        .cancel => {},
+        .restore => switch (choice) {
+            .yes => a.restore(),
+            .no => if (a.left) |*l| if (l.of(a.tab.full)) |i| l.discard(i),
+            .cancel => a.tab.ed.say(.info, "The unsaved text is kept, and offered the next time", .{}),
+        },
     }
     a.after(false);
 }
@@ -539,6 +689,7 @@ pub fn save(a: *App, force: bool) bool {
     };
     a.tab.identity = id;
     a.tab.doc.markSaved(state);
+    a.note(a.tab);
     a.tab.ed.wrote(a.tab.name, new, id.size);
     if (report.unsynced) a.tab.ed.say(.err, "\"{s}\" written, but the disk didn't confirm it: it may not survive a power cut", .{a.tab.name});
     a.changed = true;
@@ -667,7 +818,7 @@ test "close guard: Cancel keeps the window and the changes" {
     f.typeText("i");
     f.typeText("x");
     f.app.closeAsked();
-    try testing.expectEqual(View.Choice.save, f.app.prompt.?);
+    try testing.expectEqual(View.Choice.yes, f.app.prompt.?);
     // "c" cancels; the text "c" that the same key commits is dropped.
     f.keyDown('c', .c, .{}, 9);
     f.app.typed("c", 9);
@@ -745,7 +896,7 @@ test "close guard: holding Down on the prompt moves through the choices (review 
     f.app.closeAsked();
     const ks = input.keys.keysym;
     f.keyDown(ks.down, .down, .{}, 40);
-    try testing.expectEqual(View.Choice.discard, f.app.prompt.?);
+    try testing.expectEqual(View.Choice.no, f.app.prompt.?);
     const r: input.KeyEvent = .{ .key = .down, .state = .repeated, .sym = ks.down, .serial = 40 };
     f.app.key(&r);
     try testing.expectEqual(View.Choice.cancel, f.app.prompt.?);
@@ -1127,7 +1278,7 @@ test "a close prompt no frame has shown takes no click; one still shown covers t
     f.app.presented();
     f.app.closeAsked();
     const first = f.app.prompt.?;
-    const r = v.promptGeometry().button(@backingInt(View.Choice.discard));
+    const r = v.promptGeometry().button(@backingInt(View.Choice.no));
     const cx = r.x + r.w / 2;
     const cy = r.y + r.h / 2;
     // Unseen Discard: hovering and clicking where it will be do nothing.
@@ -1140,7 +1291,7 @@ test "a close prompt no frame has shown takes no click; one still shown covers t
     try f.app.paint(&list);
     f.app.presented();
     f.app.hover(cx, cy);
-    try testing.expectEqual(View.Choice.discard, f.app.prompt.?);
+    try testing.expectEqual(View.Choice.no, f.app.prompt.?);
 
     // Cancelled by key, but still on screen: a click on the second line hits the prompt's
     // shade, not the text.
@@ -1487,4 +1638,191 @@ test "what is marked in two rows never touches, at any scale" {
             };
         }
     }
+}
+
+/// Folios that share a home folder, one after the other, on "binsar.md" in it.
+const Lives = struct {
+    fonts: zui.text.Fonts,
+    tmp: testing.TmpDir,
+    buf: [4200]u8 = undefined,
+    block: [1:null]?[*:0]const u8 = .{null},
+    app: App = undefined,
+
+    fn init(l: *Lives, bytes: []const u8) !void {
+        l.* = .{ .fonts = test_fonts.fonts(), .tmp = testing.tmpDir(.{}) };
+        try l.tmp.dir.writeFile(testing.io, .{ .sub_path = "binsar.md", .data = bytes });
+        var dir_buf: [4096]u8 = undefined;
+        const dir = dir_buf[0..try l.tmp.dir.realPath(testing.io, &dir_buf)];
+        l.block[0] = try std.fmt.bufPrintSentinel(&l.buf, "XDG_STATE_HOME={s}/state", .{dir}, 0);
+        try l.start();
+    }
+
+    fn start(l: *Lives) !void {
+        const opened = try disk.load(testing.io, testing.allocator, l.tmp.dir, "binsar.md");
+        defer testing.allocator.free(opened.bytes);
+        try l.app.init(testing.allocator, testing.io, l.tmp.dir, "binsar.md", opened.bytes, opened.identity, &l.fonts, "JetBrains Mono");
+        l.app.resize(920, 724);
+        l.app.useRecovery(.{ .block = &l.block });
+    }
+
+    fn deinit(l: *Lives) void {
+        l.app.deinit();
+        l.tmp.cleanup();
+    }
+
+    fn keys(l: *Lives, words: []const u8) void {
+        for (words) |c| if (c == 0x1b) l.press(input.keys.keysym.escape, .escape) else if (c == '\r') l.press(input.keys.keysym.enter, .enter) else l.app.typed(&.{c}, 0);
+    }
+
+    fn press(l: *Lives, sym: u32, at: input.keys.Key) void {
+        l.app.key(&.{ .key = at, .state = .pressed, .sym = sym, .label = if (sym < 0x80) sym else 0, .serial = 7 });
+    }
+
+    /// The clock moves on past the delay, and the copy is written.
+    fn later(l: *Lives) !void {
+        const now = sys.monoNs() + 3 * std.time.ns_per_s;
+        try testing.expectEqual(null, l.app.tick(now));
+        l.app.recovery.?.done.waitFor(l.app.tab.copy.ticket);
+        // What went wrong is heard on the next pass.
+        _ = l.app.tick(now);
+    }
+
+    /// It dies and a new one starts. What dying skips is only the wish to leave: `deinit` writes
+    /// nothing and keeps the copies of unsaved text.
+    fn die(l: *Lives) !void {
+        l.app.deinit();
+        try l.start();
+    }
+
+    fn expect(l: *Lives, want: []const u8) !void {
+        const d = &l.app.tab.doc;
+        try testing.expectEqualStrings(want, d.slice(.{ .start = 0, .end = d.len() }));
+    }
+
+    fn file(l: *Lives, want: []const u8) !void {
+        var buf: [200]u8 = undefined;
+        try testing.expectEqualStrings(want, try l.tmp.dir.readFile(testing.io, "binsar.md", &buf));
+    }
+
+    fn title(l: *Lives, buf: []u8) []const u8 {
+        return l.app.questionText(buf);
+    }
+};
+
+test "unsaved text of a folio that died is offered: Restore puts it in, one u takes it out, :w keeps it" {
+    var l: Lives = undefined;
+    try l.init("one\n");
+    defer l.deinit();
+    var buf: [300]u8 = undefined;
+    l.keys("ggOzero\x1b");
+    try testing.expect(l.app.tick(sys.monoNs()) != null);
+    try l.later();
+    try l.die();
+    try l.expect("one\n");
+    try testing.expectEqualStrings("Restore unsaved text of binsar.md?", l.title(&buf));
+    l.press('r', .r);
+    try testing.expectEqual(null, l.app.prompt);
+    try l.expect("zero\none\n");
+    try testing.expect(l.app.tab.doc.dirty());
+    try l.file("one\n");
+    // Dying once more before anything is saved or typed loses nothing.
+    try l.die();
+    l.press(input.keys.keysym.enter, .enter);
+    try l.expect("zero\none\n");
+    l.keys("u");
+    try l.expect("one\n");
+    try testing.expect(!l.app.tab.doc.dirty());
+    l.press('r', .r);
+    l.app.key(&.{ .key = .r, .state = .pressed, .sym = 'r', .label = 'r', .mods = .{ .ctrl = true }, .serial = 9 });
+    try l.expect("zero\none\n");
+    try l.later();
+    l.keys(":w\r");
+    try l.file("zero\none\n");
+    try l.die();
+    try testing.expectEqual(null, l.app.prompt);
+}
+
+test "unsaved text offered: Later asks again the next time, Discard never" {
+    var l: Lives = undefined;
+    try l.init("one\n");
+    defer l.deinit();
+    l.keys("x");
+    try l.later();
+    try l.die();
+    l.press(input.keys.keysym.escape, .escape);
+    try testing.expectEqual(null, l.app.prompt);
+    try l.expect("one\n");
+    try l.die();
+    try testing.expectEqual(View.Choice.yes, l.app.prompt.?);
+    l.press('d', .d);
+    try l.expect("one\n");
+    try l.die();
+    try testing.expectEqual(null, l.app.prompt);
+}
+
+test "unsaved text offered: silent when the file has it, and says so when the file changed since" {
+    var l: Lives = undefined;
+    try l.init("one\n");
+    defer l.deinit();
+    var buf: [300]u8 = undefined;
+    l.keys("x");
+    try l.later();
+    l.app.deinit();
+    try l.tmp.dir.writeFile(testing.io, .{ .sub_path = "binsar.md", .data = "other\n" });
+    const soon: Io.Timestamp = .{ .nanoseconds = Io.Timestamp.now(testing.io, .real).nanoseconds + std.time.ns_per_s };
+    try l.tmp.dir.setTimestamps(testing.io, "binsar.md", .{ .modify_timestamp = .{ .new = soon } });
+    try l.start();
+    try testing.expectEqualStrings("binsar.md was changed after folio stopped. Restore its unsaved text?", l.title(&buf));
+    l.app.deinit();
+    try l.tmp.dir.writeFile(testing.io, .{ .sub_path = "binsar.md", .data = "ne\n" });
+    try l.start();
+    try testing.expectEqual(null, l.app.prompt);
+    try testing.expectEqual(0, l.app.left.?.items.items.len);
+}
+
+test "leaving on purpose leaves no copy: Discard, :q!, and a save" {
+    for ([_][]const u8{ "", ":q!\r", ":wq\r" }) |how| {
+        var l: Lives = undefined;
+        try l.init("one\n");
+        defer l.deinit();
+        l.keys("x");
+        try l.later();
+        if (how.len == 0) {
+            l.app.closeAsked();
+            l.press('d', .d);
+        } else l.keys(how);
+        try testing.expect(l.app.quit);
+        try l.die();
+        try testing.expectEqual(null, l.app.prompt);
+        try testing.expectEqual(0, l.app.left.?.items.items.len);
+    }
+}
+
+test "a copy that can't be written is said once, tried again, and forgotten once it works" {
+    var l: Lives = undefined;
+    try l.init("one\n");
+    defer l.deinit();
+    var faults: Recovery.Faults = .{ .fail = 2 };
+    l.keys("x");
+    l.app.recovery.?.faults = &faults;
+    try l.later();
+    try testing.expectEqualStrings("Unsaved text can't be kept safe: IO. Save your work", l.app.tab.ed.message.text());
+    // It isn't said again while it goes on.
+    faults = .{ .fail = 2 };
+    l.keys("i");
+    var now = sys.monoNs() + 20 * std.time.ns_per_s;
+    _ = l.app.tick(now);
+    l.app.recovery.?.done.waitFor(l.app.tab.copy.ticket);
+    _ = l.app.tick(now);
+    try testing.expectEqual(.none, l.app.tab.ed.message.kind);
+    try testing.expect(l.app.troubled);
+    now += 20 * std.time.ns_per_s;
+    _ = l.app.tick(now);
+    l.app.recovery.?.done.waitFor(l.app.tab.copy.ticket);
+    _ = l.app.tick(now);
+    try testing.expect(!l.app.troubled);
+    l.app.recovery.?.faults = null;
+    try l.die();
+    l.press('r', .r);
+    try l.expect("ne\n");
 }

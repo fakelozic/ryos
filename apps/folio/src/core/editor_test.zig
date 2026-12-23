@@ -305,6 +305,8 @@ fn editorRun(pick: Pick, steps: usize) !void {
     const start = starts[pick.below(starts.len)];
     var d: Document = try .init(gpa, start);
     defer d.deinit();
+    // A huge count (`99999999999O`) makes one step so big that the ones before it are dropped.
+    d.history_limit = std.math.maxInt(usize);
     var shared: Shared = .init(gpa);
     defer shared.deinit();
     var e: Editor = .init(gpa, &d, &shared);
@@ -355,6 +357,13 @@ fn editorRun(pick: Pick, steps: usize) !void {
                 tell(note, "{t} {d}..{?d}: Vim keys", .{ e.mode, e.cursor, e.anchor });
                 shared.vim_keys = !shared.vim_keys;
                 try e.vimChanged();
+            } else if (pick.below(5) == 0) {
+                const f = starts[pick.below(starts.len)];
+                tell(note, "{t} {d}..{?d}: the file is now \"{f}\"", .{ e.mode, e.cursor, e.anchor, std.zig.fmtString(f) });
+                try e.takeFile(f);
+                const now = try d.copy(gpa, .{ .start = 0, .end = d.len() });
+                defer gpa.free(now);
+                try testing.expectEqualStrings(if (std.mem.startsWith(u8, f, "\xEF\xBB\xBF")) f[3..] else f, now);
             } else {
                 const t = texts[pick.below(texts.len)];
                 tell(note, "{t} {d}..{?d}: paste \"{f}\"", .{ e.mode, e.cursor, e.anchor, std.zig.fmtString(t) });
@@ -419,6 +428,28 @@ fn checkRules(e: *const Editor) !void {
     if (e.mode != .normal and !e.mode.selects()) try testing.expectEqual(0, e.pending.items.len);
     if (!e.shared.vim_keys) try testing.expect(e.mode == .insert or e.mode == .command);
     try testing.expect(e.message.len <= e.message.buf.len);
+}
+
+test "a file that changed goes in as one step to undo, and the cursor stays with its text" {
+    var f: Fixture = try .init("one\ntwo\nthree\n");
+    defer f.deinit();
+    const e = &f.ed;
+    _ = try e.input(.{ .text = "Gkl" });
+    try testing.expectEqual(9, e.cursor);
+    try e.takeFile("\xEF\xBB\xBFzero\none\n2\nthree\n");
+    try testing.expectEqualStrings("zero\none\n2\nthree\n", f.text());
+    try testing.expect(f.doc.bom);
+    try testing.expectEqual('h', f.doc.byteAt(e.cursor));
+    _ = try e.input(.{ .text = "u" });
+    try testing.expectEqualStrings("one\ntwo\nthree\n", f.text());
+    // In the part that is new, the line and the column stay.
+    _ = try e.input(.{ .text = "gg0jl" });
+    try e.takeFile("one\ntwelve\nthree\n");
+    try testing.expectEqual(5, e.cursor);
+    // The text it is: nothing to undo.
+    const before = f.doc.version;
+    try e.takeFile("one\ntwelve\nthree\n");
+    try testing.expectEqual(before, f.doc.version);
 }
 
 test "editor: random inputs keep the cursor rules and undo back to the start" {

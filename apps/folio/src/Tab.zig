@@ -3,12 +3,15 @@
 
 const std = @import("std");
 const core = @import("core");
+const Recovery = @import("Recovery.zig");
 
 const Tab = @This();
 
 gpa: std.mem.Allocator,
 /// The file as given, owned.
 path: []u8,
+/// The same from the root, owned; empty when the folder it is in isn't known. Recovery copies go by it.
+full: []u8,
 /// Its last part ("binsar.md").
 name: []const u8,
 /// Its folder and name ("journal/binsar.md"), for the status bar.
@@ -17,15 +20,23 @@ doc: core.Document,
 ed: core.Editor,
 /// What the file was when read or last written; null while it doesn't exist yet.
 identity: ?core.disk.Identity,
+/// The copy of its unsaved text.
+copy: Recovery.Slot = .{},
 
 /// Opens a document holding `bytes` (a whole file, copied) in place. `identity` is null for a file
-/// that doesn't exist yet.
-pub fn init(t: *Tab, gpa: std.mem.Allocator, shared: *core.Shared, path: []const u8, bytes: []const u8, identity: ?core.disk.Identity) !void {
+/// that doesn't exist yet. `folder` is what `path` is relative to.
+pub fn init(t: *Tab, gpa: std.mem.Allocator, shared: *core.Shared, folder: []const u8, path: []const u8, bytes: []const u8, identity: ?core.disk.Identity) !void {
     const owned = try gpa.dupe(u8, path);
     errdefer gpa.free(owned);
+    const full = if (folder.len > 0 or std.mem.startsWith(u8, path, "/"))
+        try std.fs.path.resolvePosix(gpa, &.{ folder, path })
+    else
+        try gpa.dupe(u8, "");
+    errdefer gpa.free(full);
     t.* = .{
         .gpa = gpa,
         .path = owned,
+        .full = full,
         .name = baseName(owned),
         .label = labelOf(owned),
         .doc = try .init(gpa, bytes),
@@ -39,6 +50,7 @@ pub fn deinit(t: *Tab) void {
     t.ed.deinit();
     t.doc.deinit();
     t.gpa.free(t.path);
+    t.gpa.free(t.full);
     t.* = undefined;
 }
 

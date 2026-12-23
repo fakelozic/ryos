@@ -7,9 +7,10 @@
 //!
 //! **Stopping with unsaved changes.** When the window fails for good (the compositor is gone)
 //! or a stop signal comes (SIGTERM, SIGHUP, SIGINT: a session ending, a kill, Ctrl+C in the
-//! terminal), unsaved changes are written to a rescue copy first (`rescue.zig`), and stderr
-//! says where. Exit status 1 for a failed window, 128 + the signal for a signal. On the next
-//! open, the status bar says when a rescue copy newer than the file is there.
+//! terminal), unsaved changes go to their recovery copies first (`Recovery.zig`), which folio
+//! offers when the file is opened again. When that can't be written, they go to a rescue copy
+//! beside the file (`rescue.zig`), and stderr says where; the status bar says so on the next open.
+//! Exit status 1 for a failed window, 128 + the signal for a signal.
 //!
 //! `FOLIO_TRACE=1` prints, on stderr, when the first frame went out and, at the end, how many
 //! frames were drawn and how often the loop slept: for measuring on a real compositor.
@@ -187,6 +188,7 @@ fn run(io: Io, environ: std.process.Environ, path: []const u8, started: u64) u8 
     if (font.unsure) app.tab.ed.say(.info, "fontconfig's fc-match didn't answer within a second, so the font is {s} for now", .{font.name()});
     var found_copy: rescue.Copy = .{};
     sayRescued(&app.tab.ed, rescue.find(io, path, env, &found_copy), found_copy.path());
+    app.useRecovery(env);
 
     // From here a stop signal waits for the loop, which rescues unsaved changes first. (After
     // the font lookup: a child started with these blocked would keep them blocked.)
@@ -207,6 +209,7 @@ fn run(io: Io, environ: std.process.Environ, path: []const u8, started: u64) u8 
     defer window.deinit();
     var loop: surface.Loop = .init(&display.conn);
     if (stops) |fd| window.watchStops(&loop, fd) catch {};
+    if (app.recovery) |*rec| _ = loop.addQueue(&rec.troubles) catch {};
     // Without a clipboard folio still works: only pasting says there is nothing.
     var clipboard: ?input.Clipboard = input.Clipboard.init(gpa, &display.conn, &display.globals, seat.id) catch null;
     defer if (clipboard) |*c| c.deinit();
@@ -227,39 +230,32 @@ fn run(io: Io, environ: std.process.Environ, path: []const u8, started: u64) u8 
     return 0;
 }
 
-/// folio must stop now, saying `why` on stderr: unsaved changes go to a rescue copy first.
-/// Returns `status`.
-fn stopNow(io: Io, env: sys.Environ, app: *const App, why: []const u8, status: u8) u8 {
-    say(io, .stderr(), rescueLine(io, env, app.tab.path, &app.tab.doc, why).slice());
+/// folio must stop now, saying `why` on stderr: unsaved changes are kept first. Returns `status`.
+fn stopNow(io: Io, env: sys.Environ, app: *App, why: []const u8, status: u8) u8 {
+    var buf: [4400]u8 = undefined;
+    var w: Io.Writer = .fixed(&buf);
+    keepLine(io, env, app, why, &w) catch {};
+    say(io, .stderr(), w.buffered());
     return status;
 }
 
 /// What stderr gets when folio must stop: `why`, then where unsaved changes went, if any.
-const Line = struct {
-    buf: [4400]u8 = undefined,
-    len: usize = 0,
-    fn slice(l: *const Line) []const u8 {
-        return l.buf[0..l.len];
-    }
-};
-
-fn rescueLine(io: Io, env: sys.Environ, path: []const u8, doc: *const core.Document, why: []const u8) Line {
-    var line: Line = .{};
-    var copy: rescue.Copy = .{};
-    const text = if (!doc.dirty())
-        std.fmt.bufPrint(&line.buf, "folio: {s}\n", .{why})
-    else switch (rescue.save(io, path, doc, env, &copy)) {
-        .written => std.fmt.bufPrint(&line.buf, "folio: {s}. Unsaved changes are in {s}\n", .{ why, copy.path() }),
-        .lost => |l| std.fmt.bufPrint(&line.buf, "folio: {s}. Unsaved changes could not be written anywhere ({s} beside the file, {s} in folio's folder): they are lost\n", .{ why, @errorName(l.beside), @errorName(l.state) }),
+fn keepLine(io: Io, env: sys.Environ, app: *App, why: []const u8, w: *Io.Writer) !void {
+    var kept: usize = 0;
+    for (app.tabs.items) |t| kept += @intFromBool(t.doc.dirty());
+    const lost = app.keepAll();
+    try w.print("folio: {s}", .{why});
+    if (kept > 0 and lost == null) try w.writeAll(". Unsaved changes are kept: folio offers them when it opens the file again");
+    if (lost != null) for (app.tabs.items) |t| {
+        if (!t.doc.dirty()) continue;
+        // One too many is better than one too few: all of them go beside their files.
+        var copy: rescue.Copy = .{};
+        switch (rescue.save(io, t.path, &t.doc, env, &copy)) {
+            .written => try w.print(". Unsaved changes are in {s}", .{copy.path()}),
+            .lost => |l| try w.print(". Unsaved changes of {s} could not be written anywhere ({s} beside the file, {s} in folio's folder): they are lost", .{ t.name, @errorName(l.beside), @errorName(l.state) }),
+        }
     };
-    if (text) |t| {
-        line.len = t.len;
-    } else |_| {
-        // Too long for the buffer (a very long path): at least the reason.
-        const short = std.fmt.bufPrint(&line.buf, "folio: {s}\n", .{why}) catch "";
-        line.len = short.len;
-    }
-    return line;
+    try w.writeAll("\n");
 }
 
 /// The status bar's note on opening a file that has `count` rescue copies newer than it, the
@@ -332,29 +328,50 @@ test "a line said goes after what the file already holds, as with 2> log (review
     try std.testing.expectEqualStrings("folio: first frame\nfolio: stopped\n", got);
 }
 
-test "stopping: a clean file says why; unsaved changes go to a rescue copy, named on stderr (review A1)" {
+test "stopping: a clean file says why; unsaved changes are kept, or go beside the file, and stderr says so (review A1)" {
     const gpa = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     var dir_buf: [4096]u8 = undefined;
-    const n = try tmp.dir.realPath(io, &dir_buf);
+    const dir = dir_buf[0..try tmp.dir.realPath(io, &dir_buf)];
     var path_buf: [4200]u8 = undefined;
-    const path = try std.fmt.bufPrint(&path_buf, "{s}/note.md", .{dir_buf[0..n]});
-    var doc: core.Document = try .init(gpa, "saved\n");
-    defer doc.deinit();
-    const clean = rescueLine(io, .empty, path, &doc, "the window failed: ConnectionResetByPeer");
-    try std.testing.expectEqualStrings("folio: the window failed: ConnectionResetByPeer\n", clean.slice());
-    try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "#note.md#", .{}));
-
-    try doc.replace(.{ .start = 0, .end = 0 }, "not ");
-    const dirty = rescueLine(io, .empty, path, &doc, "stopped by signal 15");
-    var want_buf: [4400]u8 = undefined;
-    const want = try std.fmt.bufPrint(&want_buf, "folio: stopped by signal 15. Unsaved changes are in {s}/#note.md#\n", .{dir_buf[0..n]});
-    try std.testing.expectEqualStrings(want, dirty.slice());
-    const back = try tmp.dir.readFileAlloc(io, "#note.md#", gpa, .limited(100));
-    defer gpa.free(back);
-    try std.testing.expectEqualStrings("not saved\n", back);
+    const path = try std.fmt.bufPrint(&path_buf, "{s}/note.md", .{dir});
+    var var_buf: [4200]u8 = undefined;
+    const block = [_:null]?[*:0]const u8{try std.fmt.bufPrintSentinel(&var_buf, "XDG_STATE_HOME={s}/state", .{dir}, 0)};
+    const fonts = @import("test_fonts.zig").fonts();
+    for ([_]sys.Environ{ .{ .block = &block }, .empty }, 0..) |env, n| {
+        var app: App = undefined;
+        try app.init(gpa, io, tmp.dir, path, "saved\n", null, &fonts, "JetBrains Mono");
+        app.useRecovery(env);
+        app.resize(920, 724);
+        var buf: [4400]u8 = undefined;
+        var w: Io.Writer = .fixed(&buf);
+        try keepLine(io, env, &app, "the window failed: ConnectionResetByPeer", &w);
+        try std.testing.expectEqualStrings("folio: the window failed: ConnectionResetByPeer\n", w.buffered());
+        app.typed("inot ", 1);
+        w = .fixed(&buf);
+        try keepLine(io, env, &app, "stopped by signal 15", &w);
+        if (n == 0) {
+            try std.testing.expectEqualStrings("folio: stopped by signal 15. Unsaved changes are kept: folio offers them when it opens the file again\n", w.buffered());
+            app.deinit();
+            // And it does.
+            try app.init(gpa, io, tmp.dir, path, "saved\n", null, &fonts, "JetBrains Mono");
+            app.useRecovery(env);
+            try std.testing.expect(app.question == .restore and app.prompt != null);
+            app.answer(.yes);
+            const now = app.tab.doc.slice(.{ .start = 0, .end = app.tab.doc.len() });
+            try std.testing.expectEqualStrings("not saved\n", now);
+            try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "#note.md#", .{}));
+        } else {
+            var want_buf: [4400]u8 = undefined;
+            try std.testing.expectEqualStrings(try std.fmt.bufPrint(&want_buf, "folio: stopped by signal 15. Unsaved changes are in {s}/#note.md#\n", .{dir}), w.buffered());
+            const back = try tmp.dir.readFileAlloc(io, "#note.md#", gpa, .limited(100));
+            defer gpa.free(back);
+            try std.testing.expectEqualStrings("not saved\n", back);
+        }
+        app.deinit();
+    }
 }
 
 test "the note on opening a file with rescue copies names the newest and counts them" {
@@ -432,4 +449,6 @@ test {
     _ = @import("platform/Window.zig");
     _ = @import("App.zig");
     _ = @import("rescue.zig");
+    _ = @import("Tab.zig");
+    _ = @import("Recovery.zig");
 }
