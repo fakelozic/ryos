@@ -312,8 +312,7 @@ pub const Sampler = struct {
             }
         }
         if (s.heat) |*p| if (facts.number(i32, "{s}", .{p.slice()})) |v| {
-            // A sensor that is broken says anything.
-            if (v > -50_000 and v < 200_000) out.fact(.heat).* = @as(f32, @floatFromInt(v)) / 1000;
+            out.fact(.heat).* = facts.degrees(v);
         };
         out.fact(.clock).* = facts.clock(s.options.roots(), s.machine.threads);
         for ([_][]const u8{ "cpu", "memory", "io" }, [_]Fact{ .stall_cpu, .stall_mem, .stall_io }, &out.pressure) |what, f, *p| {

@@ -77,6 +77,11 @@ pub fn number(comptime T: type, comptime fmt: []const u8, args: anytype) ?T {
     return std.fmt.parseInt(T, line(&buf, fmt, args) orelse return null, 10) catch null;
 }
 
+/// What a sensor says in thousandths, in °C; NaN when it is broken: then it says anything.
+pub fn degrees(v: i32) f32 {
+    return if (v > -50_000 and v < 200_000) @as(f32, @floatFromInt(v)) / 1000 else std.math.nan(f32);
+}
+
 /// The number after `name`, at the start of a line or after a space, or 0.
 pub fn field(t: []const u8, name: []const u8) u64 {
     var at: usize = 0;
@@ -287,6 +292,8 @@ pub fn clock(roots: Roots, threads: u32) f32 {
     var n: f64 = 0;
     for (0..@max(1, threads)) |i| {
         const v = number(u64, "{s}/devices/system/cpu/cpu{d}/cpufreq/scaling_cur_freq", .{ roots.sys, i }) orelse continue;
+        // Kilohertz; no processor has 100 GHz.
+        if (v > 100_000_000) continue;
         sum += @floatFromInt(v);
         n += 1;
     }
@@ -313,7 +320,8 @@ fn parsePressure(t: []const u8) Pressure {
         var w = std.mem.tokenizeScalar(u8, l[5..], ' ');
         for (to) |*v| {
             _, const x = std.mem.cutScalar(u8, w.next() orelse break, '=') orelse break;
-            v.* = std.fmt.parseFloat(f32, x) catch std.math.nan(f32);
+            const percent = std.fmt.parseFloat(f32, x) catch continue;
+            if (percent >= 0) v.* = @min(100, percent);
         }
     }
     return p;
@@ -350,6 +358,10 @@ test "pressure and memory from their files" {
     try testing.expectEqual(@as(f32, 0.02), p.some[2]);
     try testing.expectEqual(@as(f32, 0.5), p.full[0]);
     try testing.expect(std.math.isNan(parsePressure("").some[0]));
+    const odd = parsePressure("some avg10=inf avg60=nan avg300=-3\nfull avg10=x avg60=7");
+    try testing.expectEqual(@as(f32, 100), odd.some[0]);
+    try testing.expect(std.math.isNan(odd.some[1]) and std.math.isNan(odd.some[2]) and std.math.isNan(odd.full[0]));
+    try testing.expectEqual(@as(f32, 7), odd.full[1]);
     var m: Machine = .{};
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();

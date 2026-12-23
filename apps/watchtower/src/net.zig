@@ -82,8 +82,8 @@ pub const Sockets = struct {
                 try out.append(a, .{ .pid = pid });
                 break :blk &out.items[out.items.len - 1];
             };
-            u.down += m.down;
-            u.up += m.up;
+            u.down +|= m.down;
+            u.up +|= m.up;
         }
         for (gone.items) |i| _ = s.known.remove(i);
         return out.items;

@@ -168,13 +168,14 @@ pub const Board = struct {
             if (id >= seen.len or seen[id]) continue;
             seen[id] = true;
             const t = facts.line(buf, "{s}/devices/system/cpu/cpu{d}/cache/index3/size", .{ b.roots.sys, i }) orelse continue;
-            h.l3 += (std.fmt.parseInt(u64, std.mem.trimEnd(u8, t, "K"), 10) catch 0) * 1024;
+            h.l3 +|= (std.fmt.parseInt(u64, std.mem.trimEnd(u8, t, "K"), 10) catch 0) *| 1024;
         }
         if (slurp(buf, "{s}/loadavg", .{b.roots.proc})) |t| {
             var w = std.mem.tokenizeScalar(u8, t, ' ');
             var l: [3]f32 = undefined;
             h.load = for (&l) |*v| {
                 v.* = std.fmt.parseFloat(f32, w.next() orelse break null) catch break null;
+                if (!(v.* >= 0 and v.* < 1e7)) break null;
             } else l;
         }
         if (slurp(buf, "{s}/uptime", .{b.roots.proc})) |t| {
@@ -203,8 +204,8 @@ pub const Board = struct {
         var h: Hard = .{};
         const buf = try a.alloc(u8, 32 << 10);
         if (slurp(buf, "{s}/meminfo", .{b.roots.proc})) |t| {
-            h.cached = gbOf(facts.field(t, "Cached:") * 1024);
-            h.dirty = gbOf(facts.field(t, "Dirty:") * 1024);
+            h.cached = gbOf(facts.field(t, "Cached:") *| 1024);
+            h.dirty = gbOf(facts.field(t, "Dirty:") *| 1024);
         }
         if (slurp(buf, "{s}/vmstat", .{b.roots.proc})) |t| h.faults.sum = facts.field(t, "pgmajfault ");
         if (slurp(buf, "{s}/swaps", .{b.roots.proc})) |t| {
@@ -245,7 +246,7 @@ pub const Board = struct {
             if (facts.line(buf, "{s}/block/{s}/inflight", .{ b.roots.sys, d })) |t| {
                 var n: u32 = 0;
                 var w = std.mem.tokenizeAny(u8, t, " \t");
-                while (w.next()) |x| n += std.fmt.parseInt(u32, x, 10) catch 0;
+                while (w.next()) |x| n +|= std.fmt.parseInt(u32, x, 10) catch 0;
                 h.in_flight = n;
             }
             if (facts.line(buf, "{s}/block/{s}/stat", .{ b.roots.sys, d })) |t| {
@@ -255,7 +256,7 @@ pub const Board = struct {
                 for (&f) |*v| v.* = std.fmt.parseInt(u64, w.next() orelse break, 10) catch 0;
                 h.reads.sum = f[0];
                 h.writes.sum = f[4];
-                h.spent.sum = f[3] + f[7];
+                h.spent.sum = f[3] +| f[7];
             }
         }
         h.systems = try b.fileSystems(a, buf);
@@ -325,7 +326,7 @@ pub const Board = struct {
             while (dir.next()) |n| {
                 if (!std.mem.startsWith(u8, n, "hwmon") or n.len == 5) continue;
                 const v = facts.number(i32, "{s}/{s}/temp1_input", .{ p, n }) orelse continue;
-                return @as(f32, @floatFromInt(v)) / 1000;
+                return facts.degrees(v);
             }
         }
         return nan;
@@ -396,6 +397,8 @@ pub const Board = struct {
             h.local = try b.localOf(a, buf, l);
             h.gateway = try b.gatewayOf(a, buf, l);
             h.speed = facts.number(u32, "{s}/class/net/{s}/speed", .{ b.roots.sys, l }) orelse 0;
+            // Some drivers say -1 while there is no line.
+            if (h.speed == std.math.maxInt(u32)) h.speed = 0;
             h.mtu = facts.number(u32, "{s}/class/net/{s}/mtu", .{ b.roots.sys, l }) orelse 0;
             h.packets_in.sum = b.counter(l, "rx_packets");
             h.packets_out.sum = b.counter(l, "tx_packets");
@@ -450,7 +453,8 @@ pub const Board = struct {
             _ = std.fmt.hexToBytes(&x.bytes, hex) catch continue;
             var out: [64]u8 = undefined;
             const full = x.words(&out);
-            // "[…]:0"
+            // "[…]:0", or "" for one of nothing but zeros.
+            if (full.len < 4) continue;
             return a.dupe(u8, full[1 .. full.len - 3]);
         }
         return "";
@@ -618,7 +622,7 @@ const Card = union(enum) {
             .amd => |*p| {
                 const d = p.slice();
                 h.driver = "amdgpu";
-                if (facts.number(u32, "{s}/vcn_busy_percent", .{d})) |v| h.decode = @floatFromInt(v);
+                if (facts.number(u32, "{s}/vcn_busy_percent", .{d})) |v| h.decode = @floatFromInt(@min(100, v));
                 h.link = linkOf(d, "current");
                 h.link_most = linkOf(d, "max");
                 for (0..24) |i| {
@@ -626,7 +630,7 @@ const Card = union(enum) {
                     const hz = [_]?u64{ facts.number(u64, "{s}/hwmon/hwmon{d}/freq1_input", .{ d, i }), facts.number(u64, "{s}/hwmon/hwmon{d}/freq2_input", .{ d, i }) };
                     if (hz[0]) |v| h.clock = @floatFromInt(v / 1_000_000);
                     if (hz[1]) |v| h.memory_clock = @floatFromInt(v / 1_000_000);
-                    if (facts.number(u32, "{s}/hwmon/hwmon{d}/pwm1", .{ d, i })) |v| h.fan = @as(f32, @floatFromInt(v)) * 100 / 255;
+                    if (facts.number(u32, "{s}/hwmon/hwmon{d}/pwm1", .{ d, i })) |v| h.fan = @as(f32, @floatFromInt(@min(v, 255))) * 100 / 255;
                     if (facts.number(u64, "{s}/hwmon/hwmon{d}/power1_cap", .{ d, i })) |v| h.watts_most = @floatFromInt(v / 1_000_000);
                     break;
                 }
@@ -796,6 +800,33 @@ test "disk: each file system once, real disks only, and how long a request took"
     follow(&two, &three, std.time.ns_per_s);
     try testing.expectApproxEqAbs(@as(f32, 0.5), three.latency, 0.001);
     try testing.expectEqual(@as(f32, 0), three.reads.each);
+}
+
+test "numbers near the end of what a computer counts to, and words that are none" {
+    const f = try Fake.make("watchtower-board-7");
+    defer f.deinit();
+    const a = f.arena.allocator();
+    const most = "18446744073709551615";
+    try f.put("sys/devices/system/cpu/cpu0/cache/index3/id", "0\n");
+    try f.put("sys/devices/system/cpu/cpu0/cache/index3/size", most ++ "K\n");
+    try f.put("sys/devices/system/cpu/cpu1/cache/index3/id", "1\n");
+    try f.put("sys/devices/system/cpu/cpu1/cache/index3/size", most ++ "K\n");
+    try f.put("proc/loadavg", "inf nan 1e39 1/1500 4242\n");
+    try testing.expectEqual(null, (try f.board.cpu(a)).load);
+    try f.put("proc/meminfo", "Cached: " ++ most ++ " kB\nDirty: " ++ most ++ " kB\n");
+    try testing.expect(std.math.isFinite((try f.board.memory(a)).cached));
+    try f.put("proc/self/mountinfo", "22 1 0:30 / / rw shared:1 - ext4 /dev/disk0p2 rw\n");
+    try f.put("sys/block/disk0p2/inflight", "4294967295 4294967295\n");
+    try f.put("sys/block/disk0p2/stat", "1 2 3 " ++ most ++ " 5 6 7 " ++ most ++ "\n");
+    try testing.expectEqual(@as(?u32, std.math.maxInt(u32)), (try f.board.disk(a)).in_flight);
+    // A card that is off, and one whose sensor is broken.
+    try f.put("proc/net/route", "Iface\tDestination\nlo\t00000000\t010200C0\t0003\t0\t0\t100\t00000000\n");
+    try f.put("sys/class/net/lo/speed", "4294967295\n");
+    try testing.expectEqual(@as(u32, 0), (try f.board.network(a, &.{}, null)).hard.speed);
+    try f.put("sys/block/disk0p2/device/model", "Made-up SSD\n");
+    try f.put("sys/block/disk0p2/size", "9\n");
+    try f.put("sys/block/disk0p2/device/hwmon3/temp1_input", "2147483647\n");
+    try testing.expect(std.math.isNan((try f.board.disk(a)).drives[0].heat));
 }
 
 test "network: the counters, and whose the connections are" {

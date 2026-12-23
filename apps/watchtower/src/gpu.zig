@@ -80,12 +80,12 @@ pub const Gpu = struct {
             .amd => |*p| {
                 const d = p.slice();
                 g.name = "AMD graphics";
-                g.load = @floatFromInt(facts.number(u32, "{s}/gpu_busy_percent", .{d}) orelse return);
+                g.load = @floatFromInt(@min(100, facts.number(u32, "{s}/gpu_busy_percent", .{d}) orelse return));
                 g.vram = gb(facts.number(u64, "{s}/mem_info_vram_used", .{d}));
                 g.vram_all = gb(facts.number(u64, "{s}/mem_info_vram_total", .{d}) orelse 0);
                 for (0..24) |i| {
-                    const t = facts.number(u32, "{s}/hwmon/hwmon{d}/temp1_input", .{ d, i }) orelse continue;
-                    g.heat = @as(f32, @floatFromInt(t)) / 1000;
+                    const t = facts.number(i32, "{s}/hwmon/hwmon{d}/temp1_input", .{ d, i }) orelse continue;
+                    g.heat = facts.degrees(t);
                     g.watts = if (facts.number(u64, "{s}/hwmon/hwmon{d}/power1_average", .{ d, i })) |w| @as(f32, @floatFromInt(w)) / 1e6 else nan;
                     break;
                 }

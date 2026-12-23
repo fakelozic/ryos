@@ -196,7 +196,7 @@ pub const Units = struct {
         }
         // It hasn't finished yet.
         if (v[1] == 0) return 0;
-        u.boot = (v[0] + v[1]) / 1000;
+        u.boot = (v[0] +| v[1]) / 1000;
         return u.boot;
     }
 };

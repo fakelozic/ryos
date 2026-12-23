@@ -432,16 +432,17 @@ const Reader = struct {
     fn kernel(r: *Reader, pids: []const u32) error{OutOfMemory}!void {
         const l = &r.d.linux;
         var groups: std.StringHashMapUnmanaged(void) = .empty;
-        for (pids, 0..) |pid, i| {
-            const first = i == 0;
+        for (pids) |pid| {
             const status = r.text("{s}/{d}/status", .{ r.proc, pid }) orelse continue;
+            // The first that hasn't ended.
+            const first = r.d.refused.of == 0;
             r.d.refused.of += 1;
-            add(&l.rss, facts.field(status, "VmRSS:") * 1024);
-            add(&l.swap, facts.field(status, "VmSwap:") * 1024);
+            add(&l.rss, facts.field(status, "VmRSS:") *| 1024);
+            add(&l.swap, facts.field(status, "VmSwap:") *| 1024);
             if (after(status, "Cpus_allowed_list:")) |c| try r.same(&l.cpus, c, first);
             var kept = false;
             switch (r.file("{s}/{d}/smaps_rollup", .{ r.proc, pid })) {
-                .text => |t| add(&l.pss, facts.field(t, "Pss:") * 1024),
+                .text => |t| add(&l.pss, facts.field(t, "Pss:") *| 1024),
                 .refused => kept = true,
                 .gone => {},
             }
@@ -492,8 +493,8 @@ const Reader = struct {
         var sum: [2]u64 = .{ 0, 0 };
         while (dir.next()) |name| {
             const t = r.text("{s}/{d}/task/{s}/status", .{ r.proc, pid, name }) orelse continue;
-            sum[0] += facts.field(t, "voluntary_ctxt_switches:");
-            sum[1] += facts.field(t, "nonvoluntary_ctxt_switches:");
+            sum[0] +|= facts.field(t, "voluntary_ctxt_switches:");
+            sum[1] +|= facts.field(t, "nonvoluntary_ctxt_switches:");
         }
         return sum;
     }
@@ -534,7 +535,7 @@ pub fn ownersIn(proc: []const u8, pid: u32, want: *Inodes) void {
 }
 
 fn add(to: *?u64, v: u64) void {
-    to.* = (to.* orelse 0) + v;
+    to.* = (to.* orelse 0) +| v;
 }
 
 fn denied() bool {
@@ -1336,6 +1337,14 @@ test "Linux's own numbers, of one process and of two" {
     const d = try f.look(&.{ 40, 41 }, .linux);
     try testing.expectEqual(@as(?u64, 1000 << 10), d.linux.pss);
     try testing.expectEqual(Refused{ .count = 1, .of = 2, .other = true }, d.refused);
+    // The first of an app has just ended: what the others have in common still shows.
+    l = (try f.look(&.{ 9, 40 }, .linux)).linux;
+    try testing.expectEqualStrings("SCHED_OTHER", l.policy);
+    try testing.expectEqualStrings("/made.slice/up.scope", l.group);
+    // Numbers near the end of what a computer counts to.
+    for ([_][]const u8{ "proc/40/status", "proc/41/status" }) |p| try f.put(p, "Uid:\t0\nVmRSS: 18446744073709551615 kB\nVmSwap: 18446744073709551615 kB\n");
+    l = (try f.look(&.{ 40, 41 }, .linux)).linux;
+    try testing.expectEqual(@as(?u64, std.math.maxInt(u64)), l.rss);
     // Nothing there at all.
     l = (try f.look(&.{9}, .linux)).linux;
     try testing.expectEqual(@as(?u64, null), l.rss);

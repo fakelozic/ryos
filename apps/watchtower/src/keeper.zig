@@ -183,7 +183,7 @@ const Power = struct {
             if (!std.mem.startsWith(u8, kind, "package")) continue;
             const v = facts.number(u64, dir ++ "energy_uj", .{ roots.sys, i }) orelse continue;
             any = true;
-            used += if (v >= was.*) v - was.* else v + ((facts.number(u64, dir ++ "max_energy_range_uj", .{ roots.sys, i }) orelse was.*) -| was.*);
+            used +|= if (v >= was.*) v - was.* else v +| ((facts.number(u64, dir ++ "max_energy_range_uj", .{ roots.sys, i }) orelse was.*) -| was.*);
             was.* = v;
         }
         const from = p.at;
@@ -219,10 +219,11 @@ pub const Keeper = struct {
     second: sys.fd_t = -1,
     near: std.atomic.Value(sys.fd_t) = .init(-1),
     greeted: bool = false,
-    /// One that was let go and may not have ended yet.
-    leaving: spawn.pid_t = 0,
-    /// A question is out.
+    /// Those that were let go and may not have ended yet; 0 is a free place.
+    leaving: [8]spawn.pid_t = @splat(0),
+    /// A question is out, since then.
     asked: bool = false,
+    asked_at: u64 = 0,
     got: std.ArrayList(u8) = .empty,
     rows: std.AutoHashMapUnmanaged(u32, Row) = .empty,
     watts: f32 = nan,
@@ -264,7 +265,9 @@ pub const Keeper = struct {
         if (k.takeNear()) |fd| sys.close(fd);
         if (k.pid != 0) {
             if (!k.greeted) _ = linux.kill(k.pid, .TERM);
-            k.leaving = k.pid;
+            k.reap();
+            // With all of them stuck the ninth is left to Linux.
+            if (std.mem.findScalar(spawn.pid_t, &k.leaving, 0)) |i| k.leaving[i] = k.pid;
             k.reap();
         }
         k.pid = 0;
@@ -276,9 +279,9 @@ pub const Keeper = struct {
     }
 
     fn reap(k: *Keeper) void {
-        if (k.leaving == 0) return;
-        const left = spawn.tryWait(k.leaving) catch null;
-        if (left != null) k.leaving = 0;
+        for (&k.leaving) |*pid| if (pid.* != 0) {
+            if (spawn.tryWait(pid.*) catch null) |_| pid.* = 0;
+        };
     }
 
     pub fn deinit(k: *Keeper) void {
@@ -292,7 +295,7 @@ pub const Keeper = struct {
         k.reap();
         if (k.pid == 0) return;
         if (!k.greeted) {
-            k.fill(hello.len, 0) catch return k.fell();
+            k.fill(hello.len, 0) catch |e| return if (e != error.OutOfMemory) k.fell();
             if (k.got.items.len < hello.len) return;
             if (!std.mem.eql(u8, k.got.items, hello)) return k.fell();
             k.got.clearRetainingCapacity();
@@ -306,38 +309,48 @@ pub const Keeper = struct {
         const sent = sys.check(linux.sendto(k.line, "l", 1, linux.MSG.NOSIGNAL, null, 0)) catch 0;
         if (sent != 1) return k.fell();
         k.asked = true;
+        k.asked_at = sys.monoNs();
     }
+
+    /// So long an answer never takes: the helper is stuck. It is let go, and can be asked for again.
+    const stuck_after = 15 * std.time.ns_per_s;
 
     /// Takes the answer, waiting `most_ns` for it at the longest. What came late comes next time.
     pub fn answer(k: *Keeper, most_ns: u64) error{OutOfMemory}!bool {
         if (!k.asked) return false;
-        const until = sys.monoNs() + most_ns;
-        k.fill(@sizeOf(Head), until) catch {
-            k.fell();
-            return false;
-        };
-        if (k.got.items.len < @sizeOf(Head)) return false;
+        const now = sys.monoNs();
+        const until = now + most_ns;
+        if (!try k.came(@sizeOf(Head), until, now)) return false;
         const head = std.mem.bytesToValue(Head, k.got.items[0..@sizeOf(Head)]);
         if (head.count > most_rows) {
             k.fell();
             return false;
         }
         const all = @sizeOf(Head) + head.count * @sizeOf(Row);
-        k.fill(all, until) catch {
-            k.fell();
-            return false;
-        };
-        if (k.got.items.len < all) return false;
+        if (!try k.came(all, until, now)) return false;
+        try k.rows.ensureTotalCapacity(k.gpa, head.count);
         k.asked = false;
         k.round += 1;
         k.watts = head.watts;
         k.rows.clearRetainingCapacity();
         for (0..head.count) |i| {
             const r = std.mem.bytesToValue(Row, k.got.items[@sizeOf(Head) + i * @sizeOf(Row) ..][0..@sizeOf(Row)]);
-            try k.rows.put(k.gpa, r.pid, r);
+            k.rows.putAssumeCapacity(r.pid, r);
         }
         k.got.clearRetainingCapacity();
         return true;
+    }
+
+    /// Are there `want` bytes? If not they come later, or it has let go of the helper.
+    fn came(k: *Keeper, want: usize, until: u64, now: u64) error{OutOfMemory}!bool {
+        k.fill(want, until) catch |e| {
+            if (e == error.OutOfMemory) return error.OutOfMemory;
+            k.fell();
+            return false;
+        };
+        if (k.got.items.len >= want) return true;
+        if (now -| k.asked_at > stuck_after) k.fell();
+        return false;
     }
 
     /// What is known of a process, if it is that one.
@@ -485,6 +498,38 @@ test "an answer that comes in pieces, a late one, and rubbish" {
     try testing.expectEqual(null, p.k.row(9, 77));
 }
 
+test "a helper that is stuck in the middle of an answer is let go" {
+    var p: Pair = .{};
+    try p.open();
+    defer p.close();
+    try write(p.out, hello, .{});
+    p.k.ask();
+    try sys.writeAll(p.out, std.mem.asBytes(&Head{ .count = 2 }));
+    try testing.expect(!try p.k.answer(std.time.ns_per_ms));
+    try testing.expectEqual(State.on, p.k.state.load(.acquire));
+    p.k.asked_at -|= 20 * std.time.ns_per_s;
+    try testing.expect(!try p.k.answer(std.time.ns_per_ms));
+    try testing.expectEqual(State.off, p.k.state.load(.acquire));
+}
+
+test "no memory for an answer: the next one comes whole" {
+    var p: Pair = .{};
+    try p.open();
+    defer p.close();
+    try write(p.out, hello, .{});
+    p.k.ask();
+    const row: Row = .{ .pid = 9, .start = 77, .read = 5 };
+    var failing: std.testing.FailingAllocator = .init(testing.allocator, .{ .fail_index = 0 });
+    p.k.gpa = failing.allocator();
+    try sys.writeAll(p.out, std.mem.asBytes(&Head{ .count = 1 }));
+    try sys.writeAll(p.out, std.mem.asBytes(&row));
+    try testing.expectError(error.OutOfMemory, p.k.answer(std.time.ns_per_ms));
+    p.k.gpa = testing.allocator;
+    try testing.expectEqual(State.on, p.k.state.load(.acquire));
+    try testing.expect(try p.k.answer(std.time.ns_per_ms));
+    try testing.expectEqual(@as(u64, 5), p.k.row(9, 77).?.read);
+}
+
 test "the helper dies: only the numbers go" {
     const env: sys.Environ = .{ .block = &.{} };
     var k: Keeper = .{ .gpa = testing.allocator };
@@ -529,10 +574,10 @@ test "no password, no helper, and a wrong greeting" {
         try testing.expectEqual(@as(spawn.pid_t, 0), k.pid);
         for (0..400) |_| {
             k.reap();
-            if (k.leaving == 0) break;
+            if (std.mem.allEqual(spawn.pid_t, &k.leaving, 0)) break;
             sys.sleepNs(5 * std.time.ns_per_ms);
         }
-        try testing.expectEqual(@as(spawn.pid_t, 0), k.leaving);
+        try testing.expect(std.mem.allEqual(spawn.pid_t, &k.leaving, 0));
     }
 }
 
