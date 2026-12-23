@@ -1,0 +1,254 @@
+/// Reads the folders again and writes a new file of names. Runs as its own process, so what it
+/// needs in memory is gone when it is done, and a search goes on with the old names meanwhile.
+namespace scout
+
+/// Few enough to leave room for the search and the rest of the PC.
+priv const WORKERS: u64 = 4
+priv const CHUNK: u64 = 32_768
+/// How deep below `~/.config` it looks.
+priv const SETTINGS_DEEP: u8 = 3
+priv const TOO_DEEP: u8 = 60
+
+/// One folder still to be read.
+pub struct Job {
+    path: std.bytes.Bytes,
+    parent: u32,
+    /// Where its name is in its parent's entries, counted from the parent's first.
+    name: u32,
+    name_len: u8,
+    depth: u8,
+    flags: u8,
+}
+
+/// One folder that was read: its entries are `names[start..start + len]` of the same `Part`.
+@derive(Copy)
+pub struct Piece {
+    id: u32,
+    parent: u32,
+    name: u32,
+    name_len: u8,
+    depth: u8,
+    flags: u8,
+    start: u64,
+    len: u64,
+}
+
+/// What one thread read.
+pub struct Part {
+    names: std.bytes.Bytes,
+    pieces: Vec<Piece>,
+    entries: u64,
+}
+
+@derive(Copy)
+priv struct Child {
+    /// Where its name starts in `Part.names`.
+    at: u64,
+    len: u64,
+}
+
+pub fn is(name: [u8], word: str) -> bool { std.slice.eq(name, word) }
+
+/// Folders whose insides nobody looks for by name.
+pub fn skipped(name: [u8]) -> bool {
+    is(name, "node_modules") || is(name, "__pycache__") || is(name, "zig-pkg") || is(name, "zig-cache")
+}
+
+pub fn low(name: [u8]) -> bool {
+    is(name, "build") || is(name, "dist") || is(name, "out") || is(name, "target") || is(name, "vendor") || is(name, "third_party")
+        || is(name, "zig-out") || is(name, "coverage") || is(name, "deps") || is(name, "tests") || is(name, "fixtures") || is(name, "testdata")
+}
+
+/// The kinds of file systems that are another machine's, a phone's, or some program's: reading them
+/// may take minutes, or never end.
+priv fn is_far(kind: [u8]) -> bool {
+    kind.starts_with("fuse") && !is(kind, "fuseblk") || kind.starts_with("nfs") || is(kind, "cifs") || kind.starts_with("smb")
+        || is(kind, "9p") || is(kind, "autofs") || is(kind, "ceph") || is(kind, "afs") || is(kind, "davfs")
+}
+
+/// The folders below `root` where such a one is, from the text of /proc/self/mounts: on each line
+/// what it is, where, and of which kind, a space in a name written as \040.
+pub fn far_places(mounts: [u8], root: [u8]) -> Vec<std.bytes.Bytes> {
+    let out: Vec<std.bytes.Bytes> = []
+    let at: u64 = 0
+    while at < mounts.len() {
+        let end = std.bytes.find_byte(mounts, at, mounts.len(), '\n')
+        let a = std.bytes.find_byte(mounts, at, end, ' ')
+        let b = if a < end { std.bytes.find_byte(mounts, a + 1, end, ' ') } else { end }
+        if b < end {
+            let c = std.bytes.find_byte(mounts, b + 1, end, ' ')
+            if is_far(mounts[b + 1..c]) {
+                let path = std.bytes.Bytes.with_capacity(b - a)
+                let i = a + 1
+                while i < b {
+                    let x = mounts[i]
+                    if x == '\\' && i + 3 < b {
+                        let v = (mounts[i + 1] & 3).to_u32() * 64 + (mounts[i + 2] & 7).to_u32() * 8 + (mounts[i + 3] & 7).to_u32()
+                        path.push_byte(v.to_u8())
+                        i += 4
+                    } else {
+                        path.push_byte(x)
+                        i += 1
+                    }
+                }
+                let p = path.view_of()
+                if p.len() > root.len() + 1 && std.slice.eq(p[0..root.len()], root) && p[root.len()] == '/' { out.push(move path) }
+            }
+        }
+        at = end + 1
+    }
+    out
+}
+
+/// Adds the entries of `job`'s folder to `part`, and those to go into to `next`.
+priv fn read_folder(job: Job, id: u32, far: Vec<std.bytes.Bytes>, mut part: Part, mut buf: std.bytes.Bytes, mut children: Vec<Child>, mut next: Vec<Job>) needs { std.os.Libc } {
+    let start = part.names.len()
+    let entries: u64 = 0
+    let flags = job.flags
+    let cache = false
+    let home = job.depth == 0
+    children.clear()
+    let dir = try { std.os.DirFd.open_dir_nofollow_bytes(job.path.view_of())? } catch {
+        std.os.Errno { .. } => {
+            part.pieces.push(Piece { id, parent: job.parent, name: job.name, name_len: job.name_len, depth: job.depth, flags, start, len: 0 })
+            return
+        },
+    }
+    let cur = std.os.DirCursor.new()
+    // A folder that stops being readable half way keeps what was read of it.
+    let _whole: bool = try {
+        while cur.next(dir, mut buf, CHUNK)? is .Some(e) {
+            let kind = e.dtype
+            if kind == 0 {
+                let st = std.sys.zero_stat()
+                dir.fstatat_in(buf, e.name_off, e.name_len, mut st, std.os.AT_SYMLINK_NOFOLLOW)?
+                kind = if std.sys.stat_meta(st).kind is .Dir { 4 } else { 8 }
+            }
+            let name = buf.view_range(e.name_off, e.name_off + e.name_len)
+            if name[0] == '.' {
+                if is(name, ".git") { flags = flags | IN_PROJECT }
+                if !home { continue }
+            } else if is(name, "CACHEDIR.TAG") || is(name, "pyvenv.cfg") {
+                cache = true
+                break
+            }
+            part.names.push_byte(if kind == 4 { '/' } else { 0 })
+            if kind == 4 { children.push(Child { at: part.names.len(), len: e.name_len }) }
+            part.names.push_bytes(name)
+            entries += 1
+        }
+        true
+    } catch { std.os.Errno { .. } => false }
+    std.os.DirFd.close_quiet(move dir)
+    if cache {
+        part.names.truncate(start)
+        children.clear()
+        entries = 0
+    }
+    part.entries += entries
+    part.pieces.push(Piece { id, parent: job.parent, name: job.name, name_len: job.name_len, depth: job.depth, flags, start, len: part.names.len() - start })
+    if job.depth >= TOO_DEEP || ((flags & SETTINGS) != 0 && job.depth >= SETTINGS_DEEP) { return }
+    for c in children {
+        let name = part.names.view_range(c.at, c.at + c.len)
+        let f = flags
+        if name[0] == '.' {
+            if !is(name, ".config") { continue }
+            f = f | SETTINGS
+        }
+        if skipped(name) { continue }
+        // Go keeps the source of everything it ever fetched in ~/go/pkg.
+        if job.depth == 1 && is(name, "pkg") && job.path.view_of().ends_with("/go") { continue }
+        if low(name) { f = f | LOW }
+        let path = std.bytes.Bytes.with_capacity(job.path.len() + 1 + c.len)
+        path.push_bytes(job.path.view_of())
+        path.push_byte('/')
+        path.push_bytes(name)
+        let away = for f in far { if std.slice.eq(f.view_of(), path.view_of()) { break true } } else { false }
+        if away { continue }
+        next.push(Job { path, parent: id, name: (c.at - start).to_u32(), name_len: c.len.to_u8(), depth: job.depth + 1, flags: f })
+    }
+}
+
+/// Reads everything below `root`, on several threads.
+pub fn read_all(root: [u8], far: Vec<std.bytes.Bytes>) -> Vec<Part> needs { std.os.Libc, std.tasks.Tasks } {
+    let work: std.sync.Channel<Job> = std.sync.Channel.unbounded<Job>()
+    let first = std.bytes.Bytes.with_capacity(root.len())
+    first.push_bytes(root)
+    let _ = work.send(Job { path: move first, parent: 0, name: 0, name_len: 0, depth: 0, flags: 0 })
+    let left = std.sync.Atomic.new<u64>(1)
+    let ids = std.sync.Atomic.new<u32>(0)
+    let idle = std.sync.Atomic.new<u32>(0)
+    let parts = std.tasks.run_workers(WORKERS) { _w =>
+        let part = Part { names: std.bytes.Bytes.new(), pieces: [], entries: 0 }
+        let own: Vec<Job> = []
+        let next: Vec<Job> = []
+        let children: Vec<Child> = []
+        let buf = std.bytes.Bytes.new()
+        loop {
+            let got: Option<Job> = (try own.pop()).ok()
+            if got is .None {
+                let _ = idle.fetch_add(1, std.sync.Ordering.AcqRel)
+                got = (try work.recv()).ok()
+                let _ = idle.fetch_sub(1, std.sync.Ordering.AcqRel)
+            }
+            let .Some(job) = move got else { break }
+            // The number is taken here: a folder's is always lower than those of the folders in it.
+            let id = ids.fetch_add(1, std.sync.Ordering.AcqRel)
+            read_folder(job, id, far, mut part, mut buf, mut children, mut next)
+            let _ = left.fetch_add(next.len(), std.sync.Ordering.AcqRel)
+            while (try next.pop()).ok() is .Some(j) {
+                if idle.load(std.sync.Ordering.Relaxed) > 0 { let _ = work.send(move j) } else { own.push(move j) }
+            }
+            if left.fetch_sub(1, std.sync.Ordering.AcqRel) == 1 { work.close() }
+        }
+        part
+    }
+    std.sync.Channel.release(move work)
+    parts
+}
+
+/// The file of names made from what the threads read.
+pub fn joined(root: [u8], parts: Vec<Part>) -> Option<std.bytes.Bytes> {
+    let folders: u64 = 0
+    let names_len: u64 = 0
+    let entries: u64 = 0
+    for p in parts {
+        folders += p.pieces.len()
+        names_len += p.names.len()
+        entries += p.entries
+    }
+    if folders == 0 || names_len > 0xffff_0000 || folders > 0xffff_0000 { return .None }
+    // Which part and piece has which number.
+    let where_: Vec<u64> = Vec.filled(folders, 0)
+    for pi in 0..parts.len() {
+        for i in 0..parts[pi].pieces.len() {
+            where_[parts[pi].pieces[i].id.to_u64()] = (pi << 32) | i
+        }
+    }
+    let starts: Vec<u32> = Vec.with_capacity(folders)
+    let out = std.bytes.Bytes.with_capacity(HEADER + padded(root.len()) + folders * FOLDER + names_len + PAD)
+    out.push_bytes(MAGIC)
+    out.push_u64_le(folders)
+    out.push_u64_le(names_len)
+    out.push_u64_le(entries)
+    out.push_u64_le(root.len())
+    while out.len() < HEADER { out.push_byte(0) }
+    out.push_bytes(root)
+    while out.len() < HEADER + padded(root.len()) { out.push_byte(0) }
+    let at: u64 = 0
+    for w in where_ {
+        let p = parts[w >> 32].pieces[w & 0xffff_ffff]
+        starts.push(at.to_u32())
+        out.push_u32_le(at.to_u32())
+        out.push_u32_le(p.parent)
+        out.push_u32_le(if p.id == 0 { 0 } else { starts[p.parent.to_u64()] + p.name })
+        out.push_u32_le(p.name_len.to_u32() | (p.depth.to_u32() << 8) | (p.flags.to_u32() << 16))
+        at += p.len
+    }
+    for w in where_ {
+        let p = parts[w >> 32].pieces[w & 0xffff_ffff]
+        out.push_bytes(parts[w >> 32].names.view_range(p.start, p.start + p.len))
+    }
+    for _ in 0..PAD { out.push_byte(0) }
+    .Some(out)
+}

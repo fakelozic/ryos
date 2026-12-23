@@ -1,0 +1,170 @@
+//! What Search knows: what is typed, what was found, and which of it is picked.
+
+const std = @import("std");
+const zui = @import("zui");
+const Field = @import("field.zig").Field;
+const engine = @import("engine.zig");
+const glow = @import("glow.zig");
+const Icons = @import("icons.zig").Icons;
+
+pub const Row = engine.Row;
+
+/// So many rows are in sight.
+pub const shown = 8;
+
+/// Opening it, or showing it in the folder it is in.
+pub const How = enum { open, show };
+pub const Key = enum { up, down, page_up, page_down, enter, show };
+
+/// What was typed, up to as much as is asked for.
+pub const Words = struct {
+    buf: [1024]u8 = undefined,
+    len: usize = 0,
+
+    pub fn of(s: []const u8) Words {
+        var w: Words = .{ .len = @min(s.len, 1024) };
+        @memcpy(w.buf[0..w.len], s[0..w.len]);
+        return w;
+    }
+    pub fn slice(w: *const Words) []const u8 {
+        return w.buf[0..w.len];
+    }
+};
+
+pub const App = struct {
+    gpa: std.mem.Allocator,
+    home: []const u8,
+    painter: glow.Painter,
+    painted: u64 = 0,
+    icons: ?*Icons = null,
+    field: Field = .{},
+    rows: []const Row = &.{},
+    pick: usize = 0,
+    /// The row at the top.
+    first: usize = 0,
+    slide: zui.motion.Track = .{},
+    /// Counts the answers.
+    turn: u32 = 0,
+    /// What `rows` were found for, and what is being looked for now.
+    found_for: Words = .{},
+    asking: Words = .{},
+    /// `rows` are for what is typed now.
+    current: bool = false,
+    /// There was an answer at all.
+    heard: bool = false,
+    /// What is typed changed: somebody has to be asked.
+    changed: bool = true,
+    /// The answer a press was on.
+    pressed: u32 = 0,
+    /// Enter came before the answer.
+    waiting: ?How = null,
+    /// This row, please.
+    want: ?struct { how: How, row: usize } = null,
+    close_asked: bool = false,
+    state: enum { fine, first_time, broken } = .fine,
+    /// What went wrong, in words.
+    said: []const u8 = "",
+    dark: bool = true,
+    /// It stands on the desktop by itself, with a shadow; or it is a window's whole inside.
+    floats: bool = true,
+    /// Seconds since 1970.
+    now: i64 = 0,
+    kept: [4096]u8 = undefined,
+    kept_len: usize = 0,
+
+    pub fn init(gpa: std.mem.Allocator, home: []const u8) App {
+        return .{ .gpa = gpa, .home = home, .painter = .{ .gpa = gpa } };
+    }
+    pub fn deinit(a: *App) void {
+        a.field.deinit(a.gpa);
+        a.painter.deinit();
+    }
+
+    /// What was typed is not what it was.
+    pub fn typed(a: *App) void {
+        a.changed = true;
+        a.current = false;
+        a.waiting = null;
+        a.said = "";
+        a.kept_len = 0;
+    }
+
+    /// What to ask, once somebody can answer.
+    pub fn question(a: *App) ?[]const u8 {
+        if (!a.changed) return null;
+        a.changed = false;
+        a.asking = .of(a.field.words.items);
+        return a.asking.slice();
+    }
+
+    /// The same question is asked again (there are new names): the picked one stays picked.
+    pub fn again(a: *App) void {
+        a.changed = true;
+        a.kept_len = 0;
+        if (a.pick == 0 or a.pick >= a.rows.len) return;
+        const path = a.rows[a.pick].path;
+        if (path.len > a.kept.len) return;
+        @memcpy(a.kept[0..path.len], path);
+        a.kept_len = path.len;
+    }
+
+    /// The old rows are gone from memory once these are there.
+    pub fn answered(a: *App, rows: []const Row) void {
+        a.rows = rows;
+        a.current = !a.changed;
+        a.heard = true;
+        a.turn +%= 1;
+        a.found_for = a.asking;
+        a.pick = 0;
+        if (a.kept_len > 0) for (rows, 0..) |r, i| if (std.mem.eql(u8, r.path, a.kept[0..a.kept_len])) {
+            a.pick = i;
+        };
+        a.kept_len = 0;
+        if (a.pick == 0) a.first = 0;
+        a.inSight();
+        a.slide.jump(@floatFromInt(a.first)) catch {};
+        const how = a.waiting orelse return;
+        a.waiting = null;
+        a.ask(how, 0);
+    }
+
+    fn ask(a: *App, how: How, row: usize) void {
+        if (row < a.rows.len) a.want = .{ .how = how, .row = row };
+    }
+
+    pub fn clicked(a: *App, row: usize, how: How) void {
+        a.pick = row;
+        a.ask(how, row);
+    }
+
+    pub fn key(a: *App, k: Key) void {
+        const last = a.rows.len -| 1;
+        switch (k) {
+            .up => a.pick = if (a.pick == 0) last else a.pick - 1,
+            .down => a.pick = if (a.pick >= last) 0 else a.pick + 1,
+            .page_up => a.pick -|= shown - 1,
+            .page_down => a.pick = @min(last, a.pick + shown - 1),
+            .enter, .show => {
+                const how: How = if (k == .enter) .open else .show;
+                if (a.current) a.ask(how, a.pick) else a.waiting = how;
+                return;
+            },
+        }
+        a.inSight();
+    }
+
+    /// `rows` down, or up. False: it is there already.
+    pub fn wheel(a: *App, rows: isize) bool {
+        const most: isize = @intCast(a.rows.len -| shown);
+        const to: usize = @intCast(std.math.clamp(@as(isize, @intCast(a.first)) + rows, 0, most));
+        if (to == a.first) return false;
+        a.first = to;
+        return true;
+    }
+
+    fn inSight(a: *App) void {
+        if (a.pick < a.first) a.first = a.pick;
+        if (a.pick >= a.first + shown) a.first = a.pick + 1 - shown;
+        a.first = @min(a.first, a.rows.len -| shown);
+    }
+};

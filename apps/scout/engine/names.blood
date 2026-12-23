@@ -1,0 +1,113 @@
+/// The file with all names, `~/.cache/scout/names`.
+///
+///   header   64 bytes: magic, folders, bytes of names, entries, length of the root's path
+///   root     the path everything is below, without a "/" at its end, filled up to 8 bytes
+///   folders  16 bytes each, a folder always after the one it is in
+///   names    for each folder in turn what is in it: one byte that says what it is, then its name
+///   end      64 zero bytes, so that a search may read a little too far
+///
+/// The byte before a name is "/" for a folder and 0 for anything else. Neither can be part of a
+/// name, so the names need no lengths, and a search finds where one starts.
+namespace scout
+
+pub const MAGIC: [u8; 8] = b"SCOUT02\n"
+pub const HEADER: u64 = 64
+pub const FOLDER: u64 = 16
+pub const PAD: u64 = 64
+
+/// Below a folder that holds a project (it has a ".git").
+pub const IN_PROJECT: u8 = 1
+/// Made by a program or copied in from elsewhere: "build", "vendor" and such.
+pub const LOW: u8 = 2
+/// Below `~/.config`.
+pub const SETTINGS: u8 = 4
+
+/// Where the parts of the file are. All checked by `Layout.of`, so later reads stay inside.
+@derive(Copy)
+pub struct Layout {
+    root_len: u64,
+    folders: u64,
+    folders_at: u64,
+    names_at: u64,
+    names_len: u64,
+    entries: u64,
+}
+
+@derive(Copy)
+pub struct Folder {
+    /// Where its entries start, counted from the first name.
+    start: u64,
+    parent: u64,
+    /// Where its own name starts, in its parent's entries.
+    name: u64,
+    name_len: u64,
+    depth: u8,
+    flags: u8,
+}
+
+pub fn padded(n: u64) -> u64 { (n + 7) / 8 * 8 }
+
+pub fn Layout.of(b: [u8]) -> Option<Layout> {
+    if b.len() < HEADER + PAD { return .None }
+    for i in 0..8 {
+        if b[i] != MAGIC[i] { return .None }
+    }
+    let folders = std.bytes.load_u64_le(b, 8)
+    let names_len = std.bytes.load_u64_le(b, 16)
+    let entries = std.bytes.load_u64_le(b, 24)
+    let root_len = std.bytes.load_u64_le(b, 32)
+    if folders == 0 || folders > 0xffff_ffff || names_len > 0xffff_ffff || root_len > 4096 { return .None }
+    let folders_at = HEADER + padded(root_len)
+    let names_at = folders_at + folders * FOLDER
+    if names_at + names_len + PAD != b.len() { return .None }
+    let l = Layout { root_len, folders, folders_at, names_at, names_len, entries }
+    let before: u64 = 0
+    for i in 0..folders {
+        let f = l.folder(b, i)
+        if f.start < before || f.start > names_len { return .None }
+        if i > 0 && (f.parent >= i || f.name + f.name_len > names_len) { return .None }
+        before = f.start
+    }
+    .Some(l)
+}
+
+@inline
+pub fn Layout.folder(l: Layout, b: [u8], i: u64) -> Folder {
+    let at = l.folders_at + i * FOLDER
+    let more = std.bytes.load_u32_le(b, at + 12)
+    Folder {
+        start: std.bytes.load_u32_le(b, at).to_u64(),
+        parent: std.bytes.load_u32_le(b, at + 4).to_u64(),
+        name: std.bytes.load_u32_le(b, at + 8).to_u64(),
+        name_len: (more & 0xff).to_u64(),
+        depth: (more >> 8).to_u8(),
+        flags: (more >> 16).to_u8(),
+    }
+}
+
+/// Where the entries of folder `i` end.
+@inline
+pub fn Layout.end(l: Layout, b: [u8], i: u64) -> u64 {
+    if i + 1 < l.folders { std.bytes.load_u32_le(b, l.folders_at + (i + 1) * FOLDER).to_u64() } else { l.names_len }
+}
+
+pub fn Layout.root(l: Layout, b: [u8]) -> [u8] { b[HEADER..HEADER + l.root_len] }
+
+/// Adds the full path of folder `i` to `out`.
+pub fn Layout.path_into(l: Layout, b: [u8], i: u64, mut out: std.bytes.Bytes) {
+    let chain: Vec<u64> = []
+    let at = i
+    while at != 0 {
+        chain.push(at)
+        at = l.folder(b, at).parent
+    }
+    out.push_bytes(l.root(b))
+    let k = chain.len()
+    while k > 0 {
+        k -= 1
+        let f = l.folder(b, chain[k])
+        let from = l.names_at + f.name
+        out.push_byte('/')
+        out.push_bytes(b[from..from + f.name_len])
+    }
+}

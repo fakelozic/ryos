@@ -1,0 +1,13 @@
+.{
+    .name = .scout,
+    .version = "0.0.1",
+    .fingerprint = 0x1768816479a52347,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .zui = .{
+            .url = "git+https://github.com/fakelozic/zui#e1ac005e9b2d60f87f3cb21c51df38260dddf695bd1d2ca108e4352013ceee72",
+            .hash = "zui-0.2.0-dev-AKvLmAIIUgCNh9EURiDVX-t7uE1N-921FUp7K1aXG4GZ",
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "engine", "packaging", "README.md" },
+}

@@ -1,0 +1,240 @@
+/// Answers the window. It reads requests from its input and writes answers to its output:
+/// four bytes with the length, then that many bytes, the first of them saying what it is.
+///
+///   Q id:u32 most:u16 words    look for this
+///   P path                     this was opened
+///   R                          there is a new file of names
+///
+///   A id:u32 fit:u32 micros:u32 rows:u16, for each row:
+///     kind:u8 time:i64 size:u64 path title icon    (each text: its length in four bytes, then it)
+///
+/// When several questions wait only the last is answered.
+namespace scout
+
+pub const KIND_APP: u8 = 0
+pub const KIND_FOLDER: u8 = 1
+pub const KIND_FILE: u8 = 2
+priv const MOST_ROWS: u64 = 64
+/// No request is near this long.
+priv const LONGEST: u64 = 65_536
+
+pub struct Row {
+    score: i32,
+    kind: u8,
+    time: i64,
+    size: u64,
+    path: std.bytes.Bytes,
+    title: std.bytes.Bytes,
+    icon: std.bytes.Bytes,
+}
+
+pub struct State {
+    apps: Vec<App>,
+    picks: Vec<Pick>,
+    picks_path: str,
+}
+
+enum Why { Ended, Again }
+
+priv fn base(path: [u8]) -> [u8] {
+    let i = path.len()
+    while i > 0 && path[i - 1] != '/' { i -= 1 }
+    path[i..]
+}
+
+priv fn bytes_of(b: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    out.push_bytes(b)
+    out
+}
+
+/// Newer things first among those that fit as well.
+pub fn fresh(now: i64, time: i64) -> i32 {
+    let days = (now - time) / 86_400
+    if days < 1 { 40 } else if days < 7 { 32 } else if days < 30 { 22 } else if days < 180 { 8 } else { 0 }
+}
+
+/// Looks at the file itself; none when it is gone.
+priv fn row_of(path: std.bytes.Bytes, score: i32, now: i64) -> Option<Row> needs { std.os.Libc } {
+    let st = std.sys.zero_stat()
+    if std.os.lstat_bytes_code(path.view_of(), mut st) != 0 { return .None }
+    let m = std.sys.stat_meta(st)
+    let time = m.modified.ns / 1_000_000_000
+    .Some(Row {
+        score: score + fresh(now, time), kind: if m.kind is .Dir { KIND_FOLDER } else { KIND_FILE }, time, size: m.len,
+        title: bytes_of(base(path.view_of())), path: path.clone(), icon: std.bytes.Bytes.new(),
+    })
+}
+
+priv fn app_row(a: App, score: i32) -> Row {
+    Row { score, kind: KIND_APP, time: 0, size: 0, path: a.path.clone(), title: a.name.clone(), icon: a.icon.clone() }
+}
+
+priv fn app_at(apps: Vec<App>, path: [u8]) -> Option<u64> {
+    for i in 0..apps.len() {
+        if std.slice.eq(apps[i].path.view_of(), path) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn pick_at(picks: Vec<Pick>, path: [u8]) -> Option<u64> {
+    for i in 0..picks.len() {
+        if std.slice.eq(picks[i].path.view_of(), path) { return .Some(i) }
+    }
+    .None
+}
+
+/// What was opened last, for when nothing is typed yet.
+priv fn last_ones(s: State, most: u64, now: i64) -> Vec<Row> needs { std.os.Libc } {
+    let rows: Vec<Row> = []
+    for p in s.picks {
+        if rows.len() == most { break }
+        if app_at(s.apps, p.path.view_of()) is .Some(i) { rows.push(app_row(s.apps[i], 0)) }
+        else if !p.path.view_of().ends_with(".desktop") {
+            if row_of(p.path, 0, now) is .Some(r) { rows.push(move r) }
+        }
+    }
+    rows
+}
+
+priv fn app_rows(s: State, w: Words, slips: bool, now: i64, mut rows: Vec<Row>) {
+    for a in s.apps {
+        let score = a.score(w, slips)
+        if score == 0 { continue }
+        if pick_at(s.picks, a.path.view_of()) is .Some(i) { score += s.picks[i].bonus(now) }
+        rows.push(app_row(a, score))
+    }
+}
+
+/// The rows for what was typed, best first, and how many names fit in all.
+pub fn answer(s: State, b: [u8], l: Option<Layout>, typed: [u8], most: u64, now: i64) -> (Vec<Row>, u64) needs { std.os.Libc, std.tasks.Tasks } {
+    let w = Words.of(typed)
+    if w.count() == 0 { return (last_ones(s, most, now), 0) }
+    let rows: Vec<Row> = []
+    let fit: u64 = 0
+    app_rows(s, w, false, now, mut rows)
+    fit += rows.len()
+    if l is .Some(lay) {
+        let top = best(b, lay, w)
+        fit += top.count
+        for h in top.rows {
+            let path = std.bytes.Bytes.with_capacity(128)
+            lay.path_into(b, h.folder, mut path)
+            path.push_byte('/')
+            path.push_bytes(b[h.at + 1..name_end(b, lay, h.at)])
+            let score = h.score
+            if pick_at(s.picks, path.view_of()) is .Some(i) { score += s.picks[i].bonus(now) }
+            if row_of(path, score, now) is .Some(r) { rows.push(move r) }
+        }
+    }
+    // Something picked before may be too far down among the names, or not be among them at all.
+    for p in s.picks {
+        let path = p.path.view_of()
+        if path.ends_with(".desktop") && app_at(s.apps, path) is .Some(_) { continue }
+        let name = path.len() - base(path).len()
+        let (bits, sum) = places(path, name, path.len(), w)
+        if bits == 0 { continue }
+        let (far, _) = places(path, 0, name, w)
+        if (bits | far) != w.all() { continue }
+        let there = for r in rows { if std.slice.eq(r.path.view_of(), path) { break true } } else { false }
+        if there { continue }
+        let score = worth(sum + (w.all() & ~bits).popcount().to_i32() * ABOVE, w.count()) + p.bonus(now) - 60
+        if row_of(p.path, score, now) is .Some(r) { rows.push(move r) }
+    }
+    if rows.len() == 0 {
+        app_rows(s, w, true, now, mut rows)
+        fit += rows.len()
+    }
+    rows.sort_by { a, z =>
+        if a.score != z.score { z.score.cmp(a.score) }
+        else if a.path.len() != z.path.len() { a.path.len().cmp(z.path.len()) }
+        else { std.slice.cmp(a.path.view_of(), z.path.view_of()) }
+    }
+    if rows.len() > most { rows.truncate(most) }
+    (rows, fit)
+}
+
+priv fn put(mut out: std.bytes.Bytes, t: std.bytes.Bytes) {
+    out.push_u32_le(t.len().to_u32())
+    out.push_bytes(t.view_of())
+}
+
+pub fn packed(id: u32, rows: Vec<Row>, fit: u64, micros: u64) -> std.bytes.Bytes {
+    let body = std.bytes.Bytes.new()
+    body.push_byte('A')
+    body.push_u32_le(id)
+    body.push_u32_le(std.num.min(fit, 0xffff_ffff).to_u32())
+    body.push_u32_le(std.num.min(micros, 0xffff_ffff).to_u32())
+    body.push_u16_le(rows.len().to_u16())
+    for r in rows {
+        body.push_byte(r.kind)
+        body.push_u64_le(r.time.to_u64())
+        body.push_u64_le(r.size)
+        put(mut body, r.path)
+        put(mut body, r.title)
+        put(mut body, r.icon)
+    }
+    let out = std.bytes.Bytes.with_capacity(body.len() + 4)
+    out.push_u32_le(body.len().to_u32())
+    out.push_bytes(body.view_of())
+    out
+}
+
+priv fn seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+/// Answers with one file of names, until there is a new one or the window is gone.
+priv fn talk(mut s: State, b: [u8], mut inbox: std.bytes.Bytes) -> Why
+    needs { std.os.Libc, std.tasks.Tasks, std.sys.Stdio, std.sys.Fs, std.sys.Clock }
+{
+    let l = Layout.of(b)
+    loop {
+        // Everything that came in whole, first; of the questions only the last counts.
+        let question: Option<std.bytes.Bytes> = .None
+        let again = false
+        let at: u64 = 0
+        while inbox.len() - at >= 4 {
+            let v = inbox.view_of()
+            let n = std.bytes.load_u32_le(v, at).to_u64()
+            if n == 0 || n > LONGEST { return .Ended }
+            if inbox.len() - at - 4 < n { break }
+            let m = v[at + 4..at + 4 + n]
+            at += 4 + n
+            if m[0] == 'Q' && n >= 7 { question = .Some(bytes_of(m[1..])) }
+            else if m[0] == 'P' {
+                remember(mut s.picks, m[1..], seconds())
+                // Search still works when it can't be kept.
+                let _ = try std.sys.Fs.write_atomic(s.picks_path, picks_text(s.picks).view_of())
+            }
+            else if m[0] == 'R' { again = true }
+        }
+        inbox.consume(at)
+        if question is .Some(q) {
+            let t0 = std.perf.now_ns()
+            let v = q.view_of()
+            let id = std.bytes.load_u32_le(v, 0)
+            let most = std.num.min((v[4].to_u64() | (v[5].to_u64() << 8)), MOST_ROWS)
+            let (rows, fit) = answer(s, b, l, v[6..], most, seconds())
+            let out = packed(id, rows, fit, (std.perf.now_ns() - t0) / 1000)
+            let sent = try { std.sys.Stdio.write_out(out.view_of())?; true } catch { std.sys.IoError { .. } => false }
+            if !sent { return .Ended }
+        }
+        if again { return .Again }
+        let got = try { std.sys.Stdio.read_in(mut inbox)? } catch { std.sys.IoError { .. } => 0 }
+        if got == 0 { return .Ended }
+    }
+}
+
+pub fn serve(names: str, picks_path: str)
+    needs { std.os.Libc, std.tasks.Tasks, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock }
+{
+    let old = std.bytes.Bytes.new()
+    let _ = try std.sys.Fs.read_into(picks_path, mut old)
+    let s = State { apps: read_apps(), picks: parse_picks(old.view_of()), picks_path: picks_path.clone() }
+    let inbox = std.bytes.Bytes.new()
+    loop {
+        let map = try { std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(names))? } catch { std.sys.IoError { .. } => std.ReadMap.empty() }
+        let why = talk(mut s, map.view_of(), mut inbox)
+        let _ = try map.close()
+        if why is .Ended { break }
+    }
+}

@@ -1,0 +1,149 @@
+/// The programs on this PC, from their `.desktop` files.
+namespace scout
+
+pub struct App {
+    path: std.bytes.Bytes,
+    name: std.bytes.Bytes,
+    generic: std.bytes.Bytes,
+    words: std.bytes.Bytes,
+    icon: std.bytes.Bytes,
+    /// The program it starts, without its folder.
+    program: std.bytes.Bytes,
+}
+
+priv fn copy(b: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    out.push_bytes(b)
+    out
+}
+
+/// Whether a ";" list holds one of the desktops in `mine` (a ":" list).
+priv fn lists(list: [u8], mine: [u8]) -> bool {
+    let from: u64 = 0
+    while from < mine.len() {
+        let to = std.bytes.find_byte(mine, from, mine.len(), ':')
+        let at: u64 = 0
+        while at < list.len() {
+            let end = std.bytes.find_byte(list, at, list.len(), ';')
+            if end > at && std.slice.eq(list[at..end], mine[from..to]) { return true }
+            at = end + 1
+        }
+        from = to + 1
+    }
+    false
+}
+
+priv fn trimmed(b: [u8], from: u64, to: u64) -> [u8] {
+    let a = from
+    let z = to
+    while a < z && b[a] <= ' ' { a += 1 }
+    while z > a && b[z - 1] <= ' ' { z -= 1 }
+    b[a..z]
+}
+
+/// The name of the program in an `Exec` line: "/usr/bin/foo-bar %U" is "foo-bar". One run by
+/// something else (env, flatpak) has none that would help.
+priv fn program_of(line: [u8]) -> [u8] {
+    let end = std.bytes.find_byte(line, 0, line.len(), ' ')
+    let from = end
+    while from > 0 && line[from - 1] != '/' { from -= 1 }
+    let word = line[from..end]
+    if is(word, "env") || is(word, "flatpak") || is(word, "sh") || is(word, "bash") || is(word, "python3") { line[0..0] } else { word }
+}
+
+/// The app a file describes; none when it says that it is to stay hidden.
+pub fn App.parse(path: [u8], text: [u8], desktop: [u8]) -> Option<App> {
+    let a = App {
+        path: copy(path), name: std.bytes.Bytes.new(), generic: std.bytes.Bytes.new(), words: std.bytes.Bytes.new(),
+        icon: std.bytes.Bytes.new(), program: std.bytes.Bytes.new(),
+    }
+    let inside = false
+    let runs = false
+    let is_app = false
+    let at: u64 = 0
+    while at < text.len() {
+        let end = std.bytes.find_byte(text, at, text.len(), '\n')
+        let line = text[at..end]
+        at = end + 1
+        if line.len() == 0 || line[0] == '#' { continue }
+        if line[0] == '[' {
+            if inside { break }
+            inside = line.starts_with("[Desktop Entry]")
+            continue
+        }
+        if !inside { continue }
+        let eq = std.bytes.find_byte(line, 0, line.len(), '=')
+        if eq == line.len() { continue }
+        let key = trimmed(line, 0, eq)
+        let value = trimmed(line, eq + 1, line.len())
+        if is(key, "Name") { a.name = copy(value) }
+        else if is(key, "GenericName") { a.generic = copy(value) }
+        else if is(key, "Keywords") { a.words = copy(value) }
+        else if is(key, "Icon") { a.icon = copy(value) }
+        else if is(key, "Exec") { runs = value.len() > 0; a.program = copy(program_of(value)) }
+        else if is(key, "Type") { is_app = is(value, "Application") }
+        else if is(key, "NoDisplay") || is(key, "Hidden") { if is(value, "true") { return .None } }
+        else if is(key, "OnlyShowIn") { if !lists(value, desktop) { return .None } }
+        else if is(key, "NotShowIn") { if lists(value, desktop) { return .None } }
+    }
+    if is_app && runs && a.name.len() > 0 { .Some(a) } else { .None }
+}
+
+priv fn read_dir(dir: str, prefix: str, desktop: str, deep: u64, mut seen: Set<str>, mut out: Vec<App>) needs { std.sys.Fs } {
+    let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => return }
+    let buf = std.bytes.Bytes.new()
+    for e in entries {
+        let full = "$dir/${e.name}"
+        if !e.name.ends_with(".desktop") {
+            if e.kind is .Dir && deep < 3 { read_dir(full, "$prefix${e.name}-", desktop, deep + 1, mut seen, mut out) }
+            continue
+        }
+        // The first one found counts, even when all it says is that the app is hidden.
+        if !seen.insert("$prefix${e.name}") { continue }
+        buf.clear()
+        let ok = try { std.sys.Fs.read_into(full, mut buf)?; true } catch { std.sys.IoError { .. } => false }
+        if ok && App.parse(full, buf.view_of(), desktop) is .Some(a) { out.push(move a) }
+    }
+}
+
+pub fn read_apps() -> Vec<App> needs { std.sys.Fs, std.sys.Env } {
+    let out: Vec<App> = []
+    let seen: Set<str> = []
+    let desktop = std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? ""
+    let home = std.sys.Env.var("HOME") ?? ""
+    let own = std.sys.Env.var("XDG_DATA_HOME") ?? "$home/.local/share"
+    let others = std.sys.Env.var("XDG_DATA_DIRS") ?? "/usr/local/share:/usr/share"
+    read_dir("$own/applications", "", desktop, 0, mut seen, mut out)
+    for dir in others.split(":") {
+        if dir.len() > 0 { read_dir(std.path.normalize("$dir/applications"), "", desktop, 0, mut seen, mut out) }
+    }
+    out
+}
+
+/// How well an app fits, 0 when it doesn't. Each word may be in another of its texts, and counts
+/// most in its name. `slips`: a word may also be written a little wrong.
+pub fn App.score(a: App, w: Words, slips: bool) -> i32 {
+    let sum: i32 = 0
+    for i in 0..w.count() {
+        let word = w.at(i)
+        let got = place(a.name.view_of(), 0, a.name.len(), word)
+        // One letter in the middle of a name says nothing.
+        if got < INSIDE { got = 0 }
+        if got < FRONT {
+            if initials(a.name.view_of(), word) { got = std.num.max(got, 65) }
+            let second = place(a.generic.view_of(), 0, a.generic.len(), word)
+            if second >= WORD_FRONT { got = std.num.max(got, 45) }
+            let third = place(a.words.view_of(), 0, a.words.len(), word)
+            if third >= WORD_FRONT { got = std.num.max(got, if third >= FULL_WORD { 42 } else { 30 }) }
+            let fourth = place(a.program.view_of(), 0, a.program.len(), word)
+            if fourth >= FRONT { got = std.num.max(got, 50) }
+        }
+        if got == 0 && slips && slip(a.name.view_of(), word) { got = 40 }
+        if got == 0 { return 0 }
+        sum += got
+    }
+    worth(sum, w.count()) + APP - (std.num.min(a.name.len(), 60) / 2).to_i32()
+}
+
+/// Apps go before files that fit as well.
+pub const APP: i32 = 250

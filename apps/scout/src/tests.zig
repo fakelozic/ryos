@@ -1,0 +1,127 @@
+//! The card typed in and clicked, as a person would.
+
+const std = @import("std");
+const zui = @import("zui");
+const scenes = @import("scenes.zig");
+const app_mod = @import("app.zig");
+const fonts_mod = @import("fonts.zig");
+const Row = app_mod.Row;
+
+const t = std.testing;
+
+const Window = struct {
+    h: zui.ui.testing.Harness,
+    app: app_mod.App,
+    fonts: zui.text.Fonts,
+
+    fn open(w: *Window, run: *const fn (*scenes.Play) anyerror!void) !scenes.Play {
+        w.fonts = fonts_mod.forTests();
+        try scenes.play(t.allocator, .{ .name = "", .run = run }, &w.h, &w.fonts, &w.app, null);
+        return .{ .h = &w.h, .app = &w.app };
+    }
+    fn deinit(w: *Window) void {
+        w.h.deinit();
+        w.app.deinit();
+    }
+};
+fn nothing(_: *scenes.Play) !void {}
+
+fn many(comptime n: usize) [n]Row {
+    var out: [n]Row = undefined;
+    for (&out, 0..) |*r, i| r.* = .{ .kind = .file, .title = std.fmt.comptimePrint("file{d}", .{i}), .path = std.fmt.comptimePrint("/home/me/file{d}", .{i}) };
+    return out;
+}
+const forty = many(40);
+
+test "Enter before the answer waits for it, and typing on takes it back" {
+    var w: Window = undefined;
+    var p = try w.open(nothing);
+    defer w.deinit();
+    try p.answer(forty[0..3]);
+    try p.type_("f");
+    try p.key(.enter);
+    try t.expect(p.app.want == null);
+    try p.answer(forty[5..9]);
+    try t.expectEqual(0, p.app.want.?.row);
+    try t.expectEqualStrings("file5", p.app.rows[0].title);
+    p.app.want = null;
+    try p.type_("i");
+    try p.key(.show);
+    try p.type_("l");
+    try p.answer(forty[0..3]);
+    try t.expect(p.app.want == null);
+    // Nothing found: nothing opens.
+    try p.type_("x");
+    try p.key(.enter);
+    try p.answer(&.{});
+    try p.key(.enter);
+    try p.key(.up);
+    try p.key(.page_down);
+    try t.expect(p.app.want == null);
+}
+
+test "the picked row goes round, stays in sight, and stays the same file when names are read again" {
+    var w: Window = undefined;
+    var p = try w.open(nothing);
+    defer w.deinit();
+    try p.answer(&forty);
+    try p.key(.up);
+    try t.expectEqual(39, p.app.pick);
+    try t.expectEqual(32, p.app.first);
+    try p.key(.down);
+    try t.expectEqual(0, p.app.first);
+    for (0..9) |_| try p.key(.down);
+    try t.expectEqual(9, p.app.pick);
+    try t.expectEqual(2, p.app.first);
+    p.app.again();
+    try p.answer(forty[4..]);
+    try t.expectEqualStrings("file9", p.app.rows[p.app.pick].title);
+    try t.expect(p.app.pick >= p.app.first and p.app.pick < p.app.first + app_mod.shown);
+    // It is gone: the first one, then.
+    p.app.again();
+    try p.answer(forty[20..]);
+    try t.expectEqual(0, p.app.pick);
+    try p.key(.enter);
+    try t.expectEqual(0, p.app.want.?.row);
+}
+
+test "a click opens what is under it, unless something else came there meanwhile" {
+    var w: Window = undefined;
+    var p = try w.open(nothing);
+    defer w.deinit();
+    try p.answer(&forty);
+    try p.click("row3");
+    try t.expectEqual(3, p.app.want.?.row);
+    p.app.want = null;
+    const c = try p.over("row2");
+    p.h.press(c[0], c[1]);
+    try p.frame();
+    p.app.again();
+    try p.answer(forty[10..]);
+    p.h.release(c[0], c[1]);
+    try p.frame();
+    try t.expect(p.app.want == null);
+    // Pressed, and let go somewhere else.
+    p.h.press(c[0], c[1]);
+    try p.frame();
+    p.h.move(c[0], c[1] + 100);
+    p.h.release(c[0], c[1] + 100);
+    try p.frame();
+    try t.expect(p.app.want == null);
+}
+
+test "the wheel moves the rows and stops at both ends" {
+    var w: Window = undefined;
+    var p = try w.open(nothing);
+    defer w.deinit();
+    try p.answer(&forty);
+    try t.expect(!p.app.wheel(-3));
+    try t.expect(p.app.wheel(3));
+    try t.expect(p.app.wheel(3000));
+    try t.expectEqual(32, p.app.first);
+    try t.expect(!p.app.wheel(1));
+    p.h.ui.refresh();
+    try p.wait(600);
+    try p.click("row27");
+    try t.expectEqual(39, p.app.want.?.row);
+}

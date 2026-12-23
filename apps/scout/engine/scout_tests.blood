@@ -1,0 +1,161 @@
+namespace scout
+
+priv fn at(name: str, word: str) -> i32 { place(name, 0, name.len(), word) }
+
+test "a word counts most where a name starts, least in the middle" {
+    assert at("noon", "noon") == WHOLE
+    assert at("Report.md", "report") == WHOLE
+    assert at("report.tar.gz", "report") == FIRST_WORD
+    assert at("report-2026.md", "report") == FIRST_WORD
+    assert at("reports", "report") == FRONT
+    assert at("my report.md", "report") == FULL_WORD
+    assert at("myReport.md", "report") == FULL_WORD
+    assert at("my-reports", "report") == WORD_FRONT
+    assert at("unreported", "report") == INSIDE
+    assert at("catalog-log.txt", "log") == FULL_WORD
+    assert at("v12", "12") == FULL_WORD
+    assert at("note", "e") == 5
+    assert at("note", "x") == 0
+    assert at("no", "note") == 0
+    assert at("", "note") == 0
+}
+
+test "words are cut at spaces and slashes" {
+    let w = Words.of("  Zui/SRC  main ")
+    assert w.count() == 3
+    assert std.slice.eq(w.at(0), "zui")
+    assert std.slice.eq(w.at(1), "src")
+    assert std.slice.eq(w.at(2), "main")
+    assert w.all() == 7
+    assert Words.of(" / ").count() == 0
+    assert Words.of("a b c d e f g h i j").count() == 8
+    assert Words.of("a b c d e f g h i j").all() == 255
+}
+
+test "first letters and slips" {
+    assert initials("Visual Studio Code", "vsc")
+    assert initials("LibreOffice Calc", "loc")
+    assert !initials("Visual Studio Code", "vsx")
+    assert !initials("Firefox", "f")
+    assert slip("Firefox", "fierfox")
+    assert slip("Firefox", "firfox")
+    assert slip("Firefox", "firreefox") == false
+    assert slip("Firefox", "firrefox")
+    assert slip("Firefox", "fitefox")
+    assert slip("System Settings", "setings")
+    assert !slip("Firefox", "fire1234")
+    assert !slip("Fir", "firefox")
+}
+
+test "folders of other machines are known" {
+    let text = b"/dev/sda1 / ext4 rw 0 0\nportal /home/me/doc fuse.portal rw 0 0\nx:/y /home/me/My\\040Phone nfs4 rw 0 0\n/dev/sdb /home/me/usb ext4 rw 0 0\n/dev/sdc /home/me/win fuseblk rw 0 0\ny /home/meme/a cifs rw 0 0\ny /home/me cifs rw 0 0\n\nbad\nbad line\nz /home/me/z cifs"
+    let far = far_places(text, "/home/me")
+    assert far.len() == 3
+    assert std.slice.eq(far[0].view_of(), "/home/me/doc")
+    assert std.slice.eq(far[1].view_of(), "/home/me/My Phone")
+    assert std.slice.eq(far[2].view_of(), "/home/me/z")
+    assert far_places("", "/home/me").len() == 0
+}
+
+test "an app from its file" {
+    let text = "# x\n[Desktop Entry]\nType=Application\nName=Tally\nName[de]=Rechner\nGenericName = Calculator\nKeywords=math;sum;\nIcon=tally\nExec=/usr/bin/tally %U\n[Desktop Action new]\nName=New\n"
+    let a = App.parse("/a/tally.desktop", text, "KDE")
+    assert a.is_some()
+    if a is .Some(x) {
+        assert std.slice.eq(x.name.view_of(), "Tally")
+        assert std.slice.eq(x.program.view_of(), "tally")
+        assert x.score(Words.of("tal"), false) > x.score(Words.of("calc"), false)
+        assert x.score(Words.of("calc"), false) > 0
+        assert x.score(Words.of("tally sum"), false) > 0
+        assert x.score(Words.of("tally zzz"), false) == 0
+        assert x.score(Words.of("tlaly"), false) == 0
+        assert x.score(Words.of("tlaly"), true) > 0
+    }
+    assert App.parse("/a", "[Desktop Entry]\nType=Application\nName=X\nExec=x\nNoDisplay=true\n", "KDE").is_none()
+    assert App.parse("/a", "[Desktop Entry]\nType=Application\nName=X\nExec=x\nOnlyShowIn=GNOME;XFCE;\n", "KDE").is_none()
+    assert App.parse("/a", "[Desktop Entry]\nType=Application\nName=X\nExec=x\nOnlyShowIn=GNOME;KDE;\n", "KDE").is_some()
+    assert App.parse("/a", "[Desktop Entry]\nType=Application\nName=X\nExec=x\nNotShowIn=KDE\n", "plasma:KDE").is_none()
+    assert App.parse("/a", "[Desktop Entry]\nType=Link\nName=X\nExec=x\n", "KDE").is_none()
+    assert App.parse("/a", "", "").is_none()
+    assert App.parse("/a", "[Desktop Entry]\n=\n==\nName\nType=Application\nExec=\nName=Y", "").is_none()
+}
+
+test "picks are kept, the newest first" {
+    let picks = parse_picks("3 100 /a b\n1 50 /c\nrubbish\n0 1 /z\n1 2 relative\n99999999999999999999 1 /q\n1 5 ")
+    assert picks.len() == 2
+    remember(mut picks, "/c", 200)
+    assert picks.len() == 2
+    assert picks[0].count == 2 && picks[0].last == 200
+    assert std.slice.eq(picks_text(picks).view_of(), "2 200 /c\n3 100 /a b\n")
+    remember(mut picks, "/new\nline", 300)
+    remember(mut picks, "", 300)
+    assert picks.len() == 2
+    for i in 0..400 { remember(mut picks, "/many/$i", 400) }
+    assert picks.len() == 300
+    assert std.slice.eq(picks[0].path.view_of(), "/many/399")
+}
+
+/// A small file of names: ~ holds a, notes/ and b; notes holds plan.md and old/; old holds plan.txt.
+priv fn little() -> std.bytes.Bytes {
+    let names = std.bytes.Bytes.new()
+    names.push_bytes(b"\0a.txt/notes\0b")
+    let p0 = names.len()
+    names.push_bytes(b"\0plan.md/old")
+    let p1 = names.len()
+    names.push_bytes(b"\0plan.txt")
+    let p2 = names.len()
+    let part = Part { names, entries: 6, pieces: [
+        Piece { id: 0, parent: 0, name: 0, name_len: 0, depth: 0, flags: 0, start: 0, len: p0 },
+        Piece { id: 1, parent: 0, name: 7, name_len: 5, depth: 1, flags: 0, start: p0, len: p1 - p0 },
+        Piece { id: 2, parent: 1, name: 9, name_len: 3, depth: 2, flags: 0, start: p1, len: p2 - p1 },
+    ] }
+    let parts: Vec<Part> = [part]
+    joined("/home/me", parts) ?? std.bytes.Bytes.new()
+}
+
+priv fn paths(b: [u8], typed: str) -> str needs { std.tasks.Tasks } {
+    let out = std.bytes.Bytes.new()
+    if Layout.of(b) is .Some(l) {
+        let t = best(b, l, Words.of(typed))
+        for h in t.rows {
+            l.path_into(b, h.folder, mut out)
+            out.push_byte('/')
+            out.push_bytes(b[h.at + 1..name_end(b, l, h.at)])
+            out.push_byte(' ')
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+test "names are found, with the folders they are in" {
+    let f = little()
+    let b = f.view_of()
+    provide { std.tasks.PoolTasks } {
+        assert paths(b, "plan") == "/home/me/notes/plan.md /home/me/notes/old/plan.txt "
+        assert paths(b, "old plan") == "/home/me/notes/old/plan.txt "
+        assert paths(b, "PLAN txt") == "/home/me/notes/old/plan.txt "
+        assert paths(b, "notes") == "/home/me/notes "
+        assert paths(b, "b") == "/home/me/b "
+        assert paths(b, "a.txt") == "/home/me/a.txt "
+        assert paths(b, "nothing") == ""
+    }
+}
+
+test "a broken file of names is refused, wherever it is broken" {
+    let good = little()
+    assert Layout.of(good.view_of()).is_some()
+    for n in 0..good.len() { assert Layout.of(good.view_of()[0..n]).is_none() }
+    provide { std.tasks.PoolTasks } {
+        // Whatever a byte turns into, reading never leaves the file (it would stop the program).
+        for i in 0..good.len() {
+            for v in [0u8, 1u8, 47u8, 128u8, 255u8] {
+                let bad = good.clone()
+                let one = bad.slice_mut(i, i + 1)
+                one[0] = v
+                let _ = paths(bad.view_of(), "p")
+                let _ = paths(bad.view_of(), "old plan")
+            }
+        }
+    }
+    assert true
+}

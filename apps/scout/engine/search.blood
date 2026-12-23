@@ -1,0 +1,184 @@
+/// Looks through all names on all cores and keeps the best.
+namespace scout
+
+/// How many of each part, and of all together, are looked at more closely.
+priv const KEEP: u64 = 96
+priv const PARTS: u64 = 48
+
+/// One entry that fits. `at` is where its first byte (the one before the name) is in the file.
+@derive(Copy)
+pub struct Hit {
+    score: i32,
+    at: u64,
+    folder: u64,
+}
+
+pub struct Top {
+    rows: Vec<Hit>,
+    floor: i32,
+    count: u64,
+}
+
+priv fn better(a: Hit, b: Hit) -> Ordering {
+    if a.score != b.score { b.score.cmp(a.score) } else { a.at.cmp(b.at) }
+}
+
+pub fn Top.new() -> Top { Top { rows: Vec.with_capacity(KEEP * 2), floor: std.i32.MIN, count: 0 } }
+
+pub fn Top.cut(mut t: Top) {
+    t.rows.sort_by { a, b => better(a, b) }
+    if t.rows.len() >= KEEP {
+        t.rows.truncate(KEEP)
+        t.floor = t.rows[KEEP - 1].score
+    }
+}
+
+/// Names come in order, so a later one that is only as good can't get in.
+@inline
+pub fn Top.add(mut t: Top, h: Hit) {
+    t.count += 1
+    if h.score <= t.floor { return }
+    t.rows.push(h)
+    if t.rows.len() == KEEP * 2 { t.cut() }
+}
+
+/// What the place it is in and its length take away.
+pub fn weight(name_len: u64, first: u8, folder: Folder, is_folder: bool, dotted: bool) -> i32 {
+    let deep = if folder.depth > 10 { 10 } else { folder.depth.to_i32() }
+    let long = if name_len > 60 { 30 } else { (name_len / 2).to_i32() }
+    let s = 0 - deep * 12 - long
+    if (folder.flags & IN_PROJECT) != 0 { s -= 10 }
+    if (folder.flags & LOW) != 0 { s -= 120 }
+    if (folder.flags & SETTINGS) != 0 { s -= 50 }
+    if first == '.' && !dotted { s -= 80 }
+    if is_folder { s += 25 }
+    s
+}
+
+/// The words found, brought to 0..400.
+pub fn worth(sum: i32, words: u64) -> i32 { sum * 4 / words.to_i32() }
+
+/// For each folder, which words are in its name or the names above it; in the high half those
+/// that are all of such a name.
+priv fn above(b: [u8], l: Layout, w: Words, cuts: Vec<u64>, parts: Vec<u64>) -> Vec<u16> needs { std.tasks.Tasks } {
+    let own = std.tasks.par_map_dynamic(parts, 1) { p =>
+        let some: Vec<(u32, u16)> = []
+        for i in cuts[p]..cuts[p + 1] {
+            if i == 0 { continue }
+            let f = l.folder(b, i)
+            let from = l.names_at + f.name
+            let bits: u16 = 0
+            for k in 0..w.count() {
+                let got = place(b, from, from + f.name_len, w.at(k))
+                if got > 0 { bits = bits | (1u16 << k.to_u16()) }
+                if got == WHOLE { bits = bits | (256u16 << k.to_u16()) }
+            }
+            if bits != 0 { some.push((i.to_u32(), bits)) }
+        }
+        some
+    }
+    let out: Vec<u16> = Vec.filled(l.folders, 0)
+    for some in own {
+        for s in some { out[s.0.to_u64()] = s.1 }
+    }
+    for i in 1..l.folders { out[i] = out[i] | out[l.folder(b, i).parent] }
+    out
+}
+
+/// Every entry of folders `first..last` in whose name word `wi` is, but none of the words before.
+priv fn scan(b: [u8], l: Layout, w: Words, wi: u64, masks: [u16], first: u64, last: u64, mut top: Top) {
+    let word = w.at(wi)
+    let c0 = word[0]
+    let two = word.len() > 1
+    let c1: u8 = if two { word[1] } else { 0 }
+    // A letter's big and small form differ in one bit. Setting it lets a few signs through too;
+    // `place` looks properly.
+    let bit0: u8 = if c0 >= 'a' && c0 <= 'z' { 32 } else { 0 }
+    let bit1: u8 = if c1 >= 'a' && c1 <= 'z' { 32 } else { 0 }
+    let v0 = std.simd.u8x32.splat(c0)
+    let v1 = std.simd.u8x32.splat(c1)
+    let m0 = std.simd.u8x32.splat(bit0)
+    let m1 = std.simd.u8x32.splat(bit1)
+    let zero = std.simd.u8x32.splat(0)
+    let slash = std.simd.u8x32.splat('/')
+    let all = w.all()
+    let from = l.names_at + l.folder(b, first).start
+    let to = l.names_at + l.end(b, last - 1)
+    let folder = first
+    let folder_end = l.names_at + l.end(b, first)
+    let info = l.folder(b, first)
+    let start = from
+    let done = from
+    let i = from
+    while i < to {
+        let v = std.simd.u8x32.load_slice(b, i)
+        let seps = ((v == zero) | (v == slash)).bitmask()
+        let hits = ((v | m0) == v0).bitmask()
+        if two { hits = hits & ((std.simd.u8x32.load_slice(b, i + 1) | m1) == v1).bitmask() }
+        while hits != 0 {
+            let p = hits.trailing_zeros()
+            let here = i + p.to_u64()
+            hits = hits & (hits - 1)
+            if here < done { continue }
+            if here >= to { break }
+            let before = seps & ((1u32 << p) - 1)
+            if before != 0 { start = i + (31 - before.leading_zeros()).to_u64() }
+            let after = seps >> p
+            let end = if after != 0 { here + after.trailing_zeros().to_u64() } else { std.bytes.find_byte2(b, i + 32, to, 0, '/') }
+            if end > to { end = to }
+            // "/" is typed as a gap, so a hit is never on the byte before a name.
+            done = end
+            while start >= folder_end {
+                folder += 1
+                folder_end = l.names_at + l.end(b, folder)
+                if start < folder_end { info = l.folder(b, folder) }
+            }
+            let (bits, sum) = places(b, start + 1, end, w)
+            if (bits >> wi.to_u8()) << wi.to_u8() != bits || (bits & (1u8 << wi.to_u8())) == 0 { continue }
+            let far: u16 = if masks.len() > 0 { masks[folder] } else { 0 }
+            if (bits | far.to_u8()) != all { continue }
+            let missing = all & ~bits
+            let whole = missing & (far >> 8).to_u8()
+            let score = worth(sum + missing.popcount().to_i32() * ABOVE + whole.popcount().to_i32() * (ABOVE_WHOLE - ABOVE), w.count()) + weight(end - start - 1, b[start + 1], info, b[start] == '/', w.dotted)
+            top.add(Hit { score, at: start, folder })
+        }
+        if seps != 0 { start = i + (31 - seps.leading_zeros()).to_u64() }
+        i += 32
+    }
+}
+
+/// The best entries for `w`, best first, and how many fit in all.
+pub fn best(b: [u8], l: Layout, w: Words) -> Top needs { std.tasks.Tasks } {
+    // Parts of about the same size, cut between folders.
+    let cuts: Vec<u64> = [0]
+    let step = l.names_len / PARTS + 1
+    let next = step
+    for i in 1..l.folders {
+        if l.folder(b, i).start >= next {
+            cuts.push(i)
+            next = l.folder(b, i).start + step
+        }
+    }
+    cuts.push(l.folders)
+    let parts: Vec<u64> = Vec.with_capacity(cuts.len())
+    for i in 0..cuts.len() - 1 { parts.push(i) }
+    let masks: Vec<u16> = if w.count() > 1 { above(b, l, w, cuts, parts) } else { [] }
+    let tops = std.tasks.par_map_dynamic(parts, 1) { p =>
+        let t = Top.new()
+        for wi in 0..w.count() { scan(b, l, w, wi, masks, cuts[p], cuts[p + 1], mut t) }
+        t.cut()
+        t
+    }
+    let all = Top.new()
+    for t in tops {
+        all.count += t.count
+        for h in t.rows { all.rows.push(h) }
+    }
+    all.cut()
+    all
+}
+
+/// Where the name of the entry at `at` ends.
+pub fn name_end(b: [u8], l: Layout, at: u64) -> u64 {
+    std.bytes.find_byte2(b, at + 1, l.names_at + l.names_len, 0, '/')
+}

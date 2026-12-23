@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Search
+GenericName=Search
+Comment=Find apps, files and folders by name
+Exec=scout
+Icon=scout
+Terminal=false
+Categories=Utility;
+Keywords=scout;find;launcher;files;run;
+StartupNotify=false
+X-KDE-Shortcuts=Meta+Space
