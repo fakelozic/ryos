@@ -345,7 +345,9 @@ pub const Model = struct {
         const whole = b.number != number;
         if (whole) {
             b.number = number;
-            b.bytes.clearRetainingCapacity();
+            // The room of a busy hour isn't kept for the quiet ones after it.
+            const before = &m.blocks[(number + m.blocks.len - 1) % m.blocks.len];
+            if (b.bytes.capacity > (64 << 10) + 4 * before.bytes.items.len) b.bytes.clearAndFree(m.gpa) else b.bytes.clearRetainingCapacity();
             b.ends = @splat(0);
         }
         // Without memory for all of it the next second begins anew, with everybody in it.
@@ -548,6 +550,23 @@ fn second(out: *read.Sample, n: usize, t: u64) !void {
     }
     out.apps = apps;
     out.procs = procs;
+}
+
+test "the memory of a busy hour comes back" {
+    var m: Model = try .init(testing.allocator);
+    defer m.deinit();
+    var s: read.Sample = .{ .arena = .init(testing.allocator) };
+    defer s.arena.deinit();
+    var held: [2]usize = @splat(0);
+    for (&held, [_]usize{ 700, 3 }) |*h, n| {
+        for (0..keep + 2 * Block.seconds) |_| {
+            try second(&s, n, m.now + 1);
+            try m.take(&s);
+        }
+        for (&m.blocks) |*b| h.* += b.bytes.capacity;
+    }
+    try testing.expect(held[0] > 10 << 20);
+    try testing.expect(held[1] < held[0] / 8);
 }
 
 test "every second of the last hour can be looked at again" {
