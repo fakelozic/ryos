@@ -1251,6 +1251,9 @@ pub fn dragTo(r: *Reader, at: Pos) bool {
 pub fn markAll(r: *Reader) void {
     const last = r.count() - 1;
     r.marked = .{ .{ .unit = 0, .at = 0 }, .{ .unit = last, .at = @intCast(r.laid(last).text.items.len) } };
+    // A button that is still down goes on from here: what it pressed may be of a text that is gone.
+    r.grab = r.marked.?;
+    r.grabbed = .letter;
 }
 
 /// What is marked, in order; null when that is nothing.

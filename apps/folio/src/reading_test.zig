@@ -481,6 +481,30 @@ test "a drag in the reading view goes on by words after a double click, and by w
     try testing.expectEqualStrings("One two three four.\n\nFive six seven.", got);
 }
 
+test "a drag that began in a text that is gone marks only what is there" {
+    const bytes = try long(60);
+    defer gpa.free(bytes);
+    var w: World = undefined;
+    try w.init(&.{.{ "n/a.md", bytes }});
+    defer w.deinit();
+    try w.start(.{ .files = &.{"n/a.md"} });
+    w.alt('r');
+    w.keys("G");
+    try w.frame();
+    const a = &w.app;
+    // The button stays down while another program writes a short text, and Ctrl+A marks all of that.
+    _ = a.press(500, 300, .{ .count = 3 });
+    try w.write("n/a.md", "one\n\ntwo\n");
+    a.lookAround();
+    w.ctrl('a');
+    a.dragTo(500, 90);
+    const got = (try a.reader.copy()).?;
+    defer gpa.free(got);
+    try testing.expectEqualStrings("one\n\ntwo", got);
+    a.release();
+    try w.frame();
+}
+
 test "a link opens with the desktop's program, which can be stopped by signals folio waits for itself" {
     const sys = zui.os.sys;
     const linux = std.os.linux;
