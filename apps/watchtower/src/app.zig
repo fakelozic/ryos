@@ -80,7 +80,7 @@ pub const Range = enum {
 pub const Row = struct {
     item: *Item,
     /// Steps in from the left.
-    depth: u8 = 0,
+    depth: u16 = 0,
     /// How many are under it, and whether they show.
     under: u32 = 0,
     open: bool = false,
@@ -509,7 +509,7 @@ pub const App = struct {
         for (apps.items) |i| for (procs.items) |p| {
             if (p.app != i) continue;
             if (by.get(p.parent)) |q| if (q.app == i and q != p) continue;
-            try app.branch(p, 0, &under, &f, o.look);
+            try app.branch(a, p, &under, &f, o.look);
         };
     }
 
@@ -534,22 +534,34 @@ pub const App = struct {
         }
     };
 
-    /// A process and all it started. Gives nothing where nothing fits the search.
-    fn branch(app: *App, p: *Item, depth: u8, all_under: *const Under, f: *const columns.Filter, l: columns.Look) error{OutOfMemory}!void {
-        const place = app.rows.items.len;
+    /// A process and all it started, however deep. Gives nothing where nothing fits the search.
+    fn branch(app: *App, a: std.mem.Allocator, top: *Item, all_under: *const Under, f: *const columns.Filter, l: columns.Look) error{OutOfMemory}!void {
         const all = f.count == 0;
-        const open = !all or !app.shut.contains(p.id);
-        try app.rows.append(app.gpa, .{ .item = p, .depth = depth, .open = open });
-        var under: u32 = 0;
-        var at_ = all_under.first.get(p.pid);
-        while (at_) |i| : (at_ = all_under.next[i]) {
-            const q = all_under.procs[i];
-            if (q.app != p.app or q == p) continue;
-            under += 1;
-            if (open and depth < 40) try app.branch(q, depth + 1, all_under, f, l);
+        // Those above the next one: each one's row, and which of its own comes next.
+        const Above = struct { row: usize, next: ?u32, under: u32 = 0 };
+        var path: std.ArrayList(Above) = .empty;
+        var new: ?*Item = top;
+        while (true) {
+            if (new) |p| {
+                try path.append(a, .{ .row = app.rows.items.len, .next = all_under.first.get(p.pid) });
+                try app.rows.append(app.gpa, .{ .item = p, .depth = std.math.lossyCast(u16, path.items.len - 1), .open = !all or !app.shut.contains(p.id) });
+                new = null;
+            }
+            const low = &path.items[path.items.len - 1];
+            const row = app.rows.items[low.row];
+            if (low.next) |i| {
+                low.next = all_under.next[i];
+                const q = all_under.procs[i];
+                if (q.app != row.item.app or q == row.item) continue;
+                low.under += 1;
+                if (row.open) new = q;
+                continue;
+            }
+            app.rows.items[low.row].under = low.under;
+            if (!all and app.rows.items.len == low.row + 1 and !f.matches(l, row.item)) app.rows.items.len = low.row;
+            _ = path.pop();
+            if (path.items.len == 0) return;
         }
-        app.rows.items[place].under = under;
-        if (!all and app.rows.items.len == place + 1 and !f.matches(l, p)) app.rows.items.len = place;
     }
 
     pub fn goTo(app: *App, p: Page) void {

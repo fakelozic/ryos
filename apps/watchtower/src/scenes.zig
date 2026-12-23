@@ -1625,6 +1625,28 @@ test "the tree: everybody once, under who started it, and four times as many tak
     try testing.expect(took[1] < 10 * took[0]);
 }
 
+test "the tree: each started by the one before it, far down, and still found" {
+    var app: App = try .init(testing.allocator);
+    defer app.deinit();
+    app.setMode(.tree);
+    var s: read.Sample = .{ .arena = .init(testing.allocator) };
+    defer s.arena.deinit();
+    var procs: [3000]read.Proc = undefined;
+    for (&procs, 0..) |*p, i| p.* = .{ .id = 1 + i, .pid = @intCast(i + 2), .parent = @intCast(i + 1), .app = 0, .name = if (i == 2999) "the last" else "made up", .started = 1, .v = @splat(0) };
+    var apps = [_]read.App{.{ .id = 1 << 63, .name = "App", .icon = "", .kind = .app, .v = @splat(0), .parts = procs.len }};
+    s.apps = &apps;
+    s.procs = &procs;
+    try app.take(&s, 0);
+    try testing.expectEqual(procs.len, app.rows.items.len);
+    for (app.rows.items, 0..) |r, i| try testing.expectEqual(i, r.depth);
+    app.query.set(app.gpa, "last", 0);
+    app.queryChanged();
+    try testing.expectEqual(procs.len, app.rows.items.len);
+    app.query.set(app.gpa, "nothing", 0);
+    app.queryChanged();
+    try testing.expectEqual(0, app.rows.items.len);
+}
+
 test "the menus: a press beside one only closes it, and the columns stay to pick more" {
     var r: Rig = .{};
     try r.start(.{ .name = "t", .seconds = 8 });
