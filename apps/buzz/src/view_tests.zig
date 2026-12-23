@@ -58,32 +58,42 @@ fn has(b: *bench.Bench, words: []const u8) bool {
     return false;
 }
 
-test "a click opens a folder, when the button comes up on it" {
+test "one click picks a folder, two open it" {
     var r: Room = undefined;
     try r.init();
     defer r.deinit();
     const b = &r.b;
-    const p = b.row(0);
-    try expectEqual(.nothing, b.button(left, true, p[0], p[1]));
-    try at(&r, "");
-    // Away from it and up: nothing. Back on it: nothing either.
-    b.move(p[0], p[1] + 60);
-    _ = b.button(left, false, p[0], p[1]);
-    try at(&r, "");
-    _ = b.button(left, true, p[0], p[1]);
-    b.move(p[0] + 3, p[1]);
-    _ = b.button(left, false, p[0] + 3, p[1]);
-    try at(&r, "docs");
-    // The second half of a double click reaches nothing in the new folder: `deep` is under it now.
-    try expectEqual(0, b.app.hover);
-    b.app.now += 150 * ms;
-    b.press(left, p[0] + 3, p[1]);
-    try at(&r, "docs");
-    try r.shows("deep|notes.txt");
-    // A click of its own does.
-    b.app.now += 500 * ms;
-    b.press(left, p[0] + 3, p[1]);
-    try at(&r, "docs/deep");
+    for ([_]layout.View{ .list, .grid }) |view| {
+        b.app.go(r.home, .new);
+        b.app.view = view;
+        b.app.now += 1000 * ms;
+        const p = b.row(0);
+        b.press(left, p[0], p[1]);
+        try at(&r, "");
+        try r.shows("[docs]|music|notes.txt|photo 2.jpg|photo 10.jpg");
+        // Slowly, it is another first click; so is one on another folder.
+        b.app.now += 500 * ms;
+        b.press(left, p[0], p[1]);
+        b.app.now += 100 * ms;
+        _ = b.clickRow(left, 1);
+        try at(&r, "");
+        try r.shows("docs|[music]|notes.txt|photo 2.jpg|photo 10.jpg");
+        b.app.now += 500 * ms;
+        b.press(left, p[0], p[1]);
+        b.app.now += 150 * ms;
+        b.press(left, p[0] + 3, p[1]);
+        try at(&r, "docs");
+        try r.shows("deep|notes.txt");
+        // A third click so soon does nothing to what is under it now; a later one does.
+        try expectEqual(0, b.app.hover);
+        b.app.now += 150 * ms;
+        b.press(left, p[0] + 3, p[1]);
+        try r.shows("deep|notes.txt");
+        b.app.now += 500 * ms;
+        b.press(left, p[0] + 3, p[1]);
+        try r.shows("[deep]|notes.txt");
+        try at(&r, "docs");
+    }
 }
 
 test "one click picks a file, two open it; other clicks pick folders" {
@@ -399,9 +409,9 @@ test "stars: given, shown, kept when renamed, taken" {
     _ = try choose(b, "Show in folder");
     try at(&r, "docs");
     try expectEqualStrings("letter.txt", b.app.looked().?.name);
-    // Into the starred folder with a click, and back to take its star.
+    // Into the starred folder with two clicks, and back to take its star.
     b.app.go(list.starred_path, .new);
-    _ = b.clickRow(left, 0);
+    for (0..2) |_| _ = b.clickRow(left, 0);
     try at(&r, "music");
     b.app.go(list.starred_path, .new);
     b.app.pickName("music");

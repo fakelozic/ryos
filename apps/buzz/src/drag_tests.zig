@@ -769,6 +769,11 @@ fn random(seed: u64) !void {
     try gather(a, r.home, &before);
     var drops: usize = 0;
     for (0..500) |n| {
+        // Taken back every so often, step by step: or all folders end up in one another.
+        if (n % 40 == 0) for (0..b.app.undo.items.len) |_| {
+            b.key(.z, true);
+            b.settle();
+        };
         // The home folder is the one most seen: there is most in it.
         if (n % 4 == 0 or !std.mem.startsWith(u8, b.app.listing.path, r.home) or b.app.order.items.len == 0) b.app.go(try r.at(([_][]const u8{ "", "", "docs", "music" })[rng.uintLessThan(usize, 4)]), .new);
         if (std.mem.endsWith(u8, b.app.listing.path, "/")) b.app.go(r.home, .new);
@@ -823,11 +828,6 @@ fn random(seed: u64) !void {
                 try expect(things.contains(x.path));
             },
             .made => return error.NothingWasCopied,
-        };
-        // Taken back every so often, step by step.
-        if (drops % 8 == 0) for (0..b.app.undo.items.len) |_| {
-            b.key(.z, true);
-            b.settle();
         };
     }
     for (0..b.app.undo.items.len) |_| {

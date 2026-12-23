@@ -186,11 +186,11 @@ pub const Spot = struct { what: enum { field, name, find }, opened: u32 = 0 };
 const Kept = struct { r: jobs.Result };
 
 /// An item with the button down on it, and what happens when that comes up there and nothing was
-/// dragged: the folder opens; the file is picked alone and its preview comes; with Ctrl, the item
-/// is no longer picked; or it is only scrolled into view.
+/// dragged: it is picked alone and a file's preview comes; with Ctrl, it is no longer picked; or it
+/// is only scrolled into view.
 pub const Pressed = struct {
     row: usize,
-    then: enum { open, look, unpick, show },
+    then: enum { look, unpick, show },
     /// The pointer has been off the item: letting go does nothing, also back on it.
     strayed: bool = false,
 };
@@ -298,7 +298,7 @@ pub const App = struct {
     /// The folder is to be read again once nothing is held.
     late: bool = false,
     /// The last click that went to another folder or pressed the bar, and where: one right after it
-    /// is the second half of a double click.
+    /// belongs to the same double click.
     went: ?struct { at: [2]f32, when: u64, bar: bool = false } = null,
     /// A box being drawn around rows with the mouse, from here (y in the list, not the window).
     sweep: ?[2]f32 = null,
@@ -1005,17 +1005,25 @@ pub const App = struct {
 
     /// Enter, a double click, or Open in the menu.
     fn open(app: *App) Want {
-        const c = &(app.choosing orelse return .open);
         // A folder is gone into, whatever is asked for.
         if (app.picked() == 1) for (app.listing.items) |*i| if (i.picked and opens(i)) {
             app.enter(i);
             return .nothing;
         };
+        const c = &(app.choosing orelse return .open);
         if (c.wantsFolder()) return .nothing;
         return app.accept();
     }
 
-    /// Whether a click opens `i` here: a folder, but not one in the trash.
+    /// The second click of two, at `p`.
+    fn openAt(app: *App, p: [2]f32) Want {
+        if (app.looked()) |i| if (opens(i)) {
+            app.went = .{ .at = p, .when = app.now };
+        };
+        return app.open();
+    }
+
+    /// Whether `i` can be gone into here: a folder, but not one in the trash.
     fn opens(i: *const list.Item) bool {
         return i.folder and i.ref == null;
     }
@@ -1915,7 +1923,7 @@ pub const App = struct {
             const held = app.held;
             app.held = null;
             if (held) |h| if (h.on == .item and !h.on.item.strayed and !f.cancelled and app.hover == h.on.item.row) {
-                app.clicked(h.on.item, app.pointer.?);
+                app.clicked(h.on.item);
                 return .nothing;
             };
         }
@@ -1964,7 +1972,7 @@ pub const App = struct {
             if (left or inside) return .nothing;
             app.point();
         }
-        // The second half of a double click that has already opened a folder.
+        // One click more than it took to open a folder: not for what is in there.
         if (again_ and !on_bar) return .nothing;
         if (app.peek) {
             app.peek = false;
@@ -1975,12 +1983,12 @@ pub const App = struct {
             app.takeEdge(&l, p[0]);
             return .nothing;
         }
-        // The second click on a file opens it, also where the first brought the preview and moved it.
+        // The second click on an item opens it, also where the first brought the preview and moved it.
         const first = app.last_click;
         if (left and app.editing == .no and !app.mods.ctrl and !app.mods.shift and now -| first.when < twice_ns and @max(@abs(p[0] - first.at[0]), @abs(p[1] - first.at[1])) <= still_px) {
             if (app.looked()) |i| if (first.row < app.order.items.len and i == app.item(first.row)) {
                 app.last_click.when = 0;
-                return app.open();
+                return app.openAt(p);
             };
         }
         if (left) if (draw_mod.fieldAt(app, p)) |at| {
@@ -2055,10 +2063,8 @@ pub const App = struct {
                 app.cursor = row;
                 app.anchor = row;
             }
-        } else if (opens(i)) {
-            pressed.then = .open;
         } else {
-            if (twice) return app.open();
+            if (twice) return app.openAt(p);
             pressed.then = .look;
             // One of several: all of them may be about to be dragged.
             if (!i.picked or app.picked() == 1) app.pickAlone(row);
@@ -2070,13 +2076,9 @@ pub const App = struct {
     }
 
     /// The button came up on the item it went down on, and nothing was dragged.
-    fn clicked(app: *App, on: Pressed, p: [2]f32) void {
+    fn clicked(app: *App, on: Pressed) void {
         app.dirty = true;
         switch (on.then) {
-            .open => if (opens(app.item(on.row))) {
-                app.went = .{ .at = p, .when = app.now };
-                return app.enter(app.item(on.row));
-            },
             .look => {
                 app.bringPreview(on.row);
                 app.pickAlone(on.row);

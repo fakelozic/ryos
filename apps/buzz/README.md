@@ -28,6 +28,8 @@ If `buzz` is on your PATH, you can also start it from a terminal.
 If you pass an executable program on the command line, Buzz shows it in its folder
 instead of running it.
 
+Click a file or folder once to select it, and twice to open it. In the sidebar and the path, one click is enough.
+
 ## Inspect files and folders
 
 Select one or more items and press **Alt+Enter**. With nothing selected in a regular

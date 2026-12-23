@@ -703,12 +703,11 @@ fn items(p: Pen) void {
         const r = l.item(row).offset(0, -top);
         if (r.y >= l.items.bottom()) break;
         const i = app.item(row);
-        const pressed = if (app.held) |h| h.on == .item and h.on.item.row == row and h.on.item.then == .open else false;
         const plate = if (l.view == .grid) r else rowPlate(r);
         if (into == row) p.target(plate, 5) else if (i.picked) {
             p.plate(plate, 5, c.marked);
             if (l.view == .list) p.plate(.{ .x = plate.x, .y = plate.y + plate.h * 0.21, .w = 2, .h = plate.h * 0.58 }, 1, c.focus);
-        } else if (pressed) p.plate(plate, 5, c.button) else if (app.hover == row and app.sweep == null and app.menu == null) p.plate(plate, 5, c.hover);
+        } else if (app.hover == row and app.sweep == null and app.menu == null) p.plate(plate, 5, c.hover);
 
         const dim: f32 = if (away and i.picked or app.isCut(i)) 0.45 else if (i.name[0] == '.') 0.7 else 1;
         face(p, i, l.iconIn(r), dim);
