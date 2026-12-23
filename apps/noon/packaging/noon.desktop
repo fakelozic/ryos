@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Clock
+GenericName=Clock
+Comment=World times, alarms, a timer and a stopwatch
+Exec=noon
+Icon=noon
+Terminal=false
+Categories=Utility;Clock;
+Keywords=noon;alarm;timer;stopwatch;world;time;wake;
+StartupWMClass=noon

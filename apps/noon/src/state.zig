@@ -1,0 +1,482 @@
+//! Everything the clock knows, in one file that the window and the ringing program share:
+//! ~/.local/share/noon/clock, a `name=value` a line. Whoever changes something takes the lock,
+//! reads the file anew if the other has written it, changes that and writes it again.
+
+const std = @import("std");
+const zui = @import("zui");
+const alarm_mod = @import("alarm.zig");
+const Warm = @import("look.zig").Warm;
+
+const sys = zui.os.sys;
+const linux = std.os.linux;
+const Alarm = alarm_mod.Alarm;
+const Name = alarm_mod.Name;
+
+pub const file_name = "clock";
+const most_bytes = 64 << 10;
+
+/// A list with room for so many, kept in place.
+pub fn Few(comptime T: type, comptime room: usize) type {
+    return struct {
+        buf: [room]T = undefined,
+        len: usize = 0,
+
+        const Self = @This();
+
+        pub fn items(f: *Self) []T {
+            return f.buf[0..f.len];
+        }
+        pub fn all(f: *const Self) []const T {
+            return f.buf[0..f.len];
+        }
+        /// False when there is no more room.
+        pub fn add(f: *Self, v: T) bool {
+            if (f.len == room) return false;
+            f.buf[f.len] = v;
+            f.len += 1;
+            return true;
+        }
+        pub fn remove(f: *Self, i: usize) void {
+            std.mem.copyForwards(T, f.buf[i .. f.len - 1], f.buf[i + 1 .. f.len]);
+            f.len -= 1;
+        }
+    };
+}
+
+/// Counts down. All in milliseconds; `end` is a moment since 1970.
+pub const Timer = struct {
+    /// The length picked.
+    all: i64 = 25 * 60_000,
+    /// The length of this run: 5 minutes more make it another one.
+    span: i64 = 25 * 60_000,
+    /// What is left while it stands still.
+    left: i64 = 25 * 60_000,
+    /// When it rings, or 0 while it stands still.
+    end: i64 = 0,
+
+    pub const most = 24 * 3_600_000 - 60_000;
+
+    pub fn leftAt(t: *const Timer, now: i64) i64 {
+        return if (t.end != 0) std.math.clamp(t.end - now, 0, t.span) else t.left;
+    }
+    pub fn set(t: *Timer, ms: i64) void {
+        const v = std.math.clamp(ms, 1000, most);
+        t.* = .{ .all = v, .span = v, .left = v };
+    }
+    pub fn start(t: *Timer, now: i64) void {
+        if (t.end == 0) t.end = now + t.left;
+    }
+    pub fn pause(t: *Timer, now: i64) void {
+        t.left = @max(1, t.leftAt(now));
+        t.end = 0;
+    }
+    pub fn reset(t: *Timer) void {
+        t.set(t.all);
+    }
+    pub fn more(t: *Timer, now: i64) void {
+        t.span = 5 * 60_000;
+        t.left = t.span;
+        t.end = now + t.span;
+    }
+    pub fn due(t: *const Timer, now: i64) bool {
+        return t.end != 0 and t.end <= now;
+    }
+};
+
+pub const max_laps = 500;
+
+pub const Watch = struct {
+    /// When it was started, or 0.
+    since: i64 = 0,
+    /// What ran before that.
+    sum: i64 = 0,
+    laps: Few(i64, max_laps) = .{},
+
+    pub fn at(w: *const Watch, now: i64) i64 {
+        return w.sum + if (w.since != 0) @max(0, now - w.since) else 0;
+    }
+    pub fn start(w: *Watch, now: i64) void {
+        if (w.since == 0) w.since = now;
+    }
+    pub fn stop(w: *Watch, now: i64) void {
+        w.sum = w.at(now);
+        w.since = 0;
+    }
+    /// How long the round that is on has been.
+    pub fn round(w: *const Watch, now: i64) i64 {
+        var v = w.at(now);
+        for (w.laps.all()) |l| v -= l;
+        return @max(0, v);
+    }
+    pub fn lap(w: *Watch, now: i64) void {
+        _ = w.laps.add(w.round(now));
+    }
+    pub fn reset(w: *Watch) void {
+        w.* = .{};
+    }
+};
+
+pub const max_alarms = 50;
+pub const max_cities = 40;
+
+pub const State = struct {
+    warm: Warm = .orange,
+    /// Dark or light whatever the desktop is, or null: as the desktop.
+    dark: ?bool = null,
+    /// 3:05 PM or 15:05, or null: as the desktop's language.
+    twelve: ?bool = null,
+    /// Whether an alarm may wake the PC.
+    wake: bool = true,
+    /// The numbers GeoNames gives them. London, New York, Tokyo, San Francisco to begin with.
+    cities: Few(u32, max_cities) = start: {
+        var f: Few(u32, max_cities) = .{ .buf = @splat(0), .len = 4 };
+        f.buf[0..4].* = .{ 2643743, 5128581, 1850147, 5391959 };
+        break :start f;
+    },
+    alarms: Few(Alarm, max_alarms) = .{},
+    timer: Timer = .{},
+    watch: Watch = .{},
+
+    pub fn alarm(s: *State, id: u32) ?*Alarm {
+        for (s.alarms.items()) |*a| if (a.id == id) return a;
+        return null;
+    }
+    pub fn freeId(s: *State) u32 {
+        var id: u32 = 1;
+        while (s.alarm(id) != null) id += 1;
+        return id;
+    }
+
+    pub fn write(s: *const State, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        try w.print("colour={t}\nlook={s}\nhours={s}\nwake={s}\ncities=", .{
+            s.warm,
+            if (s.dark) |d| (if (d) "dark" else "light") else "desktop",
+            if (s.twelve) |t| (if (t) "12" else "24") else "desktop",
+            if (s.wake) "yes" else "no",
+        });
+        for (s.cities.all(), 0..) |c, i| try w.print("{s}{d}", .{ if (i == 0) "" else ",", c });
+        try w.writeByte('\n');
+        // alarm=id time days on date done snooze missed name
+        for (s.alarms.all()) |*a| {
+            try w.print("alarm={d} {d}:{d:0>2} ", .{ a.id, a.hour, a.min });
+            for (0..7) |d| try w.writeByte(if (a.days >> @intCast(d) & 1 != 0) "MTWTFSS"[d] else '-');
+            try w.print(" {s} {d} {d} {d} {d} {s}\n", .{ if (a.on) "on" else "off", a.date, a.done, a.snooze, a.missed, a.name.slice() });
+        }
+        const t = &s.timer;
+        try w.print("timer={d} {d} {d} {d}\n", .{ t.all, t.span, t.left, t.end });
+        try w.print("stopwatch={d} {d}", .{ s.watch.since, s.watch.sum });
+        for (s.watch.laps.all()) |l| try w.print(" {d}", .{l});
+        try w.writeByte('\n');
+    }
+
+    /// What can't be read is left as it is without it.
+    pub fn parse(text: []const u8) State {
+        var s: State = .{};
+        var lines = std.mem.tokenizeAny(u8, text, "\r\n");
+        while (lines.next()) |l| {
+            const k, const v = std.mem.cutScalar(u8, l, '=') orelse continue;
+            const is = struct {
+                fn is(a: []const u8, b: []const u8) bool {
+                    return std.mem.eql(u8, a, b);
+                }
+            }.is;
+            if (is(k, "colour")) s.warm = std.meta.stringToEnum(Warm, v) orelse s.warm;
+            if (is(k, "look")) s.dark = if (is(v, "dark")) true else if (is(v, "light")) false else null;
+            if (is(k, "hours")) s.twelve = if (is(v, "12")) true else if (is(v, "24")) false else null;
+            if (is(k, "wake")) s.wake = !is(v, "no");
+            if (is(k, "cities")) {
+                s.cities.len = 0;
+                var it = std.mem.tokenizeScalar(u8, v, ',');
+                while (it.next()) |c| {
+                    const id = std.fmt.parseInt(u32, c, 10) catch continue;
+                    if (std.mem.findScalar(u32, s.cities.all(), id) == null) _ = s.cities.add(id);
+                }
+            }
+            if (is(k, "alarm")) if (parseAlarm(v)) |a| {
+                if (s.alarm(a.id) == null) _ = s.alarms.add(a);
+            };
+            if (is(k, "timer")) if (numbers(4, v)) |n| {
+                const t: Timer = .{ .all = n[0], .span = n[1], .left = n[2], .end = n[3] };
+                if (t.all >= 1000 and t.all <= Timer.most and t.span >= 1000 and t.span <= Timer.most and t.left > 0 and t.left <= t.span and t.end >= 0 and t.end < far * 1000) s.timer = t;
+            };
+            if (is(k, "stopwatch")) {
+                var it = std.mem.tokenizeScalar(u8, v, ' ');
+                var w: Watch = .{};
+                var i: usize = 0;
+                const good = while (it.next()) |x| : (i += 1) {
+                    const n = std.fmt.parseInt(i64, x, 10) catch break false;
+                    if (n < 0 or n > far * 1000) break false;
+                    switch (i) {
+                        0 => w.since = n,
+                        1 => w.sum = n,
+                        else => _ = w.laps.add(n),
+                    }
+                } else i >= 2;
+                if (good) s.watch = w;
+            }
+        }
+        return s;
+    }
+
+    /// No moment is later: the year 5138, in seconds.
+    const far = 100_000_000_000;
+
+    fn numbers(comptime n: usize, v: []const u8) ?[n]i64 {
+        var out: [n]i64 = undefined;
+        var it = std.mem.tokenizeScalar(u8, v, ' ');
+        for (&out) |*o| o.* = std.fmt.parseInt(i64, it.next() orelse return null, 10) catch return null;
+        return out;
+    }
+
+    fn parseAlarm(v: []const u8) ?Alarm {
+        var it = std.mem.splitScalar(u8, v, ' ');
+        var a: Alarm = .{ .id = std.fmt.parseInt(u32, it.next() orelse return null, 10) catch return null, .hour = 0, .min = 0 };
+        const h, const m = std.mem.cutScalar(u8, it.next() orelse return null, ':') orelse return null;
+        a.hour = std.fmt.parseInt(u8, h, 10) catch return null;
+        a.min = std.fmt.parseInt(u8, m, 10) catch return null;
+        if (a.hour > 23 or a.min > 59) return null;
+        const days = it.next() orelse return null;
+        if (days.len != 7) return null;
+        for (days, 0..) |d, i| if (d != '-') {
+            a.days |= @as(u7, 1) << @intCast(i);
+        };
+        a.on = std.mem.eql(u8, it.next() orelse return null, "on");
+        a.date = std.fmt.parseInt(i32, it.next() orelse return null, 10) catch return null;
+        if (a.date < 0 or a.date > far / 86400) return null;
+        for ([_]*i64{ &a.done, &a.snooze, &a.missed }) |p| {
+            p.* = std.fmt.parseInt(i64, it.next() orelse return null, 10) catch return null;
+            if (p.* < 0 or p.* > far) return null;
+        }
+        a.name = .from(it.rest());
+        return a;
+    }
+};
+
+/// The file, and what was last read from it.
+pub const Store = struct {
+    gpa: std.mem.Allocator,
+    /// Its folder, or null: nothing is kept.
+    folder: ?sys.Path = null,
+    state: State = .{},
+    seen: sys.Version = .absent,
+    lock: sys.fd_t = -1,
+    /// Tells when the other program has written the file.
+    notify: sys.fd_t = -1,
+    /// The last write went wrong.
+    failed: bool = false,
+
+    pub fn init(gpa: std.mem.Allocator, folder: ?sys.Path) Store {
+        var s: Store = .{ .gpa = gpa, .folder = folder };
+        if (s.folder) |*f| sys.makePath(f.slice(), 0o700) catch {};
+        _ = s.refresh();
+        return s;
+    }
+    pub fn deinit(s: *Store) void {
+        if (s.notify >= 0) sys.close(s.notify);
+        s.notify = -1;
+    }
+
+    /// Has `notify` tell when the file changes.
+    pub fn listen(s: *Store) void {
+        const f = &(s.folder orelse return);
+        const fd = sys.check(linux.inotify_init1(linux.IN.NONBLOCK | linux.IN.CLOEXEC)) catch return;
+        s.notify = @intCast(fd);
+        _ = sys.check(linux.inotify_add_watch(s.notify, f.z(), linux.IN.MOVED_TO | linux.IN.CLOSE_WRITE | linux.IN.ONLYDIR)) catch s.deinit();
+    }
+    /// Something happened in the folder. True if the file is another one now.
+    pub fn heard(s: *Store) bool {
+        var buf: [4096]u8 align(@alignOf(linux.inotify_event)) = undefined;
+        while ((sys.read(s.notify, &buf) catch 0) > 0) {}
+        return s.refresh();
+    }
+
+    fn path(s: *const Store, name: []const u8) ?sys.Path {
+        const f = &(s.folder orelse return null);
+        return sys.Path.join(&.{ f.slice(), name }) catch null;
+    }
+
+    /// Reads the file again if it isn't the one last seen. True if it was read.
+    pub fn refresh(s: *Store) bool {
+        const p = s.path(file_name) orelse return false;
+        const now = sys.versionAt(p.z());
+        if (now.same(s.seen)) return false;
+        var seen: sys.Version = .absent;
+        const bytes = zui.os.private_file.readAlloc(s.gpa, p.z(), most_bytes, &seen) catch return false;
+        defer s.gpa.free(bytes);
+        s.state = .parse(bytes);
+        s.seen = seen;
+        return true;
+    }
+
+    /// Before a change: nobody else changes the file until `commit`, and `state` is what is in it.
+    pub fn begin(s: *Store) *State {
+        std.debug.assert(s.lock < 0);
+        if (s.path("lock")) |p| if (zui.os.private_file.forLock(p.z())) |fd| {
+            s.lock = fd;
+            // The other holds it for a moment only.
+            var tries: usize = 0;
+            while (tries < 200) : (tries += 1) {
+                if (sys.tryLock(fd) catch break) break;
+                sys.sleepNs(std.time.ns_per_ms);
+            }
+        } else |_| {};
+        _ = s.refresh();
+        return &s.state;
+    }
+    pub fn commit(s: *Store) void {
+        defer if (s.lock >= 0) {
+            sys.close(s.lock);
+            s.lock = -1;
+        };
+        const p = s.path(file_name) orelse return;
+        var w: std.Io.Writer.Allocating = .init(s.gpa);
+        defer w.deinit();
+        s.state.write(&w.writer) catch {
+            s.failed = true;
+            return;
+        };
+        s.failed = if (zui.os.private_file.replaceSeen(p.slice(), w.written(), &s.seen)) |_| false else |_| true;
+    }
+};
+
+const testing = std.testing;
+const testing_dir = zui.os.private_file.testing_dir;
+
+fn full() State {
+    var s: State = .{ .warm = .pink, .dark = false, .twelve = true, .wake = false };
+    s.cities.len = 0;
+    for (0..max_cities) |i| _ = s.cities.add(@intCast(9_000_000 + i));
+    for (0..max_alarms) |i| _ = s.alarms.add(.{ .id = @intCast(i + 1), .hour = @intCast(i % 24), .min = @intCast(i), .days = @intCast(i), .on = i % 3 == 0, .date = 20_000, .done = 1_800_000_000, .snooze = if (i == 4) 1_800_000_600 else 0, .missed = 7, .name = .from(if (i == 2) "" else "Up = now, ö  ") });
+    s.timer = .{ .all = 60_000, .span = 300_000, .left = 5, .end = 1_800_000_000_123 };
+    s.watch = .{ .since = 1_800_000_000_123, .sum = 55 };
+    for (0..max_laps) |i| _ = s.watch.laps.add(@intCast(i * 1_000_000));
+    return s;
+}
+
+test "all of it survives being written and read, and fits" {
+    for ([_]State{ .{}, full() }) |s| {
+        var w: std.Io.Writer.Allocating = .init(testing.allocator);
+        defer w.deinit();
+        try s.write(&w.writer);
+        try testing.expect(w.written().len < most_bytes);
+        const back: State = .parse(w.written());
+        var again: std.Io.Writer.Allocating = .init(testing.allocator);
+        defer again.deinit();
+        try back.write(&again.writer);
+        try testing.expectEqualStrings(w.written(), again.written());
+        try testing.expectEqual(s.alarms.len, back.alarms.len);
+        try testing.expectEqual(s.timer, back.timer);
+        try testing.expectEqualSlices(u32, s.cities.all(), back.cities.all());
+    }
+    try testing.expectEqualStrings("Up = now, ö  ", full().alarms.buf[0].name.slice());
+}
+
+test "rubbish is left out" {
+    const s: State = .parse(
+        \\colour=green
+        \\cities=1,x,,1,2
+        \\alarm=1 24:00 ------- on 0 0 0 0 x
+        \\alarm=2 7:5 MTWTFSS on 0 0 0 0
+        \\alarm=2 8:05 MTWTFSS on 0 0 0 0 the same one
+        \\alarm=3 7:00 ---- on 0 0 0 0 x
+        \\alarm=
+        \\alarm=4 7:00 ------- on 0 -5 0 0 x
+        \\timer=0 0 0 0
+        \\timer=99999999999999 60000 1 0
+        \\stopwatch=5
+        \\stopwatch=1 2 x
+        \\=
+        \\nothing
+    );
+    try testing.expectEqual(Warm.orange, s.warm);
+    try testing.expectEqualSlices(u32, &.{ 1, 2 }, s.cities.all());
+    try testing.expectEqual(@as(usize, 1), s.alarms.len);
+    try testing.expectEqual(@as(u8, 5), s.alarms.buf[0].min);
+    try testing.expectEqual(Timer{}, s.timer);
+    try testing.expectEqual(@as(i64, 0), s.watch.since);
+    try testing.expectEqual(@as(usize, 4), State.parse("").cities.len);
+    // Someone took them all away.
+    try testing.expectEqual(@as(usize, 0), State.parse("cities=\n").cities.len);
+}
+
+test "rubbish of any kind never does harm" {
+    var random: std.Random.DefaultPrng = .init(3);
+    const r = random.random();
+    var w: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer w.deinit();
+    try full().write(&w.writer);
+    const good = w.written();
+    const b = try testing.allocator.dupe(u8, good);
+    defer testing.allocator.free(b);
+    for (0..400) |_| {
+        @memcpy(b, good);
+        for (0..r.uintLessThan(usize, 40) + 1) |_| b[r.uintLessThan(usize, b.len)] = "0123456789- =\n:x\xff"[r.uintLessThan(usize, 17)];
+        const s: State = .parse(b[0..r.uintLessThan(usize, b.len)]);
+        _ = s.timer.leftAt(1_800_000_000_000);
+        _ = s.watch.round(1_800_000_000_000);
+        for (s.alarms.all()) |*a| {
+            _ = a.next(&.utc, 1_800_000_000);
+            _ = a.due(&.utc, 1_800_000_000);
+        }
+    }
+}
+
+test "two programs change the file in turn, and neither loses the other's change" {
+    const dir = try testing_dir.make("noon-state");
+    defer testing_dir.removeTree(dir.slice()) catch {};
+    var a: Store = .init(testing.allocator, dir);
+    defer a.deinit();
+    var b: Store = .init(testing.allocator, dir);
+    defer b.deinit();
+    b.listen();
+    a.begin().wake = false;
+    a.commit();
+    try testing.expect(!a.failed);
+    // b didn't look yet, and still keeps it.
+    b.begin().warm = .pink;
+    b.commit();
+    try testing.expect(a.refresh());
+    try testing.expect(!a.state.wake and a.state.warm == .pink);
+    try testing.expect(!a.refresh());
+    // Its own write is nothing new; the other's is.
+    try testing.expect(!b.heard());
+    a.begin().wake = true;
+    a.commit();
+    try testing.expect(b.heard());
+    try testing.expect(b.state.wake);
+    // Without a folder it works, and keeps nothing.
+    var none: Store = .init(testing.allocator, null);
+    none.begin().wake = false;
+    none.commit();
+    try testing.expect(!none.state.wake and !none.failed);
+}
+
+test "timer and stopwatch: stopping, going on, and never below nothing" {
+    var t: Timer = .{};
+    t.set(60_000);
+    t.start(1000);
+    try testing.expectEqual(@as(i64, 50_000), t.leftAt(11_000));
+    t.pause(11_000);
+    try testing.expectEqual(@as(i64, 50_000), t.leftAt(99_000));
+    t.start(20_000);
+    try testing.expect(!t.due(69_999) and t.due(70_000));
+    try testing.expectEqual(@as(i64, 0), t.leftAt(80_000));
+    t.more(80_000);
+    try testing.expectEqual(@as(i64, 300_000), t.leftAt(80_000));
+    t.reset();
+    try testing.expectEqual(Timer{ .all = 60_000, .span = 60_000, .left = 60_000 }, t);
+    t.set(-5);
+    try testing.expectEqual(@as(i64, 1000), t.all);
+
+    var w: Watch = .{};
+    w.start(1000);
+    w.lap(3000);
+    w.stop(4000);
+    try testing.expectEqual(@as(i64, 3000), w.at(9000));
+    w.start(10_000);
+    try testing.expectEqual(@as(i64, 2000), w.round(11_000));
+    w.lap(11_000);
+    try testing.expectEqualSlices(i64, &.{ 2000, 2000 }, w.laps.all());
+    // Someone set the PC's clock back.
+    try testing.expectEqual(@as(i64, 3000), w.at(5));
+}

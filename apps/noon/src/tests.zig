@@ -1,0 +1,288 @@
+//! The window pressed and typed in, as a person would.
+
+const std = @import("std");
+const zui = @import("zui");
+const scenes = @import("scenes.zig");
+const app_mod = @import("app.zig");
+const state_mod = @import("state.zig");
+const fonts_mod = @import("fonts.zig");
+
+const t = std.testing;
+const Play = scenes.Play;
+const ms = zui.motion.ms;
+
+const Window = struct {
+    h: zui.ui.testing.Harness,
+    app: app_mod.App,
+    fonts: zui.text.Fonts,
+
+    fn open(w: *Window, scene: scenes.Scene) !Play {
+        w.fonts = fonts_mod.forTests();
+        try scenes.play(t.allocator, scene, &w.h, &w.fonts, &w.app);
+        return .{ .h = &w.h, .app = &w.app };
+    }
+    fn deinit(w: *Window) void {
+        w.h.deinit();
+        w.app.deinit();
+    }
+};
+
+fn alarms(p: *Play) []const @import("alarm.zig").Alarm {
+    return p.app.state().alarms.all();
+}
+
+/// Clicks `name` with the number `n` after it.
+fn click(p: *Play, name: []const u8, n: u64) !void {
+    var b: [40]u8 = undefined;
+    try p.click(try std.fmt.bufPrint(&b, "{s}{x}", .{ name, n }));
+}
+/// A press and a release at a place, whatever is there.
+fn poke(p: *Play, x: f32, y: f32) !void {
+    p.h.move(x, y);
+    try p.frame();
+    p.h.press(x, y);
+    try p.frame();
+    p.h.release(x, y);
+    try p.frame();
+    try p.frame();
+}
+
+test "an alarm is made, named, given days, switched and deleted" {
+    var w: Window = undefined;
+    var p = try w.open(.{ .name = "", .page = .alarms, .empty = true });
+    defer w.deinit();
+    try t.expectEqual(0, alarms(&p).len);
+    try p.click("new0");
+    try t.expectEqual(1, alarms(&p).len);
+    try t.expect(p.app.rings_changed);
+    const id = alarms(&p)[0].id;
+    try p.type_("645p");
+    try t.expectEqual(18, alarms(&p)[0].hour);
+    try t.expectEqual(45, alarms(&p)[0].min);
+    // Up turns the picked part; a second press on the half does too.
+    try p.key(.up);
+    try t.expectEqual(6, alarms(&p)[0].hour);
+    try click(&p, "half", id);
+    try t.expectEqual(18, alarms(&p)[0].hour);
+    try click(&p, "min", id);
+    try p.key(.down);
+    try t.expectEqual(44, alarms(&p)[0].min);
+    try click(&p, "name", id);
+    try p.type_("Swim");
+    try t.expectEqualStrings("Swim", alarms(&p)[0].name.slice());
+    try click(&p, "day", 1);
+    try click(&p, "day", 6);
+    try click(&p, "day", 1);
+    try t.expectEqual(0b1000000, alarms(&p)[0].days);
+    p.app.rings_changed = false;
+    try p.click("done0");
+    try t.expect(p.app.edit == null);
+    try click(&p, "switch", id);
+    try t.expect(!alarms(&p)[0].on);
+    try t.expect(p.app.rings_changed);
+    try p.wait(300);
+    try t.expect(p.app.next() == null);
+    // Its time opens it as "Change" does, and closes it again.
+    try click(&p, "time", id);
+    try t.expect(p.app.edit != null);
+    try click(&p, "time", id);
+    try t.expect(p.app.edit == null);
+    try click(&p, "change", id);
+    // Whoever sets a time wants it to ring.
+    try p.type_("7");
+    try t.expect(alarms(&p)[0].on);
+    try p.click("delete0");
+    try t.expectEqual(0, alarms(&p).len);
+    try t.expect(p.app.edit == null);
+}
+
+test "the list is full at last, and a new alarm is always in sight" {
+    var w: Window = undefined;
+    var p = try w.open(.{ .name = "", .page = .alarms, .empty = true, .size = .{ 480, 420 } });
+    defer w.deinit();
+    for (0..state_mod.max_alarms) |i| {
+        _ = p.app.wheel(-1e6);
+        p.h.ui.refresh();
+        try p.frame();
+        try p.click("new0");
+        try t.expectEqual(i + 1, alarms(&p).len);
+        // The window draws again at once while something asks for it.
+        while (p.h.ui.needs) try p.frame();
+        _ = try p.h.handle("done0");
+    }
+    try p.key(.escape);
+    _ = p.app.wheel(-1e6);
+    p.h.ui.refresh();
+    try p.frame();
+    // The button is off now.
+    try t.expectError(error.NotFound, p.h.handle("new0"));
+    try t.expectEqual(state_mod.max_alarms, alarms(&p).len);
+}
+
+test "cities are found, added by key and by pointer, and removed" {
+    var w: Window = undefined;
+    var p = try w.open(.{ .name = "" });
+    defer w.deinit();
+    const before = p.app.places.items.len;
+    try p.click("add0");
+    try p.type_("berlin");
+    try p.key(.enter);
+    try t.expectEqual(before + 1, p.app.places.items.len);
+    try t.expectEqualStrings("Berlin", p.app.places.items[before].city.name);
+    try t.expect(p.app.menu == null);
+    // It isn't offered twice.
+    try p.click("add0");
+    try p.type_("berlin");
+    for (p.app.found[0..p.app.found_n]) |c| try t.expect(!std.mem.eql(u8, c.name, "Berlin") or c.id != 2950159);
+    try p.key(.escape);
+    try p.click("add0");
+    try p.click("found1");
+    try t.expectEqual(before + 2, p.app.places.items.len);
+    try click(&p, "remove", p.app.places.items[before].city.id);
+    try t.expectEqual(before + 1, p.app.places.items.len);
+}
+
+test "a press beside a menu closes it and does nothing else" {
+    var w: Window = undefined;
+    var p = try w.open(.{ .name = "" });
+    defer w.deinit();
+    const before = p.app.places.items.len;
+    const x = (try p.h.handle("remove4e4185")).center();
+    try p.click("Options");
+    try t.expect(p.app.menu == .options);
+    try poke(&p, x[0] - 300, x[1]);
+    try t.expect(p.app.menu == null);
+    try t.expectEqual(before, p.app.places.items.len);
+    // An option leaves it open, to try the others.
+    try p.click("Options");
+    try p.click("option3");
+    try t.expect(!p.app.isDark());
+    try p.click("option6");
+    try t.expect(p.app.state().warm == .pink);
+    try p.click("optiona");
+    try t.expect(!p.app.twelve());
+    try t.expect(p.app.menu == .options);
+    try p.click("option1");
+    try t.expect(p.app.isDark());
+}
+
+test "the timer: started, paused, given a minute, begun anew, and what it says once time is up" {
+    var w: Window = undefined;
+    var p = try w.open(.{ .name = "", .page = .timer });
+    defer w.deinit();
+    const timer = &p.app.store.state.timer;
+    try p.click("length5");
+    try t.expectEqual(300_000, timer.left);
+    try p.click("more0");
+    try t.expectEqual(360_000, timer.all);
+    try p.click("go0");
+    try t.expect(timer.end != 0 and p.app.rings_changed);
+    p.h.advance(ms(60_000));
+    try p.frame();
+    try p.click("less0");
+    try t.expect(timer.leftAt(p.app.wall) <= 240_000 and timer.leftAt(p.app.wall) > 239_000);
+    try p.click("go0");
+    try t.expect(timer.end == 0);
+    try p.click("over0");
+    try t.expectEqual(360_000, timer.left);
+    try p.click("go0");
+    p.h.advance(ms(360_001));
+    try p.frame();
+    try t.expect(timer.due(p.app.wall));
+    // Nothing left to start over or to take away.
+    try t.expectError(error.NotFound, p.h.handle("over0"));
+    try t.expectError(error.NotFound, p.h.handle("less0"));
+    try p.click("more0");
+    try t.expect(!timer.due(p.app.wall) and timer.leftAt(p.app.wall) > 59_000);
+    p.h.advance(ms(60_001));
+    try p.frame();
+    try p.click("go0");
+    try t.expect(timer.end == 0);
+    try t.expectEqual(360_000, timer.left);
+    // Up to the longest there is, and no further.
+    for (0..1500) |_| p.app.stepTimer(true);
+    try t.expectEqual(state_mod.Timer.most, timer.all);
+    for (0..1500) |_| p.app.stepTimer(false);
+    try t.expectEqual(60_000, timer.all);
+}
+
+test "the stopwatch keeps its place when it stands, and laps add up" {
+    var w: Window = undefined;
+    var p = try w.open(.{ .name = "", .page = .stopwatch });
+    defer w.deinit();
+    const watch = &p.app.store.state.watch;
+    try p.key(.space);
+    p.h.advance(ms(5_000));
+    try p.frame();
+    try p.key(.lap);
+    p.h.advance(ms(7_000));
+    try p.frame();
+    try p.click("lap0");
+    try t.expectEqual(2, watch.laps.len);
+    try p.click("go0");
+    const stands = watch.at(p.app.wall);
+    p.h.advance(ms(90_000));
+    try p.frame();
+    try t.expectEqual(stands, watch.at(p.app.wall));
+    var sum: i64 = 0;
+    for (watch.laps.all()) |l| sum += l;
+    try t.expect(sum <= stands and sum > 11_900);
+    // Standing, it doesn't draw.
+    try p.wait(100);
+    try t.expect(!p.h.ui.animating);
+    try p.click("lap0");
+    try t.expectEqual(0, watch.at(p.app.wall));
+    try t.expectEqual(0, watch.laps.len);
+}
+
+test "pressing and typing at random breaks nothing, and the file keeps what is there" {
+    var w: Window = undefined;
+    var p = try w.open(.{ .name = "", .size = .{ 560, 520 } });
+    defer w.deinit();
+    var prng: std.Random.DefaultPrng = .init(0x6e6f6f6e);
+    const r = prng.random();
+    const typed = [_][]const u8{ "7", "0", "12", "a", "p", ":", "san", "Ü", "東", " ", "x" };
+    for (0..1200) |i| {
+        switch (r.uintLessThan(u32, 16)) {
+            0...7 => try poke(&p, r.float(f32) * 700 - 20, r.float(f32) * 560 - 20),
+            8, 9 => try p.key(r.enumValue(app_mod.Key)),
+            10 => try p.type_(typed[r.uintLessThan(usize, typed.len)]),
+            11 => {
+                _ = p.app.wheel((r.float(f32) - 0.4) * 900);
+                p.h.ui.refresh();
+                try p.frame();
+            },
+            12 => {
+                p.h.advance(ms(r.uintLessThan(u64, 400_000)));
+                try p.frame();
+            },
+            13 => {
+                // A drag from one place to another.
+                p.h.move(r.float(f32) * 560, r.float(f32) * 520);
+                p.h.press(r.float(f32) * 560, r.float(f32) * 520);
+                try p.frame();
+                for (0..3) |_| {
+                    p.h.move(r.float(f32) * 560, r.float(f32) * 520);
+                    try p.frame();
+                }
+                p.h.release(1, 1);
+                try p.frame();
+            },
+            14 => p.app.goTo(r.enumValue(app_mod.Page)),
+            else => if (i % 8 == 0) {
+                try p.h.resize(.{ 480 + r.uintLessThan(u32, 300), 420 + r.uintLessThan(u32, 200) });
+                try p.frame();
+            },
+        }
+        if (p.app.edit) |e| try t.expect(p.app.store.state.alarm(e.id) != null);
+        try t.expect(p.app.places.items.len == p.app.state().cities.len);
+        if (i % 50 != 0) continue;
+        var out: std.Io.Writer.Allocating = .init(t.allocator);
+        defer out.deinit();
+        try p.app.state().write(&out.writer);
+        var again: std.Io.Writer.Allocating = .init(t.allocator);
+        defer again.deinit();
+        try state_mod.State.parse(out.written()).write(&again.writer);
+        try t.expectEqualStrings(out.written(), again.written());
+    }
+}

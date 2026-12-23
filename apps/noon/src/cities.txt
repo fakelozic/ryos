@@ -1,0 +1,2093 @@
+1796236;Shanghai;;China;Asia/Shanghai;31.2;121.5
+1814906;Chongqing;;China;Asia/Shanghai;29.6;106.6
+1815286;Chengdu;;China;Asia/Shanghai;30.7;104.1
+1816670;Beijing;;China;Asia/Shanghai;39.9;116.4
+1809858;Guangzhou;;China;Asia/Shanghai;23.1;113.2
+1795565;Shenzhen;;China;Asia/Shanghai;22.5;114.1
+2314302;Kinshasa;;Democratic Republic of the Congo;Africa/Kinshasa;-4.3;15.3
+745044;Istanbul;;Turkey;Europe/Istanbul;41.0;28.9
+2332459;Lagos;;Nigeria;Africa/Lagos;6.5;3.4
+1566083;Ho Chi Minh City;;Vietnam;Asia/Ho_Chi_Minh;10.8;106.6
+1792947;Tianjin;;China;Asia/Shanghai;39.1;117.2
+1791247;Wuhan;;China;Asia/Shanghai;30.6;114.3
+1172451;Lahore;;Pakistan;Asia/Karachi;31.6;74.4
+1790630;Xi'an;;China;Asia/Shanghai;34.3;108.9
+1275339;Mumbai;;India;Asia/Kolkata;19.1;72.9
+3448439;São Paulo;Sao Paulo;Brazil;America/Sao_Paulo;-23.5;-46.6
+3530597;Mexico City;;Mexico;America/Mexico_City;19.4;-99.1
+1808926;Hangzhou;;China;Asia/Shanghai;30.3;120.2
+1174872;Karachi;;Pakistan;Asia/Karachi;24.9;67.0
+1273294;Delhi;;India;Asia/Kolkata;28.7;77.2
+524901;Moscow;;Russia;Europe/Moscow;55.8;37.6
+1185241;Dhaka;;Bangladesh;Asia/Dhaka;23.7;90.4
+1835848;Seoul;;South Korea;Asia/Seoul;37.6;127.0
+2037013;Harbin;;China;Asia/Shanghai;45.8;126.7
+1850147;Tokyo;;Japan;Asia/Tokyo;35.7;139.7
+1812545;Dongguan;;China;Asia/Shanghai;23.0;113.7
+360630;Cairo;;Egypt;Africa/Cairo;30.1;31.2
+1808722;Hefei;;China;Asia/Shanghai;31.9;117.3
+993800;Johannesburg;;South Africa;Africa/Johannesburg;-26.2;28.0
+1791681;Weifang;;China;Asia/Shanghai;36.7;119.1
+1799962;Nanjing;;China;Asia/Shanghai;32.1;118.8
+2034937;Shenyang;;China;Asia/Shanghai;41.8;123.4
+1811103;Foshan;;China;Asia/Shanghai;23.0;113.1
+2643743;London;;United Kingdom;Europe/London;51.5;-0.1
+5128581;New York;New York City;United States;America/New_York;40.7;-74.0
+1642911;Jakarta;;Indonesia;Asia/Jakarta;-6.2;106.8
+1277333;Bengaluru;;India;Asia/Kolkata;13.0;77.6
+1805753;Jinan;;China;Asia/Shanghai;36.7;117.0
+1581130;Hanoi;;Vietnam;Asia/Bangkok;21.0;105.8
+1668341;Taipei;;Taiwan;Asia/Taipei;25.1;121.5
+3936456;Lima;;Peru;America/Lima;-12.0;-77.0
+3688689;Bogotá;Bogota;Colombia;America/Bogota;4.6;-74.1
+1814087;Dalian;;China;Asia/Shanghai;38.9;121.6
+1819729;Hong Kong;;Hong Kong;Asia/Hong_Kong;22.3;114.2
+98182;Baghdad;;Iraq;Asia/Baghdad;33.3;44.4
+1790842;Wuzhong;;China;Asia/Shanghai;38.0;106.2
+1797929;Qingdao;;China;Asia/Shanghai;36.1;120.4
+112931;Tehran;;Iran;Asia/Tehran;35.7;51.4
+1787093;Yantai;;China;Asia/Shanghai;37.5;121.4
+1269843;Hyderabad;;India;Asia/Kolkata;17.4;78.5
+3451190;Rio de Janeiro;;Brazil;America/Sao_Paulo;-22.9;-43.2
+1886760;Suzhou;;China;Asia/Shanghai;31.3;120.6
+1784658;Zhengzhou;;China;Asia/Shanghai;34.8;113.6
+1279233;Ahmedabad;;India;Asia/Kolkata;23.0;72.6
+2293538;Abidjan;;Ivory Coast;Africa/Abidjan;5.4;-4.0
+1799869;Nanning;;China;Asia/Shanghai;22.8;108.3
+1804651;Kunming;;China;Asia/Shanghai;25.0;102.7
+1795270;Shijiazhuang;;China;Asia/Shanghai;38.0;114.5
+2038180;Changchun;;China;Asia/Shanghai;43.9;125.3
+2147714;Sydney;;Australia;Australia/Sydney;-33.9;151.2
+1880252;Singapore;;Singapore;Asia/Singapore;1.3;103.9
+2158177;Melbourne;;Australia;Australia/Melbourne;-37.8;145.0
+160263;Dar es Salaam;;Tanzania;Africa/Dar_es_Salaam;-6.8;39.3
+498817;Saint Petersburg;;Russia;Europe/Moscow;59.9;30.3
+1793511;Taiyuan;;China;Asia/Shanghai;37.9;112.6
+361058;Alexandria;;Egypt;Africa/Cairo;31.2;29.9
+1609350;Bangkok;;Thailand;Asia/Bangkok;13.8;100.5
+2335204;Kano;;Nigeria;Africa/Lagos;12.0;8.5
+3871336;Santiago;;Chile;America/Santiago;-33.5;-70.6
+3369157;Cape Town;;South Africa;Africa/Johannesburg;-33.9;18.4
+1168197;Peshawar;;Pakistan;Asia/Karachi;34.0;71.6
+1785286;Zibo;;China;Asia/Shanghai;36.8;118.1
+105343;Jeddah;;Saudi Arabia;Asia/Riyadh;21.5;39.2
+1264527;Chennai;;India;Asia/Kolkata;13.1;80.3
+1275004;Kolkata;;India;Asia/Kolkata;22.6;88.4
+1790645;Xiamen;;China;Asia/Shanghai;24.5;118.1
+1255364;Surat;;India;Asia/Kolkata;21.2;72.8
+1787227;Yangzhou;;China;Asia/Shanghai;32.4;119.4
+1797873;Huai'an;;China;Asia/Shanghai;33.6;119.0
+1809461;Guiyang;;China;Asia/Shanghai;26.6;106.7
+1298824;Yangon;;Myanmar;Asia/Yangon;16.8;96.2
+13308620;Bao'an;;China;Asia/Shanghai;22.6;113.9
+1138958;Kabul;;Afghanistan;Asia/Kabul;34.5;69.2
+184745;Nairobi;;Kenya;Africa/Nairobi;-1.3;36.8
+1790923;Wuxi;;China;Asia/Shanghai;31.6;120.3
+360995;Giza;;Egypt;Africa/Cairo;30.0;31.2
+1804430;Lanzhou;;China;Asia/Shanghai;36.1;103.8
+2460596;Bamako;;Mali;Africa/Bamako;12.6;-8.0
+108410;Riyadh;;Saudi Arabia;Asia/Riyadh;24.7;46.7
+1810821;Fuzhou;;China;Asia/Shanghai;26.1;119.3
+1529102;Ürümqi;UEruemqi;China;Asia/Urumqi;43.8;87.6
+12908892;New Taipei City;;Taiwan;Asia/Taipei;25.1;121.5
+1205733;Chattogram;;Bangladesh;Asia/Dhaka;22.3;91.8
+344979;Addis Ababa;;Ethiopia;Africa/Addis_Ababa;9.0;38.7
+1785453;Zaozhuang;;China;Asia/Shanghai;34.9;117.6
+6986104;Zhongshan;;China;Asia/Shanghai;22.5;113.4
+1795940;Shantou;;China;Asia/Shanghai;23.4;116.7
+5368361;Los Angeles;;United States;America/Los_Angeles;34.1;-118.2
+1179400;Faisalabad;;Pakistan;Asia/Karachi;31.4;73.1
+292223;Dubai;;United Arab Emirates;Asia/Dubai;25.1;55.3
+1848354;Yokohama;;Japan;Asia/Tokyo;35.4;139.7
+1799397;Ningbo;;China;Asia/Shanghai;29.9;121.5
+2553604;Casablanca;;Morocco;Africa/Casablanca;33.6;-7.6
+2339354;Ibadan;;Nigeria;Africa/Lagos;7.4;3.9
+1798425;Puyang;;China;Asia/Shanghai;29.5;119.9
+323786;Ankara;;Turkey;Europe/Istanbul;39.9;32.9
+1794903;Shiyan;;China;Asia/Shanghai;32.6;110.8
+2036892;Hohhot;;China;Asia/Shanghai;40.8;111.7
+2950159;Berlin;;Germany;Europe/Berlin;52.5;13.4
+1793346;Tangshan;;China;Asia/Shanghai;39.6;118.2
+1166993;Rawalpindi;;Pakistan;Asia/Karachi;33.6;73.0
+13512505;Lüliang;Lueliang;China;Asia/Shanghai;37.5;111.1
+1007311;Durban;;South Africa;Africa/Johannesburg;-29.9;31.0
+2038632;Anshan;;China;Asia/Shanghai;41.1;123.0
+1815456;Changzhou;;China;Asia/Shanghai;31.8;120.0
+1838524;Busan;;South Korea;Asia/Seoul;35.1;129.0
+3117735;Madrid;;Spain;Europe/Madrid;40.4;-3.7
+1871859;Pyongyang;;North Korea;Asia/Pyongyang;39.0;125.8
+1259229;Pune;;India;Asia/Kolkata;18.5;73.9
+2037799;Datong;;China;Asia/Shanghai;40.1;113.3
+750269;Bursa;;Turkey;Europe/Istanbul;40.2;29.1
+1815577;Changsha;;China;Asia/Shanghai;28.2;113.0
+1692192;Quezon City;;Philippines;Asia/Manila;14.6;121.1
+1269515;Jaipur;;India;Asia/Kolkata;26.9;75.8
+1807681;Huainan;;China;Asia/Shanghai;32.6;117.0
+1625822;Surabaya;;Indonesia;Asia/Jakarta;-7.2;112.8
+1843564;Incheon;;South Korea;Asia/Seoul;37.5;126.7
+1809078;Haikou;;China;Asia/Shanghai;20.0;110.3
+3646738;Caracas;;Venezuela;America/Caracas;10.5;-66.9
+703448;Kyiv;;Ukraine;Europe/Kyiv;50.5;30.5
+311046;İzmir;Izmir;Turkey;Europe/Istanbul;38.4;27.1
+1806776;Huizhou;;China;Asia/Shanghai;23.1;114.4
+3435910;Buenos Aires;;Argentina;America/Argentina/Buenos_Aires;-34.6;-58.4
+1786657;Yinchuan;;China;Asia/Shanghai;38.5;106.3
+1668399;Taichung;;Taiwan;Asia/Taipei;24.1;120.7
+1267995;Kanpur;;India;Asia/Kolkata;26.5;80.3
+6167865;Toronto;;Canada;America/Toronto;43.7;-79.4
+3652462;Quito;;Ecuador;America/Guayaquil;-0.2;-78.5
+2174003;Brisbane;;Australia;Australia/Brisbane;-27.5;153.0
+2240449;Luanda;;Angola;Africa/Luanda;-8.8;13.2
+2038432;Baotou;;China;Asia/Shanghai;40.7;109.8
+1853909;Osaka;;Japan;Asia/Tokyo;34.7;135.5
+1803318;Linyi;;China;Asia/Shanghai;35.1;118.3
+1816971;Baoding;;China;Asia/Shanghai;38.9;115.5
+1673820;Kaohsiung;;Taiwan;Asia/Taipei;22.6;120.3
+5110302;Brooklyn;;United States;America/New_York;40.7;-73.9
+3657509;Guayaquil;;Ecuador;America/Guayaquil;-2.2;-79.9
+3470127;Belo Horizonte;;Brazil;America/Sao_Paulo;-19.9;-43.9
+11995100;Bazhong;;China;Asia/Shanghai;31.9;106.7
+3450554;Salvador;;Brazil;America/Bahia;-13.0;-38.5
+2352778;Abuja;;Nigeria;Africa/Lagos;9.1;7.5
+1200109;Gazipur;;Bangladesh;Asia/Dhaka;24.0;90.4
+4887398;Chicago;;United States;America/Chicago;41.9;-87.7
+1791388;Wenzhou;;China;Asia/Shanghai;28.0;120.7
+1649378;Bekasi;;Indonesia;Asia/Jakarta;-6.2;107.0
+2253354;Dakar;;Senegal;Africa/Dakar;14.7;-17.4
+1581298;Haiphong;;Vietnam;Asia/Bangkok;20.9;106.7
+1785725;Yunfu;;China;Asia/Shanghai;22.9;112.0
+53654;Mogadishu;;Somalia;Africa/Mogadishu;2.0;45.3
+2298890;Kumasi;;Ghana;Africa/Accra;6.7;-1.6
+1650357;Bandung;;Indonesia;Asia/Jakarta;-6.9;107.6
+1177662;Gujranwala;;Pakistan;Asia/Karachi;32.2;74.2
+1214520;Medan;;Indonesia;Asia/Jakarta;3.6;98.7
+1264733;Lucknow;;India;Asia/Kolkata;26.8;80.9
+1788852;Xining;;China;Asia/Shanghai;36.6;101.8
+2357048;Ouagadougou;;Burkina Faso;Africa/Ouagadougou;12.4;-1.5
+1262180;Nagpur;;India;Asia/Kolkata;21.1;79.1
+3399415;Fortaleza;;Brazil;America/Fortaleza;-3.7;-38.5
+3687925;Cali;;Colombia;America/Bogota;3.4;-76.5
+2063523;Perth;;Australia;Australia/Perth;-32.0;115.9
+1835329;Daegu;;South Korea;Asia/Seoul;35.9;128.6
+2507480;Algiers;;Algeria;Africa/Algiers;36.7;3.1
+1800163;Nanchang;;China;Asia/Shanghai;28.7;115.9
+587084;Baku;;Azerbaijan;Asia/Baku;40.4;49.9
+1856057;Nagoya;;Japan;Asia/Tokyo;35.2;136.9
+3169070;Rome;;Italy;Europe/Rome;41.9;12.5
+5133273;Queens;;United States;America/New_York;40.7;-73.8
+4699066;Houston;;United States;America/Chicago;29.8;-95.4
+124665;Mashhad;;Iran;Asia/Tehran;36.3;59.6
+1795855;Shaoxing;;China;Asia/Shanghai;30.0;120.6
+1799722;Nantong;;China;Asia/Shanghai;32.0;120.9
+1816917;Baoshan;;China;Asia/Shanghai;31.4;121.5
+314830;Gaziantep;;Turkey;Europe/Istanbul;37.1;37.4
+922704;Lubumbashi;;Democratic Republic of the Congo;Africa/Lubumbashi;-11.7;27.5
+3663517;Manaus;;Brazil;America/Manaus;-3.1;-60.0
+909137;Lusaka;;Zambia;Africa/Lusaka;-15.4;28.3
+3469058;Brasília;Brasilia;Brazil;America/Sao_Paulo;-15.8;-47.9
+1790437;Zhuhai;;China;Asia/Shanghai;22.3;113.6
+3492908;Santo Domingo;;Dominican Republic;America/Santo_Domingo;18.5;-69.9
+2365267;Lomé;Lome;Togo;Africa/Lome;6.1;1.2
+1169825;Multan;;Pakistan;Asia/Karachi;30.2;71.5
+3553478;Havana;;Cuba;America/Havana;23.1;-82.4
+1645524;Depok;;Indonesia;Asia/Jakarta;-6.4;106.8
+8347664;Ordos;;China;Asia/Shanghai;39.6;109.8
+2988507;Paris;;France;Europe/Paris;48.9;2.3
+1273865;Coimbatore;;India;Asia/Kolkata;11.0;77.0
+12359313;Qingyang;;China;Asia/Shanghai;35.7;107.6
+2324774;Port Harcourt;;Nigeria;Africa/Lagos;4.8;7.0
+964137;Pretoria;;South Africa;Africa/Johannesburg;-25.7;28.2
+3860259;Córdoba;Cordoba;Argentina;America/Argentina/Cordoba;-31.4;-64.2
+209228;Mbuji-Mayi;;Democratic Republic of the Congo;Africa/Lubumbashi;-6.1;23.6
+170063;Aleppo;;Syria;Asia/Damascus;36.2;37.2
+1785623;Kunshan;;China;Asia/Shanghai;31.4;121.0
+1783621;Zunyi;;China;Asia/Shanghai;27.7;106.9
+3911925;La Paz;;Bolivia;America/La_Paz;-16.5;-68.2
+10859300;Lianyungang;;China;Asia/Shanghai;34.6;119.2
+3674962;Medellín;Medellin;Colombia;America/Bogota;6.2;-75.6
+1802940;Puning;;China;Asia/Shanghai;23.3;116.2
+1269743;Indore;;India;Asia/Kolkata;22.7;75.8
+2260535;Brazzaville;;Republic of the Congo;Africa/Brazzaville;-4.3;15.3
+1512569;Tashkent;;Uzbekistan;Asia/Tashkent;41.3;69.2
+1810638;Ganzhou;;China;Asia/Shanghai;25.8;114.9
+1526384;Almaty;;Kazakhstan;Asia/Almaty;43.3;76.9
+379252;Khartoum;;Sudan;Africa/Khartoum;15.6;32.5
+2911298;Hamburg;;Germany;Europe/Berlin;53.6;10.0
+2128295;Sapporo;;Japan;Asia/Tokyo;43.1;141.3
+1794035;Songjiang;;China;Asia/Shanghai;31.0;121.2
+2306104;Accra;;Ghana;Africa/Accra;5.6;-0.2
+3464975;Curitiba;;Brazil;America/Sao_Paulo;-25.4;-49.3
+71137;Sanaa;;Yemen;Asia/Aden;15.4;44.2
+2422465;Conakry;;Guinea;Africa/Conakry;9.5;-13.7
+1625084;Tangerang;;Indonesia;Asia/Jakarta;-6.2;106.6
+3981609;Tijuana;;Mexico;America/Tijuana;32.5;-117.0
+1176734;Hyderabad;;Pakistan;Asia/Karachi;25.4;68.4
+276781;Beirut;;Lebanon;Asia/Beirut;33.9;35.5
+1797121;Jieyang;;China;Asia/Shanghai;23.5;116.4
+2036502;Jilin;;China;Asia/Shanghai;43.8;126.6
+683506;Bucharest;;Romania;Europe/Bucharest;44.4;26.1
+2422488;Camayenne;;Guinea;Africa/Conakry;9.5;-13.7
+195272;Kakamega;;Kenya;Africa/Nairobi;0.3;34.8
+1796134;Shangqiu;;China;Asia/Shanghai;34.4;115.7
+1800146;Nanchong;;China;Asia/Shanghai;30.8;106.1
+1668355;Tainan;;Taiwan;Asia/Taipei;23.0;120.2
+2335727;Kaduna;;Nigeria;Africa/Lagos;10.5;7.4
+365137;Omdurman;;Sudan;Africa/Khartoum;15.6;32.5
+1715348;Davao;;Philippines;Asia/Manila;7.1;125.6
+1254661;Thāne;Thane;India;Asia/Kolkata;19.2;73.0
+3526683;Iztapalapa;;Mexico;America/Mexico_City;19.4;-99.1
+316541;Diyarbakır;Diyarbakir;Turkey;Europe/Istanbul;37.9;40.2
+3904906;Santa Cruz de la Sierra;;Bolivia;America/La_Paz;-17.8;-63.2
+1253573;Vadodara;;India;Asia/Kolkata;22.3;73.2
+325363;Adana;;Turkey;Europe/Istanbul;37.0;35.3
+1799629;Nanyang;;China;Asia/Shanghai;33.0;112.5
+292968;Abu Dhabi;;United Arab Emirates;Asia/Dubai;24.5;54.4
+1633070;Palembang;;Indonesia;Asia/Jakarta;-2.9;104.7
+292672;Sharjah;;United Arab Emirates;Asia/Dubai;25.3;55.4
+1275841;Bhopal;;India;Asia/Kolkata;23.3;77.4
+1806299;Jiangmen;;China;Asia/Shanghai;22.6;113.1
+2347283;Benin City;;Nigeria;Africa/Lagos;6.3;5.6
+1815251;Jiangyin;;China;Asia/Shanghai;31.9;120.3
+1810845;Fuyang;;China;Asia/Shanghai;32.9;115.8
+6077243;Montréal;Montreal;Canada;America/Toronto;45.5;-73.6
+11838258;Bayan Nur;;China;Asia/Shanghai;40.7;107.4
+1793036;Chengtangcun;;China;Asia/Shanghai;35.1;117.2
+3633009;Maracaibo;;Venezuela;America/Caracas;10.6;-71.6
+1815395;Chaozhou;;China;Asia/Shanghai;23.7;116.6
+625144;Minsk;;Belarus;Europe/Minsk;53.9;27.6
+3054643;Budapest;;Hungary;Europe/Budapest;47.5;19.0
+1797945;Qingyuan;;China;Asia/Shanghai;23.7;113.0
+1793724;Tai'an;;China;Asia/Shanghai;36.2;117.1
+1258393;Rasapūdipalem;Rasapudipalem;India;Asia/Kolkata;17.7;83.3
+7626690;Pimpri-Chinchwad;;India;Asia/Kolkata;18.6;73.8
+1720151;Caloocan;;Philippines;Asia/Manila;14.6;121.0
+756135;Warsaw;;Poland;Europe/Warsaw;52.2;21.0
+953781;Soweto;;South Africa;Africa/Johannesburg;-26.3;27.9
+1627896;Semarang;;Indonesia;Asia/Jakarta;-7.0;110.4
+3521081;Puebla;;Mexico;America/Mexico_City;19.0;-98.2
+2761369;Vienna;;Austria;Europe/Vienna;48.2;16.4
+3128760;Barcelona;;Spain;Europe/Madrid;41.4;2.2
+1260086;Patna;;India;Asia/Kolkata;25.6;85.1
+99072;Mosul;;Iraq;Asia/Baghdad;36.3;43.1
+12165956;Kallakurichi;;India;Asia/Kolkata;11.7;79.0
+232422;Kampala;;Uganda;Africa/Kampala;0.3;32.6
+7283386;Changshu;;China;Asia/Shanghai;31.6;120.7
+2538475;Rabat;;Morocco;Africa/Casablanca;34.0;-6.8
+3390760;Recife;;Brazil;America/Recife;-8.1;-34.9
+5308655;Phoenix;;United States;America/Phoenix;33.4;-112.1
+3529612;Ecatepec de Morelos;;Mexico;America/Mexico_City;19.6;-99.0
+1802206;Lu'an;;China;Asia/Shanghai;31.7;116.5
+3625549;Valencia;;Venezuela;America/Caracas;10.2;-68.0
+1264728;Ludhiana;;India;Asia/Kolkata;30.9;75.9
+1787746;Yancheng;;China;Asia/Shanghai;33.4;120.2
+1496747;Novosibirsk;;Russia;Asia/Novosibirsk;55.0;82.9
+95446;Erbil;;Iraq;Asia/Baghdad;36.2;44.0
+1863967;Fukuoka;;Japan;Asia/Tokyo;33.6;130.4
+1793505;Taizhou;;China;Asia/Shanghai;32.5;119.9
+2037860;Daqing;;China;Asia/Shanghai;46.6;125.0
+212730;Kisangani;;Democratic Republic of the Congo;Africa/Lubumbashi;0.5;25.2
+1701668;Manila;;Philippines;Asia/Manila;14.6;121.0
+1791236;Wuhu;;China;Asia/Shanghai;31.4;118.4
+3991164;Santiago de Querétaro;Santiago de Queretaro;Mexico;America/Mexico_City;20.6;-100.4
+1813325;Dazhou;;China;Asia/Shanghai;31.2;107.5
+3998655;León de los Aldama;Leon de los Aldama;Mexico;America/Mexico_City;21.1;-101.7
+104515;Makkah;;Saudi Arabia;Asia/Riyadh;21.4;39.8
+4560349;Philadelphia;;United States;America/New_York;40.0;-75.2
+1821306;Phnom Penh;;Cambodia;Asia/Phnom_Penh;11.6;104.9
+1809498;Guilin;;China;Asia/Shanghai;25.3;110.3
+170654;Damascus;;Syria;Asia/Damascus;33.5;36.3
+1167528;Quetta;;Pakistan;Asia/Karachi;30.2;67.0
+1784853;Zhaoqing;;China;Asia/Shanghai;23.0;112.5
+2326016;Onitsha;;Nigeria;Africa/Lagos;6.1;6.8
+1800627;Mianyang;;China;Asia/Shanghai;31.5;104.7
+2193733;Auckland;;New Zealand;Pacific/Auckland;-36.8;174.8
+418863;Isfahan;;Iran;Asia/Tehran;32.7;51.7
+12358576;Wanzhou;;China;Asia/Shanghai;30.8;108.4
+1526273;Astana;;Kazakhstan;Asia/Almaty;51.2;71.4
+890299;Harare;;Zimbabwe;Africa/Harare;-17.8;31.1
+2274895;Monrovia;;Liberia;Africa/Monrovia;6.3;-10.8
+1798449;Putian;;China;Asia/Shanghai;25.4;119.0
+1859642;Kawasaki;;Japan;Asia/Tokyo;35.5;139.7
+3462377;Goiânia;Goiania;Brazil;America/Sao_Paulo;-16.7;-49.3
+4726206;San Antonio;;United States;America/Chicago;29.4;-98.5
+1859171;Kobe;;Japan;Asia/Tokyo;34.7;135.2
+2036427;Jinzhou;;China;Asia/Shanghai;41.1;121.1
+2673730;Stockholm;;Sweden;Europe/Stockholm;59.3;18.1
+4013708;Ciudad Juárez;Ciudad Juarez;Mexico;America/Ciudad_Juarez;31.7;-106.5
+1586203;Cần Thơ;Can Tho;Vietnam;Asia/Ho_Chi_Minh;10.0;105.8
+2867714;Munich;;Germany;Europe/Berlin;48.1;11.6
+1336135;Khulna;;Bangladesh;Asia/Dhaka;22.8;89.6
+3405870;Belém;Belem;Brazil;America/Belem;-1.5;-48.5
+1486209;Yekaterinburg;;Russia;Asia/Yekaterinburg;56.9;60.6
+3452925;Porto Alegre;;Brazil;America/Sao_Paulo;-30.0;-51.2
+5125771;Manhattan;;United States;America/New_York;40.8;-74.0
+1261731;Nashik;;India;Asia/Kolkata;20.0;73.8
+3439389;Asunción;Asuncion;Paraguay;America/Asuncion;-25.3;-57.6
+1814870;Yiwu;;China;Asia/Shanghai;29.3;120.1
+3979770;Zapopan;;Mexico;America/Mexico_City;20.7;-103.4
+1622786;Makassar;;Indonesia;Asia/Makassar;-5.1;119.4
+2078025;Adelaide;;Australia;Australia/Adelaide;-34.9;138.6
+1797353;Quanzhou;;China;Asia/Shanghai;24.9;118.6
+1264521;Madurai;;India;Asia/Kolkata;9.9;78.1
+1805528;Jinhua;;China;Asia/Shanghai;29.1;119.6
+1857910;Kyoto;;Japan;Asia/Tokyo;35.0;135.8
+1806602;Cixi;;China;Asia/Shanghai;30.2;121.2
+1791121;Changde;;China;Asia/Shanghai;29.0;111.7
+1735161;Kuala Lumpur;;Malaysia;Asia/Kuala_Lumpur;3.1;101.7
+308464;Kayseri;;Turkey;Europe/Istanbul;38.7;35.5
+1804879;Kaifeng;;China;Asia/Shanghai;34.8;114.3
+128747;Karaj;;Iran;Asia/Tehran;35.8;51.0
+1283240;Kathmandu;;Nepal;Asia/Kathmandu;27.7;85.3
+1835235;Daejeon;;South Korea;Asia/Seoul;36.4;127.4
+10942359;Baoji;;China;Asia/Shanghai;34.4;107.2
+1793771;Suqian;;China;Asia/Shanghai;33.9;118.3
+1803300;Liuzhou;;China;Asia/Shanghai;24.3;109.4
+1254361;Tirunelveli;;India;Asia/Kolkata;8.7;77.7
+306571;Konya;;Turkey;Europe/Istanbul;37.9;32.5
+1787331;Zhangjiagang;;China;Asia/Shanghai;31.9;120.5
+1279259;Agra;;India;Asia/Kolkata;27.2;78.0
+8581443;South Tangerang;;Indonesia;Asia/Jakarta;-6.3;106.7
+113646;Tabriz;;Iran;Asia/Tehran;38.1;46.3
+706483;Kharkiv;;Ukraine;Europe/Kyiv;50.0;36.3
+1788534;Xinyang;;China;Asia/Shanghai;32.1;114.1
+1797658;Jinjiang;;China;Asia/Shanghai;24.8;118.6
+1271951;Faridabad;;India;Asia/Kolkata;28.4;77.3
+1816234;Bozhou;;China;Asia/Shanghai;33.9;115.8
+1797318;Qujing;;China;Asia/Shanghai;25.5;103.8
+5391811;San Diego;;United States;America/Los_Angeles;32.7;-117.2
+1841811;Gwangju;;South Korea;Asia/Seoul;35.2;126.9
+1784990;Zhanjiang;;China;Asia/Shanghai;21.2;110.4
+2037355;Fushun;;China;Asia/Shanghai;41.9;123.9
+1258847;Rājkot;Rajkot;India;Asia/Kolkata;22.3;70.8
+1801792;Luoyang;;China;Asia/Shanghai;34.7;112.4
+4005539;Guadalajara;;Mexico;America/Mexico_City;20.7;-103.3
+5110266;The Bronx;;United States;America/New_York;40.8;-73.9
+1580240;Huế;Hue;Vietnam;Asia/Bangkok;16.5;107.6
+1802875;Guankou;;China;Asia/Shanghai;28.2;113.6
+3173435;Milan;;Italy;Europe/Rome;45.5;9.2
+1262111;Najafgarh;;India;Asia/Kolkata;28.6;77.0
+1804120;Lianjiang;;China;Asia/Shanghai;21.6;110.3
+2427123;N'Djamena;;Chad;Africa/Ndjamena;12.1;15.0
+1808963;Handan;;China;Asia/Shanghai;36.6;114.5
+1183460;Bannu;;Pakistan;Asia/Karachi;33.0;70.6
+1786764;Yichang;;China;Asia/Shanghai;30.7;111.3
+1070940;Antananarivo;;Madagascar;Indian/Antananarivo;-18.9;47.5
+1808198;Heze;;China;Asia/Shanghai;35.2;115.5
+3461786;Guarulhos;;Brazil;America/Sao_Paulo;-23.5;-46.5
+2293521;Abobo;;Ivory Coast;Africa/Abidjan;5.4;-4.0
+1269300;Jamshedpur;;India;Asia/Kolkata;22.8;86.2
+2232593;Douala;;Cameroon;Africa/Douala;4.0;9.7
+323777;Antalya;;Turkey;Europe/Istanbul;36.9;30.7
+611717;Tbilisi;;Georgia;Asia/Tbilisi;41.7;44.8
+99532;Basrah;;Iraq;Asia/Baghdad;30.5;47.8
+4684888;Dallas;;United States;America/Chicago;32.8;-96.8
+6940394;Saitama;;Japan;Asia/Tokyo;35.9;139.7
+2440485;Niamey;;Niger;Africa/Niamey;13.5;2.1
+8533133;Liupanshui;;China;Asia/Shanghai;26.6;104.8
+1684308;Taguig;;Philippines;Asia/Manila;14.5;121.1
+1801180;Maoming;;China;Asia/Shanghai;21.7;110.9
+5913490;Calgary;;Canada;America/Edmonton;51.1;-114.1
+2210247;Tripoli;;Libya;Africa/Tripoli;32.9;13.2
+109223;Madinah;;Saudi Arabia;Asia/Riyadh;24.5;39.6
+2220957;Yaoundé;Yaounde;Cameroon;Africa/Douala;3.9;11.5
+6295587;Batam;;Indonesia;Asia/Jakarta;1.1;104.0
+1797551;Qinzhou;;China;Asia/Shanghai;22.0;108.7
+1801934;Luohe;;China;Asia/Shanghai;33.6;114.0
+1790587;Xiangyang;;China;Asia/Shanghai;32.0;112.1
+1806408;Yangjiang;;China;Asia/Shanghai;21.9;112.0
+1786760;Yixing;;China;Asia/Shanghai;31.4;119.8
+1259652;Pimpri;;India;Asia/Kolkata;18.6;73.8
+1583992;Da Nang;;Vietnam;Asia/Ho_Chi_Minh;16.1;108.2
+250441;Amman;;Jordan;Asia/Amman;32.0;35.9
+1723510;Budta;;Philippines;Asia/Manila;7.2;124.4
+792680;Belgrade;;Serbia;Europe/Belgrade;44.8;20.5
+1587923;Biên Hòa;Bien Hoa;Vietnam;Asia/Ho_Chi_Minh;10.9;106.8
+214481;Kananga;;Democratic Republic of the Congo;Africa/Lubumbashi;-5.9;22.4
+1797798;Qingpu;;China;Asia/Shanghai;31.2;121.1
+3441575;Montevideo;;Uruguay;America/Montevideo;-34.9;-56.2
+1788046;Xuchang;;China;Asia/Shanghai;34.0;113.9
+1268295;Kalyān;Kalyan;India;Asia/Kolkata;19.2;73.1
+1783745;Zigong;;China;Asia/Shanghai;29.3;104.8
+520555;Nizhniy Novgorod;;Russia;Europe/Moscow;56.3;44.0
+1642548;Jepara;;Indonesia;Asia/Jakarta;-6.6;110.7
+1040652;Maputo;;Mozambique;Africa/Maputo;-26.0;32.6
+10630003;Xuzhou;;China;Asia/Shanghai;34.2;117.3
+110336;Dammam;;Saudi Arabia;Asia/Riyadh;26.4;50.1
+1799491;Neijiang;;China;Asia/Shanghai;29.6;105.1
+115019;Shiraz;;Iran;Asia/Tehran;29.6;52.5
+1808316;Heshan;;China;Asia/Shanghai;28.6;112.3
+1272423;Dombivali;;India;Asia/Kolkata;19.2;73.1
+551487;Kazan;;Russia;Europe/Moscow;55.8;49.1
+1805518;Jining;;China;Asia/Shanghai;35.4;116.6
+3648522;Barquisimeto;;Venezuela;America/Caracas;10.1;-69.4
+349076;Shubrā al Khaymah;Shubra al Khaymah;Egypt;Africa/Cairo;30.1;31.3
+1798439;Putuo;;China;Asia/Shanghai;31.3;121.4
+3718426;Port-au-Prince;;Haiti;America/Port-au-Prince;18.5;-72.3
+1835553;Suwon;;South Korea;Asia/Seoul;37.3;127.0
+1803834;Liaocheng;;China;Asia/Shanghai;36.5;116.0
+10942283;Jinzhong;;China;Asia/Shanghai;37.7;112.8
+3946083;Callao;;Peru;America/Lima;-12.1;-77.1
+1263214;Meerut;;India;Asia/Kolkata;29.0;77.7
+1253133;Virār;Virar;India;Asia/Kolkata;19.5;72.8
+1261162;Nowrangapur;;India;Asia/Kolkata;19.2;82.5
+94824;Karbala;;Iraq;Asia/Baghdad;32.6;44.0
+1808956;Changzhi;;China;Asia/Shanghai;36.2;113.1
+1792892;Tianshui;;China;Asia/Shanghai;34.6;105.7
+7802746;Sadr City;;Iraq;Asia/Baghdad;33.4;44.5
+1787375;Yangpu;;China;Asia/Shanghai;31.3;121.5
+186301;Mombasa;;Kenya;Africa/Nairobi;-4.1;39.7
+1311874;Mandalay;;Myanmar;Asia/Yangon;22.0;96.1
+1255634;Srinagar;;India;Asia/Kolkata;34.1;74.8
+3689147;Barranquilla;;Colombia;America/Bogota;11.0;-74.8
+1508291;Chelyabinsk;;Russia;Asia/Yekaterinburg;55.2;61.4
+3523349;Mérida;Merida;Mexico;America/Merida;21.0;-89.6
+1862415;Hiroshima;;Japan;Asia/Tokyo;34.4;132.4
+1518980;Shymkent;;Kazakhstan;Asia/Almaty;42.3;69.6
+3492914;Santiago de los Caballeros;;Dominican Republic;America/Santo_Domingo;19.5;-70.7
+1791636;Weinan;;China;Asia/Shanghai;34.5;109.5
+1271308;Ghāziābād;Ghaziabad;India;Asia/Kolkata;28.7;77.4
+1039854;Matola;;Mozambique;Africa/Maputo;-26.0;32.5
+1272979;Dhanbad;;India;Asia/Kolkata;23.8;86.4
+3947322;Arequipa;;Peru;America/Lima;-16.4;-71.5
+2548885;Fes;;Morocco;Africa/Casablanca;34.0;-5.0
+3514674;Gustavo Adolfo Madero;;Mexico;America/Mexico_City;19.5;-99.1
+2377450;Nouakchott;;Mauritania;Africa/Nouakchott;18.1;-16.0
+1805953;Jiaxing;;China;Asia/Shanghai;30.8;120.8
+1278149;Aurangabad;;India;Asia/Kolkata;19.9;75.3
+1784285;Zhongwei;;China;Asia/Shanghai;37.5;105.2
+1496153;Omsk;;Russia;Asia/Omsk;55.0;73.4
+2246678;Pikine;;Senegal;Africa/Dakar;14.8;-17.4
+1631761;Pekanbaru;;Indonesia;Asia/Jakarta;0.5;101.4
+10794003;Panjin;;China;Asia/Shanghai;41.1;122.1
+3067696;Prague;;Czechia;Europe/Prague;50.1;14.4
+1253405;Varanasi;;India;Asia/Kolkata;25.3;83.0
+1805179;Jiujiang;;China;Asia/Shanghai;29.7;116.0
+499099;Samara;;Russia;Europe/Samara;53.2;50.1
+2353151;Aba;;Nigeria;Africa/Lagos;5.1;7.4
+1278710;Amritsar;;India;Asia/Kolkata;31.6;74.9
+2655603;Birmingham;;United Kingdom;Europe/London;52.5;-1.9
+2618425;Copenhagen;;Denmark;Europe/Copenhagen;55.7;12.6
+727011;Sofia;;Bulgaria;Europe/Sofia;42.7;23.3
+1785294;Anyang;;China;Asia/Shanghai;36.1;114.4
+616052;Yerevan;;Armenia;Asia/Yerevan;40.2;44.5
+1253184;Vijayawada;;India;Asia/Kolkata;16.5;80.6
+13608002;Fengxiang;;China;Asia/Shanghai;30.9;121.5
+1816373;Bijie;;China;Asia/Shanghai;27.3;105.3
+3995465;Monterrey;;Mexico;America/Monterrey;25.7;-100.3
+202061;Kigali;;Rwanda;Africa/Kigali;-1.9;30.1
+501175;Rostov-on-Don;;Russia;Europe/Moscow;47.2;39.7
+1783763;Zhuzhou;;China;Asia/Shanghai;27.8;113.2
+1797063;Rui'an;;China;Asia/Shanghai;27.8;120.7
+1978681;Malingao;;Philippines;Asia/Manila;7.2;124.5
+2244322;Touba;;Senegal;Africa/Dakar;14.9;-15.9
+479561;Ufa;;Russia;Asia/Yekaterinburg;54.7;56.0
+1258526;Ranchi;;India;Asia/Kolkata;23.3;85.3
+1783633;Zoucheng;;China;Asia/Shanghai;35.4;117.0
+1787858;Shangrao;;China;Asia/Shanghai;28.5;117.9
+927967;Lilongwe;;Malawi;Africa/Blantyre;-14.0;33.8
+1807700;Huaibei;;China;Asia/Shanghai;34.0;116.8
+2331447;Maiduguri;;Nigeria;Africa/Lagos;11.8;13.2
+1787957;Xuhui;;China;Asia/Shanghai;31.2;121.4
+1800818;Meishan;;China;Asia/Shanghai;30.0;103.8
+152224;Mwanza;;Tanzania;Africa/Dar_es_Salaam;-2.5;32.9
+1833747;Ulsan;;South Korea;Asia/Seoul;35.5;129.3
+2111149;Sendai;;Japan;Asia/Tokyo;38.3;140.9
+1502026;Krasnoyarsk;;Russia;Asia/Krasnoyarsk;56.0;92.9
+1624917;Bandar Lampung;;Indonesia;Asia/Jakarta;-5.4;105.3
+1809532;Guigang;;China;Asia/Shanghai;23.1;109.6
+3143244;Oslo;;Norway;Europe/Oslo;59.9;10.7
+1269633;Jabalpur;;India;Asia/Kolkata;23.2;80.0
+2337639;Ilorin;;Nigeria;Africa/Lagos;8.5;4.5
+415189;Aden;;Yemen;Asia/Aden;12.8;45.0
+1648473;Bogor;;Indonesia;Asia/Jakarta;-6.6;106.8
+3530589;Ciudad Nezahualcoyotl;;Mexico;America/Mexico_City;19.4;-99.0
+1808370;Hengyang;;China;Asia/Shanghai;26.9;112.6
+1278994;Prayagraj;;India;Asia/Kolkata;25.4;81.8
+3691175;Trujillo;;Peru;America/Lima;-8.1;-79.0
+1253102;Visakhapatnam;;India;Asia/Kolkata;17.7;83.2
+1842485;Goyang-si;;South Korea;Asia/Seoul;37.7;126.8
+1785781;Yulin;;China;Asia/Shanghai;22.6;110.1
+1268865;Jodhpur;;India;Asia/Kolkata;26.3;73.0
+1270583;Gwalior;;India;Asia/Kolkata;26.2;78.2
+1805540;Jingzhou;;China;Asia/Shanghai;30.4;112.2
+964420;Gqeberha;;South Africa;Africa/Johannesburg;-34.0;25.6
+472045;Voronezh;;Russia;Europe/Moscow;51.7;39.2
+1788572;Xinxiang;;China;Asia/Shanghai;35.2;113.8
+1786746;Yichun;;China;Asia/Shanghai;27.8;114.4
+2322911;Sokoto;;Nigeria;Africa/Lagos;13.1;5.2
+2335953;Jos;;Nigeria;Africa/Lagos;9.9;8.9
+2530335;Tangier;;Morocco;Africa/Casablanca;35.8;-5.8
+1790353;Xianyang;;China;Asia/Shanghai;34.3;108.7
+3996069;Mexicali;;Mexico;America/Tijuana;32.6;-115.5
+2255414;Pointe-Noire;;Republic of the Congo;Africa/Brazzaville;-4.8;11.9
+3395981;Maceió;Maceio;Brazil;America/Maceio;-9.7;-35.7
+3467865;Campinas;;Brazil;America/Sao_Paulo;-22.9;-47.1
+1796556;Sanya;;China;Asia/Shanghai;18.3;109.5
+1185188;Rangpur;;Bangladesh;Asia/Dhaka;25.7;89.3
+94787;Kirkuk;;Iraq;Asia/Baghdad;35.5;44.4
+162183;Ashgabat;;Turkmenistan;Asia/Ashgabat;38.0;58.4
+1795874;Shaoguan;;China;Asia/Shanghai;24.8;113.6
+1270396;Howrah;;India;Asia/Kolkata;22.6;88.3
+1258980;Raipur;;India;Asia/Kolkata;21.2;81.6
+1846326;Changwon;;South Korea;Asia/Seoul;35.2;128.7
+1802276;Longyan;;China;Asia/Shanghai;25.1;117.0
+2886242;Köln;Koeln;Germany;Europe/Berlin;50.9;7.0
+2964574;Dublin;;Ireland;Europe/Dublin;53.3;-6.2
+1254388;Tiruchirappalli;;India;Asia/Kolkata;10.8;78.7
+1786217;Yongzhou;;China;Asia/Shanghai;26.4;111.6
+2800866;Brussels;;Belgium;Europe/Brussels;50.9;4.3
+1679432;Zamboanga;;Philippines;Asia/Manila;6.9;122.1
+6094817;Ottawa;;Canada;America/Toronto;45.4;-75.7
+1806535;Huzhou;;China;Asia/Shanghai;30.9;120.1
+1812057;Xinyi;;China;Asia/Shanghai;22.4;110.9
+472757;Volgograd;;Russia;Europe/Volgograd;48.7;44.5
+379251;Khartoum North;;Sudan;Africa/Khartoum;15.6;32.5
+5946768;Edmonton;;Canada;America/Edmonton;53.6;-113.5
+1803936;Wuwei;;China;Asia/Shanghai;37.9;102.6
+4160021;Jacksonville;;United States;America/New_York;30.3;-81.7
+4691930;Fort Worth;;United States;America/Chicago;32.7;-97.3
+1786455;Yishui;;China;Asia/Shanghai;35.8;118.6
+1808857;Hanzhong;;China;Asia/Shanghai;33.1;107.0
+7576887;Hezhou;;China;Asia/Shanghai;24.4;111.6
+1266049;Kota;;India;Asia/Kolkata;25.2;75.8
+7602670;Zhu Cheng City;;China;Asia/Shanghai;36.0;119.4
+1812101;Dongying;;China;Asia/Shanghai;37.5;118.5
+1801640;Luzhou;;China;Asia/Shanghai;28.9;105.4
+5392171;San Jose;;United States;America/Los_Angeles;37.3;-121.9
+1256436;Sholapur;;India;Asia/Kolkata;17.7;75.9
+2542997;Marrakesh;;Morocco;Africa/Casablanca;31.6;-8.0
+3598132;Guatemala City;;Guatemala;America/Guatemala;14.6;-90.5
+1800779;Meizhou;;China;Asia/Shanghai;24.3;116.1
+1927639;Yueyang;;China;Asia/Shanghai;29.4;113.1
+1804591;Laiwu;;China;Asia/Shanghai;36.2;117.7
+702550;Lviv;;Ukraine;Europe/Kyiv;49.8;24.0
+747323;Esenyurt;;Turkey;Europe/Istanbul;41.0;28.7
+511196;Perm;;Russia;Asia/Yekaterinburg;58.0;56.3
+2317765;Zaria;;Nigeria;Africa/Lagos;11.1;7.7
+2113015;Chiba;;Japan;Asia/Tokyo;35.6;140.1
+1798827;Pingdingshan;;China;Asia/Shanghai;33.7;113.3
+3645528;Ciudad Guayana;;Venezuela;America/Caracas;8.4;-62.6
+1166000;Sargodha;;Pakistan;Asia/Karachi;32.1;72.7
+709930;Dnipro;;Ukraine;Europe/Kyiv;48.5;35.0
+4671654;Austin;;United States;America/Chicago;30.3;-97.7
+3617763;Managua;;Nicaragua;America/Managua;12.1;-86.3
+1816440;Bengbu;;China;Asia/Shanghai;32.9;117.4
+2537763;Salé;Sale;Morocco;Africa/Casablanca;34.1;-6.8
+281184;Jerusalem;;Israel;Asia/Jerusalem;31.8;35.2
+1274746;Chandigarh;;India;Asia/Kolkata;30.7;76.8
+1789176;Feicheng;;China;Asia/Shanghai;36.2;116.8
+1717512;Cebu City;;Philippines;Asia/Manila;10.3;123.9
+1796823;Sanhe;;China;Asia/Shanghai;40.0;117.1
+1809412;Guli;;China;Asia/Shanghai;28.9;120.0
+1254348;Tiruppur;;India;Asia/Kolkata;11.1;77.4
+1271476;Guwahati;;India;Asia/Kolkata;26.2;91.7
+1790492;Xiangtan;;China;Asia/Shanghai;27.9;112.9
+1803567;Linfen;;China;Asia/Shanghai;36.1;111.5
+1931681;Victoria;;Hong Kong;Asia/Hong_Kong;22.3;114.1
+1784642;Zhenjiang;;China;Asia/Shanghai;32.2;119.5
+2343279;Enugu;;Nigeria;Africa/Lagos;6.4;7.5
+3838583;Rosario;;Argentina;America/Argentina/Cordoba;-32.9;-60.6
+101760;Sulţānah;Sultanah;Saudi Arabia;Asia/Riyadh;24.5;39.6
+2036662;Huludao;;China;Asia/Shanghai;40.8;120.8
+1269920;Hubballi;;India;Asia/Kolkata;15.3;75.1
+1633419;Padang;;Indonesia;Asia/Jakarta;-0.9;100.4
+1859307;Kitakyushu;;Japan;Asia/Tokyo;33.9;130.9
+70225;Taiz;;Yemen;Asia/Aden;13.6;44.0
+3489854;Kingston;;Jamaica;America/Jamaica;18.0;-76.8
+4014338;Chihuahua;;Mexico;America/Chihuahua;28.6;-106.1
+6611854;Nay Pyi Taw;;Myanmar;Asia/Yangon;19.7;96.1
+315202;Eskişehir;Eskisehir;Turkey;Europe/Istanbul;39.8;30.5
+1262321;Mysuru;;India;Asia/Kolkata;12.3;76.6
+2038087;Chengde;;China;Asia/Shanghai;41.0;118.0
+1257629;Salem;;India;Asia/Kolkata;11.7;78.2
+3388368;São Luís;Sao Luis;Brazil;America/Fortaleza;-2.5;-44.3
+1897000;Seongnam-si;;South Korea;Asia/Seoul;37.4;127.1
+3687238;Cartagena;;Colombia;America/Bogota;10.4;-75.5
+1730501;Antipolo;;Philippines;Asia/Manila;14.6;121.1
+4509177;Columbus;;United States;America/New_York;40.0;-83.0
+1164909;Sialkot;;Pakistan;Asia/Karachi;32.5;74.5
+4460243;Charlotte;;United States;America/New_York;35.2;-80.8
+1804609;Laibin;;China;Asia/Shanghai;23.7;109.2
+2319133;Warri;;Nigeria;Africa/Lagos;5.5;5.8
+3172394;Naples;;Italy;Europe/Rome;40.9;14.3
+1790254;Xiaogan;;China;Asia/Shanghai;30.9;113.9
+1800829;Wuchuan;;China;Asia/Shanghai;21.5;110.8
+698740;Odesa;;Ukraine;Europe/Kyiv;46.5;30.7
+3467747;Campo Grande;;Brazil;America/Campo_Grande;-20.4;-54.6
+1783683;Ziyang;;China;Asia/Shanghai;30.1;104.6
+2362344;Bobo-Dioulasso;;Burkina Faso;Africa/Ouagadougou;11.2;-4.3
+1183880;Bahawalpur;;Pakistan;Asia/Karachi;29.4;71.7
+1797264;Quzhou;;China;Asia/Shanghai;29.0;118.9
+931755;Blantyre;;Malawi;Africa/Blantyre;-15.8;35.0
+709717;Donetsk;;Ukraine;Europe/Kyiv;48.0;37.8
+100077;Abū Ghurayb;Abu Ghurayb;Iraq;Asia/Baghdad;33.3;44.2
+119208;Qom;;Iran;Asia/Tehran;34.6;50.9
+1528675;Bishkek;;Kyrgyzstan;Asia/Bishkek;42.9;74.6
+542420;Krasnodar;;Russia;Europe/Moscow;45.0;39.0
+3394023;Natal;;Brazil;America/Fortaleza;-5.8;-35.2
+1798654;Pingxiang;;China;Asia/Shanghai;27.6;113.9
+1636722;Malang;;Indonesia;Asia/Jakarta;-8.0;112.6
+3531673;Cancún;Cancun;Mexico;America/Cancun;21.2;-86.8
+4259418;Indianapolis;;United States;America/Indiana/Indianapolis;39.8;-86.2
+1270642;Gurugram;;India;Asia/Kolkata;28.5;77.0
+1275817;Bhubaneswar;;India;Asia/Kolkata;20.3;85.8
+12498284;El Alto;;Bolivia;America/La_Paz;-16.5;-68.2
+1886762;Zhoushan;;China;Asia/Shanghai;30.0;122.2
+2035265;Qiqihar;;China;Asia/Shanghai;47.3;124.0
+8307074;Mulenvos;;Angola;Africa/Luanda;-8.9;13.3
+98463;Sulaymaniyah;;Iraq;Asia/Baghdad;35.6;45.4
+2995469;Marseille;;France;Europe/Paris;43.3;5.4
+1275901;Bhiwandi;;India;Asia/Kolkata;19.3;73.1
+954013;Soshanguve;;South Africa;Africa/Johannesburg;-25.5;28.1
+1804586;Laiyang;;China;Asia/Shanghai;37.0;120.7
+1813206;Daye;;China;Asia/Shanghai;30.1;115.0
+3386496;Teresina;;Brazil;America/Fortaleza;-5.1;-42.8
+1789065;Ankang;;China;Asia/Shanghai;32.7;109.0
+1268782;Jalandhar;;India;Asia/Kolkata;31.3;75.6
+2747891;Rotterdam;;The Netherlands;Europe/Amsterdam;51.9;4.5
+1804540;Langfang;;China;Asia/Shanghai;39.5;116.7
+1280737;Lhasa;;China;Asia/Shanghai;29.6;91.1
+3464374;Duque de Caxias;;Brazil;America/Sao_Paulo;-22.8;-43.3
+2236500;Viana;;Angola;Africa/Luanda;-8.9;13.4
+1805987;Jiaozuo;;China;Asia/Shanghai;35.2;113.2
+1629001;Samarinda;;Indonesia;Asia/Makassar;-0.5;117.1
+2038300;Benxi;;China;Asia/Shanghai;41.3;123.8
+1791748;Wanxian;;China;Asia/Shanghai;30.8;108.4
+1799194;Guang'an;;China;Asia/Shanghai;30.5;106.6
+1732752;Johor Bahru;;Malaysia;Asia/Kuala_Lumpur;1.5;103.8
+1184370;Arifwala;;Pakistan;Asia/Karachi;30.3;73.1
+7290466;Pasig City;;Philippines;Asia/Manila;14.6;121.1
+1845604;Cheongju-si;;South Korea;Asia/Seoul;36.6;127.5
+12501153;Kanayannur;;India;Asia/Kolkata;10.0;76.3
+3600949;Tegucigalpa;;Honduras;America/Tegucigalpa;14.1;-87.2
+1838716;Bucheon-si;;South Korea;Asia/Seoul;37.5;126.8
+1566166;Thanh Hóa;Thanh Hoa;Vietnam;Asia/Bangkok;19.8;105.8
+3165524;Turin;;Italy;Europe/Rome;45.1;7.7
+292913;Al Ain City;;United Arab Emirates;Asia/Dubai;24.2;55.8
+2399697;Libreville;;Gabon;Africa/Libreville;0.4;9.5
+498677;Saratov;;Russia;Europe/Saratov;51.5;46.0
+2028462;Ulan Bator;;Mongolia;Asia/Ulaanbaatar;47.9;106.9
+1791673;Weihai;;China;Asia/Shanghai;37.5;122.1
+1821940;Takeo;;Cambodia;Asia/Phnom_Penh;11.0;104.8
+3456160;Nova Iguaçu;Nova Iguacu;Brazil;America/Sao_Paulo;-22.8;-43.5
+3919968;Cochabamba;;Bolivia;America/La_Paz;-17.4;-66.2
+144448;Ahvaz;;Iran;Asia/Tehran;31.3;48.7
+1651944;Vientiane;;Laos;Asia/Vientiane;18.0;102.6
+3449344;São Bernardo do Campo;Sao Bernardo do Campo;Brazil;America/Sao_Paulo;-23.7;-46.6
+1817720;Shangyu;;China;Asia/Shanghai;30.0;120.9
+1788508;Xinyu;;China;Asia/Shanghai;27.8;114.9
+965301;Pietermaritzburg;;South Africa;Africa/Johannesburg;-29.6;30.4
+1786770;Yibin;;China;Asia/Shanghai;28.8;104.6
+3522790;Naucalpan de Juárez;Naucalpan de Juarez;Mexico;America/Mexico_City;19.5;-99.2
+1771023;Kampung Baru Subang;;Malaysia;Asia/Kuala_Lumpur;3.1;101.5
+2290956;Bouaké;Bouake;Ivory Coast;Africa/Abidjan;7.7;-5.0
+1793703;Taicang;;China;Asia/Shanghai;31.4;121.1
+5391959;San Francisco;;United States;America/Los_Angeles;37.8;-122.4
+1853195;Sakai;;Japan;Asia/Tokyo;34.6;135.5
+2509954;Valencia;;Spain;Europe/Madrid;39.5;-0.4
+1815059;Chenzhou;;China;Asia/Shanghai;25.8;113.0
+3397277;João Pessoa;Joao Pessoa;Brazil;America/Fortaleza;-7.1;-34.9
+217831;Bukavu;;Democratic Republic of the Congo;Africa/Lubumbashi;-2.5;28.8
+3094802;Kraków;Krakow;Poland;Europe/Warsaw;50.1;19.9
+2037886;Dandong;;China;Asia/Shanghai;40.1;124.4
+3648559;Barcelona;;Venezuela;America/Caracas;10.1;-64.7
+2389853;Bangui;;Central African Republic;Africa/Bangui;4.4;18.6
+4004898;Hermosillo;;Mexico;America/Hermosillo;29.1;-111.0
+1276014;Bhayandar;;India;Asia/Kolkata;19.3;72.9
+4012176;Culiacán;Culiacan;Mexico;America/Mazatlan;24.8;-107.4
+1735158;Petaling Jaya;;Malaysia;Asia/Kuala_Lumpur;3.1;101.6
+1817993;Anqing;;China;Asia/Shanghai;30.5;117.0
+2485926;Oran;;Algeria;Africa/Algiers;35.7;-0.6
+2409306;Freetown;;Sierra Leone;Africa/Freetown;8.5;-13.2
+3601782;San Pedro Sula;;Honduras;America/Tegucigalpa;15.5;-88.0
+1261809;Narela;;India;Asia/Kolkata;28.9;77.1
+1788927;Xingtai;;China;Asia/Shanghai;37.1;114.5
+1855431;Niigata;;Japan;Asia/Tokyo;37.9;139.0
+287286;Muscat;;Oman;Asia/Muscat;23.6;58.4
+250090;Zarqa;;Jordan;Asia/Amman;32.1;36.1
+6955677;Çankaya;Cankaya;Turkey;Europe/Istanbul;39.9;32.9
+742394;Küçükçekmece;Kuecuekcekmece;Turkey;Europe/Istanbul;41.0;28.8
+1863289;Hamamatsu;;Japan;Asia/Tokyo;34.7;137.7
+922773;Kolwezi;;Democratic Republic of the Congo;Africa/Lubumbashi;-10.7;25.5
+1562798;Vinh;;Vietnam;Asia/Bangkok;18.7;105.7
+1254163;Thiruvananthapuram;;India;Asia/Kolkata;8.5;76.9
+1784841;Zhaotong;;China;Asia/Shanghai;27.3;103.7
+6929460;Panzhihua;;China;Asia/Shanghai;26.6;101.7
+1814757;Chuzhou;;China;Asia/Shanghai;32.3;118.3
+5809844;Seattle;;United States;America/Los_Angeles;47.6;-122.3
+358619;Port Said;;Egypt;Africa/Cairo;31.3;32.3
+3685533;Cúcuta;Cucuta;Colombia;America/Bogota;7.9;-72.5
+169577;Homs;;Syria;Asia/Damascus;34.7;36.7
+1788081;Xuancheng;;China;Asia/Shanghai;31.0;118.8
+74477;Ibb;;Yemen;Asia/Aden;14.0;44.2
+1624647;Tasikmalaya;;Indonesia;Asia/Jakarta;-7.3;108.2
+1033356;Nampula;;Mozambique;Africa/Maputo;-15.1;39.3
+425378;Bujumbura;;Burundi;Africa/Bujumbura;-3.4;29.4
+1488754;Tyumen;;Russia;Asia/Yekaterinburg;57.2;65.5
+315368;Erzurum;;Turkey;Europe/Istanbul;39.9;41.3
+1817968;Anshun;;China;Asia/Shanghai;26.2;105.9
+160196;Dodoma;;Tanzania;Africa/Dar_es_Salaam;-6.2;35.7
+1185128;Rajshahi;;Bangladesh;Asia/Dhaka;24.4;88.6
+1180281;Dera Ismail Khan;;Pakistan;Asia/Karachi;31.8;70.9
+3447399;Sorocaba;;Brazil;America/Sao_Paulo;-23.5;-47.5
+1790840;Wuzhou;;China;Asia/Shanghai;23.5;111.3
+1734634;Ipoh;;Malaysia;Asia/Kuala_Lumpur;4.6;101.1
+1797595;Qinhuangdao;;China;Asia/Shanghai;39.9;119.6
+88319;Benghazi;;Libya;Africa/Tripoli;32.1;20.1
+3445831;Uberlândia;Uberlandia;Brazil;America/Sao_Paulo;-18.9;-48.3
+1279017;Alīgarh;Aligarh;India;Asia/Kolkata;27.9;78.1
+1816920;Shaoyang;;China;Asia/Shanghai;27.2;111.5
+304922;Malatya;;Turkey;Europe/Istanbul;38.4;38.3
+6183235;Winnipeg;;Canada;America/Winnipeg;49.9;-97.1
+8469289;Ōta;Ota;Japan;Asia/Tokyo;35.6;139.7
+1514588;Andijon;;Uzbekistan;Asia/Tashkent;40.8;72.4
+1277013;Bareilly;;India;Asia/Kolkata;28.4;79.4
+107304;Buraydah;;Saudi Arabia;Asia/Riyadh;26.3;44.0
+2036986;Hegang;;China;Asia/Shanghai;47.3;130.3
+3995402;Morelia;;Mexico;America/Mexico_City;19.7;-101.2
+456172;Riga;;Latvia;Europe/Riga;56.9;24.1
+1784055;Zhuanghe;;China;Asia/Shanghai;39.7;123.0
+2759794;Amsterdam;;The Netherlands;Europe/Amsterdam;52.4;4.9
+1721080;Cagayan de Oro;;Philippines;Asia/Manila;8.5;124.6
+1801620;Ma'anshan;;China;Asia/Shanghai;31.7;118.5
+1732903;Shah Alam;;Malaysia;Asia/Kuala_Lumpur;3.1;101.5
+751324;Bağcılar;Bagcilar;Turkey;Europe/Istanbul;41.0;28.9
+12324556;Shizuishan;;China;Asia/Shanghai;39.0;106.4
+1858421;Kumamoto;;Japan;Asia/Tokyo;32.8;130.7
+2325200;Oyo;;Nigeria;Africa/Lagos;7.9;3.9
+1627549;Serang;;Indonesia;Asia/Jakarta;-6.1;106.2
+3981254;Torreón;Torreon;Mexico;America/Monterrey;25.5;-103.4
+1812961;Deyang;;China;Asia/Shanghai;31.1;104.4
+2352947;Abeokuta;;Nigeria;Africa/Lagos;7.2;3.3
+79415;Al Ḩudaydah;Al Hudaydah;Yemen;Asia/Aden;14.8;43.0
+1787351;Yangquan;;China;Asia/Shanghai;37.9;113.6
+2350841;Akure;;Nigeria;Africa/Lagos;7.3;5.2
+5419384;Denver;;United States;America/Denver;39.7;-105.0
+3455775;Osasco;;Brazil;America/Sao_Paulo;-23.5;-46.8
+7758790;Kikolo;;Angola;Africa/Luanda;-8.8;13.3
+2239888;Maianga;;Angola;Africa/Luanda;-8.8;13.2
+3448636;São José dos Campos;Sao Jose dos Campos;Brazil;America/Sao_Paulo;-23.2;-45.9
+1865689;Aihara;;Japan;Asia/Tokyo;35.6;139.3
+1004866;Evaton;;South Africa;Africa/Johannesburg;-26.5;27.9
+1680102;Valenzuela;;Philippines;Asia/Manila;14.7;121.0
+1169607;Muzaffarābād;Muzaffarabad;Pakistan;Asia/Karachi;34.4;73.5
+1854383;Okayama;;Japan;Asia/Tokyo;34.6;133.9
+3985606;San Luis Potosí;San Luis Potosi;Mexico;America/Monterrey;22.2;-101.0
+4019233;Aguascalientes;;Mexico;America/Mexico_City;21.9;-102.3
+1713022;General Santos;;Philippines;Asia/Manila;6.1;125.2
+1783873;Zhumadian;;China;Asia/Shanghai;33.0;114.0
+1262801;Morādābād;Moradabad;India;Asia/Kolkata;28.8;78.8
+11611609;Sagamihara;;Japan;Asia/Tokyo;35.6;139.2
+6075357;Mississauga;;Canada;America/Toronto;43.6;-79.7
+1513157;Namangan;;Uzbekistan;Asia/Tashkent;41.0;71.7
+687700;Zaporizhzhya;;Ukraine;Europe/Kyiv;47.9;35.1
+148730;Zanzibar;;Tanzania;Africa/Dar_es_Salaam;-6.2;39.2
+3988086;Saltillo;;Mexico;America/Monterrey;25.4;-101.0
+173576;Latakia;;Syria;Asia/Damascus;35.5;35.8
+1252948;Warangal;;India;Asia/Kolkata;18.0;79.6
+1694781;Paranaque City;;Philippines;Asia/Manila;14.5;121.0
+482283;Tolyatti;;Russia;Europe/Samara;53.5;49.3
+7874116;Santo Domingo Oeste;;Dominican Republic;America/Santo_Domingo;18.5;-70.0
+1183105;Battagram;;Pakistan;Asia/Karachi;34.7;73.0
+8601412;Santo Domingo Este;;Dominican Republic;America/Santo_Domingo;18.5;-69.8
+359796;Suez;;Egypt;Africa/Cairo;30.0;32.5
+3451328;Ribeirão Preto;Ribeirao Preto;Brazil;America/Sao_Paulo;-21.2;-47.8
+2561668;Agadir;;Morocco;Africa/Casablanca;30.4;-9.6
+3191281;Sarajevo;;Bosnia and Herzegovina;Europe/Sarajevo;43.8;18.4
+1650527;Balikpapan;;Indonesia;Asia/Makassar;-1.3;116.8
+1815611;Changning;;China;Asia/Shanghai;31.2;121.4
+2347470;Bauchi;;Nigeria;Africa/Lagos;10.3;9.8
+1851717;Shizuoka;;Japan;Asia/Tokyo;35.0;138.4
+2464470;Tunis;;Tunisia;Africa/Tunis;36.8;10.2
+2033196;Zhangjiakou;;China;Asia/Shanghai;40.8;114.9
+4140963;Washington;;United States;America/New_York;38.9;-77.0
+4644585;Nashville;;United States;America/Chicago;36.2;-86.8
+2037346;Fuxin;;China;Asia/Shanghai;42.0;121.7
+107968;Ta'if;;Saudi Arabia;Asia/Riyadh;21.3;40.4
+1807234;Huangshi;;China;Asia/Shanghai;30.2;115.0
+2036113;Liaoyang;;China;Asia/Shanghai;41.3;123.2
+8740157;Hlaingthaya;;Myanmar;Asia/Yangon;16.9;96.1
+1052373;Beira;;Mozambique;Africa/Maputo;-19.8;34.8
+1808090;Hongkou;;China;Asia/Shanghai;31.2;121.5
+3104324;Zaragoza;;Spain;Europe/Madrid;41.7;-0.9
+2510911;Sevilla;;Spain;Europe/Madrid;37.4;-6.0
+1816269;Baise;;China;Asia/Shanghai;23.9;106.6
+1630789;Pontianak;;Indonesia;Asia/Pontianak;-0.0;109.3
+1626801;Situbondo;;Indonesia;Asia/Jakarta;-7.7;114.0
+2351943;Agege;;Nigeria;Africa/Lagos;6.6;3.3
+1816336;Binzhou;;China;Asia/Shanghai;37.4;118.0
+4544349;Oklahoma City;;United States;America/Chicago;35.5;-97.5
+1785738;Yuncheng;;China;Asia/Shanghai;35.0;111.0
+1812955;Dezhou;;China;Asia/Shanghai;37.4;116.4
+1221874;Dushanbe;;Tajikistan;Asia/Dushanbe;38.5;68.8
+2394819;Cotonou;;Benin;Africa/Porto-Novo;6.4;2.4
+5520993;El Paso;;United States;America/Denver;31.8;-106.5
+1270927;Gorakhpur;;India;Asia/Kolkata;26.8;83.4
+4005492;Guadalupe;;Mexico;America/Monterrey;25.7;-100.3
+3081368;Wrocław;Wroclaw;Poland;Europe/Warsaw;51.1;17.0
+1645528;Denpasar;;Indonesia;Asia/Makassar;-8.7;115.2
+1270668;Guntur;;India;Asia/Kolkata;16.3;80.5
+2334802;Katsina;;Nigeria;Africa/Lagos;13.0;7.6
+1796669;Sanmenxia;;China;Asia/Shanghai;34.8;111.2
+6642286;E'zhou;;China;Asia/Shanghai;30.4;114.9
+2591957;Camama;;Angola;Africa/Luanda;-8.9;13.3
+101628;Tabuk;;Saudi Arabia;Asia/Riyadh;28.4;36.6
+911148;Kitwe;;Zambia;Africa/Lusaka;-12.8;28.2
+894701;Bulawayo;;Zimbabwe;Africa/Harare;-20.1;28.6
+2035715;Mudanjiang;;China;Asia/Shanghai;44.5;129.6
+3471872;Aracaju;;Brazil;America/Maceio;-10.9;-37.1
+3459712;Joinville;;Brazil;America/Sao_Paulo;-26.3;-48.8
+264371;Athens;;Greece;Europe/Athens;38.0;23.7
+3186886;Zagreb;;Croatia;Europe/Zagreb;45.8;16.0
+1804153;Leshan;;China;Asia/Shanghai;29.6;103.8
+3449701;Santo André;Santo Andre;Brazil;America/Sao_Paulo;-23.7;-46.5
+6173331;Vancouver;;Canada;America/Vancouver;49.2;-123.1
+9072919;Rizhao;;China;Asia/Shanghai;35.4;119.5
+658225;Helsinki;;Finland;Europe/Helsinki;60.2;24.9
+1845759;Cheonan;;South Korea;Asia/Seoul;36.8;127.2
+3533462;Acapulco de Juárez;Acapulco de Juarez;Mexico;America/Mexico_City;16.8;-99.9
+1812621;Dongcun;;China;Asia/Shanghai;36.8;121.2
+1650213;Banjarmasin;;Indonesia;Asia/Makassar;-3.3;114.6
+1259425;Puducherry;;India;Asia/Kolkata;11.9;79.8
+1793900;Suining;;China;Asia/Shanghai;30.5;105.6
+5907364;Brampton;;Canada;America/Toronto;43.7;-79.8
+8307452;Huangpu;;China;Asia/Shanghai;31.2;121.5
+2591953;Golfe;;Angola;Africa/Luanda;-8.9;13.3
+3667905;Soacha;;Colombia;America/Bogota;4.6;-74.2
+4930956;Boston;;United States;America/New_York;42.4;-71.1
+3515431;Tlalnepantla;;Mexico;America/Mexico_City;19.5;-99.2
+5746545;Portland;;United States;America/Los_Angeles;45.5;-122.7
+2242906;Calumbo;;Angola;Africa/Luanda;-9.1;13.4
+3981461;Tlaquepaque;;Mexico;America/Mexico_City;20.6;-103.3
+2925533;Frankfurt am Main;;Germany;Europe/Berlin;50.1;8.7
+1821274;Macau;;Macao;Asia/Macau;22.2;113.5
+2523920;Palermo;;Italy;Europe/Rome;38.1;13.4
+554840;Izhevsk;;Russia;Europe/Samara;56.9;53.2
+1248991;Colombo;;Sri Lanka;Asia/Colombo;6.9;79.8
+3778045;Maturín;Maturin;Venezuela;America/Caracas;9.7;-63.2
+1278718;Amravati;;India;Asia/Kolkata;20.9;77.8
+2036075;Lingyuan;;China;Asia/Shanghai;41.2;119.4
+4990729;Detroit;;United States;America/Detroit;42.3;-83.0
+1800519;Mingguang;;China;Asia/Shanghai;32.8;118.0
+2325590;Osogbo;;Nigeria;Africa/Lagos;7.8;4.6
+1275665;Bikaner;;India;Asia/Kolkata;28.0;73.3
+6317344;Jaboatão dos Guararapes;Jaboatao dos Guararapes;Brazil;America/Recife;-8.1;-35.0
+13631351;Hoji ya Henda;;Angola;Africa/Luanda;-8.8;13.3
+5506956;Las Vegas;;United States;America/Los_Angeles;36.2;-115.1
+1843847;Hwaseong-si;;South Korea;Asia/Seoul;37.2;126.8
+2165087;Gold Coast;;Australia;Australia/Brisbane;-28.0;153.4
+3093133;Łódź;Lodz;Poland;Europe/Warsaw;51.8;19.5
+1845457;Jeonju;;South Korea;Asia/Seoul;35.8;127.1
+13608003;Chongming;;China;Asia/Shanghai;31.6;121.7
+285839;Al Aḩmadī;Al Ahmadi;Kuwait;Asia/Kuwait;29.1;48.1
+3658666;Cuenca;;Ecuador;America/Guayaquil;-2.9;-79.0
+618426;Chisinau;;Moldova;Europe/Chisinau;47.0;28.9
+922741;Likasi;;Democratic Republic of the Congo;Africa/Lubumbashi;-11.0;26.7
+1642858;Jambi City;;Indonesia;Asia/Jakarta;-1.6;103.6
+1808770;Hebi;;China;Asia/Shanghai;35.7;114.3
+1185186;Comilla;;Bangladesh;Asia/Dhaka;23.5;91.2
+204953;Tshikapa;;Democratic Republic of the Congo;Africa/Lubumbashi;-6.4;20.8
+1180942;Chunian;;Pakistan;Asia/Karachi;31.0;74.0
+1273874;Kochi;;India;Asia/Kolkata;9.9;76.3
+4641239;Memphis;;United States;America/Chicago;35.1;-90.0
+1805611;Jingmen;;China;Asia/Shanghai;31.0;112.2
+1510853;Barnaul;;Russia;Asia/Barnaul;53.4;83.7
+3693528;Piura;;Peru;America/Lima;-5.2;-80.7
+2034714;Siping;;China;Asia/Shanghai;43.2;124.4
+1275971;Bhilai;;India;Asia/Kolkata;21.2;81.4
+901344;Ndola;;Zambia;Africa/Lusaka;-13.0;28.6
+3465624;Contagem;;Brazil;America/Sao_Paulo;-19.9;-44.1
+479123;Ulyanovsk;;Russia;Europe/Ulyanovsk;54.3;48.4
+223817;Djibouti;;Djibouti;Africa/Djibouti;11.6;43.1
+2648579;Glasgow;;United Kingdom;Europe/London;55.9;-4.3
+2035513;Panshan;;China;Asia/Shanghai;41.2;122.0
+4299276;Louisville;;United States;America/Kentucky/Louisville;38.3;-85.8
+2023469;Irkutsk;;Russia;Asia/Irkutsk;52.3;104.3
+1846918;Ansan-si;;South Korea;Asia/Seoul;37.3;126.8
+360761;Al Mansurah;;Egypt;Africa/Cairo;31.0;31.4
+128226;Kermanshah;;Iran;Asia/Tehran;34.3;47.1
+1806096;Jiaozhou;;China;Asia/Shanghai;36.3;120.0
+2934246;Düsseldorf;Duesseldorf;Germany;Europe/Berlin;51.2;6.8
+1793879;Suizhou;;China;Asia/Shanghai;31.7;113.4
+3587902;Villa Nueva;;Guatemala;America/Guatemala;14.5;-90.6
+2022890;Khabarovsk;;Russia;Asia/Vladivostok;48.5;135.1
+3465038;Cuiabá;Cuiaba;Brazil;America/Cuiaba;-15.6;-56.1
+161325;Arusha;;Tanzania;Africa/Dar_es_Salaam;-3.4;36.7
+3463478;Feira de Santana;;Brazil;America/Bahia;-12.3;-39.0
+1707174;Las Piñas;Las Pinas;Philippines;Asia/Manila;14.5;121.0
+1814934;Chizhou;;China;Asia/Shanghai;30.7;117.5
+3530139;Coyoacán;Coyoacan;Mexico;America/Mexico_City;19.3;-99.2
+2825297;Stuttgart;;Germany;Europe/Berlin;48.8;9.2
+1787816;Ya'an;;China;Asia/Shanghai;30.0;103.0
+1273780;Cuttack;;India;Asia/Kolkata;20.5;85.9
+1275248;Borivli;;India;Asia/Kolkata;19.2;72.9
+3698350;Chiclayo;;Peru;America/Lima;-6.8;-79.9
+468902;Yaroslavl;;Russia;Europe/Moscow;57.6;39.9
+2711537;Gothenburg;;Sweden;Europe/Stockholm;57.7;12.0
+1859730;Kawaguchi;;Japan;Asia/Tokyo;35.8;139.7
+13118225;Bukit Rahman Putra;;Malaysia;Asia/Kuala_Lumpur;3.2;101.6
+1175892;Jhang Sadr;;Pakistan;Asia/Karachi;31.3;72.3
+106281;Ha'il;;Saudi Arabia;Asia/Riyadh;27.5;41.7
+1276032;Bhavnagar;;India;Asia/Kolkata;21.8;72.2
+1020098;Benoni;;South Africa;Africa/Johannesburg;-26.2;28.3
+2013348;Vladivostok;;Russia;Asia/Vladivostok;43.1;131.9
+3515001;Tuxtla;;Mexico;America/Merida;16.8;-93.1
+703845;Kryvyy Rih;;Ukraine;Europe/Kyiv;47.9;33.4
+1796663;Sanming;;China;Asia/Shanghai;26.2;117.6
+1176615;Islamabad;;Pakistan;Asia/Karachi;33.7;73.0
+1257416;Sāngli;Sangli;India;Asia/Kolkata;16.9;74.6
+1269317;Jamnagar;;India;Asia/Kolkata;22.5;70.1
+3347762;Lubango;;Angola;Africa/Luanda;-14.9;13.5
+1282898;Pokhara;;Nepal;Asia/Kathmandu;28.3;84.0
+2034786;Shuangyashan;;China;Asia/Shanghai;46.7;131.1
+64021;Borama;;Somalia;Africa/Mogadishu;9.9;43.2
+1802204;Luancheng;;China;Asia/Shanghai;37.9;114.6
+532096;Makhachkala;;Russia;Europe/Moscow;43.0;47.5
+1846898;Anyang-si;;South Korea;Asia/Seoul;37.4;126.9
+3348313;Huambo;;Angola;Africa/Luanda;-12.8;15.7
+1216265;Samarkand;;Uzbekistan;Asia/Samarkand;39.7;67.0
+13512502;Mengzi;;China;Asia/Shanghai;23.4;103.4
+1860827;Kagoshima;;Japan;Asia/Tokyo;31.6;130.6
+78754;Mukalla;;Yemen;Asia/Aden;14.5;49.1
+118743;Rasht;;Iran;Asia/Tehran;37.3;49.6
+3430863;Mar del Plata;;Argentina;America/Argentina/Buenos_Aires;-38.0;-57.6
+2928810;Essen;;Germany;Europe/Berlin;51.5;7.0
+360829;Al Maḩallah al Kubrá;Al Mahallah al Kubra;Egypt;Africa/Cairo;31.0;31.2
+2514256;Málaga;Malaga;Spain;Europe/Madrid;36.7;-4.4
+1165221;Shekhupura;;Pakistan;Asia/Karachi;31.7;74.0
+2033370;Yingkou;;China;Asia/Shanghai;40.7;122.2
+1785018;Zhangzhou;;China;Asia/Shanghai;24.5;117.7
+3520339;Reynosa;;Mexico;America/Matamoros;26.1;-98.3
+12382296;Thuận An;Thuan An;Vietnam;Asia/Ho_Chi_Minh;10.9;106.7
+2935517;Dortmund;;Germany;Europe/Berlin;51.5;7.5
+4347778;Baltimore;;United States;America/New_York;39.3;-76.6
+1732747;Pelentong;;Malaysia;Asia/Kuala_Lumpur;1.5;103.8
+1646448;Cimahi;;Indonesia;Asia/Jakarta;-6.9;107.5
+3458449;Londrina;;Brazil;America/Sao_Paulo;-23.3;-51.2
+3688465;Bucaramanga;;Colombia;America/Bogota;7.1;-73.1
+3176219;Genoa;;Italy;Europe/Rome;44.4;8.9
+1863440;Hachiōji;Hachioji;Japan;Asia/Tokyo;35.7;139.3
+1572151;Nha Trang;;Vietnam;Asia/Ho_Chi_Minh;12.2;109.2
+1734759;Malacca;;Malaysia;Asia/Kuala_Lumpur;2.2;102.2
+128234;Kerman;;Iran;Asia/Tehran;30.3;57.1
+121801;Orūmīyeh;Orumiyeh;Iran;Asia/Tehran;37.6;45.1
+7627067;Bahçelievler;Bahcelievler;Turkey;Europe/Istanbul;41.0;28.9
+347497;Tanta;;Egypt;Africa/Cairo;30.8;31.0
+1269321;Jammu;;India;Asia/Kolkata;32.7;74.9
+10063567;Iskandar Puteri;;Malaysia;Asia/Kuala_Lumpur;1.4;103.6
+1720681;Calamba;;Philippines;Asia/Manila;14.2;121.2
+3515428;Tlalpan;;Mexico;America/Mexico_City;19.3;-99.2
+1140026;Herāt;Herat;Afghanistan;Asia/Kabul;34.3;62.2
+1812256;Dongsheng;;China;Asia/Shanghai;39.8;110.0
+1177654;Gujrat;;Pakistan;Asia/Karachi;32.6;74.1
+1489425;Tomsk;;Russia;Asia/Tomsk;56.5;85.0
+738377;Ümraniye;UEmraniye;Turkey;Europe/Istanbul;41.0;29.1
+1529195;Shihezi;;China;Asia/Shanghai;44.3;86.0
+184622;Nakuru;;Kenya;Africa/Nairobi;-0.3;36.1
+5969782;Hamilton;;Canada;America/Toronto;43.3;-79.8
+248946;Irbid;;Jordan;Asia/Amman;32.6;35.9
+2643123;Manchester;;United Kingdom;Europe/London;53.5;-2.2
+1736376;Kota Bharu;;Malaysia;Asia/Kuala_Lumpur;6.1;102.2
+6159905;Surrey;;Canada;America/Vancouver;49.1;-122.8
+2542715;Meknes;;Morocco;Africa/Casablanca;33.9;-5.5
+3875024;Puente Alto;;Chile;America/Santiago;-33.6;-70.6
+369004;Nyala;;Sudan;Africa/Khartoum;12.0;24.9
+2033675;Xinmin;;China;Asia/Shanghai;42.0;122.8
+2935022;Dresden;;Germany;Europe/Berlin;51.1;13.7
+515003;Orenburg;;Russia;Asia/Yekaterinburg;51.8;55.1
+5454711;Albuquerque;;United States;America/Denver;35.1;-106.7
+1275362;Bokāro;Bokaro;India;Asia/Kolkata;23.7;86.2
+343300;Asmara;;Eritrea;Africa/Asmara;15.3;38.9
+1164408;Sukkur;;Pakistan;Asia/Karachi;27.7;68.9
+5263045;Milwaukee;;United States;America/Chicago;43.0;-87.9
+1791544;Wenchang;;China;Asia/Shanghai;19.6;110.8
+2338900;Ile-Ife;;Nigeria;Africa/Lagos;7.5;4.6
+2340451;Gombe;;Nigeria;Africa/Lagos;10.3;11.2
+1877449;Hamhŭng;Hamhung;North Korea;Asia/Pyongyang;39.9;127.5
+1503901;Kemerovo;;Russia;Asia/Novokuznetsk;55.4;86.1
+98854;Nasiriyah;;Iraq;Asia/Baghdad;31.1;46.3
+1018725;Bloemfontein;;South Africa;Africa/Johannesburg;-29.1;26.2
+2638077;Sheffield;;United Kingdom;Europe/London;53.4;-1.5
+3536729;Santiago de Cuba;;Cuba;America/Havana;20.0;-75.8
+3515807;Cuautitlán Izcalli;Cuautitlan Izcalli;Mexico;America/Mexico_City;19.6;-99.2
+3351663;Benguela;;Angola;Africa/Luanda;-12.6;13.4
+1814760;Chuxiong;;China;Asia/Shanghai;25.0;101.5
+7648070;Balbala;;Djibouti;Africa/Djibouti;11.6;43.1
+1807689;Huaihua;;China;Asia/Shanghai;27.6;110.0
+1794140;Sishui;;China;Asia/Shanghai;35.6;117.3
+1699076;Muntinlupa;;Philippines;Asia/Manila;14.4;121.0
+1159301;Zahedan;;Iran;Asia/Tehran;29.5;60.9
+1670029;Banqiao;;Taiwan;Asia/Taipei;25.0;121.5
+1261977;Nanded;;India;Asia/Kolkata;19.2;77.3
+1265873;Kozhikode;;India;Asia/Kolkata;11.2;75.8
+8335361;Ulanqab;;China;Asia/Shanghai;41.0;113.1
+786714;Pristina;;Kosovo;Europe/Belgrade;42.7;21.2
+2243271;Cabinda;;Angola;Africa/Luanda;-5.6;12.2
+2566636;Ajegunle;;Nigeria;Africa/Lagos;6.5;3.3
+10276592;Ogbia;;Nigeria;Africa/Lagos;4.7;6.3
+2036581;Jiamusi;;China;Asia/Shanghai;46.8;130.3
+1529376;Korla;;China;Asia/Shanghai;41.8;86.2
+1266285;Kolhāpur;Kolhapur;India;Asia/Kolkata;16.7;74.2
+3662762;Porto Velho;;Brazil;America/Porto_Velho;-8.8;-63.9
+3836873;San Miguel de Tucumán;San Miguel de Tucuman;Argentina;America/Argentina/Tucuman;-26.8;-65.2
+1735227;Kuantan;;Malaysia;Asia/Kuala_Lumpur;3.8;103.3
+694423;Sevastopol;;Ukraine;Europe/Simferopol;44.6;33.5
+1261529;Nellore;;India;Asia/Kolkata;14.4;80.0
+2944388;Bremen;;Germany;Europe/Berlin;53.1;8.8
+1791779;Wanning;;China;Asia/Shanghai;18.8;110.4
+2325330;Owerri;;Nigeria;Africa/Lagos;5.5;7.0
+6847550;Kota Kuala Muda;;Malaysia;Asia/Kuala_Lumpur;5.6;100.4
+1735498;Sungai Petani;;Malaysia;Asia/Kuala_Lumpur;5.6;100.5
+1788450;Xinzhou;;China;Asia/Shanghai;38.4;112.7
+11209896;Kotō;Koto;Japan;Asia/Tokyo;32.8;130.7
+1270752;Kalaburagi;;India;Asia/Kolkata;17.3;76.8
+5318313;Tucson;;United States;America/Phoenix;32.2;-110.9
+7795834;Selayang Baru Utara;;Malaysia;Asia/Kuala_Lumpur;3.3;101.7
+593116;Vilnius;;Lithuania;Europe/Vilnius;54.7;25.3
+1279159;Ajmer;;India;Asia/Kolkata;26.5;74.6
+1798821;Pingdu;;China;Asia/Shanghai;36.8;119.9
+5350937;Fresno;;United States;America/Los_Angeles;36.7;-119.8
+154380;Mbeya;;Tanzania;Africa/Dar_es_Salaam;-8.9;33.5
+3459505;Juiz de Fora;;Brazil;America/Sao_Paulo;-21.8;-43.4
+11524601;Jebel Ali;;United Arab Emirates;Asia/Dubai;25.0;55.1
+2346229;Calabar;;Nigeria;Africa/Lagos;5.0;8.3
+2540483;Oujda;;Morocco;Africa/Casablanca;34.7;-1.9
+1496990;Novokuznetsk;;Russia;Asia/Novokuznetsk;53.8;87.1
+500096;Ryazan';;Russia;Europe/Moscow;54.6;39.7
+1806445;Ji'an;;China;Asia/Shanghai;27.1;115.0
+1166548;Sahiwal;;Pakistan;Asia/Karachi;30.7;73.1
+304531;Mersin;;Turkey;Europe/Istanbul;36.8;34.6
+10346824;Nilüfer;Niluefer;Turkey;Europe/Istanbul;40.2;28.9
+2644688;Leeds;;United Kingdom;Europe/London;53.8;-1.5
+3088171;Poznań;Poznan;Poland;Europe/Warsaw;52.4;16.9
+1529660;Aqsu;;China;Asia/Shanghai;41.2;80.3
+2344082;Ebute Ikorodu;;Nigeria;Africa/Lagos;6.6;3.5
+3407669;Ananindeua;;Brazil;America/Belem;-1.4;-48.4
+1793424;Tanggu;;China;Asia/Shanghai;39.0;117.6
+1732722;Pasir Gudang;;Malaysia;Asia/Kuala_Lumpur;1.5;103.9
+580497;Astrakhan;;Russia;Europe/Astrakhan;46.3;48.0
+1168718;Okara;;Pakistan;Asia/Karachi;30.8;73.5
+10943053;Nansana;;Uganda;Africa/Kampala;0.4;32.5
+1842943;Kimhae;;South Korea;Asia/Seoul;35.2;128.9
+172955;Ar Raqqah;;Syria;Asia/Damascus;36.0;39.0
+6325494;Québec;Quebec;Canada;America/Toronto;46.8;-71.2
+3827409;Cuauhtémoc;Cuauhtemoc;Mexico;America/Mexico_City;19.4;-99.1
+1796068;Shangluo;;China;Asia/Shanghai;33.9;109.9
+1862627;Himeji;;Japan;Asia/Tokyo;34.8;134.7
+3680656;Ibagué;Ibague;Colombia;America/Bogota;4.4;-75.2
+2803138;Antwerp;;Belgium;Europe/Brussels;51.2;4.4
+359783;Assiut;;Egypt;Africa/Cairo;27.2;31.2
+132144;Hamadān;Hamadan;Iran;Asia/Tehran;34.8;48.5
+1806488;Qionghai;;China;Asia/Shanghai;19.2;110.5
+6316406;Aparecida de Goiânia;Aparecida de Goiania;Brazil;America/Sao_Paulo;-16.8;-49.2
+1816080;Cangzhou;;China;Asia/Shanghai;38.3;116.9
+1194041;Mohammadpur;;Bangladesh;Asia/Dhaka;24.9;88.5
+1625812;Surakarta;;Indonesia;Asia/Jakarta;-7.6;110.8
+1786060;Yuanping;;China;Asia/Shanghai;38.7;112.8
+3583361;San Salvador;;El Salvador;America/El_Salvador;13.7;-89.2
+1816705;Beihai;;China;Asia/Shanghai;21.5;109.1
+298117;Van;;Turkey;Europe/Istanbul;38.5;43.4
+5389489;Sacramento;;United States;America/Los_Angeles;38.6;-121.5
+1565019;Thủ Đức;Thu GJuc;Vietnam;Asia/Ho_Chi_Minh;10.8;106.8
+738329;Üsküdar;UEskuedar;Turkey;Europe/Istanbul;41.0;29.0
+511565;Penza;;Russia;Europe/Moscow;53.2;45.0
+1133616;Mazār-e Sharīf;Mazar-e Sharif;Afghanistan;Asia/Kabul;36.7;67.1
+1138336;Kandahār;Kandahar;Afghanistan;Asia/Kabul;31.6;65.7
+1808392;Hengshui;;China;Asia/Shanghai;37.7;115.7
+1273313;Dehradun;;India;Asia/Kolkata;30.3;78.0
+1272013;Erode;;India;Asia/Kolkata;11.3;77.7
+2996944;Lyon;;France;Europe/Paris;45.7;4.8
+3838233;Salta;;Argentina;America/Argentina/Salta;-24.8;-65.4
+3447779;Serra;;Brazil;America/Sao_Paulo;-20.1;-40.3
+747340;Esenler;;Turkey;Europe/Istanbul;41.0;28.9
+12446699;Daxing'anling;;China;Asia/Shanghai;52.3;124.7
+1568574;Qui Nhon;;Vietnam;Asia/Ho_Chi_Minh;13.8;109.2
+361320;Al Fayyum;;Egypt;Africa/Cairo;29.3;30.8
+1272175;Durgapur;;India;Asia/Kolkata;23.5;87.3
+1849053;Utsunomiya;;Japan;Asia/Tokyo;36.6;139.9
+4011743;Victoria de Durango;;Mexico;America/Monterrey;24.0;-104.7
+3470142;Belford Roxo;;Brazil;America/Sao_Paulo;-22.8;-43.4
+2267057;Lisbon;;Portugal;Europe/Lisbon;38.7;-9.1
+1167460;Rahim Yar Khan;;Pakistan;Asia/Karachi;28.4;70.3
+1253894;Ulhasnagar;;India;Asia/Kolkata;19.2;73.2
+1806466;Guangyuan;;China;Asia/Shanghai;32.4;105.8
+1264773;Loni;;India;Asia/Kolkata;28.8;77.3
+1256525;Siliguri;;India;Asia/Kolkata;26.7;88.4
+2861650;Nuremberg;;Germany;Europe/Berlin;49.5;11.1
+3456283;Niterói;Niteroi;Brazil;America/Sao_Paulo;-22.9;-43.1
+1253914;Ujjain;;India;Asia/Kolkata;23.2;75.8
+2910831;Hannover;;Germany;Europe/Berlin;52.4;9.7
+2650225;Edinburgh;;United Kingdom;Europe/London;56.0;-3.2
+3396016;Macapá;Macapa;Brazil;America/Belem;0.0;-51.1
+1790396;Xianning;;China;Asia/Shanghai;29.8;114.3
+2972315;Toulouse;;France;Europe/Paris;43.6;1.4
+949880;Thembisa;;South Africa;Africa/Johannesburg;-26.0;28.2
+6201369;Carrefour;;Haiti;America/Port-au-Prince;18.5;-72.4
+1926099;Matsuyama;;Japan;Asia/Tokyo;33.8;132.8
+1275610;Bilimora;;India;Asia/Kolkata;20.8;73.0
+1174625;Kasur;;Pakistan;Asia/Karachi;31.1;74.5
+4180439;Atlanta;;United States;America/New_York;33.7;-84.4
+3523466;Heroica Matamoros;;Mexico;America/Matamoros;25.9;-97.5
+1703417;Makati City;;Philippines;Asia/Manila;14.6;121.0
+2034414;Tonghua;;China;Asia/Shanghai;41.7;125.9
+523750;Naberezhnyye Chelny;;Russia;Europe/Moscow;55.7;52.4
+535121;Lipetsk;;Russia;Europe/Moscow;52.6;39.6
+2314705;Kikwit;;Democratic Republic of the Congo;Africa/Kinshasa;-5.0;18.8
+3463237;Florianópolis;Florianopolis;Brazil;America/Sao_Paulo;-27.6;-48.5
+1909733;Banan;;China;Asia/Shanghai;29.4;106.5
+2155472;Newcastle;;Australia;Australia/Sydney;-32.9;151.8
+1818446;Tuen Mun;;Hong Kong;Asia/Hong_Kong;22.4;114.0
+1785036;Zhangye;;China;Asia/Shanghai;38.9;100.5
+548408;Kirov;;Russia;Europe/Kirov;58.6;49.7
+1280849;Kashgar;;China;Asia/Shanghai;39.5;76.0
+12750654;Mukim Pulai;;Malaysia;Asia/Kuala_Lumpur;1.5;103.7
+103630;Najrān;Najran;Saudi Arabia;Asia/Riyadh;17.5;44.1
+1784130;Zhoukou;;China;Asia/Shanghai;33.6;114.6
+2879139;Leipzig;;Germany;Europe/Berlin;51.3;12.4
+1798760;Pingliang;;China;Asia/Shanghai;35.5;106.7
+2934691;Duisburg;;Germany;Europe/Berlin;51.4;6.8
+1278314;Āsansol;Asansol;India;Asia/Kolkata;23.7;87.0
+143127;Arāk;Arak;Iran;Asia/Tehran;34.1;49.7
+3880980;Maipú;Maipu;Chile;America/Santiago;-33.5;-70.8
+627907;Homyel';;Belarus;Europe/Minsk;52.4;31.0
+610611;Aktobe;;Kazakhstan;Asia/Aqtobe;50.3;57.2
+1733432;Kota Kinabalu;;Malaysia;Asia/Kuching;6.0;116.1
+1176358;Jalalpur Pirwala;;Pakistan;Asia/Karachi;29.5;71.2
+1732724;Kampung Larkin Lama;;Malaysia;Asia/Kuala_Lumpur;1.5;103.7
+2591976;Talatona;;Angola;Africa/Luanda;-8.9;13.2
+12514556;Kota Damansara;;Malaysia;Asia/Kuala_Lumpur;3.2;101.6
+1263780;Mangaluru;;India;Asia/Kolkata;12.9;74.9
+1783988;Zhucheng;;China;Asia/Shanghai;36.0;119.4
+3668605;Santa Marta;;Colombia;America/Bogota;11.2;-74.2
+1857553;Matsudo;;Japan;Asia/Tokyo;35.8;139.9
+1462674;Hāthazāri;Hathazari;Bangladesh;Asia/Dhaka;22.5;91.8
+1707267;Lapu-Lapu City;;Philippines;Asia/Manila;10.3;123.9
+609655;Karagandy;;Kazakhstan;Asia/Almaty;49.8;73.1
+1802238;Loudi;;China;Asia/Shanghai;27.7;112.0
+2644210;Liverpool;;United Kingdom;Europe/London;53.4;-3.0
+1818920;Sha Tin;;Hong Kong;Asia/Hong_Kong;22.4;114.2
+1180289;Dera Ghazi Khan;;Pakistan;Asia/Karachi;30.0;70.6
+1808747;Hecun;;China;Asia/Shanghai;36.5;114.1
+1862752;Higashiosaka;;Japan;Asia/Tokyo;34.7;135.6
+1168021;Pindi Bhattian;;Pakistan;Asia/Karachi;31.9;73.3
+569696;Cheboksary;;Russia;Europe/Moscow;56.1;47.2
+1839071;Pohang;;South Korea;Asia/Seoul;36.0;129.4
+1795928;Shanwei;;China;Asia/Shanghai;22.8;115.3
+3674453;Montería;Monteria;Colombia;America/Bogota;8.8;-75.9
+181032;Ruiru;;Kenya;Africa/Nairobi;-1.1;37.0
+3666304;Valledupar;;Colombia;America/Bogota;10.5;-73.3
+1276533;Belagavi;;India;Asia/Kolkata;15.9;74.5
+292932;Ajman;;United Arab Emirates;Asia/Dubai;25.4;55.5
+9931406;Jianshui;;China;Asia/Shanghai;24.3;101.2
+7628420;Sancaktepe;;Turkey;Europe/Istanbul;41.0;29.2
+377039;Port Sudan;;Sudan;Africa/Khartoum;19.6;37.2
+3515302;Toluca;;Mexico;America/Mexico_City;19.3;-99.7
+3532624;Ciudad López Mateos;Ciudad Lopez Mateos;Mexico;America/Mexico_City;19.5;-99.2
+360890;Al Khuşūş;Al Khusus;Egypt;Africa/Cairo;30.2;31.3
+1846266;Jeju City;;South Korea;Asia/Seoul;33.5;126.5
+3099434;Gdańsk;Gdansk;Poland;Europe/Warsaw;54.4;18.6
+4164138;Miami;;United States;America/New_York;25.8;-80.2
+5074472;Omaha;;United States;America/Chicago;41.3;-95.9
+1855207;Nishinomiya;;Japan;Asia/Tokyo;34.7;135.3
+2593460;Masina;;Democratic Republic of the Congo;Africa/Kinshasa;-4.4;15.4
+1257806;Sahāranpur;Saharanpur;India;Asia/Kolkata;30.0;77.5
+1253286;Vellore;;India;Asia/Kolkata;12.9;79.1
+1858311;Kurashiki;;Japan;Asia/Tokyo;34.6;133.8
+3467693;Campos dos Goytacazes;;Brazil;America/Sao_Paulo;-21.8;-41.3
+1730737;Angeles City;;Philippines;Asia/Manila;15.2;120.6
+1276058;Bhātpāra;Bhatpara;India;Asia/Kolkata;22.9;88.4
+333795;Jijiga;;Ethiopia;Africa/Addis_Ababa;9.3;42.8
+480562;Tula;;Russia;Europe/Moscow;54.2;37.6
+98860;Najaf;;Iraq;Asia/Baghdad;32.0;44.3
+4487042;Raleigh;;United States;America/New_York;35.8;-78.6
+1710914;Imus;;Philippines;Asia/Manila;14.4;120.9
+1789647;Xichang;;China;Asia/Shanghai;27.9;102.3
+1264115;Malegaon;;India;Asia/Kolkata;20.5;74.5
+1785462;Zaoyang;;China;Asia/Shanghai;32.1;112.8
+3448639;São José do Rio Preto;Sao Jose do Rio Preto;Brazil;America/Sao_Paulo;-20.8;-49.4
+3466537;Caxias do Sul;;Brazil;America/Sao_Paulo;-29.2;-51.2
+7701384;Karabağlar;Karabaglar;Turkey;Europe/Istanbul;38.4;27.1
+2327220;Okene;;Nigeria;Africa/Lagos;7.6;6.2
+1833788;Uijeongbu-si;;South Korea;Asia/Seoul;37.7;127.0
+2654675;Bristol;;United Kingdom;Europe/London;51.5;-2.6
+1006984;East London;;South Africa;Africa/Johannesburg;-33.0;27.9
+13527052;Chéngguān Qū;Chengguan Qu;China;Asia/Shanghai;29.6;91.0
+111822;Yazd;;Iran;Asia/Tehran;31.9;54.4
+57289;Hargeysa;;Somalia;Africa/Mogadishu;9.6;44.1
+1854487;Ōita;Oita;Japan;Asia/Tokyo;33.2;131.6
+1805741;Jincheng;;China;Asia/Shanghai;35.5;112.8
+1808106;Hongjiang;;China;Asia/Shanghai;27.1;110.0
+8440756;Modīnagar;Modinagar;India;Asia/Kolkata;28.8;77.6
+6696918;Taoyuan;;Taiwan;Asia/Taipei;25.0;121.3
+198629;Eldoret;;Kenya;Africa/Nairobi;0.5;35.3
+4393217;Kansas City;;United States;America/Chicago;39.1;-94.6
+1787765;Yan'an;;China;Asia/Shanghai;36.6;109.5
+554234;Kaliningrad;;Russia;Europe/Kaliningrad;54.7;20.5
+785842;Skopje;;North Macedonia;Europe/Skopje;42.0;21.4
+2057087;Kupang;;Indonesia;Asia/Makassar;-10.2;123.6
+944385;Vereeniging;;South Africa;Africa/Johannesburg;-26.7;27.9
+2747373;The Hague;;The Netherlands;Europe/Amsterdam;52.1;4.3
+5367929;Long Beach;;United States;America/Los_Angeles;33.8;-118.2
+1271439;Gaya;;India;Asia/Kolkata;24.8;85.0
+1711005;Iloilo;;Philippines;Asia/Manila;10.7;122.6
+1794794;Shouguang;;China;Asia/Shanghai;36.9;118.7
+1805680;Jingdezhen;;China;Asia/Shanghai;29.3;117.2
+2513416;Murcia;;Spain;Europe/Madrid;38.0;-1.1
+5304391;Mesa;;United States;America/Phoenix;33.4;-111.8
+6324729;Halifax;;Canada;America/Halifax;44.6;-63.6
+153220;Morogoro;;Tanzania;Africa/Dar_es_Salaam;-6.8;37.7
+1700925;Marikina City;;Philippines;Asia/Manila;14.6;121.1
+2544571;Kenitra;;Morocco;Africa/Casablanca;34.3;-6.6
+288967;Seeb;;Oman;Asia/Muscat;23.7;58.2
+1646511;Cilegon;;Indonesia;Asia/Jakarta;-6.0;106.1
+700569;Mykolayiv;;Ukraine;Europe/Kyiv;47.0;32.0
+1863917;Fukuyama;;Japan;Asia/Tokyo;34.5;133.4
+5139568;Staten Island;;United States;America/New_York;40.6;-74.1
+1799846;Nanping;;China;Asia/Shanghai;26.6;118.2
+3672486;Pereira;;Colombia;America/Bogota;4.8;-75.7
+4018390;Ciudad Apodaca;;Mexico;America/Monterrey;25.8;-100.2
+3448877;São João de Meriti;Sao Joao de Meriti;Brazil;America/Sao_Paulo;-22.8;-43.4
+1278840;Ambattur;;India;Asia/Kolkata;13.1;80.2
+1860243;Kanazawa;;Japan;Asia/Tokyo;36.6;136.6
+336014;Gonder;;Ethiopia;Africa/Addis_Ababa;12.6;37.5
+1701966;Mandaluyong City;;Philippines;Asia/Manila;14.6;121.0
+3592519;Mixco;;Guatemala;America/Guatemala;14.6;-90.6
+1840898;Paju;;South Korea;Asia/Seoul;37.8;126.8
+2036109;Longshan;;China;Asia/Shanghai;42.9;125.1
+2338325;Ikare;;Nigeria;Africa/Lagos;7.5;5.8
+11592397;Nova Vida;;Angola;Africa/Luanda;-8.9;13.2
+1562414;Vũng Tàu;Vung Tau;Vietnam;Asia/Ho_Chi_Minh;10.3;107.1
+3632998;Maracay;;Venezuela;America/Caracas;10.2;-67.6
+2294877;Tamale;;Ghana;Africa/Accra;9.4;-0.8
+1786112;Heyuan;;China;Asia/Shanghai;23.7;114.7
+1583518;Dĩ An;Di An;Vietnam;Asia/Ho_Chi_Minh;10.9;106.8
+231165;Kira;;Uganda;Africa/Kampala;0.4;32.6
+355449;Esna;;Egypt;Africa/Cairo;25.3;32.6
+1792359;Huangshan;;China;Asia/Shanghai;29.7;118.3
+170017;Ḩamāh;Hamah;Syria;Asia/Damascus;35.1;36.8
+1269407;Jalgaon;;India;Asia/Kolkata;21.0;75.6
+1265491;Kurnool;;India;Asia/Kolkata;15.8;78.0
+2318044;Yola;;Nigeria;Africa/Lagos;9.2;12.5
+2034439;Tieling;;China;Asia/Shanghai;42.3;123.8
+1568510;Rạch Giá;Rach Gia;Vietnam;Asia/Ho_Chi_Minh;10.0;105.1
+1865387;Amagasaki;;Japan;Asia/Tokyo;34.7;135.4
+1636544;Manado;;Indonesia;Asia/Makassar;1.5;124.8
+3651297;Santo Domingo de los Colorados;;Ecuador;America/Guayaquil;-0.3;-79.2
+163345;Ţarţūs;Tartus;Syria;Asia/Damascus;34.9;35.9
+331180;Mek'ele;;Ethiopia;Africa/Addis_Ababa;13.5;39.5
+330186;Nazrēt;Nazret;Ethiopia;Africa/Addis_Ababa;8.6;39.3
+5417598;Colorado Springs;;United States;America/Denver;38.8;-104.8
+3939459;Huancayo;;Peru;America/Lima;-12.1;-75.2
+99347;Al Hillah;;Iraq;Asia/Baghdad;32.5;44.4
+2312895;Mbandaka;;Democratic Republic of the Congo;Africa/Kinshasa;0.0;18.3
+1873757;Namp'o;;North Korea;Asia/Pyongyang;38.7;125.4
+2239862;Malanje;;Angola;Africa/Luanda;-9.5;16.3
+4005867;Ciudad General Escobedo;;Mexico;America/Monterrey;25.8;-100.3
+1729564;Bacolod City;;Philippines;Asia/Manila;10.7;123.0
+4791259;Virginia Beach;;United States;America/New_York;36.9;-76.0
+1792260;Wafangdian;;China;Asia/Shanghai;39.6;122.0
+1701500;Mansilingan;;Philippines;Asia/Manila;10.6;123.0
+158597;Kahama;;Tanzania;Africa/Dar_es_Salaam;-3.8;32.6
+1675151;Hsinchu;;Taiwan;Asia/Taipei;24.8;121.0
+8469284;Katsushika;;Japan;Asia/Tokyo;35.7;139.8
+320857;Bornova;;Turkey;Europe/Istanbul;38.5;27.2
+1258662;Rāmgundam;Ramgundam;India;Asia/Kolkata;18.8;79.5
+321836;Batman;;Turkey;Europe/Istanbul;37.9;41.1
+1784818;Yongji;;China;Asia/Shanghai;34.9;110.4
+1803245;Lishui;;China;Asia/Shanghai;28.5;119.9
+1253986;Udaipur;;India;Asia/Kolkata;24.6;73.7
+326282;Warder;;Ethiopia;Africa/Addis_Ababa;7.0;45.3
+373303;Juba;;South Sudan;Africa/Juba;4.9;31.6
+449504;Eslamshahr;;Iran;Asia/Tehran;35.6;51.2
+1591527;Bắc Giang;Bac Giang;Vietnam;Asia/Bangkok;21.3;106.2
+8074174;Muratpaşa;Muratpasa;Turkey;Europe/Istanbul;36.9;30.8
+8505006;Wenshan City;;China;Asia/Shanghai;23.4;104.3
+298333;Şanlıurfa;Sanliurfa;Turkey;Europe/Istanbul;37.2;38.8
+538560;Kursk;;Russia;Europe/Moscow;51.7;36.2
+1348843;Maheshtala;;India;Asia/Kolkata;22.5;88.3
+1573517;Nam Định;Nam GJinh;Vietnam;Asia/Bangkok;20.4;106.2
+2501152;Constantine;;Algeria;Africa/Algiers;36.4;6.6
+1260107;Patiāla;Patiala;India;Asia/Kolkata;30.3;76.4
+1017780;Boksburg;;South Africa;Africa/Johannesburg;-26.2;28.3
+1816858;Basuo;;China;Asia/Shanghai;19.1;108.7
+3403642;Campina Grande;;Brazil;America/Fortaleza;-7.2;-35.9
+4006702;Ensenada;;Mexico;America/Tijuana;31.9;-116.6
+315808;Elazığ;Elazig;Turkey;Europe/Istanbul;38.7;39.2
+3459462;Jundiaí;Jundiai;Brazil;America/Sao_Paulo;-23.2;-46.9
+3514450;Xochimilco;;Mexico;America/Mexico_City;19.3;-99.1
+1256409;Shyamnagar;;India;Asia/Kolkata;22.8;88.4
+1715430;Dasmariñas;Dasmarinas;Philippines;Asia/Manila;14.3;120.9
+1813171;Zhangjiajie;;China;Asia/Shanghai;29.1;110.5
+1635882;Mataram;;Indonesia;Asia/Makassar;-8.6;116.1
+2286304;Korhogo;;Ivory Coast;Africa/Abidjan;9.5;-5.6
+3453643;Piracicaba;;Brazil;America/Sao_Paulo;-22.7;-47.6
+1864092;Fujisawa;;Japan;Asia/Tokyo;35.3;139.5
+2374775;Bissau;;Guinea-Bissau;Africa/Bissau;11.9;-15.6
+1786546;Zhongxiang;;China;Asia/Shanghai;31.2;112.6
+1734052;Sandakan;;Malaysia;Asia/Kuching;5.8;118.1
+1308465;Mawlamyine;;Myanmar;Asia/Yangon;16.5;97.6
+6050610;Laval;;Canada;America/Toronto;45.6;-73.7
+2512989;Palma;;Spain;Europe/Madrid;39.6;2.7
+3456814;Montes Claros;;Brazil;America/Sao_Paulo;-16.7;-43.9
+1869012;Sunch'ŏn;Sunch'on;North Korea;Asia/Pyongyang;39.4;125.9
+7628416;Sultangazi;;Turkey;Europe/Istanbul;41.1;28.9
+2319480;Uyo;;Nigeria;Africa/Lagos;5.1;7.9
+2038365;Bei'an;;China;Asia/Shanghai;48.3;126.6
+1273368;Davangere;;India;Asia/Kolkata;14.5;75.9
+1801582;Macheng;;China;Asia/Shanghai;31.2;115.0
+2352379;Ado-Ekiti;;Nigeria;Africa/Lagos;7.6;5.2
+3675443;Manizales;;Colombia;America/Bogota;5.1;-75.5
+1841246;Masan;;South Korea;Asia/Seoul;35.1;126.8
+1586896;Buôn Ma Thuột;Buon Ma Thuot;Vietnam;Asia/Ho_Chi_Minh;12.7;108.0
+487846;Stavropol;;Russia;Europe/Moscow;45.0;42.0
+1794328;Shuozhou;;China;Asia/Shanghai;39.3;112.4
+1859924;Kashiwa;;Japan;Asia/Tokyo;35.9;140.0
+2327735;Ogbomoso;;Nigeria;Africa/Lagos;8.1;4.2
+293397;Tel Aviv;;Israel;Asia/Jerusalem;32.1;34.8
+3688452;Buenaventura;;Colombia;America/Bogota;3.6;-77.0
+940909;Welkom;;South Africa;Africa/Johannesburg;-28.0;26.7
+1818953;Sham Shui Po;;Hong Kong;Asia/Hong_Kong;22.3;114.2
+1857871;Machida;;Japan;Asia/Tokyo;35.5;139.5
+359493;Zagazig;;Egypt;Africa/Cairo;30.6;31.5
+689558;Vinnytsya;;Ukraine;Europe/Kyiv;49.2;28.5
+361055;Ismailia;;Egypt;Africa/Cairo;30.6;32.3
+1806097;Ningde;;China;Asia/Shanghai;26.7;119.5
+1279105;Akola;;India;Asia/Kolkata;20.7;77.0
+13608165;Kima Kieza;;Angola;Africa/Luanda;-8.8;13.3
+3941584;Cusco;;Peru;America/Lima;-13.5;-72.0
+1279945;Jiuquan;;China;Asia/Shanghai;39.7;98.5
+3514783;Veracruz;;Mexico;America/Mexico_City;19.2;-96.1
+571476;Bryansk;;Russia;Europe/Moscow;53.3;34.3
+741763;Maltepe;;Turkey;Europe/Istanbul;40.9;29.2
+584923;Sumgayit;;Azerbaijan;Asia/Baku;40.6;49.7
+1163964;Tando Bago;;Pakistan;Asia/Karachi;24.8;69.0
+1734705;Kuala Terengganu;;Malaysia;Asia/Kuala_Lumpur;5.3;103.1
+1849814;Toyota;;Japan;Asia/Tokyo;35.1;137.2
+2313002;Matadi;;Democratic Republic of the Congo;Africa/Kinshasa;-5.8;13.5
+109353;Al Kharj;;Saudi Arabia;Asia/Riyadh;24.2;47.3
+1818304;Wong Tai Sin;;Hong Kong;Asia/Hong_Kong;22.4;114.2
+2330100;Minna;;Nigeria;Africa/Lagos;9.6;6.5
+13118244;Mandaluyong;;Philippines;Asia/Manila;14.6;121.0
+3526617;Xalapa de Enríquez;Xalapa de Enriquez;Mexico;America/Mexico_City;19.5;-96.9
+1255783;Rajpur Sonarpur;;India;Asia/Kolkata;22.4;88.4
+3060972;Bratislava;;Slovakia;Europe/Bratislava;48.1;17.1
+12557764;Taman Petaling;;Malaysia;Asia/Kuala_Lumpur;3.2;101.6
+1852139;Shinagawa;;Japan;Asia/Tokyo;33.6;133.0
+173811;Al Ḩasakah;Al Hasakah;Syria;Asia/Damascus;36.5;40.7
+360502;Luxor;;Egypt;Africa/Cairo;25.7;32.6
+6058560;London;;Canada;America/Toronto;43.0;-81.2
+343137;Awasa;;Ethiopia;Africa/Addis_Ababa;7.1;38.5
+1049261;Chimoio;;Mozambique;Africa/Maputo;-19.1;33.5
+1163965;Tando Allahyar;;Pakistan;Asia/Karachi;25.5;68.7
+2290486;Daloa;;Ivory Coast;Africa/Abidjan;6.9;-6.5
+1337233;Bogura;;Bangladesh;Asia/Dhaka;24.9;89.4
+7290718;Barra da Tijuca;;Brazil;America/Sao_Paulo;-23.0;-43.4
+1812749;Dingxi;;China;Asia/Shanghai;35.6;104.6
+2234974;Bamenda;;Cameroon;Africa/Douala;6.0;10.1
+480060;Tver;;Russia;Europe/Moscow;56.9;35.9
+1566319;Thái Nguyên;Thai Nguyen;Vietnam;Asia/Bangkok;21.6;105.8
+3664980;Boa Vista;;Brazil;America/Boa_Vista;2.8;-60.7
+3662574;Rio Branco;;Brazil;America/Rio_Branco;-10.0;-67.8
+5378538;Oakland;;United States;America/Los_Angeles;37.8;-122.3
+2192362;Christchurch;;New Zealand;Pacific/Auckland;-43.5;172.6
+1266122;Korba;;India;Asia/Kolkata;22.3;82.7
+1851100;Takamatsu;;Japan;Asia/Tokyo;34.3;134.1
+1819607;Kowloon City;;Hong Kong;Asia/Hong_Kong;22.3;114.2
+3449433;Santos;;Brazil;America/Sao_Paulo;-24.0;-46.3
+3183875;Tirana;;Albania;Europe/Tirane;41.3;19.8
+3392242;Petrolina;;Brazil;America/Recife;-9.4;-40.5
+3457381;Mauá;Maua;Brazil;America/Sao_Paulo;-23.7;-46.5
+4568127;San Juan;;Puerto Rico;America/Puerto_Rico;18.5;-66.1
+1736309;Alor Setar;;Malaysia;Asia/Kuala_Lumpur;6.1;100.4
+7064006;Tongchuan;;China;Asia/Shanghai;34.9;109.0
+1694611;Pasay;;Philippines;Asia/Manila;14.5;121.0
+3522551;Nuevo Laredo;;Mexico;America/Matamoros;27.5;-99.5
+1849876;Toyama;;Japan;Asia/Tokyo;36.7;137.2
+2528910;Tétouan;Tetouan;Morocco;Africa/Casablanca;35.6;-5.4
+2657896;Zürich;Zuerich;Switzerland;Europe/Zurich;47.4;8.6
+6947640;Beylikdüzü;Beylikduezue;Turkey;Europe/Istanbul;41.0;28.6
+1562820;Việt Trì;Viet Tri;Vietnam;Asia/Bangkok;21.3;105.4
+3532497;Azcapotzalco;;Mexico;America/Mexico_City;19.5;-99.2
+4174757;Tampa;;United States;America/New_York;27.9;-82.5
+234179;Bunamwaya;;Uganda;Africa/Kampala;0.3;32.6
+532288;Magnitogorsk;;Russia;Asia/Yekaterinburg;53.4;59.0
+4553433;Tulsa;;United States;America/Chicago;36.2;-96.0
+1269006;Jhānsi;Jhansi;India;Asia/Kolkata;25.5;78.6
+1818506;Tseung Kwan O;;Hong Kong;Asia/Hong_Kong;22.3;114.2
+3645532;Ciudad Bolívar;Ciudad Bolivar;Venezuela;America/Caracas;8.1;-63.5
+1762110;Kampung Kangkar Teberau;;Malaysia;Asia/Kuala_Lumpur;1.5;103.8
+2285853;Koumassi;;Ivory Coast;Africa/Abidjan;5.3;-4.0
+3985241;San Nicolás de los Garza;San Nicolas de los Garza;Mexico;America/Monterrey;25.7;-100.3
+1809152;Guyuan;;China;Asia/Shanghai;36.0;106.3
+5037649;Minneapolis;;United States;America/Chicago;45.0;-93.3
+2082600;Jayapura;;Indonesia;Asia/Jayapura;-2.5;140.7
+8629640;Thoothukudi;;India;Asia/Kolkata;8.8;78.1
+143083;Ardabīl;Ardabil;Iran;Asia/Tehran;38.2;48.3
+1276509;Ballari;;India;Asia/Kolkata;15.1;76.9
+2038120;Chaoyang;;China;Asia/Shanghai;41.6;120.5
+281133;Gaza;;Palestinian Territory;Asia/Gaza;31.5;34.5
+3457671;Maringá;Maringa;Brazil;America/Sao_Paulo;-23.4;-51.9
+1848313;Yokosuka;;Japan;Asia/Tokyo;35.3;139.7
+353802;Kom Ombo;;Egypt;Africa/Cairo;24.5;32.9
+1856177;Nagasaki;;Japan;Asia/Tokyo;32.8;129.9
+1281019;Gujangbagh;;China;Asia/Shanghai;37.1;79.9
+3981369;Tonalá;Tonala;Mexico;America/Mexico_City;20.6;-103.2
+1801455;Zhijiang;;China;Asia/Shanghai;30.4;111.8
+3703443;Panama City;;Panama;America/Panama;9.0;-79.5
+204405;Uvira;;Democratic Republic of the Congo;Africa/Lubumbashi;-3.4;29.1
+1862540;Hirakata;;Japan;Asia/Tokyo;34.8;135.6
+555312;Ivanovo;;Russia;Europe/Moscow;57.0;41.0
+3644768;Cumaná;Cumana;Venezuela;America/Caracas;10.5;-64.2
+971421;Newcastle;;South Africa;Africa/Johannesburg;-27.8;29.9
+1842225;Gumi;;South Korea;Asia/Seoul;36.1;128.3
+3078610;Brno;;Czechia;Europe/Prague;49.2;16.6
+2036389;Jixi;;China;Asia/Shanghai;45.3;131.0
+3464739;Diadema;;Brazil;America/Sao_Paulo;-23.7;-46.6
+1735634;Kuching;;Malaysia;Asia/Kuching;1.6;110.3
+1863641;Gifu;;Japan;Asia/Tokyo;35.4;136.8
+3402655;Caruaru;;Brazil;America/Recife;-8.3;-36.0
+1792621;Tongling;;China;Asia/Shanghai;30.9;117.8
+1682812;Tarlac City;;Philippines;Asia/Manila;15.5;120.6
+1849837;Toyonaka;;Japan;Asia/Tokyo;34.8;135.5
+372753;Kassala;;Sudan;Africa/Khartoum;15.5;36.4
+1856717;Miyazaki;;Japan;Asia/Tokyo;31.9;131.4
+7732748;Lekki;;Nigeria;Africa/Lagos;6.4;3.5
+3899539;Antofagasta;;Chile;America/Santiago;-23.7;-70.4
+1276300;Bhāgalpur;Bhagalpur;India;Asia/Kolkata;25.2;87.0
+1279290;Agartala;;India;Asia/Kolkata;23.8;91.3
+2347209;Bida;;Nigeria;Africa/Lagos;9.1;6.0
+217695;Bunia;;Democratic Republic of the Congo;Africa/Lubumbashi;1.6;30.3
+323779;Antakya;;Turkey;Europe/Istanbul;36.2;36.2
+9645085;Quận Mười;Quan Muoi;Vietnam;Asia/Ho_Chi_Minh;10.8;106.7
+10630449;Sunshine Coast;;Australia;Australia/Brisbane;-26.7;153.1
+191245;Kisumu;;Kenya;Africa/Nairobi;-0.1;34.8
+702658;Luhansk;;Ukraine;Europe/Kyiv;48.6;39.3
+1649150;Bengkulu;;Indonesia;Asia/Jakarta;-3.8;102.3
+3648546;Barinas;;Venezuela;America/Caracas;8.6;-70.2
+1808981;Hancheng;;China;Asia/Shanghai;35.5;110.4
+3444914;Vitória da Conquista;Vitoria da Conquista;Brazil;America/Bahia;-14.9;-40.8
+4281730;Wichita;;United States;America/Chicago;37.7;-97.3
+2558545;Al Hoceïma;Al Hoceima;Morocco;Africa/Casablanca;35.3;-3.9
+3083829;Szczecin;;Poland;Europe/Warsaw;53.4;14.6
+3726786;Delmas;;Haiti;America/Port-au-Prince;18.5;-72.3
+2036106;Liaozhong;;China;Asia/Shanghai;41.5;122.7
+3445026;Vila Velha;;Brazil;America/Sao_Paulo;-20.3;-40.3
+3181928;Bologna;;Italy;Europe/Rome;44.5;11.3
+11523293;Sejong;;South Korea;Asia/Seoul;36.6;127.3
+2591949;Cazenga;;Angola;Africa/Luanda;-8.8;13.3
+740264;Samsun;;Turkey;Europe/Istanbul;41.3;36.3
+588409;Tallinn;;Estonia;Europe/Tallinn;59.4;24.8
+149606;Tanga;;Tanzania;Africa/Dar_es_Salaam;-5.1;39.1
+379003;El Obeid;;Sudan;Africa/Khartoum;13.2;30.2
+3347939;Lobito;;Angola;Africa/Luanda;-12.4;13.5
+145531;Saurimo;;Angola;Africa/Luanda;-9.7;20.4
+3470279;Bauru;;Brazil;America/Sao_Paulo;-22.3;-49.1
+3688928;Bello;;Colombia;America/Bogota;6.3;-75.6
+3672778;Pasto;;Colombia;America/Bogota;1.2;-77.3
+1810458;Gaomi;;China;Asia/Shanghai;36.4;119.8
+3836277;Santa Fe;;Argentina;America/Argentina/Cordoba;-31.6;-60.7
+2282006;San-Pédro;San-Pedro;Ivory Coast;Africa/Abidjan;4.7;-6.6
+1271458;Gauriganj;;India;Asia/Kolkata;26.2;81.7
+2331140;Makurdi;;Nigeria;Africa/Lagos;7.7;8.5
+1633034;Palu;;Indonesia;Asia/Makassar;-0.9;119.9
+2294915;Takoradi;;Ghana;Africa/Accra;4.9;-1.8
+1606590;Samut Prakan;;Thailand;Asia/Bangkok;13.6;100.6
+4671240;Arlington;;United States;America/Chicago;32.7;-97.1
+105072;Khamis Mushait;;Saudi Arabia;Asia/Riyadh;18.3;42.7
+3660689;Ambato;;Ecuador;America/Guayaquil;-1.2;-78.6
+3466998;Carapicuíba;Carapicuiba;Brazil;America/Sao_Paulo;-23.5;-46.8
+3827598;Ojo de Agua;;Mexico;America/Mexico_City;19.7;-99.0
+3352136;Windhoek;;Namibia;Africa/Windhoek;-22.6;17.1
+2395914;Abomey-Calavi;;Benin;Africa/Porto-Novo;6.4;2.4
+2947416;Bochum;;Germany;Europe/Berlin;51.5;7.2
+1851483;Suita;;Japan;Asia/Tokyo;34.8;135.5
+1175748;Chak Jhumra;;Pakistan;Asia/Karachi;31.6;73.2
+310859;Kahramanmaraş;Kahramanmaras;Turkey;Europe/Istanbul;37.6;36.9
+12159964;Chongzuo;;China;Asia/Shanghai;22.4;107.4
+1854376;Okazaki;;Japan;Asia/Tokyo;35.0;137.2
+3514519;Xico;;Mexico;America/Mexico_City;19.3;-98.9
+3526700;Iztacalco;;Mexico;America/Mexico_City;19.4;-99.1
+1268561;Kākināda;Kakinada;India;Asia/Kolkata;17.0;82.2
+3470044;Betim;;Brazil;America/Sao_Paulo;-20.0;-44.2
+2515270;Las Palmas de Gran Canaria;;Spain;Atlantic/Canary;28.1;-15.4
+1716771;Cotabato;;Philippines;Asia/Manila;7.2;124.2
+288764;Bawshar;;Oman;Asia/Muscat;23.6;58.4
+1265014;Latur;;India;Asia/Kolkata;18.4;76.6
+2179537;Wellington;;New Zealand;Pacific/Auckland;-41.3;174.8
+3996322;Mazatlán;Mazatlan;Mexico;America/Mazatlan;23.2;-106.4
+520494;Nizhny Tagil;;Russia;Asia/Yekaterinburg;57.9;60.0
+4004330;Irapuato;;Mexico;America/Mexico_City;20.7;-101.4
+1861949;Ichinomiya;;Japan;Asia/Tokyo;35.3;136.8
+359792;Aswān;Aswan;Egypt;Africa/Cairo;24.1;32.9
+1349452;Savar;;Bangladesh;Asia/Dhaka;23.8;90.3
+675810;Iaşi;Iasi;Romania;Europe/Bucharest;47.2;27.6
+986822;Krugersdorp;;South Africa;Africa/Johannesburg;-26.1;27.8
+1260482;Pānihāti;Panihati;India;Asia/Kolkata;22.7;88.4
+1185107;Shibganj;;Bangladesh;Asia/Dhaka;25.0;89.3
+3402429;Caucaia;;Brazil;America/Fortaleza;-3.7;-38.7
+3696183;Iquitos;;Peru;America/Lima;-3.7;-73.3
+1849846;Toyohashi;;Japan;Asia/Tokyo;34.8;137.4
+1808212;Hechuan;;China;Asia/Shanghai;30.0;106.3
+3719028;Pétionville;Petionville;Haiti;America/Port-au-Prince;18.5;-72.3
+2745912;Utrecht;;The Netherlands;Europe/Amsterdam;52.1;5.1
+1258932;Rajamahendravaram;;India;Asia/Kolkata;17.0;81.8
+3466954;Cariacica;;Brazil;America/Sao_Paulo;-20.3;-40.4
+1621177;Yogyakarta;;Indonesia;Asia/Jakarta;-7.8;110.4
+1272691;Dhule;;India;Asia/Kolkata;20.9;74.8
+1787031;Yanzhou;;China;Asia/Shanghai;35.6;116.8
+1852383;Minato;;Japan;Asia/Tokyo;34.2;135.2
+1749822;Puchong;;Malaysia;Asia/Kuala_Lumpur;3.0;101.6
+2326171;Ondo;;Nigeria;Africa/Lagos;7.1;4.8
+1798632;Pingyin;;China;Asia/Shanghai;36.3;116.4
+1258076;Rohtak;;India;Asia/Kolkata;28.9;76.6
+1182682;Bhawana;;Pakistan;Asia/Karachi;31.6;72.6
+958724;Rustenburg;;South Africa;Africa/Johannesburg;-25.7;27.2
+5325738;Bakersfield;;United States;America/Los_Angeles;35.4;-119.0
+2033574;Xuanhua;;China;Asia/Shanghai;40.6;115.1
+939270;Emalahleni;;South Africa;Africa/Johannesburg;-25.9;29.2
+2235189;Bafoussam;;Cameroon;Africa/Douala;5.5;10.4
+1565022;Thủ Dầu Một;Thu Dau Mot;Vietnam;Asia/Ho_Chi_Minh;11.0;106.7
+1851002;Takasaki;;Japan;Asia/Tokyo;36.3;139.0
+1734810;Seremban;;Malaysia;Asia/Kuala_Lumpur;2.7;101.9
+3827408;Miguel Hidalgo;;Mexico;America/Mexico_City;19.4;-99.2
+1856215;Nagano;;Japan;Asia/Tokyo;36.6;138.2
+1734199;Tawau;;Malaysia;Asia/Kuching;4.2;117.9
+2653822;Cardiff;;United Kingdom;Europe/London;51.5;-3.2
+1814544;Dachang;;China;Asia/Shanghai;31.3;121.4
+8616121;Đống Đa;GJong GJa;Vietnam;Asia/Bangkok;21.0;105.8
+1106542;Chitungwiza;;Zimbabwe;Africa/Harare;-18.0;31.1
+2320576;Umuahia;;Nigeria;Africa/Lagos;5.5;7.5
+3629672;Puerto La Cruz;;Venezuela;America/Caracas;10.2;-64.6
+7304020;Fenghuang;;China;Asia/Shanghai;27.9;109.6
+298299;Uşak;Usak;Turkey;Europe/Istanbul;38.7;29.4
+1283613;Bharatpur;;Nepal;Asia/Kathmandu;27.7;84.4
+3460644;Itaquaquecetuba;;Brazil;America/Sao_Paulo;-23.5;-46.3
+7483813;Natore;;Bangladesh;Asia/Dhaka;24.4;89.0
+353219;6th of October City;;Egypt;Africa/Cairo;29.8;31.1
+2644668;Leicester;;United Kingdom;Europe/London;52.6;-1.1
+3466779;Cascavel;;Brazil;America/Sao_Paulo;-25.0;-53.5
+2172517;Canberra;;Australia;Australia/Sydney;-35.3;149.1
+7535637;Avellaneda;;Argentina;America/Argentina/Buenos_Aires;-34.7;-58.4
+3452465;Praia Grande;;Brazil;America/Sao_Paulo;-24.0;-46.4
+1855612;Nara-shi;;Japan;Asia/Tokyo;34.7;135.8
+3176959;Florence;;Italy;Europe/Rome;43.8;11.2
+1279228;Ahilyanagar;;India;Asia/Kolkata;19.1;74.7
+1259091;Kollam;;India;Asia/Kolkata;8.9;76.6
+8537264;Huanggang;;China;Asia/Shanghai;30.5;114.9
+2654993;Bradford;;United Kingdom;Europe/London;53.8;-1.8
+1626381;Sukabumi;;Indonesia;Asia/Jakarta;-6.9;106.9
+1275637;Bilāspur;Bilaspur;India;Asia/Kolkata;22.1;82.2
+1703320;Malabon;;Philippines;Asia/Manila;14.7;120.9
+3463011;Franca;;Brazil;America/Sao_Paulo;-20.5;-47.4
+5150529;Cleveland;;United States;America/New_York;41.5;-81.7
+2337181;Iseyin;;Nigeria;Africa/Lagos;8.0;3.6
+2318123;Yenagoa;;Nigeria;Africa/Lagos;4.9;6.3
+2341374;Gboko;;Nigeria;Africa/Lagos;7.3;9.0
+5950268;Etobicoke;;Canada;America/Toronto;43.6;-79.6
+13546342;Samba;;Angola;Africa/Luanda;-8.9;13.2
+3393536;Olinda;;Brazil;America/Recife;-8.0;-34.9
+1838343;Pyeongtaek;;South Korea;Asia/Seoul;37.0;127.1
+3630297;Petare;;Venezuela;America/Caracas;10.5;-66.8
+1588060;Bến Cát;Ben Cat;Vietnam;Asia/Ho_Chi_Minh;11.2;106.6
+1817990;Anqiu;;China;Asia/Shanghai;36.4;119.2
+324190;Alanya;;Turkey;Europe/Istanbul;36.5;32.0
+1172128;Larkana;;Pakistan;Asia/Karachi;27.6;68.2
+379062;Al Qadarif;;Sudan;Africa/Khartoum;14.0;35.4
+627904;Hrodna;;Belarus;Europe/Minsk;53.7;23.8
+1647003;Cibinong;;Indonesia;Asia/Jakarta;-6.5;106.9
+1169116;Nawabshah;;Pakistan;Asia/Karachi;26.2;68.4
+4335045;New Orleans;;United States;America/Chicago;30.0;-90.1
+1678228;Keelung;;Taiwan;Asia/Taipei;25.1;121.7
+2692969;Malmö;Malmoe;Sweden;Europe/Stockholm;55.6;13.0
+1805029;Jizhou;;China;Asia/Shanghai;37.6;115.6
+2187404;Manukau City;;New Zealand;Pacific/Auckland;-37.0;174.9
+2441291;Maradi;;Niger;Africa/Niamey;13.5;7.1
+1182092;Burewala;;Pakistan;Asia/Karachi;30.2;72.7
+6947637;Ataşehir;Atasehir;Turkey;Europe/Istanbul;41.0;29.1
+3469968;Blumenau;;Brazil;America/Sao_Paulo;-26.9;-49.1
+1799823;Nanqiao;;China;Asia/Shanghai;30.9;121.4
+1170395;Mingora;;Pakistan;Asia/Karachi;34.8;72.4
+3389353;Santarém;Santarem;Brazil;America/Santarem;-2.4;-54.7
+2805753;Wuppertal;;Germany;Europe/Berlin;51.3;7.1
+2014407;Ulan-Ude;;Russia;Asia/Irkutsk;51.8;107.6
+2338400;Ijebu Ode;;Nigeria;Africa/Lagos;6.8;3.9
+11694038;Huocheng;;China;Asia/Urumqi;44.1;80.9
+932505;Maseru;;Lesotho;Africa/Maseru;-29.3;27.5
+1275960;Bhilwara;;India;Asia/Kolkata;25.3;74.6
+5412347;Aurora;;United States;America/Denver;39.7;-104.8
+620127;Viciebsk;;Belarus;Europe/Minsk;55.2;30.2
+7628419;Sultanbeyli;;Turkey;Europe/Istanbul;41.0;29.3
+1516905;Taraz;;Kazakhstan;Asia/Almaty;42.9;71.4
+1832828;Yangsan;;South Korea;Asia/Seoul;35.3;129.0
+1689395;San Jose del Monte;;Philippines;Asia/Manila;14.8;121.0
+13631407;Abū al-Kahṣīb;Abu al-Kahsib;Iraq;Asia/Baghdad;30.4;47.9
+1948005;Gwangmyeong;;South Korea;Asia/Seoul;37.5;126.9
+111453;Zanjan;;Iran;Asia/Tehran;36.7;48.5
+3673899;Neiva;;Colombia;America/Bogota;2.9;-75.3
+2112539;Iwaki;;Japan;Asia/Tokyo;37.0;140.9
+473247;Vladimir;;Russia;Europe/Moscow;56.1;40.4
+1026014;Tete;;Mozambique;Africa/Maputo;-16.2;33.6
+1729524;Bacoor;;Philippines;Asia/Manila;14.5;120.9
+3445839;Uberaba;;Brazil;America/Sao_Paulo;-19.7;-47.9
+1926004;Wakayama;;Japan;Asia/Tokyo;34.2;135.2
+1275198;Brahmapur;;India;Asia/Kolkata;19.3;84.8
+1673816;Fengshan;;Taiwan;Asia/Taipei;22.6;120.4
+747158;Fatih;;Turkey;Europe/Istanbul;41.0;28.9
+2214846;Misratah;;Libya;Africa/Tripoli;32.4;15.1
+3348078;Cuíto;Cuito;Angola;Africa/Luanda;-12.4;16.9
+3827406;Benito Juarez;;Mexico;America/Mexico_City;19.4;-99.2
+1519922;Qyzylorda;;Kazakhstan;Asia/Qyzylorda;44.9;65.5
+1164776;Sinjhoro;;Pakistan;Asia/Karachi;26.0;68.8
+1859740;Kawagoe;;Japan;Asia/Tokyo;35.9;139.5
+1850910;Takatsuki;;Japan;Asia/Tokyo;34.8;135.6
+1262330;Muzaffarpur;;India;Asia/Kolkata;26.1;85.4
+3516266;Tapachula de Córdova y Ordóñez;Tapachula de Cordova y Ordonez;Mexico;America/Merida;14.9;-92.3
+8067345;Lhoka;;China;Asia/Shanghai;29.2;91.8
+3514670;Villahermosa;;Mexico;America/Merida;18.0;-92.9
+1735162;Setapak;;Malaysia;Asia/Kuala_Lumpur;3.2;101.7
+625665;Mahilioŭ;Mahiliou;Belarus;Europe/Minsk;53.9;30.3
+141681;Bandar Abbas;;Iran;Asia/Tehran;27.2;56.3
+291074;Ras Al Khaimah;;United Arab Emirates;Asia/Dubai;25.8;55.9
+3647651;Cabimas;;Venezuela;America/Caracas;10.4;-71.5
+1640344;Kendari;;Indonesia;Asia/Makassar;-4.0;122.5
+5856195;Honolulu;;United States;Pacific/Honolulu;21.3;-157.9
+5323810;Anaheim;;United States;America/Los_Angeles;33.8;-117.9
+299817;Tarsus;;Turkey;Europe/Istanbul;36.9;34.9
+342884;Bahir Dar;;Ethiopia;Africa/Addis_Ababa;11.6;37.4
+1259239;Punāsa;Punasa;India;Asia/Kolkata;22.2;76.4
+1798900;Pengze;;China;Asia/Shanghai;29.9;116.5
+8054802;Xilinhot;;China;Asia/Shanghai;43.9;116.1
+3448632;São José dos Pinhais;Sao Jose dos Pinhais;Brazil;America/Sao_Paulo;-25.5;-49.2
+1028434;Quelimane;;Mozambique;Africa/Maputo;-17.9;36.9
+581049;Arkhangel'sk;;Russia;Europe/Moscow;64.5;40.6
+1262332;Muzaffarnagar;;India;Asia/Kolkata;29.5;77.7
+12548253;Hulunbuir;;China;Asia/Shanghai;49.2;119.8
+1645133;Dumai;;Indonesia;Asia/Jakarta;1.7;101.4
+2451185;Sikasso;;Mali;Africa/Bamako;11.3;-5.7
+117574;Sanandaj;;Iran;Asia/Tehran;35.3;47.0
+2025339;Chita;;Russia;Asia/Chita;52.0;113.5
+1688749;San Pedro;;Philippines;Asia/Manila;14.4;121.0
+2521978;Alicante;;Spain;Europe/Madrid;38.3;-0.5
+2388873;Bimbo;;Central African Republic;Africa/Bangui;4.3;18.4
+1321218;Kalemyo;;Myanmar;Asia/Yangon;23.2;94.1
+2655984;Belfast;;United Kingdom;Europe/London;54.6;-5.9
+1564064;Long Bien;;Vietnam;Asia/Bangkok;21.0;105.9
+3566067;Camagüey;Camagueey;Cuba;America/Havana;21.4;-77.9
+3128026;Bilbao;;Spain;Europe/Madrid;43.3;-2.9
+1651531;Ambon;;Indonesia;Asia/Jayapura;-3.7;128.2
+629634;Brest;;Belarus;Europe/Minsk;52.1;23.7
+3451353;Ribeirão das Neves;Ribeirao das Neves;Brazil;America/Sao_Paulo;-19.8;-44.1
+2038067;Chifeng;;China;Asia/Shanghai;42.3;119.0
+8310663;Central Coast;;Australia;Australia/Sydney;-33.4;151.4
+3435217;Corrientes;;Argentina;America/Argentina/Cordoba;-27.5;-58.8
+1877030;Hŭngnam;Hungnam;North Korea;Asia/Pyongyang;39.8;127.6
+2339863;Gwagwalada;;Nigeria;Africa/Lagos;8.9;7.1
+1278130;Avadi;;India;Asia/Kolkata;13.1;80.1
+12277239;Yunlong;;China;Asia/Shanghai;34.3;117.3
+1858729;Koshigaya;;Japan;Asia/Tokyo;35.9;139.8
+2652221;Coventry;;United Kingdom;Europe/London;52.4;-1.5
+578072;Belgorod;;Russia;Europe/Moscow;50.6;36.6
+1053384;Toamasina;;Madagascar;Indian/Antananarivo;-18.1;49.4
+7281838;Logan City;;Australia;Australia/Brisbane;-27.6;153.1
+1853574;Ōtsu;Otsu;Japan;Asia/Tokyo;35.0;135.9
+371760;Kosti;;Sudan;Africa/Khartoum;13.2;32.7
+2035261;Qitaihe;;China;Asia/Shanghai;45.8;131.0
+290030;Doha;;Qatar;Asia/Qatar;25.3;51.5
+1273800;Kadapa;;India;Asia/Kolkata;14.5;78.8
+8715035;Nakano;;Japan;Asia/Tokyo;35.7;139.7
+1646170;Cirebon;;Indonesia;Asia/Jakarta;-6.7;108.6
+3625829;Turmero;;Venezuela;America/Caracas;10.2;-67.5
+1850181;Tokorozawa;;Japan;Asia/Tokyo;35.8;139.5
+1721906;Cabanatuan City;;Philippines;Asia/Manila;15.5;121.0
+1785716;Pizhou;;China;Asia/Shanghai;34.3;118.0
+338832;Dire Dawa;;Ethiopia;Africa/Addis_Ababa;9.6;41.9
+2506999;Annaba;;Algeria;Africa/Algiers;36.9;7.8
+2990440;Nice;;France;Europe/Paris;43.7;7.3
+1711084;Iligan;;Philippines;Asia/Manila;8.2;124.2
+3667849;Soledad;;Colombia;America/Bogota;10.9;-74.8
+2529013;Temara;;Morocco;Africa/Casablanca;33.9;-6.9
+3392740;Paulista;;Brazil;America/Recife;-7.9;-34.9
+2566633;Obalende;;Nigeria;Africa/Lagos;6.4;3.4
+1265767;Kukatpally;;India;Asia/Kolkata;17.5;78.4
+1794479;Laixi;;China;Asia/Shanghai;36.9;120.5
+96994;Dihok;;Iraq;Asia/Baghdad;36.9;43.0
+553915;Kaluga;;Russia;Europe/Moscow;54.5;36.3
+13405933;Bắc Từ Liêm;Bac Tu Liem;Vietnam;Asia/Ho_Chi_Minh;21.1;105.7
+4014875;Celaya;;Mexico;America/Mexico_City;20.5;-100.8
+2411989;Serekunda;;Gambia;Africa/Banjul;13.4;-16.7
+1199503;Kafrul;;Bangladesh;Asia/Dhaka;23.8;90.4
+308988;Karşıyaka;Karsiyaka;Turkey;Europe/Istanbul;38.5;27.1
+506182;Port-Vladimir;;Russia;Europe/Moscow;69.4;33.1
+702320;Makiyivka;;Ukraine;Europe/Kyiv;48.0;37.9
+3529947;Cuernavaca;;Mexico;America/Mexico_City;18.9;-99.2
+6066513;Markham;;Canada;America/Toronto;43.9;-79.3
+3448136;São Vicente;Sao Vicente;Brazil;America/Sao_Paulo;-24.0;-46.4
+1876373;Kaesŏng;Kaesong;North Korea;Asia/Pyongyang;38.0;126.6
+1185098;Tungi;;Bangladesh;Asia/Dhaka;23.9;90.4
+963241;Randburg;;South Africa;Africa/Johannesburg;-26.1;28.0
+2537881;Safi;;Morocco;Africa/Casablanca;32.3;-9.2
+693805;Simferopol;;Ukraine;Europe/Simferopol;45.0;34.1
+765876;Lublin;;Poland;Europe/Warsaw;51.3;22.6
+3454244;Pelotas;;Brazil;America/Sao_Paulo;-31.8;-52.3
+3621849;San José;San Jose;Costa Rica;America/Costa_Rica;9.9;-84.1
+4167147;Orlando;;United States;America/New_York;28.5;-81.4
+3868121;Viña del Mar;Vina del Mar;Chile;America/Santiago;-33.0;-71.6
+119505;Qazvin;;Iran;Asia/Tehran;36.3;50.0
+2130629;Asahikawa;;Japan;Asia/Tokyo;43.8;142.4
+1268257;Kāmārhāti;Kamarhati;India;Asia/Kolkata;22.7;88.4
+3981941;Tepic;;Mexico;America/Mazatlan;21.5;-104.9
+1833105;Wŏnju;Wonju;South Korea;Asia/Seoul;37.4;127.9
+364103;Wad Medani;;Sudan;Africa/Khartoum;14.4;33.5
+9645084;Quận Mười Một;Quan Muoi Mot;Vietnam;Asia/Ho_Chi_Minh;10.8;106.6
+601294;Nukus;;Uzbekistan;Asia/Samarkand;42.5;59.6
+306641;Konak;;Turkey;Europe/Istanbul;38.4;27.1
+1857843;Maebashi;;Japan;Asia/Tokyo;36.4;139.1
+8469285;Kita;;Japan;Asia/Tokyo;35.8;139.7
+3530580;Ciudad Victoria;;Mexico;America/Monterrey;23.7;-99.1
+3982912;Soledad de Graciano Sánchez;Soledad de Graciano Sanchez;Mexico;America/Mexico_City;22.2;-100.9
+1859146;Kochi;;Japan;Asia/Tokyo;33.5;133.5
+2503769;Blida;;Algeria;Africa/Algiers;36.5;2.8
+1819595;Kwai Chung;;Hong Kong;Asia/Hong_Kong;22.4;114.1
+1701947;Mandaue City;;Philippines;Asia/Manila;10.3;123.9
+586523;Ganja;;Azerbaijan;Asia/Baku;40.7;46.4
+127319;Khorramshahr;;Iran;Asia/Tehran;30.4;48.2
+2946447;Bonn;;Germany;Europe/Berlin;50.7;7.1
+1263364;Mathura;;India;Asia/Kolkata;27.5;77.7
+12358476;Hechi;;China;Asia/Shanghai;24.7;108.1
+3102014;Bydgoszcz;;Poland;Europe/Warsaw;53.1;18.0
+491687;Smolensk;;Russia;Europe/Moscow;54.8;32.1
+608668;Oral;;Kazakhstan;Asia/Oral;51.2;51.4
+127349;Khorramabad;;Iran;Asia/Tehran;33.5;48.4
+3583096;Soyapango;;El Salvador;America/El_Salvador;13.7;-89.1
+1787824;Tongshan;;China;Asia/Shanghai;34.2;117.2
+2595778;Guédiawaye;Guediawaye;Senegal;Africa/Dakar;14.8;-17.4
+728193;Plovdiv;;Bulgaria;Europe/Sofia;42.2;24.8
+4013704;Ciudad Obregón;Ciudad Obregon;Mexico;America/Hermosillo;27.5;-109.9
+1866923;Wŏnsan;Wonsan;North Korea;Asia/Pyongyang;39.2;127.4
+1520240;Pavlodar;;Kazakhstan;Asia/Almaty;52.3;77.0
+1274693;Chānda;Chanda;India;Asia/Kolkata;20.0;79.3
+3467467;Canoas;;Brazil;America/Sao_Paulo;-29.9;-51.2
+2112141;Kōriyama;Koriyama;Japan;Asia/Tokyo;37.4;140.4
+491422;Sochi;;Russia;Europe/Moscow;43.6;39.7
+324496;Aksaray;;Turkey;Europe/Istanbul;38.4;34.0
+1275701;Vijayapura;;India;Asia/Kolkata;16.8;75.7
+918702;Chipata;;Zambia;Africa/Lusaka;-13.6;32.6
+2044757;Chongjin;;North Korea;Asia/Pyongyang;41.8;129.8
+2033467;Yanji;;China;Asia/Shanghai;42.9;129.5
+936374;Roodepoort;;South Africa;Africa/Johannesburg;-26.2;27.9
+3693345;Pucallpa;;Peru;America/Lima;-8.4;-74.6
+3457001;Mogi das Cruzes;;Brazil;America/Sao_Paulo;-23.5;-46.2
+2519240;Córdoba;Cordoba;Spain;Europe/Madrid;37.9;-4.8
+2655613;Birkenhead;;United Kingdom;Europe/London;53.4;-3.0
+2990969;Nantes;;France;Europe/Paris;47.2;-1.6
+2337704;Ilesa;;Nigeria;Africa/Lagos;7.6;4.7
+1631766;Pekalongan;;Indonesia;Asia/Jakarta;-6.9;109.7
+1209106;Bhatara;;Bangladesh;Asia/Dhaka;23.8;90.5
+660158;Espoo;;Finland;Europe/Helsinki;60.2;24.7
+192126;Kikuyu;;Kenya;Africa/Nairobi;-1.2;36.7
+1732811;Kluang;;Malaysia;Asia/Kuala_Lumpur;2.0;103.3
+1803590;Lincang;;China;Asia/Shanghai;23.9;100.1
+2641170;Nottingham;;United Kingdom;Europe/London;53.0;-1.2
+13631350;Ramiros;;Angola;Africa/Luanda;-9.1;13.0
+99608;Al 'Amārah;Al 'Amarah;Iraq;Asia/Baghdad;31.8;47.1
+472231;Volzhsky;;Russia;Europe/Volgograd;48.8;44.8
+6173577;Vaughan;;Canada;America/Toronto;43.8;-79.5
+1807566;Xingyi;;China;Asia/Shanghai;25.1;104.9
+1256515;Shivamogga;;India;Asia/Kolkata;13.9;75.6
+1278946;Alwar;;India;Asia/Kolkata;27.6;76.6
+2236568;Uíge;Uige;Angola;Africa/Luanda;-7.6;15.1
+3446682;Taubaté;Taubate;Brazil;America/Sao_Paulo;-23.0;-45.6
+3526682;Ixtapaluca;;Mexico;America/Mexico_City;19.3;-98.9
+1527534;Osh;;Kyrgyzstan;Asia/Bishkek;40.5;72.8
+3652941;Portoviejo;;Ecuador;America/Guayaquil;-1.1;-80.5
+3665900;Villavicencio;;Colombia;America/Bogota;4.1;-73.6
+1874533;Man'gyŏngdae-ri;Man'gyongdae-ri;North Korea;Asia/Pyongyang;39.0;125.7
+3468031;Camaçari;Camacari;Brazil;America/Bahia;-12.7;-38.3
+3701329;San Miguelito;;Panama;America/Panama;9.1;-79.5
+1256728;Shāhjānpur;Shahjanpur;India;Asia/Kolkata;27.9;79.9
+4297983;Lexington;;United States;America/New_York;38.0;-84.5
+6958518;Tantou;;China;Asia/Shanghai;22.8;113.8
+3447212;Suzano;;Brazil;America/Sao_Paulo;-23.5;-46.3
+3472287;Anápolis;Anapolis;Brazil;America/Sao_Paulo;-16.3;-49.0
+1876401;Kaech'ŏn;Kaech'on;North Korea;Asia/Pyongyang;39.7;125.9
+1268773;Jūnāgadh;Junagadh;India;Asia/Kolkata;21.5;70.5
+2646003;Islington;;United Kingdom;Europe/London;51.5;-0.1
+1571968;Hoa Lư;Hoa Lu;Vietnam;Asia/Bangkok;20.3;106.0
+3556969;Holguín;Holguin;Cuba;America/Havana;20.9;-76.3
+1520316;Öskemen;OEskemen;Kazakhstan;Asia/Almaty;50.0;82.6
+1818209;Tsuen Wan;;Hong Kong;Asia/Hong_Kong;22.4;114.1
+2437798;Zinder;;Niger;Africa/Niamey;13.8;9.0
+498698;Saransk;;Russia;Europe/Moscow;54.2;45.2
+99762;Al Diwaniyah;;Iraq;Asia/Baghdad;32.0;44.9
+726050;Varna;;Bulgaria;Europe/Sofia;43.2;27.9
+1177384;Hafizabad;;Pakistan;Asia/Karachi;32.1;73.7
+12278193;Marne La Vallée;Marne La Vallee;France;Europe/Paris;48.8;2.6
+1633118;Palangkaraya;;Indonesia;Asia/Pontianak;-2.2;113.9
+358448;Damanhur;;Egypt;Africa/Cairo;31.0;30.5
+1181096;Chiniot;;Pakistan;Asia/Karachi;31.7;73.0
+3671916;Popayán;Popayan;Colombia;America/Bogota;2.4;-76.6
+2639577;Reading;;United Kingdom;Europe/London;51.5;-1.0
+159908;Geita;;Tanzania;Africa/Dar_es_Salaam;-2.9;32.2
+680963;Constanţa;Constanta;Romania;Europe/Bucharest;44.2;28.6
+1261481;New Delhi;;India;Asia/Kolkata;28.6;77.2
+734077;Thessaloníki;Thessaloniki;Greece;Europe/Athens;40.6;22.9
+2244802;Thiès;Thies;Senegal;Africa/Dakar;14.8;-16.9
+1856035;Naha;;Japan;Asia/Tokyo;26.2;127.7
+5387877;Riverside;;United States;America/Los_Angeles;34.0;-117.4
+2038569;Baicheng;;China;Asia/Shanghai;45.6;122.8
+3698304;Chimbote;;Peru;America/Lima;-9.1;-78.6
+3182351;Bari;;Italy;Europe/Rome;41.1;16.9
+3470353;Barueri;;Brazil;America/Sao_Paulo;-23.5;-46.9
+4683416;Corpus Christi;;United States;America/Chicago;27.8;-97.4
+1254187;Thrissur;;India;Asia/Kolkata;10.5;76.2
+569223;Cherepovets;;Russia;Europe/Moscow;59.1;37.9
+3658192;Eloy Alfaro;;Ecuador;America/Guayaquil;-2.2;-79.8
+99131;Al-Kut;;Iraq;Asia/Baghdad;32.5;45.8
+1732869;Muar;;Malaysia;Asia/Kuala_Lumpur;2.0;102.6
+739549;Şişli;Sisli;Turkey;Europe/Istanbul;41.1;29.0
+4297999;Lexington-Fayette;;United States;America/New_York;38.0;-84.5
+2228373;Maroua;;Cameroon;Africa/Douala;10.6;14.3
+2645425;Kingston upon Hull;;United Kingdom;Europe/London;53.7;-0.3
+2639912;Preston;;United Kingdom;Europe/London;53.8;-2.7
+2036434;Lianshan;;China;Asia/Shanghai;40.8;120.9
+317109;Denizli;;Turkey;Europe/Istanbul;37.8;29.1
+2338313;Ikeja;;Nigeria;Africa/Lagos;6.6;3.3
+7799991;New Cairo;;Egypt;Africa/Cairo;30.0;31.5
+3444924;Vitória;Vitoria;Brazil;America/Sao_Paulo;-20.3;-40.3
+3673164;Palmira;;Colombia;America/Bogota;3.5;-76.3
+472459;Vologda;;Russia;Europe/Moscow;59.2;39.9
+1711082;Iligan City;;Philippines;Asia/Manila;8.2;124.4
+2525068;Catania;;Italy;Europe/Rome;37.5;15.1
+1261258;Nizāmābād;Nizamabad;India;Asia/Kolkata;18.7;78.1
+4508722;Cincinnati;;United States;America/New_York;39.1;-84.5
+1214189;Percut;;Indonesia;Asia/Jakarta;3.6;98.9
+3530517;Coatzacoalcos;;Mexico;America/Mexico_City;18.1;-94.4
+5392900;Santa Ana;;United States;America/Los_Angeles;33.7;-117.9
+1870883;Sariwŏn-si;Sariwon-si;North Korea;Asia/Pyongyang;38.5;125.8
+1016670;Botshabelo;;South Africa;Africa/Johannesburg;-29.3;26.7
+1722186;Butuan;;Philippines;Asia/Manila;8.9;125.5
+143860;Shahrīār;Shahriar;Iran;Asia/Tehran;35.7;51.1
+120292;Qods;;Iran;Asia/Tehran;35.7;51.1
+9871722;Gia Lâm;Gia Lam;Vietnam;Asia/Bangkok;21.0;105.9
+1501321;Kurgan;;Russia;Asia/Yekaterinburg;55.4;65.3
+3516355;Tampico;;Mexico;America/Monterrey;22.3;-97.9
+2566696;Akowonjo;;Nigeria;Africa/Lagos;6.6;3.3
+1721281;Cabuyao;;Philippines;Asia/Manila;14.3;121.1
+149658;Tabora;;Tanzania;Africa/Dar_es_Salaam;-5.0;32.8
+1859891;Kasugai;;Japan;Asia/Tokyo;35.2;137.0
+1594308;An Nhơn;An Nhon;Vietnam;Asia/Ho_Chi_Minh;13.9;109.1
+2566676;Alimosho;;Nigeria;Africa/Lagos;6.6;3.3
+4003757;Ciudad Benito Juárez;Ciudad Benito Juarez;Mexico;America/Monterrey;25.6;-100.1
+2867543;Münster;Muenster;Germany;Europe/Berlin;52.0;7.6
+2873891;Mannheim;;Germany;Europe/Berlin;49.5;8.5
+1641134;Karawang;;Indonesia;Asia/Jakarta;-6.3;107.3
+2113126;Akita;;Japan;Asia/Tokyo;39.7;140.1
+1254089;Tumkūr;Tumkur;India;Asia/Kolkata;13.3;77.1
+1846052;Chinju;;South Korea;Asia/Seoul;35.2;128.1
+1260341;Parbhani;;India;Asia/Kolkata;19.3;76.8
+1270022;Hisar;;India;Asia/Kolkata;29.2;75.7
+1843491;Iksan;;South Korea;Asia/Seoul;35.9;127.0
+1271885;Fīrozābād;Firozabad;India;Asia/Kolkata;27.2;78.4
+3474574;Palmas;;Brazil;America/Araguaina;-10.2;-48.3
+473249;Vladikavkaz;;Russia;Europe/Moscow;43.0;44.7
+3718420;Port-de-Paix;;Haiti;America/Port-au-Prince;19.9;-72.8
+358048;Damietta;;Egypt;Africa/Cairo;31.4;31.8
+3429886;Posadas;;Argentina;America/Argentina/Cordoba;-27.4;-55.9
+6317872;Parauapebas;;Brazil;America/Belem;-6.1;-49.9
+1016181;Brakpan;;South Africa;Africa/Johannesburg;-26.2;28.4
+5399020;Stockton;;United States;America/Los_Angeles;38.0;-121.3
+3397147;Juazeiro do Norte;;Brazil;America/Fortaleza;-7.2;-39.3
+1848373;Yokkaichi;;Japan;Asia/Tokyo;35.0;136.6
+1265711;Kulti;;India;Asia/Kolkata;23.7;86.8
+3515463;Tláhuac;Tlahuac;Mexico;America/Mexico_City;19.3;-99.0
+2323675;Sapele;;Nigeria;Africa/Lagos;5.9;5.7
+128476;Kashan;;Iran;Asia/Tehran;34.0;51.4
+6861211;Kāshān;Kashan;Iran;Asia/Tehran;34.0;51.4
+5206379;Pittsburgh;;United States;America/New_York;40.4;-80.0
+3689560;Armenia;;Colombia;America/Bogota;4.5;-75.7
+3984583;Santa Catarina;;Mexico;America/Monterrey;25.7;-100.5
+149703;Sumbawanga;;Tanzania;Africa/Dar_es_Salaam;-8.0;31.6
+515012;Orël;Orel;Russia;Europe/Moscow;53.0;36.1
+1847966;Akashi;;Japan;Asia/Tokyo;34.7;135.0
+8616127;Hai Bà Trưng;Hai Ba Trung;Vietnam;Asia/Bangkok;21.0;105.8
+1858088;Kurume;;Japan;Asia/Tokyo;33.3;130.5
+2778067;Graz;;Austria;Europe/Vienna;47.1;15.4
+5045360;Saint Paul;;United States;America/Chicago;44.9;-93.1
+1572532;Nghi Sơn;Nghi Son;Vietnam;Asia/Bangkok;19.3;105.8
+1267708;Karnāl;Karnal;India;Asia/Kolkata;29.7;77.0
+1815482;Changyi;;China;Asia/Shanghai;36.9;119.4
+3439101;Ciudad del Este;;Paraguay;America/Asuncion;-25.5;-54.7
+350203;Rosetta;;Egypt;Africa/Cairo;31.4;30.4
+1277029;Barddhamān;Barddhaman;India;Asia/Kolkata;23.3;87.9
+1640660;Kediri;;Indonesia;Asia/Jakarta;-7.8;112.0
+897045;Solwezi;;Zambia;Africa/Lusaka;-12.2;26.4
+2954172;Augsburg;;Germany;Europe/Berlin;48.4;10.9
+3106672;Valladolid;;Spain;Europe/Madrid;41.7;-4.7
+1738050;Miri;;Malaysia;Asia/Kuching;4.4;114.0
+1170880;Mardan;;Pakistan;Asia/Karachi;34.2;72.0
+1490624;Surgut;;Russia;Asia/Yekaterinburg;61.3;73.4
+2636432;Swansea;;United Kingdom;Europe/London;51.6;-3.9
+1688830;San Pablo;;Philippines;Asia/Manila;14.1;121.3
+2641673;Newcastle upon Tyne;;United Kingdom;Europe/London;55.0;-1.6
+11679708;Gundupālaiyam;Gundupalaiyam;India;Asia/Kolkata;11.9;79.8
+3445451;Várzea Grande;Varzea Grande;Brazil;America/Cuiaba;-15.6;-56.1
+5959974;Gatineau;;Canada;America/Toronto;45.5;-75.7
+363807;Winejok;;South Sudan;Africa/Juba;9.0;27.6
+1725115;Biñan;Binan;Philippines;Asia/Manila;14.3;121.1
+3632308;Mérida;Merida;Venezuela;America/Caracas;8.6;-71.2
+610529;Atyrau;;Kazakhstan;Asia/Atyrau;47.1;51.9
+5879400;Anchorage;;United States;America/Anchorage;61.2;-149.9
+2088122;Port Moresby;;Papua New Guinea;Pacific/Port_Moresby;-9.5;147.2
+2279755;Yamoussoukro;;Ivory Coast;Africa/Abidjan;6.8;-5.3
+3196359;Ljubljana;;Slovenia;Europe/Ljubljana;46.1;14.5
+6141256;Saskatoon;;Canada;America/Regina;52.1;-106.7
+2392087;Porto-Novo;;Benin;Africa/Porto-Novo;6.5;2.6
+3836564;San Salvador de Jujuy;;Argentina;America/Argentina/Jujuy;-24.2;-65.3
+2163355;Hobart;;Australia;Australia/Hobart;-42.9;147.3
+933773;Gaborone;;Botswana;Africa/Gaborone;-24.7;25.9
+3193044;Podgorica;;Montenegro;Europe/Podgorica;42.4;19.3
+5586437;Boise;;United States;America/Boise;43.6;-116.2
+2013159;Yakutsk;;Russia;Asia/Yakutsk;62.0;129.7
+3378644;Georgetown;;Guyana;America/Guyana;6.8;-58.2
+3571824;Nassau;;Bahamas;America/Nassau;25.1;-77.3
+3903987;Sucre;;Bolivia;America/La_Paz;-19.0;-65.3
+3383330;Paramaribo;;Suriname;America/Paramaribo;5.9;-55.2
+1519928;Kostanay;;Kazakhstan;Asia/Qostanay;53.2;63.6
+146268;Nicosia;;Cyprus;Asia/Nicosia;35.2;33.4
+2119441;Yuzhno-Sakhalinsk;;Russia;Asia/Sakhalin;47.0;142.7
+2462881;Laayoune;;Western Sahara;Africa/El_Aaiun;27.1;-13.2
+2122104;Petropavlovsk-Kamchatsky;;Russia;Asia/Kamchatka;53.1;158.6
+3848950;La Rioja;;Argentina;America/Argentina/La_Rioja;-29.4;-66.9
+290332;Al Muharraq;;Bahrain;Asia/Bahrain;26.3;50.6
+2310046;Bata;;Equatorial Guinea;Africa/Malabo;1.9;9.8
+3837056;San Luis;;Argentina;America/Argentina/San_Luis;-33.3;-66.3
+285066;Hebron;;Palestinian Territory;Asia/Hebron;31.5;35.1
+3837702;Catamarca;;Argentina;America/Argentina/Catamarca;-28.5;-65.8
+934154;Port Louis;;Mauritius;Indian/Mauritius;-20.2;57.5
+935264;Saint-Denis;;Reunion;Indian/Reunion;-20.9;55.5
+1645457;Dili;;Timor Leste;Asia/Dili;-8.6;125.6
+610612;Aktau;;Kazakhstan;Asia/Aqtau;43.7;51.2
+290340;Manama;;Bahrain;Asia/Bahrain;26.2;50.6
+2073124;Darwin;;Australia;Australia/Darwin;-12.5;130.8
+3374333;Praia;;Cabo Verde;Atlantic/Cape_Verde;14.9;-23.5
+13452524;Rawson;;Argentina;America/Argentina/San_Juan;-31.6;-68.5
+3513090;Willemstad;;Curacao;America/Curacao;12.1;-68.9
+2661552;Bern;;Switzerland;Europe/Zurich;46.9;7.4
+3413829;Reykjavík;Reykjavik;Iceland;Atlantic/Reykjavik;64.1;-21.9
+3836669;San Rafael;;Argentina;America/Argentina/Mendoza;-34.6;-68.3
+3874787;Punta Arenas;;Chile;America/Punta_Arenas;-53.2;-70.9
+934995;Manzini;;Eswatini;Africa/Mbabane;-26.5;31.4
+6324733;St. John's;;Canada;America/St_Johns;47.6;-52.7
+6354908;Sydney;;Canada;America/Glace_Bay;46.1;-60.2
+2267827;Funchal;;Portugal;Atlantic/Madeira;32.7;-16.9
+1282027;Male;;Maldives;Indian/Maldives;4.2;73.5
+1252416;Thimphu;;Bhutan;Asia/Thimphu;27.5;89.6
+3374036;Bridgetown;;Barbados;America/Barbados;13.1;-59.6
+3838859;Río Gallegos;Rio Gallegos;Argentina;America/Argentina/Rio_Gallegos;-51.6;-69.3
+2139521;Nouméa;Noumea;New Caledonia;Pacific/Noumea;-22.3;166.4
+2123628;Magadan;;Russia;Asia/Magadan;59.6;150.8
+8740209;Nasinu;;Fiji;Pacific/Fiji;-18.1;178.5
+3570675;Fort-de-France;;Martinique;America/Martinique;14.6;-61.1
+6076211;Moncton;;Canada;America/Moncton;46.1;-64.8
+2513947;Melilla;;Spain;Africa/Ceuta;35.3;-2.9
+2198148;Suva;;Fiji;Pacific/Fiji;-18.1;178.4
+2960316;Luxembourg;;Luxembourg;Europe/Luxembourg;49.6;6.1
+934985;Mbabane;;Eswatini;Africa/Mbabane;-26.3;31.1
+921772;Moroni;;Comoros;Indian/Comoro;-11.7;43.3
+3574810;Chaguanas;;Trinidad and Tobago;America/Port_of_Spain;10.5;-61.4
+3582677;Belize City;;Belize;America/Belize;17.5;-88.2
+426272;Gitega;;Burundi;Africa/Bujumbura;-3.4;29.9
+1820906;Bandar Seri Begawan;;Brunei;Asia/Brunei;4.9;114.9
+3382160;Cayenne;;French Guiana;America/Cayenne;4.9;-52.3
+285787;Kuwait City;;Kuwait;Asia/Kuwait;29.4;48.0
+3833367;Ushuaia;;Argentina;America/Argentina/Ushuaia;-54.8;-68.3
+2108502;Honiara;;Solomon Islands;Pacific/Guadalcanal;-9.4;159.9
+921815;Mamoudzou;;Mayotte;Indian/Mayotte;-12.8;45.2
+3578959;Les Abymes;;Guadeloupe;America/Guadeloupe;16.3;-61.5
+2410763;São Tomé;Sao Tome;Sao Tome and Principe;Africa/Sao_Tome;0.3;6.7
+3576022;Saint John's;;Antigua and Barbuda;America/Antigua;17.1;-61.8
+4796512;Saint Croix;;U.S. Virgin Islands;America/St_Thomas;17.7;-64.7
+3573890;Port of Spain;;Trinidad and Tobago;America/Port_of_Spain;10.7;-61.5
+7828758;Saipan;;Northern Mariana Islands;Pacific/Saipan;15.2;145.8
+3894426;Coyhaique;;Chile;America/Coyhaique;-45.6;-72.1
+4043909;Dededo Village;;Guam;Pacific/Guam;13.5;144.8
+3665016;Benjamin Constant;;Brazil;America/Eirunepe;-4.4;-70.0
+146617;Famagusta;;Cyprus;Asia/Famagusta;35.1;33.9
+4035413;Apia;;Samoa;Pacific/Apia;-13.8;-171.8
+2110257;Tarawa;;Kiribati;Pacific/Tarawa;1.3;173.0
+2100633;Arawa;;Papua New Guinea;Pacific/Bougainville;-6.2;155.6
+2413876;Banjul;;Gambia;Africa/Banjul;13.5;-16.6
+2135171;Port-Vila;;Vanuatu;Pacific/Efate;-17.7;168.3
+2993458;Monaco;;Monaco;Europe/Monaco;43.7;7.4
+2562541;San Pawl il-Baħar;San Pawl il-Bahar;Malta;Europe/Malta;36.0;14.4
+5554072;Juneau;;United States;America/Juneau;58.3;-134.4
+1515029;Ulaangom;;Mongolia;Asia/Hovd;50.0;92.1
+3577154;Oranjestad;;Aruba;America/Aruba;12.5;-70.0
+4034561;Faaa;;French Polynesia;Pacific/Tahiti;-17.6;-149.6
+3580661;George Town;;Cayman Islands;America/Cayman;19.3;-81.4
+6180550;Whitehorse;;Canada;America/Whitehorse;60.7;-135.1
+3994469;Ojinaga;;Mexico;America/Ojinaga;29.6;-104.5
+3042091;Saint Helier;;Jersey;Europe/Jersey;49.2;-2.1
+2411585;Gibraltar;;Gibraltar;Europe/Gibraltar;36.1;-5.4
+4033936;Papeete;;French Polynesia;Pacific/Tahiti;-17.5;-149.6
+3042237;Douglas;;Isle of Man;Europe/Isle_of_Man;54.1;-4.5
+2113779;Majuro;;Marshall Islands;Pacific/Majuro;7.1;171.4
+3576686;Gros Islet;;Saint Lucia;America/St_Lucia;14.1;-61.0
+3577887;Kingstown;;Saint Vincent and the Grenadines;America/St_Vincent;13.2;-61.2
+11703857;Providenciales;;Turks and Caicos Islands;America/Grand_Turk;21.8;-72.3
+241131;Victoria;;Seychelles;Indian/Mahe;-4.6;55.5
+4032402;Nuku'alofa;;Tonga;Pacific/Tongatapu;-21.1;-175.2
+5955960;Fort St. John;;Canada;America/Dawson_Creek;56.2;-120.9
+5690366;Mandan;;United States;America/North_Dakota/New_Salem;46.8;-100.9
+3041563;Andorra la Vella;;Andorra;Europe/Andorra;42.5;1.5
+3996030;Mezcales;;Mexico;America/Bahia_Banderas;20.7;-105.3
+6941014;Ponta Delgada;;Portugal;Atlantic/Azores;37.7;-25.7
+3576812;Castries;;Saint Lucia;America/St_Lucia;14.0;-61.0
+4795467;Charlotte Amalie;;U.S. Virgin Islands;America/St_Thomas;18.3;-64.9
+2173911;Broken Hill;;Australia;Australia/Broken_Hill;-32.0;141.5
+6160603;Swift Current;;Canada;America/Swift_Current;50.3;-107.8
+3575635;Roseau;;Dominica;America/Dominica;15.3;-61.4
+3042287;Saint Peter Port;;Guernsey;Europe/Guernsey;49.5;-2.5
+2127202;Anadyr;;Russia;Asia/Anadyr;64.7;177.5
+4259640;Jasper;;United States;America/Indiana/Vincennes;38.4;-86.9
+3421319;Nuuk;;Greenland;America/Nuuk;64.2;-51.7
+3582672;Belmopan;;Belize;America/Belize;17.3;-88.8
+4035715;Avarua;;Cook Islands;Pacific/Rarotonga;-21.2;-159.8
+2611396;Tórshavn;Torshavn;Faroe Islands;Atlantic/Faroe;62.0;-6.8
+3575551;Basseterre;;Saint Kitts and Nevis;America/St_Kitts;17.3;-62.7
+5881576;Pago Pago;;American Samoa;Pacific/Pago_Pago;-14.3;-170.7
+3579732;Basse-Terre;;Guadeloupe;America/Guadeloupe;16.0;-61.7
+3041732;Mariehamn;;Aland Islands;Europe/Mariehamn;60.1;19.9
+3513563;Kralendijk;;Bonaire, Saint Eustatius and Saba ;America/Kralendijk;12.2;-68.3
+3577430;Road Town;;British Virgin Islands;America/Tortola;18.4;-64.6
+3579925;Saint George's;;Grenada;America/Grenada;12.1;-61.8
+2081986;Palikir;;Micronesia;Pacific/Pohnpei;6.9;158.2
+2562305;Valletta;;Malta;Europe/Malta;35.9;14.5
+2110394;Funafuti;;Tuvalu;Pacific/Funafuti;-8.5;179.2
+3424934;Saint-Pierre;;Saint Pierre and Miquelon;America/Miquelon;46.8;-56.2
+3579132;Gustavia;;Saint Barthelemy;America/St_Barthelemy;17.9;-62.9
+3578851;Marigot;;Saint Martin;America/Marigot;18.1;-63.1
+3042030;Vaduz;;Liechtenstein;Europe/Vaduz;47.1;9.5
+3168070;San Marino;;San Marino;Europe/San_Marino;43.9;12.4
+3576994;Cockburn Town;;Turks and Caicos Islands;America/Grand_Turk;21.5;-71.1
+2729907;Longyearbyen;;Svalbard and Jan Mayen;Arctic/Longyearbyen;78.2;15.6
+3426691;Stanley;;Falkland Islands;Atlantic/Stanley;-51.7;-57.9
+3573374;The Valley;;Anguilla;America/Anguilla;18.2;-63.1
+12226438;Ciudad de la Paz;;Equatorial Guinea;Africa/Malabo;1.6;10.8
+3513392;Philipsburg;;Sint Maarten;America/Lower_Princes;18.0;-63.0
+2078127;Flying Fish Cove;;Christmas Island;Indian/Christmas;-10.4;105.7
+4034821;Mata-Utu;;Wallis and Futuna;Pacific/Wallis;-13.3;-176.2
+7626461;Yaren;;Nauru;Pacific/Nauru;-0.6;166.9
+4044012;Hagåtña;Hagatna;Guam;Pacific/Guam;13.5;144.7
+7266440;Brades;;Montserrat;America/Montserrat;16.8;-62.2
+3573197;Hamilton;;Bermuda;Atlantic/Bermuda;32.3;-64.8
+2161314;Kingston;;Norfolk Island;Pacific/Norfolk;-29.1;168.0
+6691831;Vatican City;;Vatican;Europe/Vatican;41.9;12.5
+3370903;Jamestown;;Saint Helena;Atlantic/St_Helena;-15.9;-5.7
+4036284;Alofi;;Niue;Pacific/Niue;-19.1;-169.9
+7304591;West Island;;Cocos Islands;Indian/Cocos;-12.2;96.8
+4030723;Adamstown;;Pitcairn;Pacific/Pitcairn;-25.1;-130.1
+1546102;Port-aux-Français;Port-aux-Francais;French Southern Territories;Indian/Kerguelen;-49.3;70.2
+3426466;Grytviken;;South Georgia and the South Sandwich Islands;Atlantic/South_Georgia;-54.3;-36.5
+3578069;Plymouth;;Montserrat;America/Montserrat;16.7;-62.2
+8063361;Ngerulmud;;Palau;Pacific/Palau;7.5;134.6

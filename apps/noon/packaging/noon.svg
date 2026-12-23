@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- The sun as a clock over the day's light. The shapes end at the tile's edge themselves: Qt, and so KDE's menus, know no clip-path. -->
+  <title>Clock</title>
+  <defs>
+    <path id="tile" d="M29 5H99C107 5 111 5 115 7Q119 9 121 13C123 17 123 21 123 29V99C123 107 123 111 121 115Q119 119 115 121C111 123 107 123 99 123H29C21 123 17 123 13 121Q9 119 7 115C5 111 5 107 5 99V29C5 21 5 17 7 13Q9 9 13 7C17 5 21 5 29 5Z"/>
+    <linearGradient id="sky" x1=".5" x2=".5" y2="1">
+      <stop stop-color="#14143a"/><stop offset=".5" stop-color="#3239b8"/><stop offset=".9" stop-color="#8a6cff"/>
+    </linearGradient>
+    <linearGradient id="sun" x1=".2" x2=".5" y2="1">
+      <stop stop-color="#fff6b0"/><stop offset=".3" stop-color="#ffc258"/><stop offset=".68" stop-color="#ff7a2c"/><stop offset="1" stop-color="#f03a4e"/>
+    </linearGradient>
+    <linearGradient id="day" x2=".2" y2="1">
+      <stop stop-color="#5f7dff"/><stop offset=".55" stop-color="#2a41e6"/><stop offset="1" stop-color="#161d75"/>
+    </linearGradient>
+  </defs>
+  <use href="#tile" fill="url(#sky)"/>
+  <circle cx="64" cy="59" r="43" fill="url(#sun)"/>
+  <g stroke="#7a2415" stroke-opacity=".55" stroke-linecap="round" stroke-width="3.6">
+    <path d="M64 22.5v5M100.5 59h-5M27.5 59h5"/>
+  </g>
+  <path d="M64 59V33M64 59 82.5 69.5" fill="none" stroke="#1a1236" stroke-linecap="round" stroke-width="7"/>
+  <circle cx="64" cy="59" r="5.6" fill="#1a1236"/>
+  <path fill="url(#day)" d="M5 104H23V96H43V88H85V96H105V104H123C123 109 122.5 112 121 115Q119 119 115 121C111 123 107 123 99 123H29C21 123 17 123 13 121Q9 119 7 115C5.5 112 5 109 5 104Z"/>
+  <path d="M5.5 104H23V96H43V88H85V96H105V104H122.5" fill="none" stroke="#e6f0ff" stroke-linejoin="round" stroke-width="3.6"/>
+  <use href="#tile" fill="none" stroke="#fff" stroke-opacity=".22" stroke-width="1.5"/>
+</svg>
