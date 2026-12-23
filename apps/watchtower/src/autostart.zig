@@ -126,11 +126,12 @@ pub const Folders = struct {
         if (mine == null) if (sys.stat(path.z(), true)) |_| return error.Unreadable else |_| {};
         const now = if (mine) |m| parse(m) else null;
         if (on) {
-            if (theirs) |t| {
+            // One that is off for everybody needs a file of the person's own that says yes.
+            if (theirs) |t| if (!parse(t).off) {
                 // Nothing of the person's own in it but the "no": the PC's counts again.
                 if (mine == null) return;
                 if (!now.?.exec or std.mem.eql(u8, try with(a, mine.?, true), try with(a, t, true))) return sys.unlink(path.z());
-            }
+            };
         }
         const from = if (mine != null and (now.?.exec or theirs == null)) mine.? else theirs orelse blk: {
             if (!std.mem.eql(u8, file, own_file) or f.own.len == 0) return error.Gone;
@@ -327,4 +328,24 @@ test "what can't be read in the folder is left out, and never written over" {
     try testing.expectEqualStrings("Big", list[0].name);
     try testing.expectEqualStrings("Notes", list[1].name);
     try testing.expectError(error.Unreadable, f.set(testing.allocator, "big.desktop", false));
+}
+
+test "one that is off for everybody can be switched on, and off again" {
+    const dir = private_file.testing_dir;
+    const root = try dir.make("watchtower-autostart-off");
+    defer dir.removeTree(root.slice()) catch {};
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const f: Folders = .{ .mine = try a.print("{s}/mine", .{root.slice()}), .others = &.{try a.print("{s}/pc", .{root.slice()})} };
+    try sys.makePath(f.others[0], 0o700);
+    try private_file.replaceQuick(try a.print("{s}/sync.desktop", .{f.others[0]}), "[Desktop Entry]\nName=Sync\nExec=sync --all\nX-GNOME-Autostart-enabled=false\n");
+    for ([_]bool{ true, false, true, false }) |on| {
+        try testing.expectEqual(!on, (try f.list(a))[0].on);
+        try f.set(testing.allocator, "sync.desktop", on);
+        const now = (try f.list(a))[0];
+        try testing.expectEqual(on, now.on);
+        try testing.expectEqualStrings("Sync", now.name);
+        try testing.expectEqualStrings("sync", now.program);
+    }
 }
