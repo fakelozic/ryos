@@ -4,5 +4,5 @@ Package {
     src: "."
     entry: "scout.main"
     caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler]
-    ffi: Ffi {}
+    ffi: Ffi { symbols: ["statx", "open", "getdents64", "read", "close", "getpid"] }
 }

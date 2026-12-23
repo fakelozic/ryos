@@ -29,7 +29,6 @@ pub const Row = struct {
 pub const Answer = struct {
     arena: std.heap.ArenaAllocator,
     id: u32 = 0,
-    fit: u32 = 0,
     micros: u32 = 0,
     rows: []const Row = &.{},
 
@@ -47,7 +46,6 @@ pub fn parse(gpa: std.mem.Allocator, given: []const u8) error{ Broken, OutOfMemo
     var r: Reader = .{ .b = bytes };
     if ((try r.take(1))[0] != 'A') return error.Broken;
     a.id = try r.int(u32);
-    a.fit = try r.int(u32);
     a.micros = try r.int(u32);
     const n = try r.int(u16);
     if (n > 1000) return error.Broken;
@@ -96,6 +94,8 @@ pub const Engine = struct {
     /// Reads the folders.
     reader: ?spawn.pid_t = null,
     reader_fd: sys.fd_t = -1,
+    /// The list as it was before.
+    before: sys.Version = .unknown,
 
     /// `beside` is the folder this program is in: the other one is there too.
     pub fn init(gpa: std.mem.Allocator, env: sys.Environ, beside: []const u8) !Engine {
@@ -147,6 +147,7 @@ pub const Engine = struct {
         if (e.reader != null) return;
         const home = sys.Path.from(e.home) catch return;
         const p = e.program.z();
+        e.before = sys.versionAt(e.names.z());
         const pid = spawn.spawn(p, &.{ p, "refresh", home.z(), e.names.z() }, .{ .environ = e.env, .own_session = true }) catch return;
         // Whatever else the PC does comes first.
         _ = linux.syscall3(.setpriority, 0, @intCast(pid), 10);
@@ -154,14 +155,14 @@ pub const Engine = struct {
         e.reader_fd = spawn.exitFd(pid) catch -1;
     }
 
-    /// The reader may have ended. True when there are new names.
+    /// The reader may have ended. True when there are new names. It leaves the list alone when nothing has changed.
     pub fn reap(e: *Engine) bool {
         const pid = e.reader orelse return false;
         const exit = (spawn.tryWait(pid) catch return false) orelse return false;
         if (e.reader_fd >= 0) sys.close(e.reader_fd);
         e.reader_fd = -1;
         e.reader = null;
-        if (!exit.success()) return false;
+        if (!exit.success() or e.before.same(sys.versionAt(e.names.z()))) return false;
         e.send('R', "");
         return true;
     }
@@ -248,7 +249,7 @@ test "an answer is read, and a broken one refused wherever it is broken" {
     defer w.deinit();
     const o = &w.writer;
     try o.writeByte('A');
-    for ([_]u32{ 7, 1200, 850 }) |v| try o.writeInt(u32, v, .little);
+    for ([_]u32{ 7, 850 }) |v| try o.writeInt(u32, v, .little);
     try o.writeInt(u16, 2, .little);
     for ([_][3][]const u8{ .{ "/a/x.desktop", "X", "x" }, .{ "/a/b \xff", "b \xff", "" } }, 0..) |t, i| {
         try o.writeByte(@intCast(i * 2));
@@ -263,7 +264,7 @@ test "an answer is read, and a broken one refused wherever it is broken" {
     var a = try parse(testing.allocator, b);
     defer a.deinit();
     try testing.expectEqual(7, a.id);
-    try testing.expectEqual(1200, a.fit);
+    try testing.expectEqual(850, a.micros);
     try testing.expectEqual(2, a.rows.len);
     try testing.expectEqual(.app, a.rows[0].kind);
     try testing.expectEqualStrings("x", a.rows[0].icon);

@@ -1,19 +1,25 @@
 /// The file with all names, `~/.cache/scout/names`.
 ///
-///   header   64 bytes: magic, folders, bytes of names, entries, length of the root's path
+///   header   64 bytes: magic, folders, bytes of names, length of the root's path, and a number
+///            for the places that were left out
 ///   root     the path everything is below, without a "/" at its end, filled up to 8 bytes
-///   folders  16 bytes each, a folder always after the one it is in
+///   folders  16 bytes each, by depth, then by flags, then as the folders they are in
 ///   names    for each folder in turn what is in it: one byte that says what it is, then its name
-///   end      64 zero bytes, so that a search may read a little too far
+///   gap      128 zero bytes, so that a search may read a little too far
+///   stamps   8 bytes for each folder: what tells whether it changed since. 0 when that isn't sure
+///   sum      8 bytes over all before it
 ///
 /// The byte before a name is "/" for a folder and 0 for anything else. Neither can be part of a
 /// name, so the names need no lengths, and a search finds where one starts.
+///
+/// What is good for the same search is together: a search starts with the best places, and most of
+/// the time it can leave the last ones out.
 namespace scout
 
-pub const MAGIC: [u8; 8] = b"SCOUT02\n"
+pub const MAGIC: [u8; 8] = b"SCOUT03\n"
 pub const HEADER: u64 = 64
 pub const FOLDER: u64 = 16
-pub const PAD: u64 = 64
+pub const PAD: u64 = 128
 
 /// Below a folder that holds a project (it has a ".git").
 pub const IN_PROJECT: u8 = 1
@@ -21,6 +27,10 @@ pub const IN_PROJECT: u8 = 1
 pub const LOW: u8 = 2
 /// Below `~/.config`.
 pub const SETTINGS: u8 = 4
+/// It holds the ".git" itself.
+pub const PROJECT: u8 = 8
+/// Those that count in a search.
+pub const PLACE: u8 = 7
 
 /// Where the parts of the file are. All checked by `Layout.of`, so later reads stay inside.
 @derive(Copy)
@@ -30,7 +40,7 @@ pub struct Layout {
     folders_at: u64,
     names_at: u64,
     names_len: u64,
-    entries: u64,
+    left_out: u64,
 }
 
 @derive(Copy)
@@ -48,19 +58,18 @@ pub struct Folder {
 pub fn padded(n: u64) -> u64 { (n + 7) / 8 * 8 }
 
 pub fn Layout.of(b: [u8]) -> Option<Layout> {
-    if b.len() < HEADER + PAD { return .None }
-    for i in 0..8 {
-        if b[i] != MAGIC[i] { return .None }
-    }
+    if b.len() < HEADER + PAD || !b.starts_with(MAGIC) { return .None }
     let folders = std.bytes.load_u64_le(b, 8)
     let names_len = std.bytes.load_u64_le(b, 16)
-    let entries = std.bytes.load_u64_le(b, 24)
-    let root_len = std.bytes.load_u64_le(b, 32)
+    let root_len = std.bytes.load_u64_le(b, 24)
     if folders == 0 || folders > 0xffff_ffff || names_len > 0xffff_ffff || root_len > 4096 { return .None }
     let folders_at = HEADER + padded(root_len)
     let names_at = folders_at + folders * FOLDER
-    if names_at + names_len + PAD != b.len() { return .None }
-    let l = Layout { root_len, folders, folders_at, names_at, names_len, entries }
+    if names_at + names_len + PAD + (folders + 1) * 8 != b.len() { return .None }
+    // A search goes back to the byte before a name, and on to the one behind it.
+    if names_len > 0 && b[names_at] != 0 && b[names_at] != '/' { return .None }
+    for x in b[names_at + names_len..names_at + names_len + PAD] { if x != 0 { return .None } }
+    let l = Layout { root_len, folders, folders_at, names_at, names_len, left_out: std.bytes.load_u64_le(b, 32) }
     let before: u64 = 0
     for i in 0..folders {
         let f = l.folder(b, i)
@@ -74,40 +83,125 @@ pub fn Layout.of(b: [u8]) -> Option<Layout> {
 @inline
 pub fn Layout.folder(l: Layout, b: [u8], i: u64) -> Folder {
     let at = l.folders_at + i * FOLDER
-    let more = std.bytes.load_u32_le(b, at + 12)
+    let r = b[at..at + FOLDER]
     Folder {
-        start: std.bytes.load_u32_le(b, at).to_u64(),
-        parent: std.bytes.load_u32_le(b, at + 4).to_u64(),
-        name: std.bytes.load_u32_le(b, at + 8).to_u64(),
-        name_len: (more & 0xff).to_u64(),
-        depth: (more >> 8).to_u8(),
-        flags: (more >> 16).to_u8(),
+        start: std.bytes.load_u32_le(r, 0).to_u64(),
+        parent: std.bytes.load_u32_le(r, 4).to_u64(),
+        name: std.bytes.load_u32_le(r, 8).to_u64(),
+        name_len: r[12].to_u64(),
+        depth: r[13],
+        flags: r[14],
     }
 }
 
-/// Where the entries of folder `i` end.
+/// Where the entries of folder `i` start, and for the one after the last where they end.
 @inline
-pub fn Layout.end(l: Layout, b: [u8], i: u64) -> u64 {
-    if i + 1 < l.folders { std.bytes.load_u32_le(b, l.folders_at + (i + 1) * FOLDER).to_u64() } else { l.names_len }
+pub fn Layout.start(l: Layout, b: [u8], i: u64) -> u64 {
+    if i < l.folders { std.bytes.load_u32_le(b, l.folders_at + i * FOLDER).to_u64() } else { l.names_len }
+}
+
+/// Which folder the entry at `at` is in.
+pub fn Layout.folder_of(l: Layout, b: [u8], at: u64) -> u64 {
+    let from: u64 = 0
+    let to = l.folders
+    while to - from > 1 {
+        let mid = (from + to) / 2
+        if l.start(b, mid) <= at { from = mid } else { to = mid }
+    }
+    from
+}
+
+pub fn Layout.stamp(l: Layout, b: [u8], i: u64) -> u64 { std.bytes.load_u64_le(b, l.names_at + l.names_len + PAD + i * 8) }
+
+/// Whether the file is as it was written.
+pub fn is_whole(b: [u8]) -> bool {
+    let s = Sum.new()
+    s.add(b[0..b.len() - 8])
+    s.done() == std.bytes.load_u64_le(b, b.len() - 8)
 }
 
 pub fn Layout.root(l: Layout, b: [u8]) -> [u8] { b[HEADER..HEADER + l.root_len] }
 
-/// Adds the full path of folder `i` to `out`.
-pub fn Layout.path_into(l: Layout, b: [u8], i: u64, mut out: std.bytes.Bytes) {
-    let chain: Vec<u64> = []
+@inline
+pub fn Layout.name_of(l: Layout, b: [u8], f: Folder) -> [u8] { b[l.names_at + f.name..l.names_at + f.name + f.name_len] }
+
+/// The entry whose first byte is at `at`, counted from the first name: its name.
+pub fn Layout.name_at(l: Layout, b: [u8], at: u64) -> [u8] {
+    let from = l.names_at + at + 1
+    b[from..std.bytes.find_byte2(b, from, l.names_at + l.names_len, 0, '/')]
+}
+
+/// Adds the full path of `name` in folder `i` to `out`.
+pub fn Layout.path_into(l: Layout, b: [u8], i: u64, name: [u8], mut out: std.bytes.Bytes) {
+    let len = l.root_len + 1 + name.len()
     let at = i
     while at != 0 {
-        chain.push(at)
-        at = l.folder(b, at).parent
+        let f = l.folder(b, at)
+        len += 1 + f.name_len
+        at = f.parent
     }
+    // From its end to its front.
+    let to = out.len() + len
     out.push_bytes(l.root(b))
-    let k = chain.len()
-    while k > 0 {
-        k -= 1
-        let f = l.folder(b, chain[k])
-        let from = l.names_at + f.name
-        out.push_byte('/')
-        out.push_bytes(b[from..from + f.name_len])
+    out.resize(to, '/')
+    let last = name
+    at = i
+    loop {
+        to -= last.len()
+        out.copy_from_slice(to, last, 0, last.len())
+        to -= 1
+        if at == 0 { break }
+        let f = l.folder(b, at)
+        last = l.name_of(b, f)
+        at = f.parent
     }
+}
+
+/// A number over many bytes that is another one when any of them changes. All pieces but the last
+/// have to be a multiple of 32 bytes long.
+@derive(Copy)
+pub struct Sum {
+    lanes: [u64; 4],
+    len: u64,
+}
+
+priv const BY: u64 = 0x9e37_79b9_7f4a_7c15
+
+pub fn Sum.new() -> Sum { Sum { lanes: [1, 2, 3, 4], len: 0 } }
+
+@overflow(wrap)
+pub fn Sum.add(mut s: Sum, b: [u8]) {
+    let h0 = s.lanes[0]
+    let h1 = s.lanes[1]
+    let h2 = s.lanes[2]
+    let h3 = s.lanes[3]
+    let at: u64 = 0
+    while b.len() - at >= 32 {
+        let r = b[at..at + 32]
+        h0 = (h0 ^ std.bytes.load_u64_le(r, 0)) * BY
+        h1 = (h1 ^ std.bytes.load_u64_le(r, 8)) * BY
+        h2 = (h2 ^ std.bytes.load_u64_le(r, 16)) * BY
+        h3 = (h3 ^ std.bytes.load_u64_le(r, 24)) * BY
+        at += 32
+    }
+    s.lanes = [h0, h1, h2, h3]
+    s.len += at
+    if at < b.len() {
+        let last: [u8; 32] = [0; 32]
+        for i in at..b.len() { last[i - at] = b[i] }
+        s.add(last)
+        s.len = s.len - 32 + (b.len() - at)
+    }
+}
+
+@overflow(wrap)
+pub fn Sum.done(s: Sum) -> u64 {
+    let x = s.len
+    for h in s.lanes { x = (x ^ h ^ (h >> 32)) * BY }
+    x ^ (x >> 32)
+}
+
+/// The file, or nothing when it can't be read.
+pub fn mapped(path: str) -> std.ReadMap needs { std.sys.Fs } {
+    try { std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(path))? } catch { std.sys.IoError { .. } => std.ReadMap.empty() }
 }

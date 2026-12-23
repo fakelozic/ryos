@@ -51,6 +51,7 @@ pub const FRONT: i32 = 70
 pub const FULL_WORD: i32 = 60
 pub const WORD_FRONT: i32 = 50
 pub const INSIDE: i32 = 20
+pub const LETTER_INSIDE: i32 = 5
 /// Only in the name of a folder it is in.
 pub const ABOVE: i32 = 15
 /// All of the name of a folder it is in.
@@ -75,6 +76,15 @@ pub fn starts(b: [u8], from: u64, p: u64) -> bool {
     digit(x) != digit(y)
 }
 
+/// Whether `word` is at `at`.
+@inline
+pub fn same(b: [u8], at: u64, word: [u8]) -> bool {
+    for i in 0..word.len() {
+        if small(b[at + i]) != word[i] { return false }
+    }
+    true
+}
+
 /// The best place of `word` in the name `b[from..to]`, 0 when it isn't there.
 pub fn place(b: [u8], from: u64, to: u64, word: [u8]) -> i32 {
     let n = word.len()
@@ -84,21 +94,16 @@ pub fn place(b: [u8], from: u64, to: u64, word: [u8]) -> i32 {
     let last = to - n
     let p = from
     while p <= last {
-        if small(b[p]) == c0 {
-            let same = for k in 1..n {
-                if small(b[p + k]) != word[k] { break false }
-            } else { true }
-            if same {
-                let e = p + n
-                let ends = e == to || (!letter(b[e]) && !digit(b[e]))
-                let got = if p == from {
-                    if e == to || (b[e] == '.' && std.bytes.find_byte(b, e + 1, to, '.') == to) { WHOLE } else if ends { FIRST_WORD } else { FRONT }
-                } else if starts(b, from, p) {
-                    if ends { FULL_WORD } else { WORD_FRONT }
-                } else { if n == 1 { 5 } else { INSIDE } }
-                if got > best { best = got }
-                if best >= FRONT { return best }
-            }
+        if small(b[p]) == c0 && same(b, p, word) {
+            let e = p + n
+            let ends = e == to || (!letter(b[e]) && !digit(b[e]))
+            let got = if p == from {
+                if e == to || (b[e] == '.' && std.bytes.find_byte(b, e + 1, to, '.') == to) { WHOLE } else if ends { FIRST_WORD } else { FRONT }
+            } else if starts(b, from, p) {
+                if ends { FULL_WORD } else { WORD_FRONT }
+            } else { if n == 1 { LETTER_INSIDE } else { INSIDE } }
+            if got > best { best = got }
+            if best >= FRONT { return best }
         }
         p += 1
     }

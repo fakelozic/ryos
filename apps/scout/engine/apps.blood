@@ -11,12 +11,6 @@ pub struct App {
     program: std.bytes.Bytes,
 }
 
-priv fn copy(b: [u8]) -> std.bytes.Bytes {
-    let out = std.bytes.Bytes.with_capacity(b.len())
-    out.push_bytes(b)
-    out
-}
-
 /// Whether a ";" list holds one of the desktops in `mine` (a ":" list).
 priv fn lists(list: [u8], mine: [u8]) -> bool {
     let from: u64 = 0
@@ -89,33 +83,66 @@ pub fn App.parse(path: [u8], text: [u8], desktop: [u8]) -> Option<App> {
     if is_app && runs && a.name.len() > 0 { .Some(a) } else { .None }
 }
 
-priv fn read_dir(dir: str, prefix: str, desktop: str, deep: u64, mut seen: Set<str>, mut out: Vec<App>) needs { std.sys.Fs } {
-    let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => return }
-    let buf = std.bytes.Bytes.new()
-    for e in entries {
-        let full = "$dir/${e.name}"
-        if !e.name.ends_with(".desktop") {
-            if e.kind is .Dir && deep < 3 { read_dir(full, "$prefix${e.name}-", desktop, deep + 1, mut seen, mut out) }
+priv fn glued(a: [u8], b: [u8], c: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(a.len() + b.len() + c.len() + 1)
+    out.push_bytes(a)
+    out.push_bytes(b)
+    out.push_bytes(c)
+    out
+}
+
+/// Finds the files below `dir`, each with a 0 behind its path.
+priv fn find_apps(dir: [u8], prefix: [u8], deep: u64, mut seen: Set<Vec<u8>>, mut out: Vec<Vec<u8>>) needs { Disk } {
+    let fd = Disk.open(glued(dir, "", b"\0"), O_FOLDER, 0)
+    if fd < 0 { return }
+    let e = Entries.new()
+    while e.next(fd) {
+        let name = e.buf.view_range(e.from, e.to)
+        if !name.ends_with(".desktop") {
+            if deep < 3 && e.folder { find_apps(glued(dir, "/", name), glued(prefix, name, "-"), deep + 1, mut seen, mut out) }
             continue
         }
         // The first one found counts, even when all it says is that the app is hidden.
-        if !seen.insert("$prefix${e.name}") { continue }
-        buf.clear()
-        let ok = try { std.sys.Fs.read_into(full, mut buf)?; true } catch { std.sys.IoError { .. } => false }
-        if ok && App.parse(full, buf.view_of(), desktop) is .Some(a) { out.push(move a) }
+        if seen.insert(glued(prefix, name, "")) { out.push(glued(dir, "/", e.buf.view_range(e.from, e.to + 1))) }
     }
+    let _ = Disk.close(fd)
 }
 
-pub fn read_apps() -> Vec<App> needs { std.sys.Fs, std.sys.Env } {
-    let out: Vec<App> = []
-    let seen: Set<str> = []
+/// The app in the file `path`; none when it is hidden, or no such file.
+priv fn read_app(path: [u8], desktop: str) -> Option<App> needs { Disk } {
+    let fd = Disk.open(path, std.os.O_NONBLOCK | std.os.O_CLOEXEC, 0)
+    if fd < 0 { return .None }
+    defer { let _ = Disk.close(fd) }
+    let text = std.bytes.Bytes.new()
+    let len: u64 = 0
+    loop {
+        text.resize(len + (16 << 10), 0)
+        let n = Disk.read(fd, mut text.slice_mut(len, len + (16 << 10)))
+        if n < 0 || len > (1 << 20) { return .None }
+        if n == 0 { break }
+        len += n.to_u64()
+    }
+    App.parse(path[0..path.len() - 1], text.view_range(0, len), desktop)
+}
+
+pub fn read_apps() -> Vec<App> needs { Disk, std.sys.Env, std.tasks.Tasks } {
+    let files: Vec<Vec<u8>> = []
+    let seen: Set<Vec<u8>> = []
     let desktop = std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? ""
     let home = std.sys.Env.var("HOME") ?? ""
     let own = std.sys.Env.var("XDG_DATA_HOME") ?? "$home/.local/share"
     let others = std.sys.Env.var("XDG_DATA_DIRS") ?? "/usr/local/share:/usr/share"
-    read_dir("$own/applications", "", desktop, 0, mut seen, mut out)
+    find_apps("$own/applications", "", 0, mut seen, mut files)
     for dir in others.split(":") {
-        if dir.len() > 0 { read_dir(std.path.normalize("$dir/applications"), "", desktop, 0, mut seen, mut out) }
+        let end = dir.len()
+        while end > 0 && dir.byte(end - 1) == '/' { end -= 1 }
+        if dir.len() > 0 { find_apps("${dir[0..end]}/applications", "", 0, mut seen, mut files) }
+    }
+    // Several at a time: that is most of what a start takes.
+    let read = std.tasks.par_map_dynamic(files, 8) { f => read_app(f, desktop) }
+    let out: Vec<App> = []
+    for a in move read {
+        if move a is .Some(x) { out.push(move x) }
     }
     out
 }
@@ -126,19 +153,17 @@ pub fn App.score(a: App, w: Words, slips: bool) -> i32 {
     let sum: i32 = 0
     for i in 0..w.count() {
         let word = w.at(i)
-        let got = place(a.name.view_of(), 0, a.name.len(), word)
+        let got = place(a.name, 0, a.name.len(), word)
         // One letter in the middle of a name says nothing.
         if got < INSIDE { got = 0 }
         if got < FRONT {
-            if initials(a.name.view_of(), word) { got = std.num.max(got, 65) }
-            let second = place(a.generic.view_of(), 0, a.generic.len(), word)
-            if second >= WORD_FRONT { got = std.num.max(got, 45) }
-            let third = place(a.words.view_of(), 0, a.words.len(), word)
+            if initials(a.name, word) { got = std.num.max(got, 65) }
+            if place(a.generic, 0, a.generic.len(), word) >= WORD_FRONT { got = std.num.max(got, 45) }
+            let third = place(a.words, 0, a.words.len(), word)
             if third >= WORD_FRONT { got = std.num.max(got, if third >= FULL_WORD { 42 } else { 30 }) }
-            let fourth = place(a.program.view_of(), 0, a.program.len(), word)
-            if fourth >= FRONT { got = std.num.max(got, 50) }
+            if place(a.program, 0, a.program.len(), word) >= FRONT { got = std.num.max(got, 50) }
         }
-        if got == 0 && slips && slip(a.name.view_of(), word) { got = 40 }
+        if got == 0 && slips && slip(a.name, word) { got = 40 }
         if got == 0 { return 0 }
         sum += got
     }

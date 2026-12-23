@@ -3,20 +3,14 @@ namespace scout
 priv fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("scout-engine: $text") }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.os.Libc, Disk, std.tasks.PoolTasks } {
         let args = std.os.args()
         if args.len() == 3 && args[0] == "refresh" {
             let t0 = std.perf.now_ns()
             let mounts = std.bytes.Bytes.new()
             let _ = try std.sys.Fs.read_into("/proc/self/mounts", mut mounts)
-            let parts = read_all(args[1], far_places(mounts.view_of(), args[1]))
-            let t1 = std.perf.now_ns()
-            let .Some(b) = joined(args[1], parts) else { say("nothing to write"); return 1 }
-            let t2 = std.perf.now_ns()
-            let ok = try { std.sys.Fs.write_atomic(args[2], b.view_of())?; true } catch { std.sys.IoError { .. } => false }
-            let t3 = std.perf.now_ns()
-            let n = if Layout.of(b.view_of()) is .Some(l) { l.entries } else { 0 }
-            say("$n entries, ${b.len()} bytes, read ${(t1 - t0) / 1000} us, joined ${(t2 - t1) / 1000} us, written ${(t3 - t2) / 1000} us, $ok")
+            let wrote = try { refresh(args[1], far_places(mounts, args[1]), args[2])? } catch { std.os.Errno { .. } => return 1 }
+            say("${if wrote { "written" } else { "the same" }}, ${(std.perf.now_ns() - t0) / 1000} us")
             0
         } else if args.len() == 3 && args[0] == "serve" {
             serve(args[1], args[2])

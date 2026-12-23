@@ -1,184 +1,354 @@
-/// Looks through all names on all cores and keeps the best.
+/// Looks through the names on all cores and keeps the best.
 namespace scout
 
-/// How many of each part, and of all together, are looked at more closely.
+/// How many are looked at more closely.
 priv const KEEP: u64 = 96
-priv const PARTS: u64 = 48
+/// About as many parts as this are done one by one, each by whoever is free.
+priv const PARTS: u64 = 64
 
-/// One entry that fits. `at` is where its first byte (the one before the name) is in the file.
+/// One entry that fits. The better one is the greater number: first its score, then how early in
+/// the file it is.
 @derive(Copy)
-pub struct Hit {
-    score: i32,
-    at: u64,
-    folder: u64,
-}
+pub struct Hit { n: i64 }
 
-pub struct Top {
-    rows: Vec<Hit>,
-    floor: i32,
-    count: u64,
-}
+priv const NO_HIT: i64 = std.i64.MIN
 
-priv fn better(a: Hit, b: Hit) -> Ordering {
-    if a.score != b.score { b.score.cmp(a.score) } else { a.at.cmp(b.at) }
-}
-
-pub fn Top.new() -> Top { Top { rows: Vec.with_capacity(KEEP * 2), floor: std.i32.MIN, count: 0 } }
-
-pub fn Top.cut(mut t: Top) {
-    t.rows.sort_by { a, b => better(a, b) }
-    if t.rows.len() >= KEEP {
-        t.rows.truncate(KEEP)
-        t.floor = t.rows[KEEP - 1].score
-    }
-}
-
-/// Names come in order, so a later one that is only as good can't get in.
 @inline
-pub fn Top.add(mut t: Top, h: Hit) {
-    t.count += 1
-    if h.score <= t.floor { return }
-    t.rows.push(h)
-    if t.rows.len() == KEEP * 2 { t.cut() }
+priv fn Hit.of(points: i32, place: u64) -> Hit { Hit { n: points.to_i64() * 0x1_0000_0000 + (0xffff_ffff - place.to_i64()) } }
+
+@inline
+pub fn Hit.score(h: Hit) -> i32 { score_of(h.n) }
+
+/// Where its first byte (the one before the name) is, counted from the first name.
+@inline
+pub fn Hit.at(h: Hit) -> u64 { (0xffff_ffff - (h.n & 0xffff_ffff)).to_u64() }
+
+@inline
+priv fn score_of(n: i64) -> i32 { (n >> 32).to_i32() }
+
+/// Folders that are next to each other and equally good places.
+@derive(Copy)
+priv struct Block {
+    first: u64,
+    last: u64,
+    /// What being there adds to a score.
+    weight: i32,
 }
 
-/// What the place it is in and its length take away.
-pub fn weight(name_len: u64, first: u8, folder: Folder, is_folder: bool, dotted: bool) -> i32 {
-    let deep = if folder.depth > 10 { 10 } else { folder.depth.to_i32() }
-    let long = if name_len > 60 { 30 } else { (name_len / 2).to_i32() }
-    let s = 0 - deep * 12 - long
-    if (folder.flags & IN_PROJECT) != 0 { s -= 10 }
-    if (folder.flags & LOW) != 0 { s -= 120 }
-    if (folder.flags & SETTINGS) != 0 { s -= 50 }
-    if first == '.' && !dotted { s -= 80 }
-    if is_folder { s += 25 }
+/// The names, ready to be searched.
+pub struct Names {
+    l: Layout,
+    /// The best places first.
+    parts: Vec<Block>,
+}
+
+pub fn Names.of(b: [u8]) -> Option<Names> {
+    let .Some(l) = Layout.of(b) else { return .None }
+    let most = l.names_len / PARTS + 1
+    let parts: Vec<Block> = []
+    let from: u64 = 0
+    let last = Block { first: 0, last: 0, weight: 0 }
+    for i in 0..l.folders {
+        let f = l.folder(b, i)
+        let w = weight(f)
+        if i > 0 && w == last.weight && f.start - from < most { continue }
+        if i > 0 { parts.push(Block { last: i, ..last }) }
+        last = Block { first: i, last: 0, weight: w }
+        from = f.start
+    }
+    parts.push(Block { last: l.folders, ..last })
+    parts.sort_unstable_by { a, z => if a.weight != z.weight { z.weight.cmp(a.weight) } else { a.first.cmp(z.first) } }
+    .Some(Names { l, parts })
+}
+
+priv fn weight(f: Folder) -> i32 {
+    let s = std.num.min(f.depth, 10).to_i32() * -12
+    if (f.flags & IN_PROJECT) != 0 { s -= 10 }
+    if (f.flags & LOW) != 0 { s -= 120 }
+    if (f.flags & SETTINGS) != 0 { s -= 50 }
+    s
+}
+
+/// A folder goes before a file.
+priv const IS_FOLDER: i32 = 25
+
+/// What a name's length and first letter take away.
+@inline
+priv fn manner(name: [u8], dotted: bool) -> i32 {
+    let s: i32 = if name.len() > 60 { -30 } else { 0 - (name.len() / 2).to_i32() }
+    if name.len() > 0 && name[0] == '.' && !dotted { s -= 80 }
     s
 }
 
 /// The words found, brought to 0..400.
 pub fn worth(sum: i32, words: u64) -> i32 { sum * 4 / words.to_i32() }
 
-/// For each folder, which words are in its name or the names above it; in the high half those
-/// that are all of such a name.
-priv fn above(b: [u8], l: Layout, w: Words, cuts: Vec<u64>, parts: Vec<u64>) -> Vec<u16> needs { std.tasks.Tasks } {
-    let own = std.tasks.par_map_dynamic(parts, 1) { p =>
-        let some: Vec<(u32, u16)> = []
-        for i in cuts[p]..cuts[p + 1] {
-            if i == 0 { continue }
-            let f = l.folder(b, i)
-            let from = l.names_at + f.name
-            let bits: u16 = 0
-            for k in 0..w.count() {
-                let got = place(b, from, from + f.name_len, w.at(k))
-                if got > 0 { bits = bits | (1u16 << k.to_u16()) }
-                if got == WHOLE { bits = bits | (256u16 << k.to_u16()) }
-            }
-            if bits != 0 { some.push((i.to_u32(), bits)) }
+/// The most that the words can be worth. Only one can be at a name's front, unless another begins
+/// with it.
+priv fn most(w: Words) -> i32 {
+    let n = w.count()
+    for i in 0..n {
+        for k in 0..n {
+            if i != k && w.at(k).starts_with(w.at(i)) { return worth(WHOLE * n.to_i32(), n) }
         }
-        some
     }
+    worth(WHOLE + FULL_WORD * (n.to_i32() - 1), n)
+}
+
+/// Finds a word's first two letters and its last one, 32 places at a time.
+@derive(Copy)
+priv struct Finder {
+    c0: simd<u8, 32>,
+    c1: simd<u8, 32>,
+    c2: simd<u8, 32>,
+    // A letter's big and small form differ in one bit. Setting it lets a few signs through too;
+    // `place` looks properly.
+    bit0: simd<u8, 32>,
+    bit1: simd<u8, 32>,
+    bit2: simd<u8, 32>,
+    last: u64,
+}
+
+priv fn both(c: u8) -> simd<u8, 32> { std.simd.u8x32.splat(if c >= 'a' && c <= 'z' { 32 } else { 0 }) }
+
+priv fn Finder.of(word: [u8]) -> Finder {
+    // Names are read a little too far, so the last letter may not be far away.
+    let last = std.num.min(word.len() - 1, PAD - 65)
+    let one = word[std.num.min(last, 1)]
+    Finder {
+        c0: std.simd.u8x32.splat(word[0]), c1: std.simd.u8x32.splat(one), c2: std.simd.u8x32.splat(word[last]),
+        bit0: both(word[0]), bit1: both(one), bit2: both(word[last]), last,
+    }
+}
+
+/// How far a step of the search looks: 64 places, and from the last one to the end of the word.
+priv const VIEW: u64 = 128
+
+/// Which of 64 places the word may be at. `v` is `VIEW` long.
+@inline
+priv fn Finder.places(f: Finder, v: [u8]) -> u64 { f.half(v, 0).to_u64() | (f.half(v, 32).to_u64() << 32) }
+
+@inline
+priv fn Finder.half(f: Finder, v: [u8], at: u64) -> u32 {
+    let hits = (std.simd.u8x32.load_slice(v, at) | f.bit0) == f.c0
+    if f.last > 0 { hits = hits & ((std.simd.u8x32.load_slice(v, at + 1) | f.bit1) == f.c1) }
+    // The "&" changes nothing. It shows the compiler that this stays inside.
+    if f.last > 1 { hits = hits & ((std.simd.u8x32.load_slice(v, at + (f.last & 63)) | f.bit2) == f.c2) }
+    hits.bitmask()
+}
+
+/// Where one of the bytes before names is.
+@inline
+priv fn gaps(b: [u8], at: u64) -> u32 {
+    let v = std.simd.u8x32.load_slice(b, at)
+    ((v == std.simd.u8x32.splat(0)) | (v == std.simd.u8x32.splat('/'))).bitmask()
+}
+
+/// The best so far. An entry has to beat the last of `KEEP`, `floor`, to get in.
+priv linear struct Top {
+    rows: std.sync.Mutex<Vec<i64>>,
+    floor: std.sync.Atomic<i64>,
+}
+
+@inline
+priv fn Top.beaten(t: Top) -> i64 { t.floor.load(std.sync.Ordering.Relaxed) }
+
+/// Takes over what one thread found.
+priv fn Top.take(t: Top, mut few: Few) {
+    if few.len == 0 { return }
+    t.rows.with { mut rows =>
+        for i in 0..few.len {
+            if few.hits[i] > t.beaten() { rows.push(few.hits[i]) }
+        }
+        if rows.len() >= KEEP {
+            best_first(mut rows)
+            rows.truncate(KEEP)
+            t.floor.store(rows[KEEP - 1], std.sync.Ordering.Relaxed)
+        }
+    }
+    few.len = 0
+}
+
+priv fn best_first(mut rows: Vec<i64>) { rows.sort_unstable_by { a, z => z.cmp(a) } }
+
+/// What one thread found and hasn't told the others.
+priv struct Few {
+    hits: [i64; 32],
+    len: u64,
+}
+
+@inline
+priv fn Few.add(mut f: Few, h: Hit, t: Top) {
+    f.hits[f.len] = h.n
+    f.len += 1
+    if f.len == 32 { t.take(mut f) }
+}
+
+/// Which words are in the names of a block's folders themselves: a bit for each, and in the high
+/// half those that are all of such a name. Only the folders that have any, each in the high half
+/// of a number that has the bits in its low one.
+priv fn above(b: [u8], l: Layout, p: Block, w: Words, finders: Vec<Finder>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in std.num.max(p.first, 1)..std.num.max(p.last, 1) {
+        let f = l.folder(b, i)
+        let name = l.name_of(b, f)
+        let inside: u32 = if f.name_len < 32 { (1u32 << f.name_len.to_u32()) - 1 } else { 0xffff_ffff }
+        let bits: u64 = 0
+        for k in 0..w.count() {
+            if f.name_len <= 32 && (finders[k].half(b[l.names_at + f.name..][..VIEW], 0) & inside) == 0 { continue }
+            let got = place(name, 0, name.len(), w.at(k))
+            if got > 0 { bits = bits | (1u64 << k) }
+            if got == WHOLE { bits = bits | (256u64 << k) }
+        }
+        if bits != 0 { out.push((i << 32) | bits) }
+    }
+    out
+}
+
+/// For each folder, which words are in its name or the names above it.
+priv fn all_above(b: [u8], n: Names, w: Words, finders: Vec<Finder>) -> Vec<u16> needs { std.tasks.Tasks } {
+    let l = n.l
+    let own = std.tasks.par_map_dynamic(n.parts, 1) { p => above(b, l, p, w, finders) }
     let out: Vec<u16> = Vec.filled(l.folders, 0)
     for some in own {
-        for s in some { out[s.0.to_u64()] = s.1 }
+        for x in some { out[x >> 32] = (x & 0xffff).to_u16() }
     }
     for i in 1..l.folders { out[i] = out[i] | out[l.folder(b, i).parent] }
     out
 }
 
-/// Every entry of folders `first..last` in whose name word `wi` is, but none of the words before.
-priv fn scan(b: [u8], l: Layout, w: Words, wi: u64, masks: [u16], first: u64, last: u64, mut top: Top) {
-    let word = w.at(wi)
-    let c0 = word[0]
-    let two = word.len() > 1
-    let c1: u8 = if two { word[1] } else { 0 }
-    // A letter's big and small form differ in one bit. Setting it lets a few signs through too;
-    // `place` looks properly.
-    let bit0: u8 = if c0 >= 'a' && c0 <= 'z' { 32 } else { 0 }
-    let bit1: u8 = if c1 >= 'a' && c1 <= 'z' { 32 } else { 0 }
-    let v0 = std.simd.u8x32.splat(c0)
-    let v1 = std.simd.u8x32.splat(c1)
-    let m0 = std.simd.u8x32.splat(bit0)
-    let m1 = std.simd.u8x32.splat(bit1)
-    let zero = std.simd.u8x32.splat(0)
-    let slash = std.simd.u8x32.splat('/')
-    let all = w.all()
-    let from = l.names_at + l.folder(b, first).start
-    let to = l.names_at + l.end(b, last - 1)
-    let folder = first
-    let folder_end = l.names_at + l.end(b, first)
-    let info = l.folder(b, first)
-    let start = from
-    let done = from
-    let i = from
-    while i < to {
-        let v = std.simd.u8x32.load_slice(b, i)
-        let seps = ((v == zero) | (v == slash)).bitmask()
-        let hits = ((v | m0) == v0).bitmask()
-        if two { hits = hits & ((std.simd.u8x32.load_slice(b, i + 1) | m1) == v1).bitmask() }
+/// What one part of a search needs.
+@derive(Copy)
+priv struct Scan {
+    from: u64,
+    to: u64,
+    /// What being in this place adds to a score.
+    place: i32,
+    /// The words the entries are below, as in `above`.
+    far: u16,
+    /// The first of the words that are looked for, and the one after the last.
+    first: u64,
+    last: u64,
+}
+
+/// Looks at the entries of folders `first..last`, which are all below the words `far`.
+priv fn scan(b: [u8], l: Layout, w: Words, finders: Vec<Finder>, first: u64, last: u64, place: i32, far: u16, top: Top, mut few: Few) {
+    // One of the words that must be in the name itself, the longest. When there is none, any of
+    // the words will do.
+    let one: Option<u64> = .None
+    for k in 0..w.count() {
+        if ((far >> k.to_u16()) & 1) == 0 && w.at(k).len() > (if one is .Some(o) { w.at(o).len() } else { 0 }) { one = .Some(k) }
+    }
+    let from = l.names_at + l.start(b, first)
+    let to = l.names_at + l.start(b, last)
+    if one is .Some(k) {
+        run(b, l, w, finders, Scan { from, to, place, far, first: k, last: k + 1 }, w.at(k), top, mut few)
+    } else {
+        run(b, l, w, finders, Scan { from, to, place, far, first: 0, last: w.count() }, "", top, mut few)
+    }
+}
+
+/// `word`: the one that is looked for, or "" when there are several.
+priv fn run(b: [u8], l: Layout, w: Words, finders: Vec<Finder>, s: Scan, word: [u8], top: Top, mut few: Few) {
+    let single = w.count() == 1
+    // Points a name gets at most when it has the word elsewhere than at its front.
+    let elsewhere = FULL_WORD * 4 + IS_FOLDER + s.place
+    let some = finders[s.first..s.last]
+    let done = s.from
+    let i = s.from
+    while i < s.to {
+        let hits: u64 = 0
+        let v = b[i..i + VIEW]
+        for f in some { hits = hits | f.places(v) }
+        // Only one at a name's front is good enough.
+        if hits != 0 && single && elsewhere < score_of(top.beaten()) {
+            hits = hits & (gaps(b, i - 1).to_u64() | (gaps(b, i + 31).to_u64() << 32))
+        }
         while hits != 0 {
-            let p = hits.trailing_zeros()
-            let here = i + p.to_u64()
+            let here = i + hits.trailing_zeros()
             hits = hits & (hits - 1)
             if here < done { continue }
-            if here >= to { break }
-            let before = seps & ((1u32 << p) - 1)
-            if before != 0 { start = i + (31 - before.leading_zeros()).to_u64() }
-            let after = seps >> p
-            let end = if after != 0 { here + after.trailing_zeros().to_u64() } else { std.bytes.find_byte2(b, i + 32, to, 0, '/') }
-            if end > to { end = to }
-            // "/" is typed as a gap, so a hit is never on the byte before a name.
-            done = end
-            while start >= folder_end {
-                folder += 1
-                folder_end = l.names_at + l.end(b, folder)
-                if start < folder_end { info = l.folder(b, folder) }
+            if here >= s.to { return }
+            if here + word.len() > s.to || !same(b, here, word) { continue }
+            done = look(b, l, w, s, here, word, single, top, mut few)
+        }
+        i += 64
+    }
+}
+
+/// Looks at the name around `here`, and says from where to go on.
+@inline
+priv fn look(b: [u8], l: Layout, w: Words, s: Scan, here: u64, word: [u8], single: bool, top: Top, mut few: Few) -> u64 {
+    // There is always one: "/" is typed as a gap, so a hit is never on the byte before a name.
+    let at = here - 32
+    let g = gaps(b, at)
+    while g == 0 {
+        at -= 32
+        g = gaps(b, at)
+    }
+    let start = at + 31 - g.leading_zeros().to_u64()
+    let folder = s.place + if b[start] == '/' { IS_FOLDER } else { 0 }
+    let floor = top.beaten()
+    if single && here != start + 1 {
+        let most = if starts(b, start + 1, here) { FULL_WORD } else if word.len() == 1 { LETTER_INSIDE } else { INSIDE }
+        if most * 4 + folder < score_of(floor) { return here + 1 }
+    }
+    at = here
+    g = gaps(b, at)
+    while g == 0 {
+        at += 32
+        g = gaps(b, at)
+    }
+    let end = at + g.trailing_zeros().to_u64()
+    let found = false
+    let sum: i32 = 0
+    for k in 0..w.count() {
+        let got = place(b, start + 1, end, w.at(k))
+        if got > 0 { found = true } else {
+            if ((s.far >> k.to_u16()) & 1) == 0 { return end }
+            got = if ((s.far >> (k.to_u16() + 8)) & 1) == 1 { ABOVE_WHOLE } else { ABOVE }
+        }
+        sum += got
+    }
+    if !found { return end }
+    let h = Hit.of(worth(sum, w.count()) + folder + manner(b[start + 1..end], w.dotted), start - l.names_at)
+    if h.n > floor { few.add(h, top) }
+    end
+}
+
+/// The best entries for `w`, best first.
+pub fn best(b: [u8], n: Names, w: Words) -> Vec<Hit> needs { std.tasks.Tasks } {
+    let l = n.l
+    let finders: Vec<Finder> = []
+    for k in 0..w.count() { finders.push(Finder.of(w.at(k))) }
+    let masks: Vec<u16> = if w.count() > 1 { all_above(b, n, w, finders) } else { [] }
+    let top = Top { rows: std.sync.Mutex.new(Vec.with_capacity<i64>(KEEP * 2)), floor: std.sync.Atomic.new(NO_HIT) }
+    let next = std.sync.Atomic.new<u64>(0)
+    let highest = most(w) + IS_FOLDER
+    // Half of the threads: two on one core take turns at the memory, which costs more than it gives.
+    std.tasks.parallel_for(std.num.min(n.parts.len(), (std.tasks.Tasks.width() + 1) / 2)) { _w =>
+        let few = Few { hits: [0; 32], len: 0 }
+        loop {
+            let i = next.fetch_add(1, std.sync.Ordering.Relaxed)
+            if i >= n.parts.len() { break }
+            let p = n.parts[i]
+            // Not even the best name there would get in, nor in the parts after it.
+            if highest + p.weight < score_of(top.beaten()) { break }
+            if masks.len() == 0 { scan(b, l, w, finders, p.first, p.last, p.weight, 0, top, mut few) }
+            // Folders below the same words are done together.
+            let first = p.first
+            while masks.len() > 0 && first < p.last {
+                let m = masks[first]
+                let last = first + 1
+                while last < p.last && masks[last] == m { last += 1 }
+                scan(b, l, w, finders, first, last, p.weight, m, top, mut few)
+                first = last
             }
-            let (bits, sum) = places(b, start + 1, end, w)
-            if (bits >> wi.to_u8()) << wi.to_u8() != bits || (bits & (1u8 << wi.to_u8())) == 0 { continue }
-            let far: u16 = if masks.len() > 0 { masks[folder] } else { 0 }
-            if (bits | far.to_u8()) != all { continue }
-            let missing = all & ~bits
-            let whole = missing & (far >> 8).to_u8()
-            let score = worth(sum + missing.popcount().to_i32() * ABOVE + whole.popcount().to_i32() * (ABOVE_WHOLE - ABOVE), w.count()) + weight(end - start - 1, b[start + 1], info, b[start] == '/', w.dotted)
-            top.add(Hit { score, at: start, folder })
-        }
-        if seps != 0 { start = i + (31 - seps.leading_zeros()).to_u64() }
-        i += 32
-    }
-}
-
-/// The best entries for `w`, best first, and how many fit in all.
-pub fn best(b: [u8], l: Layout, w: Words) -> Top needs { std.tasks.Tasks } {
-    // Parts of about the same size, cut between folders.
-    let cuts: Vec<u64> = [0]
-    let step = l.names_len / PARTS + 1
-    let next = step
-    for i in 1..l.folders {
-        if l.folder(b, i).start >= next {
-            cuts.push(i)
-            next = l.folder(b, i).start + step
+            top.take(mut few)
         }
     }
-    cuts.push(l.folders)
-    let parts: Vec<u64> = Vec.with_capacity(cuts.len())
-    for i in 0..cuts.len() - 1 { parts.push(i) }
-    let masks: Vec<u16> = if w.count() > 1 { above(b, l, w, cuts, parts) } else { [] }
-    let tops = std.tasks.par_map_dynamic(parts, 1) { p =>
-        let t = Top.new()
-        for wi in 0..w.count() { scan(b, l, w, wi, masks, cuts[p], cuts[p + 1], mut t) }
-        t.cut()
-        t
-    }
-    let all = Top.new()
-    for t in tops {
-        all.count += t.count
-        for h in t.rows { all.rows.push(h) }
-    }
-    all.cut()
-    all
-}
-
-/// Where the name of the entry at `at` ends.
-pub fn name_end(b: [u8], l: Layout, at: u64) -> u64 {
-    std.bytes.find_byte2(b, at + 1, l.names_at + l.names_len, 0, '/')
+    let Top { rows, .. } = move top
+    let all = std.sync.Mutex.into_inner(move rows)
+    best_first(mut all)
+    [Hit { n: x } for x in all]
 }
