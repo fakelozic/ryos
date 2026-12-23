@@ -110,6 +110,7 @@ pub const Command = struct {
         zen,
         explore,
         files,
+        tag,
         help,
         set,
     };
@@ -1582,6 +1583,46 @@ fn pasteHere(e: *Editor, text: []const u8) !void {
     e.settle();
 }
 
+/// Puts `word` in the text as a word of its own, a step of its own to undo: where the cursor is, in Normal after
+/// the word it is on, and after a selection.
+pub fn insertWord(e: *Editor, word: []const u8) !void {
+    e.message.kind = .none;
+    e.message.len = 0;
+    e.effect = .none;
+    if (e.mode == .command) e.closePrompt();
+    defer e.keepWhole();
+    const d = e.doc;
+    var at = e.cursor;
+    if (e.selection()) |r| {
+        // Whole lines end with their line break.
+        at = if (r.end > r.start and d.byteAt(r.end - 1) == '\n') d.lineRange(d.lineOf(r.end - 1)).end else r.end;
+        if (e.mode.selects()) e.endVisual();
+    } else if (e.mode == .normal) {
+        const end = d.lineRange(d.lineOf(at)).end;
+        while (at < end and !motion.blankByte(d.byteAt(at))) at += 1;
+    }
+    e.breakInsert();
+    at = d.ceilBoundary(@min(at, d.len()));
+    const own = d.lineRange(d.lineOf(at));
+    at = @min(at, own.end);
+    const before = at > own.start and !motion.blankByte(d.byteAt(at - 1));
+    const behind = at < own.end and !motion.blankByte(d.byteAt(at));
+    const made = try std.mem.concat(e.gpa, u8, &.{ if (before) " " else "", word, if (behind) " " else "" });
+    defer e.gpa.free(made);
+    d.begin(e.cursor);
+    {
+        defer d.commit() catch unreachable;
+        try d.replace(.{ .start = at, .end = at }, made);
+        e.anchor = null;
+        e.auto_indent = null;
+        const end = at + @intFromBool(before) + word.len;
+        e.cursor = if (e.mode == .normal) d.floorBoundary(end -| 1) else d.ceilBoundary(end);
+    }
+    e.insert_start = e.spot(e.cursor);
+    e.forget();
+    e.settle();
+}
+
 /// `raw` as text a document can hold: UTF-8, `\n` line ends, no NUL (a file with one can't be opened
 /// again). What it can't hold becomes U+FFFD.
 fn clean(gpa: std.mem.Allocator, raw: []const u8) ![]u8 {
@@ -2343,6 +2384,7 @@ const app_commands = [_]struct { short: []const u8, full: []const u8, name: Comm
     .{ .short = "Z", .full = "Zen", .name = .zen },
     .{ .short = "Ex", .full = "Explore", .name = .explore },
     .{ .short = "Files", .full = "Files", .name = .files },
+    .{ .short = "ta", .full = "tag", .name = .tag, .takes = true },
     .{ .short = "h", .full = "help", .name = .help },
     .{ .short = "se", .full = "set", .name = .set, .takes = true },
 };

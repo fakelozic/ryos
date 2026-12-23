@@ -155,11 +155,13 @@ pub const Over = union(enum) {
         first: usize = 0,
         /// Under the line, when there is something to say.
         note: []const u8 = "",
+        /// Under the rows.
+        foot: []const u8 = "",
     };
     pub const Line = struct {
         icon: ?Icon = null,
         name: []const u8,
-        /// After the name, a little apart.
+        /// After the name, a little apart, as far as there is room.
         more: []const u8 = "",
         /// At the right.
         hint: []const u8 = "",
@@ -807,6 +809,9 @@ fn shade(p: *const Pen) !void {
     try p.list.box(.{ .x = 0, .y = 0, .w = p.m.width, .h = p.m.height }, .{ .fill = Color.black.withAlpha(shade_alpha) }, null);
 }
 
+/// A dialog's border and padding.
+const dialog_pad: f32 = 1 + 6;
+
 /// The reference's `#dialog`: `min(94%, 555px)` wide, 14% from the top, in the middle.
 fn dialog(p: *const Pen, h: f32) !Rect {
     const w = @min(0.94 * p.m.width, 555);
@@ -822,7 +827,7 @@ fn paintQuestion(p: *const Pen, q: *const Over.Question) !void {
     const em = p.m.small;
     const text_h = 1.3 * em;
     const row_h = 2 * 0.48 * em + text_h;
-    const pad: f32 = 6;
+    const pad = dialog_pad;
     const box = try dialog(p, 2 * pad + 2 * em + text_h + @as(f32, @floatFromInt(q.labels.len)) * row_h);
     _ = try text.addText(p.list, p.s.fonts, .{ .size = em }, box.x + pad + em, box.y + pad + em, t.muted, q.title, box.w - 2 * (pad + em));
     for (q.labels, 0..) |label, i| {
@@ -864,29 +869,31 @@ fn listRow(em: f32) f32 {
     return 2 * 0.48 * em + lineH(em);
 }
 
-/// How many lines of a list fit in the window.
+/// How many lines of a list fit in the window, with one under them.
 pub fn listRoom(m: *const Metrics) usize {
     const em = m.small;
-    const room = 0.85 * m.height - 12 - labelH(em) - 4;
-    return @intFromFloat(@max(@floor(room / listRow(em)), 1));
+    const room = 0.85 * m.height - 2 * dialog_pad - labelH(em) - 4;
+    return @intFromFloat(@max(@floor(room / listRow(em)) - 1, 1));
 }
 
+/// The line one types in, and the one under it.
 fn labelH(em: f32) f32 {
-    return 2 * 0.5 * em + lineH(em) + 0.5 * em + 1;
+    return 2 * 0.5 * em + metrics.lineHeight(em, 1.56) + 0.5 * em + 1;
 }
 
 /// A line to type in, and what it finds under it.
 fn paintList(p: *const Pen, l: *const Over.List) !void {
     const t = p.t;
     const em = p.m.small;
-    const pad: f32 = 6;
+    const pad = dialog_pad;
     const row_h = listRow(em);
     const room = listRoom(p.m);
     const shown = @min(l.rows.len - l.first, room);
     const note_h = if (l.note.len > 0) 2 * em + lineH(em) else 0;
     const label_h = labelH(em);
     const list_h = if (shown > 0) 4 + @as(f32, @floatFromInt(shown)) * row_h else 0;
-    const box = try dialog(p, 2 * pad + label_h + note_h + list_h);
+    const foot_h = if (l.foot.len > 0) row_h else 0;
+    const box = try dialog(p, 2 * pad + label_h + note_h + list_h + foot_h);
     {
         try element(p.list, .field, 0);
         const h = label_h - 0.5 * em - 1;
@@ -936,9 +943,15 @@ fn paintList(p: *const Pen, l: *const Over.List) !void {
         const hint_w = p.width(regular, size, row.hint);
         const end = r.right() - 0.9 * em - if (hint_w > 0) hint_w + em else 0;
         x += try p.put(regular, em, x, y, row_h, color, row.name, end - x);
-        if (row.more.len > 0) _ = try p.put(regular, em, x + 1.2 * em, y, row_h, if (on) t.accent else t.muted, row.more, end - x - 1.2 * em);
+        const gap = p.width(regular, em, "   ");
+        if (row.more.len > 0 and end - x > 2 * gap) _ = try p.put(regular, em, x + gap, y, row_h, color, row.more, end - x - gap);
         _ = try p.put(regular, size, r.right() - 0.9 * em - hint_w, y, row_h, t.muted, row.hint, null);
         try p.s.zone(.{ .item = @intCast(i) }, r);
+    }
+    if (l.foot.len > 0) {
+        try element(p.list, .field, 1);
+        const size = 0.93 * em;
+        _ = try p.put(regular, size, box.x + pad + 0.9 * em, y, row_h, t.muted, l.foot, box.w - 2 * (pad + 0.9 * em));
     }
 }
 

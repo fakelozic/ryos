@@ -15,6 +15,7 @@ inside scripts/window-sandbox.sh only (desk.py refuses elsewhere). The binary is
   select   drag over a word, Ctrl+C, "+p after the last line
   folder   open a folder, click two files in the tree, type in both, save; `folio` alone brings the
            tabs back with the last one in front, and Ctrl+Tab goes to the other
+  find     Ctrl+P, a word of a file nobody opened, Enter, type there, save
   outside  another program changes the open file: it is loaded again by itself, and shown
   theme    Alt+T changes the colours at once, and the next start keeps them
   idle     with a folder open and nothing happening: no wakeups and no CPU for 5 s
@@ -347,6 +348,33 @@ def folder():
     check("folder-again", right and status == 0, f"exit {status}, files {got}")
 
 
+def find():
+    """Ctrl+P, words that are in a file nobody opened, Enter: the cursor is there."""
+    base = f"{work}/find"
+    os.makedirs(f"{base}/deep/er", exist_ok=True)
+    for i in range(300):
+        with open(f"{base}/deep/n{i}.md", "w") as f:
+            f.write("some words\n" * 200)
+    with open(f"{base}/deep/er/far.md", "w") as f:
+        f.write("one\ntwo\nthe needle here\n")
+    app, (x0, y0, w, h) = start(base, "find")
+    held(CTRL, CODES["p"])
+    time.sleep(0.2)
+    type_text("needle")
+    # At once: Enter waits for what is found.
+    desk.key(ENTER)
+    time.sleep(0.6)
+    save_png(desk.shot(), f"/out/find-{which}.png")
+    desk.key(CODES["i"])
+    type_text("small ")
+    desk.key(ESC)
+    command("wq")
+    command("qa")
+    status = finish(app)
+    got = open(f"{base}/deep/er/far.md").read()
+    check("find", got == "one\ntwo\nthe small needle here\n" and status == 0, f"exit {status}, the file is {got!r}")
+
+
 def outside():
     path = f"{work}/outside.md"
     with open(path, "w") as f:
@@ -415,7 +443,7 @@ def idle():
     check("idle", a == b, f"in 5 s {b[0] - a[0]} ticks of CPU, {b[1] - a[1]} wakeups")
 
 
-for test in (typing, click, wheel, title, killed, stopped, select, folder, outside, theme, idle):
+for test in (typing, click, wheel, title, killed, stopped, select, folder, find, outside, theme, idle):
     try:
         test()
     except Exception as e:  # one broken check mustn't hide the others

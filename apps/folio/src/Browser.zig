@@ -7,8 +7,8 @@
 const std = @import("std");
 const zui = @import("zui");
 const Field = @import("Field.zig");
+const Rows = @import("Rows.zig");
 const entries = @import("workspace/entries.zig");
-const Shell = @import("view/Shell.zig");
 
 const linux = std.os.linux;
 const sys = zui.os.sys;
@@ -31,11 +31,7 @@ arena: std.heap.ArenaAllocator,
 all: std.ArrayList(Item) = .empty,
 problem: ?anyerror = null,
 /// What is listed.
-rows: std.ArrayList(Shell.Over.Line) = .empty,
-picked: usize = 0,
-first: usize = 0,
-/// How much of a line a touchpad scrolled on.
-scrolled: f32 = 0,
+rows: Rows = .{},
 
 const Item = struct { name: []const u8, kind: ?entries.Kind };
 
@@ -108,7 +104,7 @@ pub fn changed(b: *Browser) error{OutOfMemory}!void {
 
 fn read(b: *Browser) error{OutOfMemory}!void {
     b.all.clearRetainingCapacity();
-    b.rows.clearRetainingCapacity();
+    b.rows.clear();
     _ = b.arena.reset(.retain_capacity);
     b.problem = null;
     const a = b.arena.allocator();
@@ -155,24 +151,22 @@ fn read(b: *Browser) error{OutOfMemory}!void {
 /// Lists the entries that begin with `words`, then those that hold them. Hidden ones only when the words
 /// begin with a dot.
 fn narrow(b: *Browser, words: []const u8) error{OutOfMemory}!void {
-    b.rows.clearRetainingCapacity();
-    b.picked = 0;
-    b.first = 0;
+    b.rows.clear();
     if (b.problem != null) return;
-    if (b.what == .folder and words.len == 0) try b.rows.append(b.gpa, .{ .icon = .check, .name = "Open this folder" });
+    if (b.what == .folder and words.len == 0) try b.rows.items.append(b.gpa, .{ .icon = .check, .name = "Open this folder" });
     const up = words.len == 0 and b.folder.len > 1;
-    if (up) try b.rows.append(b.gpa, .{ .icon = .opened, .name = ".." });
+    if (up) try b.rows.items.append(b.gpa, .{ .icon = .opened, .name = ".." });
     for ([_]bool{ true, false }) |begins| for (b.all.items) |i| {
         if (i.name[0] == '.' and (words.len == 0 or words[0] != '.')) continue;
         const where = std.ascii.findIgnoreCase(i.name, words) orelse continue;
         if ((where == 0) != begins) continue;
-        try b.rows.append(b.gpa, .{
+        try b.rows.items.append(b.gpa, .{
             .icon = if (i.kind) |k| (if (k == .markdown) .markdown else .plain) else .folder,
             .name = i.name,
         });
     };
     // Not "..": Enter shouldn't go back where one came from.
-    if (up and b.what == .file and b.rows.items.len > 1) b.picked = 1;
+    if (up and b.what == .file and b.rows.items.items.len > 1) b.rows.picked = 1;
 }
 
 /// What there is to say when nothing is listed.
@@ -181,24 +175,13 @@ pub fn note(b: *const Browser) []const u8 {
         error.NotFound => "There is no such folder",
         else => "That folder can't be read",
     };
-    return if (b.rows.items.len == 0) "No matches" else "";
-}
-
-/// Moves the picked row, keeping it among the `room` in view.
-pub fn move(b: *Browser, by: isize, room: usize) void {
-    const n = b.rows.items.len;
-    if (n == 0) return;
-    const last: isize = @intCast(n - 1);
-    const to = @as(isize, @intCast(b.picked)) + by;
-    b.picked = @intCast(std.math.clamp(to, 0, last));
-    if (b.picked < b.first) b.first = b.picked;
-    if (b.picked >= b.first + room) b.first = b.picked + 1 - room;
+    return if (b.rows.items.items.len == 0) "No matches" else "";
 }
 
 /// Does what row `i` says.
 pub fn choose(b: *Browser, i: usize) error{OutOfMemory}!Choice {
-    if (i >= b.rows.items.len) return .none;
-    const row = b.rows.items[i];
+    if (i >= b.rows.items.items.len) return .none;
+    const row = b.rows.items.items[i];
     if (row.icon == .check) return .{ .folder = b.folder };
     const path = if (row.icon == .opened)
         try b.arena.allocator().dupe(u8, std.fs.path.dirname(b.folder) orelse "/")
@@ -226,15 +209,15 @@ test "typing a path narrows, folders open, and a file is chosen by keyboard alon
     var b: Browser = try .init(gpa, .file, home, home);
     defer b.deinit();
     try testing.expectEqualStrings("~/", b.field.text.items);
-    try testing.expectEqual(2, b.rows.items.len);
-    try testing.expectEqualStrings("notes", b.rows.items[b.picked].name);
-    try testing.expect(try b.choose(b.picked) == .none);
+    try testing.expectEqual(2, b.rows.items.items.len);
+    try testing.expectEqualStrings("notes", b.rows.items.items[b.rows.picked].name);
+    try testing.expect(try b.choose(b.rows.picked) == .none);
     try testing.expectEqualStrings("~/notes/", b.field.text.items);
     // "..", ideas, journal, scratch.txt, todo.md
-    try testing.expectEqual(5, b.rows.items.len);
+    try testing.expectEqual(5, b.rows.items.items.len);
     try b.field.insert(gpa, "TO");
     try b.changed();
-    try testing.expectEqual(1, b.rows.items.len);
+    try testing.expectEqual(1, b.rows.items.items.len);
     const file = (try b.choose(0)).file;
     try testing.expect(std.mem.endsWith(u8, file, "/home/notes/todo.md"));
     try b.field.insert(gpa, "zz");
@@ -246,15 +229,15 @@ test "typing a path narrows, folders open, and a file is chosen by keyboard alon
     // A leading dot shows hidden ones.
     try b.field.set(gpa, "~/.c");
     try b.changed();
-    try testing.expectEqualStrings(".config", b.rows.items[0].name);
+    try testing.expectEqualStrings(".config", b.rows.items.items[0].name);
 
     var f: Browser = try .init(gpa, .folder, "", home);
     defer f.deinit();
-    f.move(2, 10);
-    try testing.expectEqualStrings("notes", f.rows.items[2].name);
+    f.rows.move(2, 10);
+    try testing.expectEqualStrings("notes", f.rows.items.items[2].name);
     try testing.expect(try f.choose(2) == .none);
-    try testing.expectEqual(4, f.rows.items.len);
-    const folder = (try f.choose(f.picked)).folder;
+    try testing.expectEqual(4, f.rows.items.items.len);
+    const folder = (try f.choose(f.rows.picked)).folder;
     try testing.expect(std.mem.endsWith(u8, folder, "/home/notes"));
     // Up and back.
     try testing.expect(try f.choose(1) == .none);

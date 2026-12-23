@@ -40,6 +40,8 @@ pub const Scene = struct {
     ed: *const Editor,
     /// Something over the text has the keyboard: the cursor is hidden, as the reference does.
     covered: bool = false,
+    /// A place that was just found, marked for a moment.
+    found: ?Document.Range = null,
 };
 
 /// The faces `fonts` must hold: regular, then bold.
@@ -660,7 +662,7 @@ fn paintMarks(v: *View, list: *draw.List, s: Scene, start: usize, l: *const Line
             at = end;
         }
     };
-    if (s.ed.preview) |p| if (p.start < to and p.end > from) {
+    for ([_]?Document.Range{ s.ed.preview, s.found }) |it| if (it) |p| if (p.start < to and p.end > from) {
         try v.mark(list, l, row, p.start -| start, p.end - start, y, t.amber.withAlpha(preview_alpha));
     };
     const r = s.ed.selection() orelse return;

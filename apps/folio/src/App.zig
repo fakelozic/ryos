@@ -24,9 +24,13 @@ const core = @import("core");
 const Tab = @import("Tab.zig");
 const Recovery = @import("Recovery.zig");
 const Field = @import("Field.zig");
+const Rows = @import("Rows.zig");
 const Browser = @import("Browser.zig");
+const Finder = @import("Finder.zig");
+const Search = @import("search/Search.zig");
 const files = @import("files.zig");
 const State = @import("workspace/State.zig");
+const tags = @import("markdown/tags.zig");
 const Tree = @import("workspace/Tree.zig");
 const Watch = @import("workspace/Watch.zig");
 const View = @import("view/View.zig");
@@ -118,10 +122,20 @@ pub const Over = union(enum) {
     question: Question,
     ask: Ask,
     browse: Browser,
+    find: Finder,
 };
 
 /// Which overlay a frame shows: how many were opened before it, and how often its lines changed.
 const Seen = struct { opened: u32 = 0, lines: u32 = 0 };
+
+const Found = struct {
+    tab: u32,
+    /// Only while the text is this one.
+    version: u64,
+    place: Finder.Found,
+    /// From when it is seen; null: it isn't drawn yet.
+    until: ?u64 = null,
+};
 
 const Waiting = union(enum) {
     /// The paste of the editor in front.
@@ -132,6 +146,8 @@ const Waiting = union(enum) {
 
 /// How often the text scrolls while a selection is dragged past the editor's edge.
 const autoscroll_ns: u64 = 16 * std.time.ns_per_ms;
+/// How long the place found stays marked.
+const found_ns: u64 = 2500 * std.time.ns_per_ms;
 /// How long the pointer rests on something before a few words about it show.
 const tip_ns: u64 = 600 * std.time.ns_per_ms;
 
@@ -180,6 +196,10 @@ look_due: ?u64 = null,
 /// Copies of unsaved text (`useRecovery`), and the ones a folio before this left.
 recovery: ?Recovery = null,
 left: ?Recovery.Left = null,
+/// Looks through the notes while the finder is open.
+search: Search,
+/// The place the finder jumped to, marked for a moment.
+found: ?Found = null,
 /// There is no folder to show: one is asked for once nothing is left to offer.
 asks_folder: bool = false,
 /// A copy couldn't be written, and the person was told.
@@ -220,6 +240,10 @@ clip: ?Clip = null,
 waiting: ?Waiting = null,
 /// What was typed since, in order.
 queue: std.ArrayList(core.Input) = .empty,
+/// It is being given to the editor now.
+going_on: bool = false,
+/// The last overlay the person opened, not something in `queue`: that isn't for it.
+own_over: u32 = 0,
 /// A selection being dragged: where the pointer is, and when the text scrolls on.
 drag: ?struct { x: f32, y: f32, due: ?u64 = null } = null,
 /// The tabs as the shell draws them.
@@ -251,6 +275,7 @@ pub fn init(a: *App, gpa: std.mem.Allocator, io: Io, dir: Io.Dir, path: []const 
         .view = .init(gpa, fonts),
         .shell = .init(gpa, fonts),
         .state = .{ .gpa = gpa, .base = null },
+        .search = .init(gpa),
         .memory = .init(gpa),
     };
     errdefer {
@@ -259,12 +284,14 @@ pub fn init(a: *App, gpa: std.mem.Allocator, io: Io, dir: Io.Dir, path: []const 
         a.view.deinit();
         a.shell.deinit();
         a.memory.deinit();
+        a.search.deinit();
     }
     a.tab = try files.addTab(a, path, bytes, identity);
 }
 
 pub fn deinit(a: *App) void {
     a.closeOver();
+    a.search.deinit();
     if (a.closing) |*c| c.deinit(a.gpa);
     // Copies of text that is still unsaved stay.
     if (a.left) |*l| l.deinit();
@@ -487,10 +514,20 @@ pub fn paint(a: *App, list: *draw.List) !void {
                 .text = b.field.text.items,
                 .caret = b.field.caret,
                 .placeholder = "Path",
-                .rows = b.rows.items,
-                .picked = b.picked,
-                .first = b.first,
+                .rows = b.rows.items.items,
+                .picked = b.rows.picked,
+                .first = b.rows.first,
                 .note = b.note(),
+            } },
+            .find => |*f| .{ .list = .{
+                .text = f.field.text.items,
+                .caret = f.field.caret,
+                .placeholder = if (f.what == .notes) "Find a file, phrase or #tag" else "Insert a tag",
+                .rows = f.rows.items.items,
+                .picked = f.rows.picked,
+                .first = f.rows.first,
+                .note = f.note(),
+                .foot = f.foot(),
             } },
         },
         .hover = a.hover,
@@ -502,7 +539,7 @@ pub fn paint(a: *App, list: *draw.List) !void {
 }
 
 fn paintText(a: *App, list: *draw.List) error{OutOfMemory}!void {
-    return a.view.paint(list, .{ .doc = &a.tab.doc, .ed = &a.tab.ed, .covered = a.over != .none });
+    return a.view.paint(list, .{ .doc = &a.tab.doc, .ed = &a.tab.ed, .covered = a.over != .none, .found = a.foundHere() });
 }
 
 /// `path` with "~" for the home folder.
@@ -569,7 +606,7 @@ fn shortcut(a: *App, k: core.Input.Key) bool {
     } else if (m.super) return false else if (m.ctrl and !m.alt) switch (k.char) {
         'b' => a.toggleFiles(),
         'o' => a.browse(.file),
-        'p' => a.browse(.file),
+        'p' => a.openFinder(.notes),
         'q' => a.closeAsked(),
         'w' => if (a.shared.vim_keys) return false else a.closeTab(a.tab.id),
         'n' => if (a.shared.vim_keys) return false else a.ask(.new, ""),
@@ -579,6 +616,7 @@ fn shortcut(a: *App, k: core.Input.Key) bool {
         't' => a.nextTheme(m.shift),
         'z' => a.toggleFocus(),
         'n' => a.ask(.new, ""),
+        '#' => a.openFinder(.tag),
         else => return false,
     } else return false;
     return true;
@@ -612,15 +650,18 @@ fn dropQueue(a: *App) void {
 
 /// What was typed while a paste was on its way, up to the next one that has to wait.
 fn goOn(a: *App) void {
+    const outer = a.going_on;
+    a.going_on = true;
+    defer a.going_on = outer;
     while (a.waiting == null and !a.quit and a.queue.items.len > 0) {
         const in = a.queue.orderedRemove(0);
         defer if (in == .text) a.gpa.free(in.text);
-        if (a.over == .none) {
+        if (a.over == .none or a.seen_now.opened == a.own_over) {
             a.give(in);
         } else if (in == .text) switch (a.over) {
             // A command opened a dialog, and what came after it is for that. A question is not
             // answered by what was typed before it was seen.
-            .ask, .browse => a.overText(in.text),
+            .ask, .browse, .find => a.overText(in.text),
             else => {},
         };
     }
@@ -648,6 +689,7 @@ fn noMemory(a: *App) void {
 
 fn give(a: *App, in: core.Input) void {
     var left = in;
+    const opened = a.seen_now.opened;
     while (true) {
         const ed = &a.tab.ed;
         const got = ed.step(left) catch |err| {
@@ -662,7 +704,7 @@ fn give(a: *App, in: core.Input) void {
             .copy => |text| if (a.clip) |c| c.copy(c.ctx, text) catch |err| ed.say(.err, "The text couldn't be copied for other apps ({s})", .{@errorName(err)}),
             .paste => |p| a.paste(.{ .editor = p }),
         }
-        if (got.rest.len == 0 or a.over != .none or a.quit) break;
+        if (got.rest.len == 0 or a.seen_now.opened != opened or a.quit) break;
         left = .{ .text = got.rest };
         if (a.waiting != null) {
             // Ahead of anything else that waits: there is nothing yet.
@@ -696,7 +738,8 @@ fn command(a: *App, c: Editor.Command) void {
         } else a.say(.err, "E185: Cannot find color scheme '{s}'", .{words}),
         .zen => a.toggleFocus(),
         .explore => a.toggleFiles(),
-        .files => a.browse(.file),
+        .files => a.openFinder(.notes),
+        .tag => if (words.len == 0) a.openFinder(.tag) else a.insertTag(words),
         .help => a.openHelp(),
         .set => a.setOption(words),
     }
@@ -766,6 +809,7 @@ pub fn openOver(a: *App, over: Over) void {
     a.closeOver();
     a.over = over;
     a.seen_now.opened +%= 1;
+    if (!a.going_on) a.own_over = a.seen_now.opened;
     a.opener = a.serial;
     a.drag = null;
     a.tip = false;
@@ -779,6 +823,10 @@ pub fn closeOver(a: *App) void {
             a.gpa.free(x.problem);
         },
         .browse => |*b| b.deinit(),
+        .find => |*f| {
+            a.search.close();
+            f.deinit();
+        },
         else => {},
     }
     a.over = .none;
@@ -863,6 +911,61 @@ pub fn browse(a: *App, what: Browser.For) void {
     else if (a.home.len > 0) a.home else files.base(a, &buf);
     const b = Browser.init(a.gpa, what, a.home, from) catch return a.noMemory();
     a.openOver(.{ .browse = b });
+}
+
+/// Opens the search through all notes, or the list of their tags.
+pub fn openFinder(a: *App, what: Finder.For) void {
+    const space = files.searchSpace(a) catch return a.noMemory();
+    a.openOver(.{ .find = .init(a.gpa, what) });
+    a.search.open(space) catch |err| {
+        a.closeOver();
+        return a.say(.err, "Searching doesn't work now: {s}", .{@errorName(err)});
+    };
+    a.over.find.ask(&a.search, sys.monoNs()) catch a.noMemory();
+}
+
+/// Row `i` of the finder: goes to that place, or puts that tag in the text.
+fn pickFound(a: *App, i: usize) void {
+    const f = &a.over.find;
+    switch (f.what) {
+        .tag => {
+            if (i >= f.names.items.len) return;
+            const name = a.gpa.dupe(u8, f.names.items[i]) catch return a.noMemory();
+            defer a.gpa.free(name);
+            a.closeOver();
+            a.insertTag(name);
+        },
+        .notes => {
+            if (i >= f.hits.items.len) return;
+            // Its texts stay while the file is opened.
+            var mine = f.*;
+            a.over.find = .init(a.gpa, .notes);
+            defer mine.deinit();
+            a.closeOver();
+            files.openHit(a, &mine.hits.items[i], if (mine.old) "" else mine.words());
+        },
+    }
+}
+
+/// Puts a tag in the text. It is text like any other: undo takes it out again.
+fn insertTag(a: *App, words: []const u8) void {
+    var buf: [256]u8 = undefined;
+    const name = if (words[0] == '#') words else std.fmt.bufPrint(&buf, "#{s}", .{words}) catch words;
+    if (!tags.isTag(name)) return a.say(.err, "A tag is one word with a letter in it: #travel", .{});
+    a.tab.ed.insertWord(name) catch return a.noMemory();
+    a.after(true);
+}
+
+/// Marks a place for a moment.
+pub fn markFound(a: *App, place: Finder.Found) void {
+    a.found = .{ .tab = a.tab.id, .version = a.tab.doc.version, .place = place };
+    a.changed = true;
+}
+
+fn foundHere(a: *const App) ?core.Document.Range {
+    const f = a.found orelse return null;
+    if (f.tab != a.tab.id or f.version != a.tab.doc.version) return null;
+    return .{ .start = f.place.start, .end = f.place.end };
 }
 
 fn askPlaceholder(what: Ask.What) []const u8 {
@@ -972,26 +1075,45 @@ fn overKey(a: *App, k: *const input.KeyEvent) void {
         .browse => |*b| {
             if (ctrl and in.char == 'o') return a.dismiss();
             if (ctrl and in.char == 'v') return a.pasteField();
-            const room = Shell.listRoom(&a.view.m);
-            if (in.named) |n| if (!in.mods.alt and !in.mods.super) switch (n) {
-                .up => return a.moveList(b, -1, room),
-                .down => return a.moveList(b, 1, room),
-                .page_up => return a.moveList(b, -@as(isize, @intCast(room)), room),
-                .page_down => return a.moveList(b, @intCast(room), room),
-                .enter => return a.pick(b.picked),
-                // Tab goes into what is picked, as in a shell.
-                .tab => return a.pick(b.picked),
-                else => {},
-            };
+            if (a.moveRows(&b.rows, in)) return;
+            // Tab goes into what is picked, as in a shell.
+            if (plain and (in.named == .enter or in.named == .tab)) return a.pick(b.rows.picked);
             if (b.field.key(in)) a.fieldChanged();
+            a.changed = true;
+        },
+        .find => |*f| {
+            if (ctrl and in.char == 'p' and f.what == .notes) return a.dismiss();
+            if (alt and in.char == '#' and f.what == .tag) return a.dismiss();
+            if (ctrl and in.char == 'v') return a.pasteField();
+            if (a.moveRows(&f.rows, in)) {
+                f.enter = false;
+                return;
+            }
+            if (plain and in.named == .enter) {
+                // Not what was found for the words before these.
+                if (f.old) f.enter = true else a.pick(f.rows.picked);
+                return;
+            }
+            if (f.field.key(in)) a.fieldChanged();
             a.changed = true;
         },
     }
 }
 
-fn moveList(a: *App, b: *Browser, by: isize, room: usize) void {
-    b.move(by, room);
+/// Up, Down and the page keys in a list. False for any other key.
+fn moveRows(a: *App, rows: *Rows, in: core.Input.Key) bool {
+    if (in.mods.alt or in.mods.super) return false;
+    const room = Shell.listRoom(&a.view.m);
+    const page: isize = @intCast(room);
+    rows.move(switch (in.named orelse return false) {
+        .up => -1,
+        .down => 1,
+        .page_up => -page,
+        .page_down => page,
+        else => return false,
+    }, room);
     a.changed = true;
+    return true;
 }
 
 fn pasteField(a: *App) void {
@@ -1019,6 +1141,7 @@ fn overText(a: *App, words: []const u8) void {
     switch (a.over) {
         .ask => |*x| x.field.insert(a.gpa, words) catch return a.noMemory(),
         .browse => |*b| b.field.insert(a.gpa, words) catch return a.noMemory(),
+        .find => |*f| f.field.insert(a.gpa, words) catch return a.noMemory(),
         else => return,
     }
     a.fieldChanged();
@@ -1031,6 +1154,7 @@ fn fieldChanged(a: *App) void {
             x.problem = "";
         },
         .browse => |*b| b.changed() catch a.noMemory(),
+        .find => |*f| f.ask(&a.search, sys.monoNs()) catch a.noMemory(),
         else => {},
     }
     a.linesChanged();
@@ -1093,6 +1217,7 @@ fn pick(a: *App, i: usize) void {
             a.closeOver();
             if (got == .file) _ = a.openFile(path) else files.changeFolder(a, path);
         },
+        .find => a.pickFound(i),
         .none, .help, .ask => {},
     }
 }
@@ -1108,6 +1233,12 @@ pub fn answer(a: *App, choice: Choice) void {
 
 /// Enter in a dialog that asks for a name.
 fn submit(a: *App) void {
+    // What was typed before the dialog comes first. It may close the window or go to another text: the name was
+    // not meant for that.
+    const about = a.tab.id;
+    a.finishPaste();
+    if (a.quit or a.over != .ask) return;
+    if (a.tab.id != about) return a.dismiss();
     const x = &a.over.ask;
     const what = x.what;
     const words = a.gpa.dupe(u8, std.mem.trim(u8, x.field.text.items, " ")) catch return a.noMemory();
@@ -1125,14 +1256,16 @@ fn submit(a: *App) void {
 
 // ── The menu ──
 
-const MenuItem = enum { open_files, open_folder, @"export", focus, numbers, vim, help };
+const MenuItem = enum { find, open_files, open_folder, @"export", tag, focus, numbers, vim, help };
 const menu_order = std.enums.values(MenuItem);
 
 fn menuItems(a: *const App, out: *[menu_order.len]Shell.Over.Menu.Item) []const Shell.Over.Menu.Item {
     for (menu_order, out) |item, *o| o.* = switch (item) {
+        .find => .{ .name = "Find in notes", .hint = "Ctrl P" },
         .open_files => .{ .name = "Open files\u{2026}", .hint = "Ctrl O" },
         .open_folder => .{ .name = "Open folder\u{2026}" },
         .@"export" => .{ .name = "Export copy" },
+        .tag => .{ .name = "Insert tag\u{2026}", .hint = "Alt #" },
         .focus => .{ .name = "Focus", .hint = "Alt Z" },
         .numbers => .{ .name = if (a.state.settings.numbers) "Hide numbers" else "Show numbers" },
         .vim => .{ .name = if (a.shared.vim_keys) "Disable Vim" else "Enable Vim" },
@@ -1143,9 +1276,11 @@ fn menuItems(a: *const App, out: *[menu_order.len]Shell.Over.Menu.Item) []const 
 
 fn menuDo(a: *App, item: MenuItem) void {
     switch (item) {
+        .find => a.openFinder(.notes),
         .open_files => a.browse(.file),
         .open_folder => a.browse(.folder),
         .@"export" => a.askExport(),
+        .tag => a.openFinder(.tag),
         .focus => a.toggleFocus(),
         .numbers => a.setNumbers(!a.state.settings.numbers),
         .vim => a.toggleVim(),
@@ -1158,6 +1293,8 @@ const help = [_][2][]const u8{
     .{ "Move \u{b7} words", "hjkl  w b e" },
     .{ "Delete \u{b7} yank \u{b7} paste \u{b7} undo", "dd  yy  p  u" },
     .{ "Find in note \u{b7} next", "/  n" },
+    .{ "Search all notes & tags", "Ctrl P" },
+    .{ "Insert a tag", "Alt #  :tag" },
     .{ "Toggle file tree", "Ctrl B" },
     .{ "Next tab \u{b7} close tab", "Ctrl Tab  :q" },
     .{ "File font", "Alt J  :font" },
@@ -1207,7 +1344,8 @@ pub fn press(a: *App, x: f32, y: f32, how: How) Press {
         .field => {},
         .panel => a.toggleFiles(),
         .home => a.browse(.folder),
-        .find, .open => a.browse(.file),
+        .find => a.openFinder(.notes),
+        .open => a.browse(.file),
         .new, .add => a.ask(.new, ""),
         .help => a.openHelp(),
         .theme => a.openThemes(),
@@ -1309,12 +1447,16 @@ pub fn pointTo(a: *App, x: f32, y: f32) void {
             q.picked = @fromBackingInt(@intCast(@min(i, 2)));
             a.changed = true;
         },
-        .browse => |*b| if (b.picked != i and i < b.rows.items.len) {
-            b.picked = i;
-            a.changed = true;
-        },
+        .browse => |*b| a.pointRow(&b.rows, i),
+        .find => |*f| a.pointRow(&f.rows, i),
         .none, .help, .ask => {},
     }
+}
+
+fn pointRow(a: *App, rows: *Rows, i: usize) void {
+    if (rows.picked == i or i >= rows.items.items.len) return;
+    rows.picked = i;
+    a.changed = true;
 }
 
 /// The pointer left the window.
@@ -1343,7 +1485,8 @@ fn tipText(a: *const App) []const u8 {
     return switch (a.hover) {
         .panel => if (a.sideShown()) "Hide files   Ctrl B" else "Show files   Ctrl B",
         .home => "Open folder",
-        .find, .open => "Open files   Ctrl O",
+        .find => "Find in notes   Ctrl P",
+        .open => "Open files   Ctrl O",
         .new, .add => "New note   Alt N",
         .help => "Keys & commands   F1",
         .theme => "Theme   Alt T",
@@ -1381,16 +1524,10 @@ pub fn wheel(a: *App, x: f32, y: f32, steps120: i32, dy: f32) void {
             if (a.shell.scrollTabs(px)) a.changed = true;
         },
         .item, .inside, .field => switch (a.over) {
-            .browse => |*b| {
-                const room = Shell.listRoom(m);
-                const most = b.rows.items.len -| room;
+            .browse, .find => {
+                const rows = if (a.over == .browse) &a.over.browse.rows else &a.over.find.rows;
                 const by: f32 = if (steps120 != 0) notches * rows_per_notch else dy / Shell.rowHeight(m);
-                const to = @as(f32, @floatFromInt(b.first)) + b.scrolled + by;
-                const first: usize = @intFromFloat(std.math.clamp(@floor(to), 0, @as(f32, @floatFromInt(most))));
-                b.scrolled = if (to < 0 or first == most) 0 else to - @floor(to);
-                if (first == b.first) return;
-                b.first = first;
-                a.linesChanged();
+                if (rows.scroll(by, Shell.listRoom(m))) a.linesChanged();
             },
             else => {},
         },
@@ -1404,10 +1541,41 @@ pub fn wheel(a: *App, x: f32, y: f32, steps120: i32, dy: f32) void {
 pub fn tick(a: *App, now: u64) ?u64 {
     if (a.quit) return null;
     var next: ?u64 = null;
-    for ([_]?u64{ a.scrollOn(now), a.keepCopies(now), files.lookDue(a, now), files.sessionDue(a, now), a.tipDue(now), a.countWords(now) }) |t| if (t) |at| {
+    for ([_]?u64{ a.scrollOn(now), a.keepCopies(now), files.lookDue(a, now), files.sessionDue(a, now), a.tipDue(now), a.countWords(now), a.findOn(now), a.foundDue(now) }) |t| if (t) |at| {
         next = @min(next orelse at, at);
     };
     return next;
+}
+
+/// Takes what the search found since.
+fn findOn(a: *App, now: u64) ?u64 {
+    if (a.over != .find) return null;
+    const f = &a.over.find;
+    if (f.update(&a.search) catch return blk: {
+        a.noMemory();
+        break :blk null;
+    }) a.changed = true;
+    if (f.enter and !f.old) {
+        f.enter = false;
+        a.pick(f.rows.picked);
+        return null;
+    }
+    const due = f.due(now);
+    if (due.changed) a.changed = true;
+    return due.at;
+}
+
+/// The mark on what was found goes after a moment.
+fn foundDue(a: *App, now: u64) ?u64 {
+    const f = if (a.found) |*f| f else return null;
+    if (a.foundHere() != null) {
+        const until = f.until orelse now + found_ns;
+        f.until = until;
+        if (now < until) return until;
+    }
+    a.found = null;
+    a.changed = true;
+    return null;
 }
 
 fn tipDue(a: *App, now: u64) ?u64 {

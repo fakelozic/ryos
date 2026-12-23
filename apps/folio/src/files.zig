@@ -19,6 +19,8 @@ const App = @import("App.zig");
 const Tab = @import("Tab.zig");
 const Recovery = @import("Recovery.zig");
 const Browser = @import("Browser.zig");
+const Finder = @import("Finder.zig");
+const Search = @import("search/Search.zig");
 const State = @import("workspace/State.zig");
 const Tree = @import("workspace/Tree.zig");
 const entries = @import("workspace/entries.zig");
@@ -265,6 +267,7 @@ pub fn openOrNew(a: *App, path: []const u8) bool {
 /// `may_be_new`: a file that doesn't exist opens empty, and saving makes it.
 fn openAs(a: *App, path: []const u8, may_be_new: bool) bool {
     a.finishPaste();
+    if (a.quit) return false;
     var buf: [4096]u8 = undefined;
     const full = std.fs.path.resolvePosix(a.gpa, &.{ base(a, &buf), path }) catch return noMemory(a);
     defer a.gpa.free(full);
@@ -290,6 +293,50 @@ fn openAs(a: *App, path: []const u8, may_be_new: bool) bool {
     if (found == .new) a.say(.info, "\"{s}\" [New]", .{t.name});
     tellRescued(a, t);
     return true;
+}
+
+/// What the finder looks through: the folder, and the open texts as they are here.
+pub fn searchSpace(a: *App) error{OutOfMemory}!*Search.Space {
+    const space: *Search.Space = try .create(a.gpa);
+    errdefer space.destroy();
+    const mem = space.arena.allocator();
+    if (a.tree) |*tree| space.root = try mem.dupe(u8, tree.root);
+    var open: std.ArrayList(Search.Space.Open) = .empty;
+    for (a.tabs.items) |t| {
+        const own = !t.asleep and (t.doc.dirty() or (t.full.len == 0 and t.doc.len() > 0));
+        if (!own and (t.full.len == 0 or (a.tree != null and a.tree.?.inside(t.full) != null))) continue;
+        try open.append(mem, .{
+            .tab = t.id,
+            .full = try mem.dupe(u8, t.full),
+            .shown = try mem.dupe(u8, t.label),
+            .kind = t.kind,
+            .text = if (own) text: {
+                const parts = t.doc.bytes(.{ .start = 0, .end = t.doc.len() });
+                break :text try std.mem.concat(mem, u8, &parts);
+            } else null,
+        });
+    }
+    space.open = open.items;
+    return space;
+}
+
+/// Goes to what the finder found, wherever it is by now. `words` were asked for; empty when it was
+/// found for others.
+pub fn openHit(a: *App, hit: *const Search.Hit, words: []const u8) void {
+    if (hit.tab != 0 and tabOf(a, hit.tab) != null) {
+        if (!bring(a, hit.tab)) return;
+    } else if (hit.full.len == 0 or !openFile(a, hit.full)) return;
+    const place = if (hit.place) |*p| p else return;
+    const t = a.tab;
+    // Leaving a line that has only its own indent takes that away: first, so that what is found stays put.
+    t.ed.place(t.ed.cursor);
+    const found = Finder.locate(&t.doc, place, words) orelse {
+        a.say(.info, "That line isn't in {s} any more", .{t.name});
+        return a.after(false);
+    };
+    t.ed.place(found.start);
+    a.after(true);
+    a.markFound(found);
 }
 
 fn noMemory(a: *App) bool {
@@ -402,12 +449,15 @@ pub fn named(a: *App, what: App.Ask.What, words: []const u8) !void {
 pub fn newNote(a: *App, words: []const u8) !void {
     if (words.len == 0) {
         a.finishPaste();
+        if (a.quit) return;
         if (!a.tab.blank()) {
             const t = try addTab(a, "", "", null);
             _ = bring(a, t.id);
         }
         return startWriting(a);
     }
+    a.finishPaste();
+    if (a.quit) return;
     const full = try resolveNote(a, words);
     defer a.gpa.free(full);
     if (byPath(a, full)) |t| {
@@ -535,23 +585,30 @@ pub fn saveCommand(a: *App, force: bool, then_quit: bool, to: ?[]const u8) void 
     afterSave(a, save(a, force));
 }
 
-/// Writes the text in front, or asks for what that needs. True when it is written.
-pub fn save(a: *App, force: bool) bool {
+/// How a save went. `asks`: a question or a name decides about it.
+pub const Wrote = enum { yes, no, asks };
+
+/// Writes the text in front, or asks for what that needs.
+pub fn save(a: *App, force: bool) Wrote {
     if (a.tab.path.len == 0) {
         a.ask(.save_as, "");
-        return false;
+        return .asks;
     }
     return write(a, a.tab, force);
 }
 
 /// Goes on closing after a save that worked. One that waits for an answer waits with it.
-fn afterSave(a: *App, ok: bool) void {
-    if (ok) closeOn(a) else if (a.over == .none) giveUpClosing(a);
+fn afterSave(a: *App, wrote: Wrote) void {
+    switch (wrote) {
+        .yes => closeOn(a),
+        .asks => {},
+        .no => giveUpClosing(a),
+    }
 }
 
 /// Writes the document. On success it is clean and the status bar says what was written, as
 /// Vim does; on failure the buffer is kept as it was and the status bar says why.
-fn write(a: *App, t: *Tab, force: bool) bool {
+fn write(a: *App, t: *Tab, force: bool) Wrote {
     const state = t.doc.state;
     const new = t.identity == null;
     var report: disk.Report = .{};
@@ -564,21 +621,24 @@ fn write(a: *App, t: *Tab, force: bool) bool {
             }
             a.say(.err, "\"{s}\" was not written", .{t.name});
             a.askQuestion(.changed);
-            return false;
+            return .asks;
         }
         sayError(a, t, err, force);
         // A write in place that failed and couldn't put the old text back: say where it is.
         if (report.backup()) |b| t.ed.say(.err, "\"{s}\" E667: Write failed, and the old text couldn't be put back. It is in {s}, beside the file", .{ t.name, b });
         // Who has no `:w!` is asked instead.
         if (!force and !a.shared.vim_keys) switch (err) {
-            error.HardLinked, error.ReadOnlyFile, error.FolderNotWritable, error.NotSupported, error.NoSpaceLeft, error.DiskQuota => a.askQuestion(.{ .stuck = err }),
+            error.HardLinked, error.ReadOnlyFile, error.FolderNotWritable, error.NotSupported, error.NoSpaceLeft, error.DiskQuota => {
+                a.askQuestion(.{ .stuck = err });
+                return .asks;
+            },
             else => {},
         };
-        return false;
+        return .no;
     };
     saved(a, t, id, state, new, &report);
     if (new) refreshAround(a, t.full);
-    return true;
+    return .yes;
 }
 
 fn saved(a: *App, t: *Tab, id: disk.Identity, state: u64, new: bool, report: *const disk.Report) void {
@@ -628,7 +688,7 @@ pub fn saveAll(a: *App) bool {
             a.say(.err, "E141: No file name for this text", .{});
             return false;
         }
-        if (!write(a, t, false)) return false;
+        if (write(a, t, false) != .yes) return false;
         n += 1;
     }
     _ = bring(a, back);

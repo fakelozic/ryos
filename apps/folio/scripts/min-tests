@@ -1,3 +1,3 @@
 # The fewest tests scripts/check.sh accepts in one run (core and app together). Raise it when
 # tests are added; a run with fewer means a test file stopped being compiled in.
-242
+277

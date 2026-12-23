@@ -164,6 +164,35 @@ const World = struct {
         }
     }
 
+    /// Waits until the finder has all it finds.
+    fn search(w: *World) !void {
+        const until = sys.monoNs() + 20 * std.time.ns_per_s;
+        while (sys.monoNs() < until) {
+            _ = w.app.tick(w.now);
+            if (w.app.over != .find) return;
+            const f = &w.app.over.find;
+            if (f.done and !f.old) return w.frame();
+            sys.sleepNs(100 * std.time.ns_per_us);
+        }
+        return error.NoAnswer;
+    }
+
+    /// The finder's rows, one a line: name, snippet and what is at the right.
+    fn expectRows(w: *World, want: []const u8) !void {
+        var out: std.Io.Writer.Allocating = .init(gpa);
+        defer out.deinit();
+        for (w.app.over.find.rows.items.items) |r| {
+            try out.writer.print("{s}{s}{s}{s}{s}\n", .{ r.name, if (r.more.len > 0) " | " else "", r.more, if (r.hint.len > 0) " | " else "", r.hint });
+        }
+        try testing.expectEqualStrings(want, out.written());
+    }
+
+    /// The text that is marked as found.
+    fn marked(w: *World) []const u8 {
+        const f = w.app.found orelse return "";
+        return w.app.tab.doc.slice(.{ .start = f.place.start, .end = f.place.end });
+    }
+
     fn expectTabs(w: *World, want: []const u8) !void {
         var out: std.ArrayList(u8) = .empty;
         defer out.deinit(gpa);
@@ -797,7 +826,7 @@ test "a menu has the keyboard while it is up: nothing reaches the text, and a cl
     try testing.expectEqual(cursor, w.app.tab.ed.cursor);
     // Down to "Hide numbers" by keys.
     try w.click(.menu);
-    for (0..5) |_| w.down(ks.down, .down, .{});
+    for (0..7) |_| w.down(ks.down, .down, .{});
     w.keys("\r");
     try testing.expect(!w.app.state.settings.numbers);
     try testing.expectEqual(w.app.view.m.pad_left, w.app.view.gutter.width);
@@ -1062,4 +1091,248 @@ test "every overlay fits into the smallest window, and what it shows can be clic
             try testing.expect(w.app.over == .none);
         }
     }
+}
+
+// ── The finder ──
+
+const pines = [_][2][]const u8{
+    .{ "journal/binsar.md", "# Into the pines\n\n#travel #journal\n\nthe light caught the pines\n" },
+    .{ "journal/first-light.md", "# First light\n\n#travel #film\n" },
+    .{ "ideas/darkroom.md", "# Darkroom\n\n#film\n\nred bulb\nred again\n" },
+    .{ "todo.txt", "nothing yet\n" },
+};
+
+test "the finder finds words in files that aren't open, both places in one, unsaved words, and tags" {
+    var w: World = undefined;
+    try w.init(&pines);
+    defer w.deinit();
+    try w.start(.{ .folder = "" });
+    _ = w.app.openFile("home/todo.txt");
+    w.keys("iunsaved #errand \x1b");
+    w.ctrl('p');
+    try w.search();
+    try w.expectRows("ideas/darkroom.md\njournal/binsar.md\njournal/first-light.md\ntodo.txt\n");
+    w.keys("red");
+    try w.search();
+    try w.expectRows("ideas/darkroom.md | red bulb | L5\nideas/darkroom.md | red again | L6\n");
+    w.down(ks.down, .down, .{});
+    w.keys("\r");
+    try testing.expect(w.app.over == .none);
+    try testing.expectEqualStrings("ideas/darkroom.md", w.app.tab.label);
+    try testing.expectEqual(5, w.app.tab.doc.lineOf(w.app.tab.ed.cursor));
+    try testing.expectEqualStrings("red", w.marked());
+    // The mark stays for a moment, and nothing was typed.
+    _ = w.app.tick(w.now);
+    _ = w.app.tick(w.now + 2 * std.time.ns_per_s);
+    try testing.expectEqualStrings("red", w.marked());
+    _ = w.app.tick(w.now + 3 * std.time.ns_per_s);
+    try testing.expectEqualStrings("", w.marked());
+    try w.expectText(pines[2][1]);
+
+    w.keys(":Files\runsaved");
+    try w.search();
+    try w.expectRows("todo.txt | unsaved #errand nothing yet | L1\n");
+    w.keys("\r");
+    try testing.expectEqualStrings("todo.txt", w.app.tab.label);
+    try testing.expect(w.app.tab.doc.dirty());
+    w.ctrl('p');
+    w.keys("#travel");
+    try w.search();
+    try w.expectRows("journal/binsar.md | #travel #journal | L3\njournal/first-light.md | #travel #film | L3\n");
+    w.down(ks.down, .down, .{});
+    w.keys("\r");
+    try testing.expectEqualStrings("journal/first-light.md", w.app.tab.label);
+    try testing.expectEqualStrings("#travel", w.marked());
+}
+
+test "Escape leaves the finder with text, cursor and scrolling as they were; a click opens what is under it" {
+    var w: World = undefined;
+    try w.init(&pines);
+    defer w.deinit();
+    try w.start(.{ .files = &.{"journal/binsar.md"} });
+    w.keys("jjli");
+    const cursor = w.app.tab.ed.cursor;
+    try w.click(.find);
+    w.keys("zz\x1b");
+    try testing.expect(w.app.over == .none);
+    try testing.expectEqual(cursor, w.app.tab.ed.cursor);
+    try testing.expect(w.app.tab.ed.mode == .insert);
+    try w.expectText(pines[0][1]);
+    w.ctrl('p');
+    w.keys("light");
+    try w.search();
+    try w.expectRows("first-light.md | # First light | L1\nbinsar.md | the light caught the pines | L5\n");
+    try w.click(.{ .item = 1 });
+    try testing.expectEqualStrings("binsar.md", w.app.tab.label);
+    try testing.expectEqualStrings("light", w.marked());
+    // Ctrl P closes it, too.
+    w.ctrl('p');
+    w.ctrl('p');
+    try testing.expect(w.app.over == .none);
+}
+
+test "Enter before there is an answer waits for it, and never opens what other words found" {
+    var w: World = undefined;
+    try w.init(&pines);
+    defer w.deinit();
+    try w.start(.{ .folder = "" });
+    w.ctrl('p');
+    try w.search();
+    w.keys("bulb\r");
+    try testing.expect(w.app.over == .find);
+    try w.search();
+    try testing.expect(w.app.over == .none);
+    try testing.expectEqualStrings("ideas/darkroom.md", w.app.tab.label);
+    // Nothing found: nothing happens.
+    w.ctrl('p');
+    w.keys("nowhere at all\r");
+    try w.search();
+    try testing.expect(w.app.over == .find);
+    try testing.expectEqualStrings("No matches", w.app.over.find.note());
+    w.keys("\x1b");
+}
+
+test "what was found goes to the right line, or nowhere, when the file changed, moved or went" {
+    var w: World = undefined;
+    try w.init(&pines);
+    defer w.deinit();
+    try w.start(.{ .folder = "" });
+    // Lines came before it.
+    w.ctrl('p');
+    w.keys("again");
+    try w.search();
+    try w.write("ideas/darkroom.md", "one\ntwo\nthree\nfour\nfive\nsix\nseven again\n# Darkroom\nred again\n");
+    w.keys("\r");
+    try testing.expectEqual(8, w.app.tab.doc.lineOf(w.app.tab.ed.cursor));
+    try testing.expectEqualStrings("again", w.marked());
+    // The line isn't there any more: another line with the word isn't it.
+    w.ctrl('p');
+    w.keys("red again");
+    try w.search();
+    try w.write("ideas/darkroom.md", "a red \nagain and red again\n");
+    w.wait();
+    w.app.found = null;
+    const before = w.app.tab.ed.cursor;
+    w.keys("\r");
+    try testing.expectEqualStrings("", w.marked());
+    try testing.expectEqual(before, w.app.tab.ed.cursor);
+    try w.expectSaid("That line isn't in darkroom.md any more");
+    // Gone.
+    w.ctrl('p');
+    w.keys("first light");
+    try w.search();
+    try w.tmp.dir.deleteFile(testing.io, "home/journal/first-light.md");
+    w.keys("\r");
+    try w.expectSaid("first-light.md isn't there any more");
+    try testing.expectEqualStrings("ideas/darkroom.md", w.app.tab.label);
+}
+
+test "typing another question while answers come leaves only the last one's" {
+    var w: World = undefined;
+    try w.init(&pines);
+    defer w.deinit();
+    var buf: [40]u8 = undefined;
+    for (0..60) |i| try w.write(try std.fmt.bufPrint(&buf, "many/{d}.md", .{i}), "light and pines\nlight\n");
+    try w.start(.{ .folder = "" });
+    w.ctrl('p');
+    for ("light and p") |c| {
+        w.keys(&.{c});
+        _ = w.app.tick(w.now);
+        try w.frame();
+    }
+    for (0..6) |_| w.down(ks.backspace, .backspace, .{});
+    w.keys("x");
+    w.down(ks.backspace, .backspace, .{});
+    for (0..8) |_| w.down(ks.backspace, .backspace, .{});
+    w.keys("bulb");
+    try w.search();
+    try w.expectRows("ideas/darkroom.md | red bulb | L5\n");
+}
+
+test "a tag from the list or typed goes in as a word, and one undo takes it out" {
+    var w: World = undefined;
+    try w.init(&pines);
+    defer w.deinit();
+    try w.start(.{ .folder = "" });
+    _ = w.app.openFile("home/todo.txt");
+    w.keys(":tag trip\r");
+    try w.expectText("nothing #trip yet\n");
+    w.keys("u");
+    try w.expectText(pines[3][1]);
+    w.keys(":tag\r");
+    try w.search();
+    try w.expectRows("#film | 2 notes\n#travel | 2 notes\n#journal | 1 note\n");
+    w.keys("tr");
+    try w.search();
+    try w.expectRows("#travel | 2 notes\n#tr | new\n");
+    w.keys("\r");
+    try w.expectText("nothing #travel yet\n");
+    w.keys("u$:tag #new-one\r");
+    try w.expectText("nothing yet #new-one\n");
+    w.keys("u:tag 12\r");
+    try w.expectText(pines[3][1]);
+    try w.expectSaid("A tag is one word with a letter in it: #travel");
+    // While typing, at the cursor; the others keep their tags.
+    w.keys("0ia\x1bi");
+    w.down('#', .digit_3, .{ .alt = true, .shift = true });
+    w.keys("film\r");
+    try w.search();
+    try w.expectText("#film anothing yet\n");
+    try testing.expect(w.app.tab.ed.mode == .insert);
+    try w.expectFile("ideas/darkroom.md", pines[2][1]);
+}
+
+test "what was typed while a paste is on its way goes into the text, not into a dialog opened after it" {
+    var w: World = undefined;
+    try w.init(&pines);
+    defer w.deinit();
+    try w.start(.{ .folder = "" });
+    _ = w.app.openFile("home/todo.txt");
+    var nothing: u8 = 0;
+    w.app.clip = .{ .ctx = &nothing, .copy = undefined, .paste = Later.paste, .drop = Later.drop };
+    w.keys("O\x1b\"+pahello");
+    w.ctrl('p');
+    w.keys("red");
+    w.app.pasteArrived("they said ");
+    try w.expectText("they said hello\nnothing yet\n");
+    try testing.expectEqualStrings("red", w.app.over.find.words());
+    w.keys("\x1b");
+    // A question that comes from what was typed is asked, and stays.
+    w.keys("\x1b\"+p:w\r");
+    w.ctrl('p');
+    try w.write("todo.txt", "theirs\n");
+    w.app.pasteFailed(error.TimedOut);
+    try w.expectAsked("todo.txt was changed by another program.");
+    w.ctrl('p');
+    w.down('#', .digit_3, .{ .alt = true, .shift = true });
+    try w.expectAsked("todo.txt was changed by another program.");
+}
+
+test "a window that closes by what was typed during a paste makes no new note" {
+    var w: World = undefined;
+    try w.init(&pines);
+    defer w.deinit();
+    try w.start(.{ .folder = "" });
+    _ = w.app.openFile("home/todo.txt");
+    var nothing: u8 = 0;
+    w.app.clip = .{ .ctx = &nothing, .copy = undefined, .paste = Later.paste, .drop = Later.drop };
+    w.keys("\"+pZZ");
+    w.alt('n');
+    w.keys("late.md\r");
+    try testing.expect(w.app.quit);
+    try w.expectFile("late.md", null);
+}
+
+test "what is found is marked right when leaving Insert takes an indent away" {
+    var w: World = undefined;
+    try w.init(&.{.{ "a.md", "  one\ntwo\n" }});
+    defer w.deinit();
+    try w.start(.{ .files = &.{"a.md"} });
+    w.keys("o");
+    try w.expectText("  one\n  \ntwo\n");
+    w.ctrl('p');
+    w.keys("two\r");
+    try w.search();
+    try testing.expectEqualStrings("two", w.marked());
+    try testing.expectEqualStrings("two", w.app.tab.doc.slice(.{ .start = w.app.tab.ed.cursor, .end = w.app.tab.ed.cursor + 3 }));
 }

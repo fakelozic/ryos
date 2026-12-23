@@ -65,6 +65,10 @@ const shots = [_]Shot{
     .{ .name = "help-1280x800", .size = .{ 1280, 800 }, .setup = help, .folder = true },
     .{ .name = "open-1280x800", .size = .{ 1280, 800 }, .setup = browse, .folder = true },
     .{ .name = "new-1280x800", .size = .{ 1280, 800 }, .setup = newNote, .folder = true },
+    .{ .name = "search-1280x800", .size = .{ 1280, 800 }, .setup = search, .folder = true },
+    .{ .name = "tags-1280x800", .size = .{ 1280, 800 }, .setup = tagList, .folder = true },
+    .{ .name = "search-500x724", .size = .{ 500, 724 }, .setup = search, .folder = true },
+    .{ .name = "found-1280x800", .size = .{ 1280, 800 }, .setup = foundPlace, .folder = true },
     .{ .name = "focus-1280x800", .size = .{ 1280, 800 }, .setup = focus, .folder = true },
 };
 
@@ -184,6 +188,32 @@ fn help(a: *App) !void {
 
 fn browse(a: *App) !void {
     try click(a, .open);
+}
+
+fn answers(a: *App) !void {
+    while (!a.over.find.done or a.over.find.old) {
+        _ = a.tick(zui.os.sys.monoNs());
+        zui.os.sys.sleepNs(std.time.ns_per_ms);
+    }
+}
+
+fn search(a: *App) !void {
+    a.openFinder(.notes);
+    a.typed("light", 1);
+    try answers(a);
+}
+
+fn tagList(a: *App) !void {
+    a.openFinder(.tag);
+    a.typed("tr", 1);
+    try answers(a);
+}
+
+fn foundPlace(a: *App) !void {
+    a.openFinder(.notes);
+    a.typed("ridge", 1);
+    try answers(a);
+    a.key(&.{ .key = .enter, .state = .pressed, .sym = zui.input.keys.keysym.enter, .serial = 3 });
 }
 
 fn newNote(a: *App) !void {

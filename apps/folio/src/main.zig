@@ -191,6 +191,7 @@ fn run(io: Io, environ: std.process.Environ, paths: []const []const u8, started:
     if (stops) |fd| window.watchStops(&loop, fd) catch {};
     window.watchFiles(&loop) catch {};
     if (app.recovery) |*rec| _ = loop.addQueue(&rec.troubles) catch {};
+    _ = loop.addQueue(&app.search.batches) catch {};
     // Without a clipboard folio still works: only pasting says there is nothing.
     var clipboard: ?input.Clipboard = input.Clipboard.init(gpa, &display.conn, &display.globals, seat.id) catch null;
     defer if (clipboard) |*c| c.deinit();
@@ -417,8 +418,14 @@ test {
     _ = @import("workspace/Tree.zig");
     _ = @import("workspace/State.zig");
     _ = @import("workspace/Watch.zig");
+    _ = @import("markdown/code.zig");
+    _ = @import("markdown/tags.zig");
+    _ = @import("markdown/inline.zig");
+    _ = @import("markdown/blocks.zig");
     _ = @import("Field.zig");
     _ = @import("Browser.zig");
+    _ = @import("Finder.zig");
+    _ = @import("search/Search.zig");
     _ = @import("Words.zig");
     _ = @import("files.zig");
     _ = @import("app_test.zig");
