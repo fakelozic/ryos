@@ -1,9 +1,9 @@
 //! The small symbols on buttons and menu lines, stroked: SVG path data on a 24 × 24 field, made into
 //! points while compiling.
 //!
-//! They are shown 16 pixels wide, so a line that is to be sharp without scaling lies in the middle
-//! of one of those: at 1.5 × n + 0.75 (2.25, 3.75, … 21.75). None of these is the middle of the
-//! field, so an arrow's stem stands half a pixel left of it. Corners have a radius of 2.25.
+//! They are shown 16 pixels wide, so their lines lie in the middle of one of those: at 1.5 × n + 0.75
+//! (2.25, 3.75, … 21.75). None of these is the middle of the field, so an arrow's stem stands half a
+//! pixel left of it. Corners have a radius of 2.25. At other scales zui moves the lines onto pixels.
 
 const std = @import("std");
 const zui = @import("zui");
@@ -71,21 +71,10 @@ const Outline = struct {
     count: u32 = 0,
     ends: [16]u32 = undefined,
     strokes: u32 = 0,
-    /// Which points are on an upright line, and which on a level one.
-    straight: [most][2]bool = @splat(@splat(false)),
 
     fn add(o: *Outline, p: [2]f32) void {
         o.points[o.count] = p;
         o.count += 1;
-    }
-    /// A straight line from the last point.
-    fn line(o: *Outline, p: [2]f32) void {
-        const from = o.points[o.count - 1];
-        o.add(p);
-        for (0..2) |i| if (from[i] == p[i] and from[1 - i] != p[1 - i]) {
-            o.straight[o.count - 2][i] = true;
-            o.straight[o.count - 1][i] = true;
-        };
     }
     fn lift(o: *Outline) void {
         if (o.count == (if (o.strokes == 0) 0 else o.ends[o.strokes - 1])) return;
@@ -101,7 +90,7 @@ const table = made: {
     break :made t;
 };
 
-/// Draws symbol `n` in the square `box`, from the nearest whole pixel on.
+/// Draws symbol `n` in the square `box`, its straight lines on whole pixels.
 pub fn stroke(canvas: *draw.Canvas, n: Name, box: draw.Rect, color: draw.Color) void {
     const o = table.getPtrConst(n);
     const width: f32 = switch (n) {
@@ -109,11 +98,17 @@ pub fn stroke(canvas: *draw.Canvas, n: Name, box: draw.Rect, color: draw.Color) 
         .link => 3.2,
         else => 1.75,
     };
-    const s = canvas.scale;
-    const r: draw.Rect = .{ .x = s.snap(box.x) / s.factor(), .y = s.snap(box.y) / s.factor(), .w = box.w, .h = box.h };
-    var points = o.points;
-    sharpen(points[0..o.count], o.straight[0..o.count], width, r.w * s.factor() / field);
-    canvas.stroke(r, .{ field, field }, points[0..o.count], o.ends[0..o.strokes], false, width * r.w / field, color);
+    canvas.symbol(box, .{ field, field }, o.points[0..o.count], o.ends[0..o.strokes], .{ .stroke = color, .stroke_width = width * box.w / field, .sharp = sharpness(n, width * box.w / field * canvas.scale.factor()) });
+}
+
+/// Straight lines a whole number of pixels thick have no grey beside them. Halfway there where that
+/// would take more than a fifth of them: at 1.25×, 16 pixels wide, they would look thin beside the
+/// words. Round and slanted ones have grey beside them whatever they are, and would only get fainter.
+fn sharpness(n: Name, thick: f32) f32 {
+    return switch (n) {
+        .back, .forward, .expand, .close, .search, .recent, .star, .code, .edit, .show, .restore, .check, .cut, .info, .person, .people, .globe, .link => 0.5,
+        else => if (@max(1, @round(thick)) < 0.8 * thick) 0.75 else 1,
+    };
 }
 
 /// The arrow of something that opens: down at 0, up at 1, and on its way between them.
@@ -121,15 +116,6 @@ pub fn chevron(canvas: *draw.Canvas, box: draw.Rect, up: f32, color: draw.Color)
     const by = 3.5 * (1 - 2 * up);
     const points = [_][2]f32{ .{ 5, 12.5 - by }, .{ 12, 12.5 + by }, .{ 19, 12.5 - by } };
     canvas.stroke(box, .{ field, field }, &points, &.{3}, false, 1.75 * box.w / field, color);
-}
-
-/// Moves straight lines `width` thick to the nearest whole pixels, of which there are `k` to one of
-/// the field: in the middle of one, or between two where they are about two wide.
-fn sharpen(points: [][2]f32, straight: []const [2]bool, width: f32, k: f32) void {
-    const middle: f32 = if (@mod(@round(width * k), 2) == 1) 0.5 else 0;
-    for (points, straight) |*p, is| for (p, is) |*v, yes| {
-        if (yes) v.* = (@round(v.* * k - middle) + middle) / k;
-    };
 }
 
 const Reader = struct {
@@ -164,7 +150,7 @@ fn trace(d: []const u8) Outline {
         r.i += 1;
         if (c == 'z' or c == 'Z') {
             at = start;
-            o.line(at);
+            o.add(at);
             o.lift();
             continue;
         }
@@ -180,15 +166,15 @@ fn trace(d: []const u8) Outline {
                 },
                 'l' => {
                     at = .{ by[0] + first, by[1] + r.number().? };
-                    o.line(at);
+                    o.add(at);
                 },
                 'h' => {
                     at[0] = by[0] + first;
-                    o.line(at);
+                    o.add(at);
                 },
                 'v' => {
                     at[1] = by[1] + first;
-                    o.line(at);
+                    o.add(at);
                 },
                 'q' => {
                     const mid: [2]f32 = .{ by[0] + first, by[1] + r.number().? };
@@ -269,31 +255,24 @@ test "every symbol is short enough for the quick stroke, and stays on its field"
     }
 }
 
-test "straight lines lie on whole pixels where a symbol is 16 wide" {
-    for (std.enums.values(Name)) |n| {
-        const o = table.getPtrConst(n);
-        for (o.points[0..o.count], o.straight[0..o.count]) |p, is| for (p, is) |v, yes| {
-            // The clock's hand, the screen's foot and three dots are in the middle.
-            if (yes and v != 12) try std.testing.expectApproxEqAbs(0.5, @mod(v * 16 / field, 1), 0.001);
-        };
-    }
-}
+test "straight lines have no grey beside them, but where that would make them thin" {
+    for ([_]f32{ 1, 1.5, 2, 3 }) |k| try std.testing.expectEqual(1, sharpness(.list, 1.75 * 16.0 / 24.0 * k));
+    try std.testing.expectEqual(0.75, sharpness(.list, 1.75 * 16.0 / 24.0 * 1.25));
 
-test "straight lines are moved to whole pixels at other scales, and nothing else is" {
-    for (std.enums.values(Name)) |n| for ([_]f32{ 14, 16, 20, 24, 28, 32 }) |size| {
-        const o = table.getPtrConst(n);
-        var points = o.points;
-        const k = size / field;
-        sharpen(points[0..o.count], o.straight[0..o.count], 1.75, k);
-        const middle: f32 = if (size < 21) 0.5 else 0;
-        for (points[0..o.count], o.points[0..o.count], o.straight[0..o.count]) |p, was, is| for (p, was, is) |v, old, yes| {
-            if (!yes) try std.testing.expectEqual(old, v) else {
-                const at = v * k - middle;
-                try std.testing.expectApproxEqAbs(@round(at), at, 0.001);
-                try std.testing.expect(@abs(v - old) * k <= 0.501);
-            }
+    // Three lines and three dots before them: from the first line's start on, a row of pixels is
+    // full or empty, wherever the symbol stands.
+    var pixels: [64 * 64]u32 = undefined;
+    for ([_]u32{ 120, 180, 240 }) |scale| for ([_]f32{ 0, 0.3, 0.5, 0.8 }) |off| {
+        var canvas: draw.Canvas = .init(&pixels, 64, 64, .argb8888, .{ .per120 = scale });
+        canvas.clear(canvas.whole(), .black);
+        stroke(&canvas, .list, .{ .x = 4 + off, .y = 4 + off, .w = 16, .h = 16 }, .white);
+        const x: usize = @trunc((4 + off + 11) * canvas.scale.factor());
+        var full: u32 = 0;
+        for (0..64) |y| switch (pixels[y * 64 + x]) {
+            0xff000000 => {},
+            0xffffffff => full += 1,
+            else => return error.Grey,
         };
-        // Drawn as they are where they are right already.
-        if (size == 32) for (points[0..o.count], o.points[0..o.count]) |p, was| for (p, was) |v, old| if (old != 12) try std.testing.expectApproxEqAbs(old, v, 0.001);
+        try std.testing.expectEqual(3 * @as(u32, if (scale == 120) 1 else 2), full);
     };
 }

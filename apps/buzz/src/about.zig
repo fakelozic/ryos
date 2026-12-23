@@ -20,7 +20,6 @@ const symbols = @import("symbols.zig");
 const trash_mod = @import("trash.zig");
 const zoom_mod = @import("zoom.zig");
 const Icons = @import("icons.zig").Icons;
-const Scaled = @import("scaled.zig").Scaled;
 const Thumbs = @import("thumbs.zig").Thumbs;
 const Types = @import("types.zig").Types;
 
@@ -188,7 +187,7 @@ pub const About = struct {
     places: []const places.Place = &.{},
     /// Rung by the threads.
     bell: zui.os.sync.Bell,
-    scaled: Scaled,
+    scaled: zui.draw.Fitted,
     /// Null in tests, which may give a `picture`.
     thumbs: ?*Thumbs = null,
     picture: ?Image = null,
@@ -779,6 +778,7 @@ const Pen = struct {
         const k = p.canvas.scale.factor();
         const r: Rect = .{ .x = @as(f32, @floatFromInt(d.x0)) / k, .y = @as(f32, @floatFromInt(d.y0)) / k, .w = @as(f32, @floatFromInt(d.width())) / k, .h = @as(f32, @floatFromInt(d.height())) / k };
         p.canvas.image(r, 0, round, draw_mod.filling(&p.v.scaled, image, d), 1);
+        p.canvas.box(r, .{ .border = p.c.outline() });
     }
     /// How wide and high the picture is in its file.
     fn shape(p: Pen) ?[2]u32 {
@@ -1150,7 +1150,7 @@ const Pen = struct {
         const box: Rect = .{ .x = page.right() - 206, .y = if (below + h > page.bottom() - 4) from.y - h - 4 else below, .w = 206, .h = h };
         const t = 0.4 + 0.6 * v.opened.value(v.now);
         p.canvas.shadow(box, 8, round, .{ .blur = 18, .dy = 5, .color = c.shadow.withAlpha(c.shadow.a * t) });
-        p.canvas.box(box, .{ .radius = 8, .exponent = round, .fill = c.popup.withAlpha(t), .border = .{ .width = 1, .color = c.edge.withAlpha(t) } });
+        p.canvas.box(box, .{ .radius = 8, .exponent = round, .fill = c.popup.withAlpha(t), .border = c.raised(t) });
         const now = v.subject.common(who);
         for (choices.list(), 0..) |bits, i| {
             const r: Rect = .{ .x = box.x + 5, .y = box.y + 5 + 32 * @as(f32, @floatFromInt(i)), .w = box.w - 10, .h = 28 };
@@ -1357,7 +1357,6 @@ pub const Window = struct {
         };
         loop.wakeAt(w.seat.deadline());
         loop.wakeAt(s.deadline());
-        loop.wakeAt(w.clip.deadline());
     }
 };
 

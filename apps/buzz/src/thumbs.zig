@@ -16,6 +16,7 @@ const linux = std.os.linux;
 const flate = std.compress.flate;
 const cwd = linux.AT.FDCWD;
 const pages = decode.pages;
+const resize = zui.draw.resize;
 const Image = zui.draw.canvas.Image;
 
 /// Buzz started with `argument` calls `helper` before anything else.
@@ -350,7 +351,7 @@ pub const Hand = struct {
         const w, const h = if (@max(p.width, p.height) <= px) .{ p.width, p.height } else .{ @min(small[0], p.width), @min(small[1], p.height) };
         const pixels = try pages.alloc(u32, w * h);
         errdefer pages.free(pixels);
-        try shrink.shrink(pages, pixels, w, h, p.pixels, p.width, p.height);
+        try resize.resize(pages, pixels, w, h, .{ .pixels = p.pixels, .width = p.width, .height = p.height }, resize.crisp);
         return .{ .pixels = pixels, .width = w, .height = h, .id = id };
     }
 

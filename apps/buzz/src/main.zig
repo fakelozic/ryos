@@ -880,7 +880,6 @@ pub const Main = struct {
         };
         loop.wakeAt(m.seat.deadline());
         loop.wakeAt(s.deadline());
-        loop.wakeAt(m.clip.deadline());
         try m.watchPaste(loop);
         try m.watchGuest(loop);
     }
@@ -1205,5 +1204,4 @@ test {
     _ = @import("about_tests.zig");
     _ = @import("layout.zig");
     _ = @import("symbols.zig");
-    _ = @import("scaled.zig");
 }

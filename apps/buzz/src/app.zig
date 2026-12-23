@@ -12,7 +12,6 @@ const trash_mod = @import("trash.zig");
 const Extras = @import("extras.zig").Extras;
 const Types = @import("types.zig").Types;
 const Icons = @import("icons.zig").Icons;
-const Scaled = @import("scaled.zig").Scaled;
 const Field = zui.Field;
 const fieldKey = zui.runner.fieldKey;
 const Space = @import("extras.zig").Space;
@@ -200,7 +199,7 @@ pub const App = struct {
     fonts: *const text.Fonts,
     renderer: *text.Renderer,
     icons: *Icons,
-    scaled: Scaled,
+    scaled: zui.draw.Fitted,
     types: *const Types,
     trash: *const trash_mod.Trash,
     worker: *jobs.Worker,

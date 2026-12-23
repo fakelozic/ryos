@@ -43,6 +43,20 @@ pub const Palette = struct {
     cool: Color,
     popup: Color,
     shadow: Color,
+
+    /// The edge of what lies over the window, as see-through as the rest of it: one pixel at every
+    /// scale, lit from above.
+    pub fn raised(c: *const Palette, a: f32) zui.draw.Border {
+        // On a light one the shadow already hides half of what is faint.
+        var b: zui.draw.Border = .lit(c.popup, if (c == &light) 0.6 else 0.4);
+        b.color.a *= a;
+        b.bottom.?.a *= a;
+        return b;
+    }
+    /// Over a picture's outermost pixels: keeps it apart from a background of its own colour.
+    pub fn outline(c: *const Palette) zui.draw.Border {
+        return .{ .width = zui.draw.Border.hairline, .color = c.ink.withAlpha(0.14) };
+    }
 };
 
 /// The Glow look's, as in Tally and Watchtower. Grey words are a step clearer than there in the dark: here

@@ -12,6 +12,7 @@ const sys = zui.os.sys;
 const load = zui.os.load;
 const linux = std.os.linux;
 const pages = decode.pages;
+const resize = zui.draw.resize;
 
 /// What Buzz is started with to be the helper.
 pub const argument = "--read-pictures";
@@ -214,7 +215,7 @@ pub fn picture(file: sys.fd_t, q: *const Ask, out: []u32) anyerror![2]u32 {
     var p = try decode.small(data, side, most_pixels);
     defer p.deinit();
     const w, const h = shrink.fit(p.width, p.height, side);
-    try shrink.shrink(pages, out[0 .. w * h], w, h, p.frames[0].pixels, p.width, p.height);
+    try resize.resize(pages, out[0 .. w * h], w, h, .{ .pixels = p.frames[0].pixels, .width = p.width, .height = p.height }, resize.crisp);
     return .{ w, h };
 }
 

@@ -279,7 +279,7 @@ fn paintButton(p: Pen, b: Button, lit: bool, open: bool, into: bool) void {
         .picture => {
             const i = &p.app.listing.items[b.act.pick];
             var buf: [std.os.linux.PATH_MAX]u8 = undefined;
-            if (pathIn(p.app, &buf, i)) |path| if (p.app.extras.picture(i, path, unhurried(p, p.px(@max(b.r.w, b.r.h) * 1.5)))) |image| cover(p, image, b.r, 0) else p.fill(b.r, c.rail);
+            if (pathIn(p.app, &buf, i)) |path| if (p.app.extras.picture(i, path, unhurried(p, p.px(@max(b.r.w, b.r.h) * 1.5)))) |image| cover(p, image, b.r, 0, false) else p.fill(b.r, c.rail);
             if (lit) p.fill(b.r, c.canvas.withAlpha(0.15));
         },
     }
@@ -507,7 +507,7 @@ pub fn caretIn(app: *const App, f: FieldAt, x: f32) usize {
 }
 
 fn field(p: Pen, f: FieldAt, on: bool) void {
-    p.canvas.box(f.box, .{ .radius = 5, .exponent = round, .fill = p.c.canvas, .border = .{ .width = 1, .color = if (on) p.c.hot else p.c.edge } });
+    p.canvas.box(f.box, .{ .radius = 5, .exponent = round, .fill = p.c.canvas, .border = if (on) .{ .width = 1, .color = p.c.hot } else .on(p.c.canvas, 0.5) });
     typed(p, f, on);
 }
 
@@ -666,8 +666,8 @@ fn smallPx(p: Pen) u32 {
     return 1024;
 }
 
-/// The middle of `image`, as much as fills `d`, at that size.
-pub fn filling(scaled: *@import("scaled.zig").Scaled, image: Image, d: draw.DeviceRect) Image {
+/// The middle of `image`, as much as fills `d`; at that size, unless there is no `scaled` to keep it.
+pub fn filling(scaled: ?*draw.Fitted, image: Image, d: draw.DeviceRect) Image {
     const w: f32 = @floatFromInt(d.width());
     const h: f32 = @floatFromInt(d.height());
     const iw: f32 = @floatFromInt(image.width);
@@ -678,13 +678,14 @@ pub fn filling(scaled: *@import("scaled.zig").Scaled, image: Image, d: draw.Devi
     const stride = if (image.stride == 0) image.width else image.stride;
     const from = (image.height - ch) / 2 * stride + (image.width - cw) / 2;
     const middle: Image = .{ .pixels = image.pixels[from..], .width = cw, .height = ch, .stride = stride, .id = image.id };
-    return scaled.get(middle, d.width(), d.height()) orelse middle;
+    return if (scaled) |s| s.get(middle, d.width(), d.height()) else middle;
 }
 
-/// Fills `r` with the middle of `image`.
-fn cover(p: Pen, image: Image, r: Rect, radius: f32) void {
+/// Fills `r` with the middle of `image`, and draws its edge. One that is of another size in the next
+/// frame is `passing`: it isn't made as sharp as it can be.
+fn cover(p: Pen, image: Image, r: Rect, radius: f32, passing: bool) void {
     const d = r.snap(p.canvas.scale);
-    const whole = filling(&p.app.scaled, image, d);
+    const whole = filling(if (passing) null else &p.app.scaled, image, d);
     // The corners are cut pixel by pixel; all else is copied, which is many times quicker.
     const was = p.canvas.clip;
     defer p.canvas.clip = was;
@@ -695,6 +696,8 @@ fn cover(p: Pen, image: Image, r: Rect, radius: f32) void {
         p.canvas.clip = was.meet(.{ .x0 = across[x], .y0 = down[y], .x1 = across[x + 1], .y1 = down[y + 1] });
         p.canvas.image(r, if (x == 1 or y == 1) 0 else radius, round, whole, 1);
     };
+    p.canvas.clip = was;
+    p.canvas.box(r, .{ .radius = radius, .exponent = round, .border = p.c.outline() });
 }
 
 /// The picture of `i`, or its icon, in the square `r`.
@@ -704,9 +707,7 @@ fn face(p: Pen, i: *const list.Item, r: Rect, alpha: f32) void {
         const grid = p.l.view == .grid;
         const box = p.l.pictureIn(r);
         const radius: f32 = if (grid) 4 else 3;
-        // Kept apart from a background of its own colour.
-        p.canvas.box(.{ .x = box.x - 1, .y = box.y - 1, .w = box.w + 2, .h = box.h + 2 }, .{ .radius = radius + 1, .exponent = round, .border = .{ .width = 1, .color = Color.hex(0x888888).withAlpha(0.133) } });
-        cover(p, image, box, radius);
+        cover(p, image, box, radius, false);
         if (alpha < 1) p.fill(box, p.c.canvas.withAlpha(1 - alpha));
         return;
     };
@@ -992,7 +993,7 @@ fn art(p: Pen, r: Rect, one: ?*list.Item, large: ?[2]f32) f32 {
     const tall = @max(235, @min(235 * l.info.w / @max(1, l.usual_info), l.info.h - 230));
     if (fitted(p, i, large orelse .{ r.w, tall })) |f| {
         const at = p.exact(r.x + (r.w - f.w) / 2, r.y, p.px(f.w), p.px(f.h));
-        if (f.image) |image| cover(p, image, at, 0) else p.fill(at, p.c.rail);
+        if (f.image) |image| cover(p, image, at, 0, p.app.edging != null) else p.fill(at, p.c.rail);
         return f.h;
     }
     if (app.opening(i)) |s| {
@@ -1081,7 +1082,7 @@ fn peek(p: Pen) void {
     p.canvas.clip = was;
     const r = cardAt(app);
     p.canvas.shadow(r, 9, round, .{ .blur = 24, .dy = 8, .color = Color.black.withAlpha(0.2) });
-    p.canvas.box(r, .{ .radius = 9, .exponent = round, .fill = p.c.popup, .border = .{ .width = 1, .color = p.c.edge } });
+    p.canvas.box(r, .{ .radius = 9, .exponent = round, .fill = p.c.popup, .border = p.c.raised(1) });
     const before = p.clip(r.inset(1));
     defer p.canvas.clip = before;
     _ = detail(p, .{ .x = r.x + 18, .y = r.y + 14, .w = r.w - 36, .h = r.h - 28 }, room);
@@ -1364,7 +1365,7 @@ fn panel(p: Pen, lines: []const app_mod.Line, box: Rect, from_: Rect, when: u64,
     const y = if (box.y >= from_.y) box.y else box.bottom();
     const r: Rect = .{ .x = x + (box.x - x) * s, .y = y + (box.y - y) * s, .w = box.w * s, .h = box.h * s };
     p.canvas.shadow(r, 8, round, .{ .blur = 18, .dy = 5, .color = c.shadow.withAlpha(c.shadow.a * alpha) });
-    p.canvas.box(r, .{ .radius = 8, .exponent = round, .fill = c.popup.withAlpha(alpha), .border = .{ .width = 1, .color = c.edge.withAlpha(alpha) } });
+    p.canvas.box(r, .{ .radius = 8, .exponent = round, .fill = c.popup.withAlpha(alpha), .border = c.raised(alpha) });
     const was = p.clip(r.inset(1));
     defer p.canvas.clip = was;
     for (lines, 0..) |l, i| {
@@ -1446,10 +1447,10 @@ fn held(p: Pen, d: *const drag_mod.Drag, at: [2]f32, alpha: f32) [2]f32 {
         const w = @max(12, @round(iw * k));
         const h = @max(12, @round(ih * k));
         top = .{ .x = box.x, .y = box.y, .w = w, .h = h };
-        if (several) p.canvas.box(top.offset(4, 4), .{ .radius = 4, .exponent = round, .fill = c.popup.withAlpha(alpha), .border = .{ .width = 1, .color = c.edge.withAlpha(alpha) } });
+        if (several) p.canvas.box(top.offset(4, 4), .{ .radius = 4, .exponent = round, .fill = c.popup.withAlpha(alpha), .border = c.raised(alpha) });
         p.canvas.shadow(top, 4, round, .{ .blur = 12, .dy = 3, .color = c.shadow.withAlpha(c.shadow.a * 0.7 * alpha) });
         const s = top.snap(p.canvas.scale);
-        p.canvas.image(top, 4, round, app.scaled.get(m, s.width(), s.height()) orelse m, 0.92 * alpha);
+        p.canvas.image(top, 4, round, app.scaled.get(m, s.width(), s.height()), 0.92 * alpha);
     } else {
         var buf: [256]u8 = undefined;
         const names = iconOf(app, i, &buf);
@@ -1489,7 +1490,7 @@ fn tip(p: Pen, all: []const Button) void {
     } else return;
     const alpha = app.progress(app.tip.from.?, app_mod.Tip.fade_ns);
     p.canvas.shadow(box, 6, round, .{ .blur = 10, .dy = 3, .color = c.shadow.withAlpha(c.shadow.a * 0.7 * alpha) });
-    p.canvas.box(box, .{ .radius = 6, .exponent = round, .fill = c.popup.withAlpha(alpha), .border = .{ .width = 1, .color = c.edge.withAlpha(alpha) } });
+    p.canvas.box(box, .{ .radius = 6, .exponent = round, .fill = c.popup.withAlpha(alpha), .border = c.raised(alpha) });
     const mid = box.y + box.h / 2;
     const w = p.write(small, box.x + tip_pad, mid, c.ink.withAlpha(alpha), s.words, box.w - 2 * tip_pad);
     if (s.hint.len > 0) _ = p.write(tip_hint, box.x + tip_pad + w + 10, mid, c.secondary.withAlpha(alpha), s.hint, null);

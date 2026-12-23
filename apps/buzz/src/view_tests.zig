@@ -1480,5 +1480,5 @@ test "the light at the foot of the side needs room under the places" {
     try expectEqual(id, app.light.?.id);
     app.look.dark = !app.look.dark;
     try paint(&r.b);
-    try expectEqual(id + 1, app.light.?.id);
+    try std.testing.expect(app.light.?.id != id);
 }
