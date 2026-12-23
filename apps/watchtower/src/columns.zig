@@ -164,8 +164,8 @@ pub const Look = struct {
             .down => l.part(i, .down),
             .up => @max(0, l.part(i, .net) - l.part(i, .down)) + 0 * l.part(i, .net),
             .threads => l.part(i, .threads),
-            // The newest is the biggest.
-            .started => if (i.started == std.math.maxInt(i64)) nan else @floatFromInt(@mod(i.started, 1 << 24)),
+            // Too many seconds for this: `App.Order` looks at them itself.
+            .started => if (i.started == std.math.maxInt(i64)) nan else @floatFromInt(i.started),
             .nice => @floatFromInt(i.nice),
             .rss => i.extra.rss,
             .swap => i.extra.swap,

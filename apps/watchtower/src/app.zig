@@ -218,6 +218,8 @@ pub const App = struct {
     open: std.AutoHashMapUnmanaged(u64, void) = .empty,
     shut: std.AutoHashMapUnmanaged(u64, void) = .empty,
     rows: std.ArrayList(Row) = .empty,
+    /// `Model.dropped` when the rows were made: some may point at one that is forgotten since.
+    dropped: u64 = 0,
     /// What is sorted by, when it isn't the metric.
     sort_by: ?Column = null,
     rising: bool = false,
@@ -332,7 +334,9 @@ pub const App = struct {
         return .{ .back = app.pin != null, .gpu = app.model.gpu_shares, .net = app.model.net_shares };
     }
     pub fn there(app: *const App, i: *const Item) bool {
-        return if (app.pin) |t| Model.wasThere(i, t) else i.alive;
+        const t = app.pin orelse return i.alive;
+        // An app may have been closed and opened again: while it runs it has threads.
+        return Model.wasThere(i, t) and (i.app != null or i.sys or i.then[@backingInt(model_mod.Part.threads)] > 0);
     }
 
     /// One more second. `now` in the frames' clock.
@@ -376,7 +380,11 @@ pub const App = struct {
         if (app.note.len > 0 and m.now >= app.note_until) app.note = "";
         app.lead();
         services.tick(app);
-        if (app.pin != null) return;
+        if (app.pin != null) {
+            // It stands still, but for those that are forgotten.
+            if (app.dropped != m.dropped) try app.fill();
+            return;
+        }
         app.beat += 1;
         if (app.beat < 4 or (app.beat % 2 == 0 and !app.in_list)) app.sort() else try app.fill();
     }
@@ -445,6 +453,11 @@ pub const App = struct {
             if (o.by.isText()) {
                 const c = std.ascii.orderIgnoreCase(o.look.text(a, o.by), o.look.text(b, o.by));
                 if (c != .eq) return (c == .lt) == o.rising;
+            } else if (o.by == .started) {
+                // Seconds, too many for a rank. One that has none goes last, as if it were the oldest.
+                const x = if (a.started == std.math.maxInt(i64)) std.math.minInt(i64) else a.started;
+                const y = if (b.started == std.math.maxInt(i64)) std.math.minInt(i64) else b.started;
+                if (x != y) return (x < y) == o.rising;
             } else if (a.rank != b.rank) return (a.rank < b.rank) == o.rising;
             const c = std.ascii.orderIgnoreCase(a.name, b.name);
             return if (c != .eq) c == .lt else a.id < b.id;
@@ -454,6 +467,7 @@ pub const App = struct {
     /// Makes the rows again, in the order they were last sorted.
     pub fn fill(app: *App) error{OutOfMemory}!void {
         app.rows.clearRetainingCapacity();
+        app.dropped = app.model.dropped;
         var arena: std.heap.ArenaAllocator = .init(app.gpa);
         defer arena.deinit();
         const a = arena.allocator();

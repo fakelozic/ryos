@@ -70,6 +70,8 @@ const Main = struct {
     built: [3]u32 = .{ 0, 0, 0 },
     rounded: ?bool = null,
     closing: bool = false,
+    /// There was no memory for the last picture.
+    undrawn: bool = false,
     /// Held down: the wheel moves sideways.
     shift: bool = false,
 
@@ -261,7 +263,8 @@ const Main = struct {
         if (loop.ready(m.worker_slot) != 0 and m.worker.ready.take()) {
             m.worker.mutex.lock();
             defer m.worker.mutex.unlock();
-            try m.app.take(&m.worker.front, now);
+            // Without memory for it, what is shown stands still for a second.
+            m.app.take(&m.worker.front, now) catch {};
             m.ui.refresh();
         }
         if (loop.ready(m.closer_slot) != 0 and m.closer.ready.take() and m.closer.take(&m.fresh)) {
@@ -288,8 +291,16 @@ const Main = struct {
         const fresh = size[0] != m.built[0] or size[1] != m.built[1] or scale.per120 != m.built[2];
         const ready = s.configured and size[0] > 0 and size[1] > 0 and !m.window.states.suspended and !s.waiting();
         if (ready and (fresh or m.ui.needsFrameAt(now))) {
-            try m.build(size, scale, now);
-            m.built = .{ size[0], size[1], scale.per120 };
+            m.undrawn = false;
+            if (m.build(size, scale, now)) |_| {
+                m.built = .{ size[0], size[1], scale.per120 };
+            } else |e| {
+                if (e != error.OutOfMemory) return e;
+                // The last picture stays, and it tries again.
+                m.undrawn = true;
+                m.ui.refresh();
+                loop.wakeAt(now + std.time.ns_per_s / 2);
+            }
         }
         m.end();
         m.change();
@@ -333,7 +344,7 @@ const Main = struct {
             try m.window.move(m.seat.id, m.seat.lastSerial());
         }
         s.animate(m.ui.animating);
-        if (m.window.wantsFrame()) if (try m.window.begin()) |frame| {
+        if (!m.undrawn and m.window.wantsFrame()) if (try m.window.begin()) |frame| {
             var canvas = frame.canvas();
             const redraw = frame.redraw.items();
             draw.replay(&canvas, &m.ui.list, redraw, .{ .background = m.app.bg, .text = m.renderer.textRenderer() });

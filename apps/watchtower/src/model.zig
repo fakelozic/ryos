@@ -164,6 +164,10 @@ pub const Model = struct {
     /// By `Item.no`.
     byNo: std.AutoHashMapUnmanaged(u32, *Item) = .empty,
     next_no: u32 = 1,
+    /// By `Item.id`.
+    ids: std.AutoHashMapUnmanaged(u64, *Item) = .empty,
+    /// Items forgotten so far: what points at one has to look again when this changes.
+    dropped: u64 = 0,
     /// Second `t` is at `t % keep`.
     facts: []Half,
     walls: []i64,
@@ -198,6 +202,7 @@ pub const Model = struct {
             l.deinit(m.gpa);
         }
         m.byNo.deinit(m.gpa);
+        m.ids.deinit(m.gpa);
         for (&m.blocks) |*b| b.bytes.deinit(m.gpa);
         m.gpa.free(m.facts);
         m.gpa.free(m.walls);
@@ -206,14 +211,17 @@ pub const Model = struct {
 
     fn drop(m: *Model, i: *Item) void {
         _ = m.byNo.remove(i.no);
-        for ([_][]const u8{ i.name, i.icon, i.cmd }) |s| m.gpa.free(s);
+        _ = m.ids.remove(i.id);
+        for ([_][]const u8{ i.name, i.icon, i.cmd, i.group }) |s| m.gpa.free(s);
         m.gpa.destroy(i);
+        m.dropped += 1;
     }
 
     /// A new item with copies of its words.
     pub fn add(m: *Model, to: *std.ArrayList(*Item), item: Item) error{OutOfMemory}!*Item {
         try to.ensureUnusedCapacity(m.gpa, 1);
         try m.byNo.ensureUnusedCapacity(m.gpa, 1);
+        try m.ids.ensureUnusedCapacity(m.gpa, 1);
         const i = try m.gpa.create(Item);
         errdefer m.gpa.destroy(i);
         i.* = item;
@@ -222,12 +230,15 @@ pub const Model = struct {
         i.icon = try m.gpa.dupe(u8, item.icon);
         errdefer m.gpa.free(i.icon);
         i.cmd = try m.gpa.dupe(u8, item.cmd);
+        errdefer m.gpa.free(i.cmd);
+        i.group = try m.gpa.dupe(u8, item.group);
         i.no = m.next_no;
         m.next_no += 1;
         i.from = m.now;
         i.seen = m.now;
         to.appendAssumeCapacity(i);
         m.byNo.putAssumeCapacity(i.no, i);
+        m.ids.putAssumeCapacity(i.id, i);
         return i;
     }
 
@@ -248,8 +259,8 @@ pub const Model = struct {
         const places = try m.gpa.alloc(*Item, s.apps.len);
         defer m.gpa.free(places);
         for (s.apps, places) |a, *place| {
-            const i = find(m.apps.items, a.id) orelse try m.add(&m.apps, .{ .id = a.id, .name = a.name, .icon = a.icon, .sys = a.kind != .app, .desktop = a.kind == .desktop });
-            if (!std.mem.eql(u8, i.name, a.name)) try m.rename(&i.name, a.name);
+            const i = m.ids.get(a.id) orelse try m.add(&m.apps, .{ .id = a.id, .name = a.name, .icon = a.icon, .sys = a.kind != .app, .desktop = a.kind == .desktop });
+            try m.rename(&i.name, a.name);
             i.parts = a.parts;
             i.started = std.math.maxInt(i64);
             i.state = .stopped;
@@ -260,24 +271,14 @@ pub const Model = struct {
             i.seen = m.now;
             place.* = i;
         }
-        // Both lists are nearly in the same order each time: look on from the last one found.
-        var near: usize = 0;
         for (s.procs) |p| {
             const app = places[p.app];
-            const i = blk: {
-                for (0..m.procs.items.len) |j| {
-                    const at_ = (near + j) % m.procs.items.len;
-                    if (m.procs.items[at_].id != p.id) continue;
-                    near = at_ + 1;
-                    break :blk m.procs.items[at_];
-                }
-                break :blk try m.add(&m.procs, .{ .id = p.id, .name = p.name, .cmd = p.cmd, .pid = p.pid, .started = p.started });
-            };
-            if (!std.mem.eql(u8, i.name, p.name)) try m.rename(&i.name, p.name);
-            if (!std.mem.eql(u8, i.cmd, p.cmd)) try m.rename(&i.cmd, p.cmd);
+            const i = m.ids.get(p.id) orelse try m.add(&m.procs, .{ .id = p.id, .name = p.name, .cmd = p.cmd, .group = p.group, .pid = p.pid, .started = p.started });
+            try m.rename(&i.name, p.name);
+            try m.rename(&i.cmd, p.cmd);
+            try m.rename(&i.group, p.group);
             i.words = p.words;
             i.user = p.user;
-            i.group = p.group;
             i.parent = p.parent;
             i.app = app;
             i.state = p.state;
@@ -295,11 +296,12 @@ pub const Model = struct {
                 app.started = p.started;
                 app.pid = p.pid;
                 app.user = p.user;
-                app.group = p.group;
                 app.nice = p.nice;
             }
             app.extra.add(&p.extra);
         }
+        // Of its own, as its name is: the process may be forgotten first.
+        for (s.procs) |p| if (places[p.app].pid == p.pid) try m.rename(&places[p.app].group, p.group);
         for ([_][]const *Item{ m.apps.items, m.procs.items }) |l| for (l) |i| {
             i.alive = i.seen == m.now;
             if (!i.alive) i.v = @splat(0);
@@ -330,6 +332,7 @@ pub const Model = struct {
     }
 
     fn rename(m: *Model, at_: *[]const u8, name: []const u8) error{OutOfMemory}!void {
+        if (std.mem.eql(u8, at_.*, name)) return;
         const new = try m.gpa.dupe(u8, name);
         m.gpa.free(at_.*);
         at_.* = new;
@@ -345,8 +348,14 @@ pub const Model = struct {
             b.bytes.clearRetainingCapacity();
             b.ends = @splat(0);
         }
+        // Without memory for all of it the next second begins anew, with everybody in it.
+        errdefer b.number = std.math.maxInt(u64);
         for ([_][]const *Item{ m.apps.items, m.procs.items }) |l| for (l) |i| {
-            if (!i.alive) continue;
+            // One that has ended is written down once more, with nothing: it may come again.
+            if (!i.alive and whole) {
+                i.logged = @splat(0);
+                continue;
+            }
             var mask: u8 = 0;
             var out: [4 + 1 + 2 * Part.count]u8 = undefined;
             var n: usize = 5;
@@ -464,7 +473,7 @@ pub const Model = struct {
     }
 
     pub fn byId(m: *const Model, id: u64) ?*Item {
-        return find(m.apps.items, id) orelse find(m.procs.items, id);
+        return m.ids.get(id);
     }
 
     /// The process with this number at second `t`.
@@ -506,11 +515,6 @@ pub const Model = struct {
         return false;
     }
 };
-
-fn find(l: []const *Item, id: u64) ?*Item {
-    for (l) |i| if (i.id == id) return i;
-    return null;
-}
 
 /// Half floats: three digits are more than is ever shown.
 fn half(v: f32) f16 {
@@ -578,6 +582,64 @@ test "every second of the last hour can be looked at again" {
         try m.take(&s);
     }
     try testing.expectEqual(@as(usize, 2), m.procs.items.len);
+}
+
+test "an app that was closed for a while used nothing then" {
+    var m: Model = try .init(testing.allocator);
+    defer m.deinit();
+    var s: read.Sample = .{ .arena = .init(testing.allocator) };
+    defer s.arena.deinit();
+    for (1..100) |t| {
+        try second(&s, 3, t);
+        s.apps[0].v = @splat(7);
+        if (t >= 40 and t < 80) {
+            s.apps = &.{};
+            s.procs = &.{};
+        }
+        try m.take(&s);
+    }
+    try testing.expectEqual(@as(usize, 1), m.apps.items.len);
+    var out: [99]f32 = undefined;
+    m.trace(m.apps.items[0], .cpu, 1, &out);
+    for (out, 1..) |v, t| try testing.expectEqual(if (t >= 40 and t < 80) @as(f32, 0) else 7, v);
+    m.lookAt(45);
+    try testing.expectEqual(@as(Values, @splat(0)), m.apps.items[0].then);
+    m.lookAt(39);
+    try testing.expectEqual(@as(Values, @splat(7)), m.apps.items[0].then);
+}
+
+test "without memory a second is lost, not the app, and the ones after it are right" {
+    var failing: testing.FailingAllocator = .init(testing.allocator, .{});
+    var s: read.Sample = .{ .arena = .init(testing.allocator) };
+    defer s.arena.deinit();
+    for (0..400) |at| {
+        failing = .init(testing.allocator, .{});
+        var m: Model = try .init(failing.allocator());
+        defer m.deinit();
+        for (1..28) |t| {
+            try second(&s, 3 + t % 3, t);
+            try m.take(&s);
+        }
+        failing.fail_index = failing.alloc_index + at;
+        failing.resize_fail_index = failing.resize_index + at;
+        var lost: usize = 0;
+        for (28..36) |t| {
+            try second(&s, 8 + t % 3, t);
+            for (s.procs) |*p| p.name = "another name";
+            m.take(&s) catch {
+                lost = t;
+                failing.fail_index = std.math.maxInt(usize);
+                failing.resize_fail_index = std.math.maxInt(usize);
+            };
+        }
+        try testing.expectEqual(@as(u64, 35), m.now);
+        try testing.expectEqual(m.byNo.count(), m.ids.count());
+        if (lost == 35) continue;
+        m.lookAt(35);
+        for (s.procs) |p| try testing.expectEqual(p.v, m.byId(p.id).?.then);
+        if (lost == 0) return;
+    }
+    return error.NeverEnough;
 }
 
 test "a build that starts thousands of processes doesn't fill the memory" {

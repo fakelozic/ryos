@@ -1203,6 +1203,44 @@ test "a window far too small is drawn all the same" {
     }
 }
 
+test "what stands still never shows one that is forgotten" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 8 });
+    defer r.deinit();
+    r.app.setMode(.processes);
+    try pin(&r.p);
+    var out: read.Sample = .{ .arena = .init(testing.allocator) };
+    defer out.arena.deinit();
+    // A build that starts thousands: the oldest of the dead are forgotten early.
+    for (0..60) |t| {
+        try sample(&out, .calm, 100 + t, null);
+        for (out.procs) |*p| p.id += (t + 1) << 50;
+        const more = try out.arena.allocator().alloc(read.Proc, 200);
+        for (more, 0..) |*p, i| {
+            p.* = out.procs[0];
+            p.id = (t + 1) << 50 | (i + 1);
+        }
+        out.procs = more;
+        try r.app.take(&out, r.h.now);
+        for (r.app.rows.items) |row| try testing.expect(r.app.model.byNo.get(row.item.no) == row.item);
+    }
+}
+
+test "the newest and the oldest, more than half a year apart" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 2 });
+    defer r.deinit();
+    r.app.setMode(.processes);
+    const all = r.app.model.procs.items;
+    // Where 2^24 seconds are full.
+    const full: i64 = 108 << 24;
+    for (all, 0..) |p, i| p.started = full + @as(i64, @intCast(i)) * 3 - 20;
+    r.app.sortBy(.started);
+    try testing.expectEqual(all[all.len - 1], r.app.rows.items[0].item);
+    r.app.sortBy(.started);
+    try testing.expectEqual(all[0], r.app.rows.items[0].item);
+}
+
 test "a pause in the first minute stays on its second" {
     var r: Rig = .{};
     try r.start(.{ .name = "t", .seconds = 12 });
