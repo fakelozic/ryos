@@ -283,6 +283,11 @@ pub const App = struct {
     twelve: bool = false,
     bg: zui.draw.Color = .black,
     move_asked: bool = false,
+    maximize_asked: bool = false,
+    /// The empty paper is pressed, and the window hasn't moved yet.
+    paper_held: bool = false,
+    /// The last press on the top bar, for a double one.
+    bar_press: ?struct { at: u64, x: f32, y: f32 } = null,
     painted: u64 = 0,
     /// Pictures painted so far.
     paints: u64 = 0,

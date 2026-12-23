@@ -2425,6 +2425,40 @@ test "startup: what runs, its memory, and the last boot" {
     try testing.expectEqual(@as(f32, 120), r.app.scrolls.getPtr(.startup).at);
 }
 
+test "the top bar: two quick presses ask for the whole screen, a drag moves the window, one press does nothing" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 3 });
+    defer r.deinit();
+    const app = &r.app;
+    const p = &r.p;
+    const x = p.width() / 2;
+    try p.click(x, 4);
+    try testing.expect(!app.move_asked and !app.maximize_asked);
+    try p.click(x, 4);
+    try testing.expect(!app.move_asked and app.maximize_asked);
+    app.maximize_asked = false;
+    // The third is a first one again, and slow ones are two single ones.
+    try p.click(x, 4);
+    try testing.expect(!app.maximize_asked);
+    p.h.advance(ms(700));
+    try p.click(x, 4);
+    try testing.expect(!app.maximize_asked);
+    p.h.advance(ms(700));
+    p.h.press(x, 4);
+    try p.frame();
+    p.h.move(x + 2, 5);
+    try p.frame();
+    try testing.expect(!app.move_asked);
+    p.h.move(x + 9, 5);
+    try p.frame();
+    try testing.expect(app.move_asked);
+    app.move_asked = false;
+    p.h.release(x + 9, 5);
+    try p.frame();
+    try p.click(x + 9, 5);
+    try testing.expect(!app.maximize_asked and !app.move_asked);
+}
+
 test "paste: into the search of either page, and copied or cut from it" {
     var r: Rig = .{};
     try r.start(.{ .name = "t", .seconds = 3, .mood = .served });

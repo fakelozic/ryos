@@ -343,6 +343,10 @@ const Main = struct {
             m.app.move_asked = false;
             try m.window.move(m.seat.id, m.seat.lastSerial());
         }
+        if (m.app.maximize_asked) {
+            m.app.maximize_asked = false;
+            try m.window.setMaximized(!m.window.states.maximized);
+        }
         s.animate(m.ui.animating);
         if (!m.undrawn and m.window.wantsFrame()) if (try begin(&m.window, loop, now)) |frame| {
             var canvas = frame.canvas();

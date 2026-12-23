@@ -29,6 +29,28 @@ pub fn edgeOf(W: f32) f32 {
     return std.math.clamp(W * 0.0385, 18, 38);
 }
 
+/// The paper is held: the window goes along once the pointer moves. Two quick presses on the top bar
+/// make it as big as the screen, or as it was. Moving it at the first press would hide the second from us.
+fn hold(app: *App, d: zui.ui.Drag, now: u64) void {
+    const far = 4;
+    switch (d.phase) {
+        .grab => {
+            app.typing = false;
+            const at = if (d.timed) d.at else now;
+            const again = if (app.bar_press) |b| at -| b.at < 400 * std.time.ns_per_ms and @abs(d.x - b.x) <= far and @abs(d.y - b.y) <= far else false;
+            if (again) app.maximize_asked = true;
+            app.bar_press = if (!again and d.y < bar_height) .{ .at = at, .x = d.x, .y = d.y } else null;
+            app.paper_held = !again;
+        },
+        .move => if (app.paper_held and (@abs(d.dx) > far or @abs(d.dy) > far)) {
+            app.paper_held = false;
+            app.bar_press = null;
+            app.move_asked = true;
+        },
+        else => app.paper_held = false,
+    }
+}
+
 pub fn view(ui: *Ui, app: *App) void {
     const pal: Pal = .of(!app.isDark(), app.settings.warm);
     app.bg = pal.bg;
@@ -44,13 +66,7 @@ pub fn view(ui: *Ui, app: *App) void {
     look.element(ui, "paper");
     look.box(ui, .{ .x = 0, .y = 0, .w = W, .h = H }, .{ .fill = pal.bg });
     const paper = ui.handle("paper", .{ .x = 0, .y = 0, .w = W, .h = H });
-    while (ui.dragged(paper)) |d| switch (d.phase) {
-        .grab => {
-            app.move_asked = true;
-            app.typing = false;
-        },
-        else => {},
-    };
+    while (ui.dragged(paper)) |d| hold(app, d, ui.time());
     bar(ui, app, &pal, W);
     switch (app.page) {
         .activity => activity.view(ui, app, &pal, W, H),
