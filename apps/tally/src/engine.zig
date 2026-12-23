@@ -236,6 +236,8 @@ const Parser = struct {
         if (isOp(p.peek(), .pow)) {
             p.i += 1;
             const e = try p.unary();
+            // pow says 1 for anything to the 0, and for 1 to anything: even for what is no number.
+            if (std.math.isNan(b.v) or std.math.isNan(e.v)) return .{ .v = std.math.nan(f64) };
             return .{ .v = std.math.pow(f64, b.v, e.v) };
         }
         return b;
@@ -1211,4 +1213,11 @@ test "sums for people" {
     try testing.expectEqualStrings("−5+√(9)%^π", show(&u, &buf));
     const v = [_]Token{ .{ .func = .log }, .{ .digit = '2' }, .close, .fact, .{ .op = .mod }, .e };
     try testing.expectEqualStrings("log(2)! mod e", show(&v, &buf));
+}
+
+test "what isn't a number stays one under a power" {
+    for ([_][]const u8{ "s1n]^0=", "T90]^0=", "L0]^0=", "2.5!^0=", "1^s1n=", "1^L0=", "2*s1n]^0+1=" }) |keys| try expectFailure(keys, .not_a_number);
+    try expectAnswer("2^0=", 1);
+    try expectAnswer("0^0=", 1);
+    try expectAnswer("1^5=", 1);
 }
