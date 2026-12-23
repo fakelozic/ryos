@@ -5,6 +5,7 @@ const std = @import("std");
 const zui = @import("zui");
 const core = @import("core");
 const App = @import("App.zig");
+const files_mod = @import("files.zig");
 const Shell = @import("view/Shell.zig");
 const themes = @import("view/theme.zig");
 const Family = @import("view/fonts.zig").Family;
@@ -307,7 +308,13 @@ test "a file has one tab, whatever path leads to it" {
     try w.expectTabs(">notes.md* todo.txt");
 }
 
-test "closing the window asks about every unsaved text, and a Cancel at the last one drops nothing" {
+/// No copies can be written: `keepAll` fails, and closing has to ask.
+fn withoutCopies(w: *World) void {
+    w.app.recovery.?.deinit();
+    w.app.recovery = null;
+}
+
+test "closing the window without copies asks about every unsaved text, and a Cancel at the last one drops nothing" {
     var w: World = undefined;
     try w.init(&.{ .{ "n/a.md", "a\n" }, .{ "n/b.md", "b\n" }, .{ "n/c.md", "c\n" } });
     defer w.deinit();
@@ -317,6 +324,7 @@ test "closing the window asks about every unsaved text, and a Cancel at the last
         w.keys(":bn\r");
     }
     try w.expectTabs(">a.md* b.md* c.md*");
+    withoutCopies(&w);
     w.app.closeAsked();
     try w.expectAsked("Save changes to a.md?");
     w.keys("d");
@@ -426,17 +434,39 @@ test ":qa refuses, :wa writes all, :wqa and :qa! close all" {
     try w.expectFile("n/b.md", "ZXb\n");
 }
 
-test "a new note: its folders and ending are made, nothing is ever replaced, and nothing typed for the name reaches a text" {
+test "a new note opens at once: no name is asked for, and what is typed goes into it" {
     var w: World = undefined;
     try w.init(&two);
     defer w.deinit();
     try w.start(.{ .folder = "one" });
     try w.clickFile("notes.md");
     w.alt('n');
-    // The key that opened it repeats: that isn't for the name.
+    try testing.expect(w.app.over == .none);
+    try w.expectTabs("notes.md >untitled");
+    try testing.expectEqual(core.Editor.Mode.insert, w.app.tab.ed.mode);
+    // The key that opened it repeats: that isn't for the text.
     w.repeat('n', .n);
     w.app.typed("n", w.serial);
-    w.keys("journal/day\r");
+    w.keys("milk");
+    try w.expectText("milk");
+    // Another one, by the buttons and as a command. One with nothing in it is used again.
+    try w.click(.new);
+    try w.expectTabs("notes.md untitled* >untitled");
+    try w.click(.add);
+    w.keys("\x1b:new\r");
+    w.repeat(ks.enter, .enter);
+    try testing.expect(w.app.over == .none);
+    try w.expectText("");
+    try w.expectTabs("notes.md untitled* >untitled");
+}
+
+test ":new NAME: its folders and ending are made, and nothing is ever replaced" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .folder = "one" });
+    try w.clickFile("notes.md");
+    w.keys(":new journal/day\r");
     try w.expectTabs("notes.md >journal/day.md");
     try testing.expectEqual(core.Editor.Mode.insert, w.app.tab.ed.mode);
     try w.expectFile("one/journal/day.md", "");
@@ -444,20 +474,11 @@ test "a new note: its folders and ending are made, nothing is ever replaced, and
     // Enter was held a little long.
     w.repeat(ks.enter, .enter);
     try w.expectText("");
-    // One that is there: the dialog says so and stays.
-    w.alt('n');
-    w.keys("todo.txt\r");
-    try testing.expectEqualStrings("There is a file of that name already", w.app.over.ask.problem);
+    w.keys("\x1b:new todo.txt\r");
+    try w.expectSaid("There is a file of that name already");
     try w.expectFile("one/todo.txt", "plain\n");
-    w.keys("\x1b");
-    try testing.expect(w.app.over == .none);
-    try w.expectTabs("notes.md >journal/day.md");
-    try w.expectText("");
-    w.keys("\x1b:new\r");
-    w.repeat(ks.enter, .enter);
-    try testing.expect(w.app.over == .ask);
     // Outside names, and ones that can't be.
-    w.keys("\x1b:new notes.md/x\r");
+    w.keys(":new notes.md/x\r");
     try w.expectSaid("A part of the path is a file, not a folder");
     w.keys(":new sub/\r");
     try w.expectSaid("That is a folder's name");
@@ -466,13 +487,121 @@ test "a new note: its folders and ending are made, nothing is ever replaced, and
     try w.expectFile("two/other.txt", "");
 }
 
+test "closing the window keeps every unsaved text without a question, and all is as it was the next time" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .folder = "one" });
+    try w.clickFile("notes.md");
+    w.keys("iA\x1b");
+    try w.clickFile("todo.txt");
+    w.alt('n');
+    w.keys("first thought\x1b");
+    w.alt('n');
+    w.keys("second thought\x1b");
+    // One with only blanks in it isn't worth keeping.
+    w.alt('n');
+    w.keys("  \r \x1b");
+    try w.click(.{ .tab = w.app.tabs.items[2].id });
+    w.app.closeAsked();
+    try testing.expect(w.app.quit and w.app.over == .none);
+    try w.expectFile("one/notes.md", two[0][1]);
+    for (0..2) |_| {
+        try w.start(.last);
+        try testing.expect(w.app.over == .none);
+        try w.expectTabs("notes.md* todo.txt untitled* >untitled*");
+        try w.expectText("second thought");
+        try w.click(.{ .tab = w.app.tabs.items[2].id });
+        try w.expectText("first thought");
+        try w.click(.{ .tab = w.app.tabs.items[0].id });
+        try w.expectText("A# One\n\nfirst folder\n");
+        // One in front that has a file is in front again.
+        try w.click(.{ .tab = w.app.tabs.items[3].id });
+        w.keys("a\x1b");
+        w.app.closeAsked();
+        try testing.expect(w.app.quit);
+    }
+    try w.start(.last);
+    try w.click(.{ .tab = w.app.tabs.items[1].id });
+    w.app.closeAsked();
+    try w.start(.last);
+    try w.expectTabs("notes.md* >todo.txt untitled* untitled*");
+    // Thrown away is thrown away.
+    try w.click(.{ .tab = w.app.tabs.items[2].id });
+    w.keys(":q!\r");
+    w.app.closeAsked();
+    try w.start(.last);
+    try testing.expectEqual(3, w.app.tabs.items.len);
+}
+
+test "closing the tab of a text without a name keeps it as a file, called after its first line" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .folder = "one" });
+    try w.clickFile("notes.md");
+    const Case = struct { []const u8, []const u8 };
+    for ([_]Case{
+        .{ "# Shopping list\r\rmilk", "Shopping list.md" },
+        .{ "Shopping list", "Shopping list 2.md" },
+        .{ "\r\r- [ ] ../a/b:  c ", "-a-b: c.md" },
+        .{ "###\r. .", "Note.md" },
+        .{ "todo.txt", "todo.txt.md" },
+        .{ "# Bread.MD", "Bread.md" },
+        .{ "one two three four five six seven eight nine ten eleven twelve thirteen", "one two three four five six seven eight nine ten eleven twel.md" },
+    }) |c| {
+        w.alt('n');
+        w.keys(c[0]);
+        w.keys("\x1b");
+        try w.click(.{ .tab_close = w.app.tab.id });
+        try testing.expect(w.app.over == .none and !w.app.quit);
+        try w.expectTabs(">notes.md");
+        var buf: [200]u8 = undefined;
+        try w.expectSaid(try std.fmt.bufPrint(&buf, "Kept as {s}", .{c[1]}));
+        try testing.expect(w.app.tree.?.rowOf(c[1]) != null);
+    }
+    try w.expectFile("one/Shopping list.md", "# Shopping list\n\nmilk");
+    try w.expectFile("one/Shopping list 2.md", "Shopping list");
+    try w.expectFile("one/todo.txt", "plain\n");
+    // One that isn't in front: the one in front stays there.
+    w.alt('n');
+    w.keys("behind\x1b");
+    const id = w.app.tab.id;
+    try w.click(.{ .tab = w.app.tabs.items[0].id });
+    try w.click(.{ .tab_close = id });
+    try w.expectTabs(">notes.md");
+    try w.expectFile("one/behind.md", "behind");
+    // Nothing in it: nothing is made.
+    w.alt('n');
+    w.keys("   \x1b");
+    try w.click(.{ .tab_close = w.app.tab.id });
+    try w.expectTabs(">notes.md");
+    try w.expectFile("one/Note 2.md", null);
+}
+
+test "when the folder can't be written to, closing the tab of a text without a name asks" {
+    if (std.os.linux.geteuid() == 0) return error.SkipZigTest;
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .folder = "one" });
+    try w.clickFile("notes.md");
+    w.alt('n');
+    w.keys("words\x1b");
+    w.app.save_fn = Dying.before;
+    try w.click(.{ .tab_close = w.app.tab.id });
+    try w.expectAsked("Save changes to untitled?");
+    w.keys("\x1b");
+    try w.expectTabs("notes.md >untitled*");
+    try w.expectText("words");
+}
+
 test "a text without a name: saving asks for one, never replaces a file with it, and closing goes on after it" {
     var w: World = undefined;
     try w.init(&two);
     defer w.deinit();
     try w.start(.{ .folder = "one" });
     w.alt('n');
-    w.keys("\r");
     w.keys("hello\x1b");
     try w.expectTabs(">untitled*");
     w.keys(":w\r");
@@ -481,7 +610,8 @@ test "a text without a name: saving asks for one, never replaces a file with it,
     try w.expectFile("one/notes.md", two[0][1]);
     w.keys("\x1b:w notes.md\r");
     try w.expectSaid("E13: File exists (add ! to override)");
-    // Closing: Save, a name, and it is closed. Giving no name closes nothing.
+    // Closing when no copy can be made: Save, a name, and it is closed. Giving no name closes nothing.
+    withoutCopies(&w);
     w.app.closeAsked();
     w.keys("s");
     try testing.expect(w.app.over == .ask and w.app.closing != null);
@@ -519,8 +649,6 @@ test ":w NAME makes a copy, :rename moves the file with its unsaved text, its fo
     w.wait();
     // It dies: the unsaved text comes back under the new name, in its font.
     try w.start(.{ .folder = "one" });
-    try w.expectAsked("Restore unsaved text of moved.md?");
-    w.keys("r");
     try w.expectTabs(">sub/moved.md*");
     try w.expectText("X# One\n\nfirst folder\n");
     try testing.expectEqual(Family.geist, w.app.tab.family);
@@ -583,12 +711,10 @@ test "a file that is gone: its text stays, counts as unsaved, and a save writes 
     try w.expectTabs(">notes.md*");
     // It dies: the text is in the copy.
     try w.start(.{ .files = &.{"one/notes.md"} });
-    try w.expectAsked("Restore unsaved text of notes.md?");
-    w.keys("r");
+    try testing.expect(w.app.over == .none);
     try w.expectText(two[0][1]);
-    w.ctrl('q');
-    try w.expectAsked("Save changes to notes.md?");
-    w.keys("c:w\r");
+    try w.expectTabs(">notes.md*");
+    w.keys(":w\r");
     try w.expectFile("one/notes.md", two[0][1]);
     try w.expectTabs(">notes.md");
     // Gone, and back before anyone wrote here: it is just loaded.
@@ -621,7 +747,7 @@ test "a new file someone else makes meanwhile is never written over without a qu
     try w.expectText("mine");
 }
 
-test "after a crash every unsaved text is offered, one after the other, also ones without a name" {
+test "after a crash every unsaved text is back in its tab, also ones without a name" {
     var w: World = undefined;
     try w.init(&two);
     defer w.deinit();
@@ -631,15 +757,12 @@ test "after a crash every unsaved text is offered, one after the other, also one
     try w.clickFile("todo.txt");
     w.keys("iB\x1b");
     w.alt('n');
-    w.keys("\rno name\x1b");
+    w.keys("no name\x1b");
     try w.expectTabs("notes.md* todo.txt* >untitled*");
     w.wait();
     try w.start(.{ .folder = "one" });
-    for (0..3) |_| {
-        try testing.expect(w.app.over == .question);
-        w.keys("r");
-    }
     try testing.expect(w.app.over == .none);
+    try w.expectTabs("notes.md* todo.txt* >untitled*");
     try testing.expectEqual(3, w.app.tabs.items.len);
     var found: usize = 0;
     for (w.app.tabs.items) |t| {
@@ -649,16 +772,12 @@ test "after a crash every unsaved text is offered, one after the other, also one
         try testing.expect(d.dirty());
     }
     try testing.expectEqual(3, found);
-    // Dying again before any of it is saved loses nothing; Later keeps, and closing the window while
-    // they are offered keeps too.
-    w.wait();
-    try w.start(.{ .folder = "one" });
-    w.keys("\x1b");
-    try testing.expect(w.app.over == .question);
-    w.app.closeAsked();
-    try testing.expect(w.app.quit);
-    try w.start(.{ .folder = "one" });
-    try testing.expectEqual(3, w.app.left.?.items.items.len);
+    // Dying again before any of it is saved or typed in loses nothing.
+    for (0..2) |_| {
+        try w.start(.{ .folder = "one" });
+        try w.expectTabs("notes.md* todo.txt* >untitled*");
+        try w.expectText("no name");
+    }
 }
 
 test "a file another program ruined: its text counts as unsaved until the file is whole again" {
@@ -676,7 +795,8 @@ test "a file another program ruined: its text counts as unsaved until the file i
     try w.write("one/notes.md", "# One\n\nfirst folder\n");
     w.app.lookAround();
     try testing.expect(!w.app.tab.doc.dirty());
-    // Closing asks, and a crash brings it back, in a tab of its own: its file can't be opened.
+    // Closing asks about what somebody else changed, and a crash brings it back, in a tab of its own: its file
+    // can't be opened.
     try w.write("one/notes.md", "\x00\x01");
     w.app.lookAround();
     w.app.closeAsked();
@@ -684,8 +804,7 @@ test "a file another program ruined: its text counts as unsaved until the file i
     w.keys("\x1b");
     w.wait();
     try w.start(.last);
-    try testing.expect(w.app.asked() != null);
-    w.keys("r");
+    if (w.app.asked() != null) w.keys("r");
     try w.expectText("# One\n\nfirst folder\n");
     try testing.expect(w.app.tab.doc.dirty() and w.app.tab.path.len == 0);
 }
@@ -747,7 +866,7 @@ const Later = struct {
     fn drop(_: *anyopaque) void {}
 };
 
-test "unsaved text is offered before a folder is asked for" {
+test "unsaved text is back before a folder is asked for, and the folder isn't asked for over it" {
     var w: World = undefined;
     try w.init(&two);
     defer w.deinit();
@@ -759,21 +878,11 @@ test "unsaved text is offered before a folder is asked for" {
     w.stop();
     try w.tmp.dir.rename("home/one", w.tmp.dir, "home/moved", testing.io);
     try w.start(.last);
-    try testing.expect(w.app.over == .question);
-    w.keys("r");
     try w.expectText("A# One\n\nfirst folder\n");
     try testing.expect(w.app.over == .none and w.app.tab.doc.dirty());
-    // Kept for later, the folder is asked for next; and again when there is nothing to offer.
-    w.wait();
+    // Without any, it is.
+    w.keys(":q!\r");
     try w.start(.last);
-    try testing.expect(w.app.over == .question);
-    w.keys("l");
-    try testing.expect(w.app.over == .browse);
-    try w.start(.last);
-    // The letter alone doesn't throw it away: it may have been typed before the question was seen.
-    w.keys("d");
-    try testing.expect(w.app.asked().? == .no and w.app.left.?.items.items.len == 1);
-    w.keys("\r");
     try testing.expect(w.app.over == .browse);
 }
 
@@ -811,6 +920,21 @@ test "folio FILE leaves the tabs its folder had alone" {
     w.keys(":q\r");
     try w.start(.{ .folder = "one" });
     try w.expectTabs("notes.md >todo.txt");
+}
+
+test "a text without a name comes along to another folder" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .folder = "one" });
+    try w.clickFile("notes.md");
+    w.alt('n');
+    w.keys("mine\x1b");
+    try w.click(.home);
+    w.keys("../two/\r");
+    try testing.expect(w.app.over == .none and std.mem.endsWith(u8, w.app.tree.?.root, "/home/two"));
+    try w.expectTabs(">untitled*");
+    try w.expectText("mine");
 }
 
 test "opening another folder asks about unsaved texts first" {
@@ -861,6 +985,7 @@ test "a click beside a question is no answer" {
     try w.start(.{ .folder = "one" });
     try w.clickFile("notes.md");
     w.keys("iA\x1b");
+    withoutCopies(&w);
     w.app.closeAsked();
     try w.frame();
     _ = w.app.press(4, 600, .{});
@@ -1083,6 +1208,7 @@ test "a paste on its way to one tab never lands in another" {
     w.app.pasteArrived("late");
     try w.expectText("typed# One\n\nfirst folder\n");
     w.alt('n');
+    w.keys("x\x1b:w\r");
     w.ctrl('v');
     w.app.pasteArrived("sub/pasted\nand more");
     w.keys("\r");
@@ -1105,12 +1231,11 @@ test "without the Vim keys: a save that can't be done the safe way asks, Ctrl+N 
     w.keys("s");
     try w.expectFile("one/twin.md", "X# One\n\nfirst folder\n");
     w.ctrl('n');
-    w.keys("fresh\r");
     w.keys("text");
-    try w.expectTabs("notes.md >fresh.md*");
+    try w.expectTabs("notes.md >untitled*");
     w.ctrl('w');
-    w.keys("d");
     try w.expectTabs(">notes.md");
+    try w.expectFile("one/text.md", "text");
     try w.start(.{ .files = &.{"one/notes.md"} });
     try testing.expect(!w.app.shared.vim_keys);
 }
@@ -1157,7 +1282,7 @@ test "every overlay fits into the smallest window, and what it shows can be clic
     try w.start(.{ .files = &.{"one/notes.md"} });
     for ([_][2]f32{ .{ 420, 280 }, .{ 611, 400 }, .{ 920, 724 }, .{ 2560, 1440 } }) |size| {
         w.app.resize(size[0], size[1]);
-        for ([_][]const u8{ ":colo\r", ":font\r", ":h\r", ":new\r", ":export\r" }) |how| {
+        for ([_][]const u8{ ":colo\r", ":font\r", ":h\r", ":rename\r", ":export\r" }) |how| {
             w.keys(how);
             try w.frame();
             const box = w.app.shell.rectOf(.inside) orelse return error.NotOnScreen;
@@ -1224,6 +1349,7 @@ test "long names: a question says all of its words, and a tip has the whole name
     w.app.resize(728, 724);
     w.keys("ix\x1b:q\r");
     w.keys("\x1b");
+    withoutCopies(&w);
     w.app.closeAsked();
     try w.frame();
     try testing.expect(w.app.over == .question);
@@ -1512,7 +1638,6 @@ test "a dialog that comes from what was typed during a paste is for the text it 
     w.keys("\x1b");
     // And another text doesn't come under the question what this one is called.
     w.alt('n');
-    w.keys("\r");
     const mine = w.app.tab.id;
     try testing.expectEqualStrings("", w.app.tab.path);
     w.keys("new\x1b\"+p:w\r");
@@ -1566,6 +1691,7 @@ test "a click in the line of a dialog puts its caret there, and moves nothing" {
     w.keys("\x1b");
     // And the same in a dialog that asks for a name.
     w.alt('n');
+    w.keys("x\x1b:w\r");
     w.keys("one.md");
     try w.frame();
     const g = w.app.shell.rectOf(.field).?;
@@ -1669,7 +1795,7 @@ test "a copy older than a save isn't offered when folio died before it could tak
     }
 }
 
-test "a copy is offered when the save after it didn't get through, or another program wrote the file since" {
+test "a copy is back when the save after it didn't get through, and offered when another program wrote the file since" {
     for (0..2) |i| {
         var w: World = undefined;
         try w.init(&pines);
@@ -1683,8 +1809,11 @@ test "a copy is offered when the save after it didn't get through, or another pr
         w.stop();
         if (i == 1) try w.write("todo.txt", "theirs\n");
         try w.start(.{ .folder = "" });
-        try testing.expect(w.app.over == .question and w.app.over.question.about == .restore);
-        w.keys("r");
+        if (i == 1) {
+            try testing.expect(w.app.over == .question and w.app.over.question.about == .restore);
+            try w.expectAsked("todo.txt was changed after folio stopped. Restore its unsaved text?");
+            w.keys("r");
+        } else try testing.expect(w.app.over == .none);
         try testing.expectEqualStrings("one ", w.app.tab.doc.slice(.{ .start = 0, .end = 4 }));
         // Its copy came along, and the next save counts from there.
         w.keys("itwo \x1b");
@@ -1714,7 +1843,7 @@ test "saving over the very same text from another program asks nothing" {
     try testing.expect(w.app.over == .question and w.app.over.question.about == .changed);
 }
 
-test "when the newest copy of a file is damaged, the one before it is offered at once" {
+test "when the newest copy of a file is damaged, the one before it is back at once" {
     var w: World = undefined;
     try w.init(&pines);
     defer w.deinit();
@@ -1731,10 +1860,202 @@ test "when the newest copy of a file is damaged, the one before it is offered at
     try w.tmp.dir.writeFile(io, .{ .sub_path = "state/folio/recovery/1-bad/lock", .data = "" });
     try w.tmp.dir.writeFile(io, .{ .sub_path = "state/folio/recovery/1-bad/1.copy", .data = bad });
     try w.start(.{ .folder = "" });
-    w.keys("r");
-    try testing.expect(w.app.over == .question and w.app.over.question.about == .restore);
-    try testing.expectEqual(.err, w.app.tab.ed.message.kind);
-    w.keys("r");
     try testing.expect(w.app.over == .none);
     try testing.expectEqualStrings("good ", w.app.tab.doc.slice(.{ .start = 0, .end = 5 }));
+}
+
+/// Folio is told to stop, as `main` does it.
+fn stopSignal(w: *World) !void {
+    files_mod.stopping(&w.app);
+    try testing.expect(w.app.keepAll() == null);
+    w.app.saveSession();
+    w.stop();
+}
+
+test "what was thrown away, and blanks only, stay away after their copy was written" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    for ([_][]const u8{ "gone", "   " }) |words| {
+        try w.start(.{ .folder = "one" });
+        w.alt('n');
+        w.keys(words);
+        w.keys("\x1b");
+        w.wait();
+        if (words[0] == 'g') w.keys(":qa!\r") else w.app.closeAsked();
+        try testing.expect(w.app.quit);
+        try w.start(.last);
+        try w.expectTabs(">untitled");
+        try testing.expectEqual(0, w.app.left.?.items.items.len);
+    }
+}
+
+test "closing one tab takes nothing from another that had only blanks in it then" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .folder = "one" });
+    try w.clickFile("notes.md");
+    w.alt('n');
+    w.keys("  \x1b");
+    try w.click(.{ .tab_close = w.app.tabs.items[0].id });
+    try w.expectTabs(">untitled*");
+    w.keys("Awords\x1b");
+    try stopSignal(&w);
+    try w.start(.last);
+    try w.expectText("  words");
+}
+
+test "a stop signal keeps every text: also what was typed during a paste, and a Discard before the last answer" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .files = &.{ "one/notes.md", "one/todo.txt" } });
+    w.keys("iA\x1b:bn\r");
+    w.keys("iB\x1b:bp\r");
+    w.wait();
+    try w.write("one/notes.md", "theirs\n");
+    try w.write("one/todo.txt", "theirs too\n");
+    w.wait();
+    w.app.closeAsked();
+    try w.expectAsked("Save changes to notes.md?");
+    w.keys("d");
+    try w.expectAsked("Save changes to todo.txt?");
+    try stopSignal(&w);
+    try w.start(.{ .folder = "one" });
+    for (0..2) |_| {
+        try testing.expect(w.app.over == .question and w.app.over.question.about == .restore);
+        w.keys("r");
+    }
+    try testing.expect(w.app.over == .none);
+    try testing.expectEqual(2, w.app.tabs.items.len);
+    w.keys(":qa!\r");
+
+    try w.start(.{ .folder = "one" });
+    var nothing: u8 = 0;
+    w.app.clip = .{ .ctx = &nothing, .copy = undefined, .paste = Later.paste, .drop = Later.drop };
+    w.alt('n');
+    w.ctrl('v');
+    w.keys("typed since");
+    try stopSignal(&w);
+    try w.start(.{ .folder = "one" });
+    try w.expectText("typed since");
+    // Thrown away by what was typed since: that counts.
+    w.app.clip = .{ .ctx = &nothing, .copy = undefined, .paste = Later.paste, .drop = Later.drop };
+    w.keys("\"+p:qa!\r");
+    try stopSignal(&w);
+    try w.start(.{ .folder = "one" });
+    for (w.app.tabs.items) |t| try testing.expect(!t.doc.dirty());
+}
+
+test "a file another program wrote is asked about, whenever it did and whatever time the file has" {
+    for (0..3) |i| {
+        var w: World = undefined;
+        try w.init(&two);
+        defer w.deinit();
+        try w.start(.{ .files = &.{"one/todo.txt"} });
+        w.keys("imine \x1b");
+        w.wait();
+        if (i == 2) w.stop();
+        try w.write("one/todo.txt", "theirs\n");
+        if (i > 0) {
+            // As a program that syncs folders does: with its time from before.
+            var buf: [4200:0]u8 = undefined;
+            const old: [2]std.os.linux.timespec = @splat(.{ .sec = 1_700_000_000, .nsec = 0 });
+            const full = try std.fmt.bufPrintSentinel(&buf, "{s}/home/one/todo.txt", .{w.root}, 0);
+            try testing.expectEqual(0, std.os.linux.utimensat(std.os.linux.AT.FDCWD, full, &old, 0));
+        }
+        if (i < 2) {
+            // Told of it, and written on: the copy is newer than the file.
+            w.wait();
+            w.keys("imore \x1b");
+            w.wait();
+        }
+        try w.start(.{ .files = &.{"one/todo.txt"} });
+        try testing.expect(w.app.over == .question and w.app.over.question.about == .restore);
+        try w.expectText("theirs\n");
+        w.keys("r");
+        // Once is enough.
+        w.wait();
+        try w.start(.{ .files = &.{"one/todo.txt"} });
+        try testing.expect(w.app.over == .none and w.app.tab.doc.dirty());
+        try w.expectFile("one/todo.txt", "theirs\n");
+    }
+}
+
+test "a copy of an older folio, which didn't write down what its file was, goes by the file's time" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    var buf: [4200]u8 = undefined;
+    const text = "kept long ago\n";
+    const all = try std.fmt.allocPrint(gpa, "folio recovery 1\npath {s}\nsaves 0\nsize {d}\nhash {x:0>16}\n\n{s}", .{ w.path(&buf, "one/todo.txt"), text.len, disk.hash(&.{text}), text });
+    defer gpa.free(all);
+    try w.tmp.dir.createDirPath(testing.io, "state/folio/recovery/1-old");
+    try w.tmp.dir.writeFile(testing.io, .{ .sub_path = "state/folio/recovery/1-old/lock", .data = "" });
+    // Not in the same tick of the clock as the file.
+    sys.sleepNs(20 * std.time.ns_per_ms);
+    try w.tmp.dir.writeFile(testing.io, .{ .sub_path = "state/folio/recovery/1-old/1.copy", .data = all });
+    try w.start(.{ .folder = "one" });
+    try testing.expect(w.app.over == .none);
+    try w.expectText(text);
+}
+
+test "unsaved texts of one file, left under two paths to it, are both back" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    const dir = w.tmp.dir;
+    try dir.symLink(testing.io, "notes.md", "home/one/link.md", .{});
+    for ([_][]const u8{ "one/notes.md", "one/link.md" }, [_][]const u8{ "ifirst \x1b", "isecond \x1b" }) |name, words| {
+        try w.start(.{ .files = &.{name} });
+        w.keys(words);
+        w.wait();
+        w.stop();
+        // As from two windows: neither saw the other's.
+        try dir.createDirPath(testing.io, "aside");
+        var recovery = try dir.openDir(testing.io, "state/folio/recovery", .{ .iterate = true });
+        defer recovery.close(testing.io);
+        var it = recovery.iterate();
+        const sub = (try it.next(testing.io)).?;
+        var buf: [300]u8 = undefined;
+        try recovery.rename(sub.name, dir, try std.fmt.bufPrint(&buf, "aside/{s}", .{name[4..8]}), testing.io);
+    }
+    for ([_][]const u8{ "aside/note", "aside/link" }, [_][]const u8{ "1-note", "2-link" }) |from, to| {
+        var buf: [300]u8 = undefined;
+        try dir.rename(from, dir, try std.fmt.bufPrint(&buf, "state/folio/recovery/{s}", .{to}), testing.io);
+    }
+    try w.start(.{ .folder = "one" });
+    var found: usize = 0;
+    for (w.app.tabs.items) |t| for ([_][]const u8{ "first ", "second " }) |want| {
+        found += @intFromBool(std.mem.startsWith(u8, t.doc.slice(.{ .start = 0, .end = t.doc.len() }), want));
+    };
+    try testing.expectEqual(2, found);
+}
+
+test "a file opened by its name shows its unsaved text at once, also one much shorter than the file" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .files = &.{"one/notes.md"} });
+    w.keys("dGiab\x1b");
+    w.wait();
+    try w.start(.{ .files = &.{"one/notes.md"} });
+    try w.expectText("ab");
+    try testing.expect(w.shows("ab"));
+}
+
+test "a folder called like the first line of a note is no hindrance to keeping it" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.tmp.dir.createDirPath(testing.io, "home/one/plans.md");
+    try w.start(.{ .folder = "one" });
+    try w.clickFile("notes.md");
+    w.alt('n');
+    w.keys("plans\x1b");
+    try w.click(.{ .tab_close = w.app.tab.id });
+    try testing.expect(w.app.over == .none);
+    try w.expectTabs(">notes.md");
+    try w.expectFile("one/plans 2.md", "plans");
 }

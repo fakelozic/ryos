@@ -1104,25 +1104,20 @@ const Lives = struct {
     }
 };
 
-test "unsaved text of a folio that died is offered: Restore puts it in, one u takes it out, :w keeps it" {
+test "unsaved text of a folio that died is back: one u takes it out, :w keeps it" {
     var l: Lives = undefined;
     try l.init("one\n");
     defer l.deinit();
-    var buf: [300]u8 = undefined;
     l.keys("ggOzero\x1b");
     try testing.expect(l.app.tick(sys.monoNs()) != null);
     try l.later();
     try l.die();
-    try l.expect("one\n");
-    try testing.expectEqualStrings("Restore unsaved text of binsar.md?", l.title(&buf));
-    l.press('r', .r);
     try testing.expectEqual(null, l.app.asked());
     try l.expect("zero\none\n");
     try testing.expect(l.app.tab.doc.dirty());
     try l.file("one\n");
     // Dying once more before anything is saved or typed loses nothing.
     try l.die();
-    l.press(input.keys.keysym.enter, .enter);
     try l.expect("zero\none\n");
     l.keys("u");
     try l.expect("one\n");
@@ -1143,15 +1138,18 @@ test "unsaved text offered: Later asks again the next time, Discard never" {
     defer l.deinit();
     l.keys("x");
     try l.later();
-    try l.die();
+    // Somebody wrote the file since.
+    l.app.deinit();
+    try l.tmp.dir.writeFile(testing.io, .{ .sub_path = "binsar.md", .data = "two\n" });
+    try l.start();
     l.press(input.keys.keysym.escape, .escape);
     try testing.expectEqual(null, l.app.asked());
-    try l.expect("one\n");
+    try l.expect("two\n");
     try l.die();
     try testing.expectEqual(App.Choice.yes, l.app.asked().?);
     l.press('d', .d);
     l.press(input.keys.keysym.enter, .enter);
-    try l.expect("one\n");
+    try l.expect("two\n");
     try l.die();
     try testing.expectEqual(null, l.app.asked());
 }
@@ -1176,17 +1174,14 @@ test "unsaved text offered: silent when the file has it, and says so when the fi
     try testing.expectEqual(0, l.app.left.?.items.items.len);
 }
 
-test "leaving on purpose leaves no copy: Discard, :q!, and a save" {
-    for ([_][]const u8{ "", ":q!\r", ":wq\r" }) |how| {
+test "leaving leaves no copy after :q! and a save" {
+    for ([_][]const u8{ ":q!\r", ":wq\r" }) |how| {
         var l: Lives = undefined;
         try l.init("one\n");
         defer l.deinit();
         l.keys("x");
         try l.later();
-        if (how.len == 0) {
-            l.app.closeAsked();
-            l.press('d', .d);
-        } else l.keys(how);
+        l.keys(how);
         try testing.expect(l.app.quit);
         try l.die();
         try testing.expectEqual(null, l.app.asked());

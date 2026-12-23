@@ -36,10 +36,15 @@ other apps have.
 
 ## Your text
 
+- A new note (`+` or `Alt N`) opens at once. It asks for a name only when you save it.
+- Close the window whenever you like: what isn't saved is in its tab again the next time, new notes too.
+  Folio asks only when another program changed the file, or when it can't keep a copy.
+- Closing the tab of a new note saves it in the open folder, named after its first line. The tab of a file with
+  unsaved changes asks. `:q!` throws them away.
 - A save writes a new file beside the old one and swaps them, so the old text is there until the new one is
   whole. Line ends, a byte mark and permissions stay as they were.
 - What isn't saved yet is copied a second after you type it (a little later for very big files) to
-  `~/.local/state/folio/recovery`. After a crash folio offers it.
+  `~/.local/state/folio/recovery`. After a crash, too, it is back when you open folio again.
 - When another program changes a file you have open, folio loads it. If you changed it too, folio says so, and
   a save asks which text to keep.
 - Settings and open tabs are in `~/.local/state/folio`, never in your folder.

@@ -54,6 +54,8 @@ pub const Folder = struct {
     /// Tabs left to right: from the folder, or from "/" when a file isn't in it.
     tabs: std.ArrayList([]const u8) = .empty,
     front: usize = 0,
+    /// A text without a name was in front, not one of the tabs.
+    unnamed_front: bool = false,
     /// The folders open in the tree, outer before inner.
     open: std.ArrayList([]const u8) = .empty,
     /// The one used last is last.
@@ -99,6 +101,7 @@ pub const Folder = struct {
 /// The tabs and open folders of a window, as they are written down.
 pub const Session = struct {
     tabs: []const []const u8,
+    /// In `tabs`; as many as there are for a text without a name.
     front: usize,
     open: []const []const u8,
 };
@@ -243,7 +246,10 @@ pub fn parseFolder(gpa: std.mem.Allocator, all: []const u8, root: []const u8) er
             try f.put(try escape.unescape(a, words.rest()), .{ .font = font, .cursor = cursor, .top = top });
         }
     }
-    if (f.front >= f.tabs.items.len) f.front = 0;
+    if (f.front >= f.tabs.items.len) {
+        f.unnamed_front = true;
+        f.front = 0;
+    }
     return f;
 }
 
@@ -260,7 +266,7 @@ fn writeFolder(s: *State, root: []const u8, f: *const Folder, session: ?Session)
     for (f.files.keys(), f.files.values()) |path, l| {
         if (f.used.contains(path) or !there.files.contains(path)) try there.put(path, l);
     }
-    const now: Session = session orelse .{ .tabs = there.tabs.items, .front = there.front, .open = there.open.items };
+    const now: Session = session orelse .{ .tabs = there.tabs.items, .front = if (there.unnamed_front) there.tabs.items.len else there.front, .open = there.open.items };
     var out: std.Io.Writer.Allocating = .init(s.gpa);
     defer out.deinit();
     const w = &out.writer;

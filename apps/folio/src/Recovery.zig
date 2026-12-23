@@ -4,7 +4,7 @@
 //! **Where.** `$XDG_STATE_HOME/folio/recovery/<pid>-<random>/`, one folder per running folio, made
 //! at the first unsaved edit, private to its owner. `lock` in it is locked (flock) for as long as
 //! that folio lives, however it ends. So a folder whose lock is free belongs to one that is gone:
-//! its copies are offered when folio starts next (`scan`).
+//! its texts are put back when folio starts next (`scan`).
 //!
 //! **When.** `delay` after the first edit a copy lacks (a second for a note, more for a very big
 //! text), then again as long as edits come. The text is copied on the UI thread, which takes far
@@ -14,7 +14,7 @@
 //! **Whole or not at all.** A copy is written under another name, synced, then renamed. Its first
 //! lines say how long the text is and give its hash, so a damaged one is never offered as good.
 //!
-//! **Gone** when the file is saved, undone to what is saved, or closed without saving. Folio can die just
+//! **Gone** when the file is saved, undone to what is saved, or thrown away. Closing the window keeps it. Folio can die just
 //! after a save and before that, so each save first notes beside the copy what the file will hold (`saving`).
 
 const std = @import("std");
@@ -41,6 +41,15 @@ pub fn delay(len: usize) u64 {
     return std.time.ns_per_s * (1 + len / (8 << 20));
 }
 
+/// What a file was when its unsaved text began. If it is another at the start, folio asks.
+pub const Base = union(enum) {
+    /// A copy of a folio that didn't write it down.
+    unknown,
+    /// There was no file.
+    none,
+    hash: u64,
+};
+
 /// What one document's copy is. It lives in the tab.
 pub const Slot = struct {
     /// Names the copy; 0: there has been none.
@@ -55,6 +64,8 @@ pub const Slot = struct {
     ticket: u32 = 0,
     /// How often the text was about to be saved. A copy says after how many of these it was made.
     saves: u32 = 0,
+    /// For the next copy.
+    base: Base = .unknown,
 };
 
 /// A failed write, for the app to show.
@@ -245,7 +256,13 @@ fn holds(r: *Recovery, s: *const Slot, doc: *const Document) bool {
 
 fn store(r: *Recovery, s: *Slot, doc: *const Document, path: []const u8) !void {
     try r.start();
-    const head = try std.fmt.allocPrint(r.gpa, magic ++ "\npath {f}\nsaves {d}\n", .{ escape.Escaped{ .bytes = path }, s.saves });
+    var buf: [32]u8 = undefined;
+    const base = if (path.len == 0) "" else switch (s.base) {
+        .unknown => "",
+        .none => "base none\n",
+        .hash => |h| std.fmt.bufPrint(&buf, "base {x:0>16}\n", .{h}) catch unreachable,
+    };
+    const head = try std.fmt.allocPrint(r.gpa, magic ++ "\npath {f}\n{s}saves {d}\n", .{ escape.Escaped{ .bytes = path }, base, s.saves });
     errdefer r.gpa.free(head);
     const bom: []const u8 = if (doc.bom) "\xEF\xBB\xBF" else "";
     const parts = doc.bytes(.{ .start = 0, .end = doc.len() });
@@ -286,6 +303,11 @@ fn start(r: *Recovery) !void {
 fn makeFolder(r: *Recovery) !void {
     const root = r.root orelse return error.NoHome;
     try sys.makePath(root.slice(), 0o700);
+    // Its folder's name has to outlast a power cut too, not only what is in it.
+    defer if (sys.open(root.z(), .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0)) |fd| {
+        sys.fsync(fd) catch {};
+        sys.close(fd);
+    } else |_| {};
     var tries: u32 = 0;
     while (tries < 8) : (tries += 1) {
         var name_buf: [40]u8 = undefined;
@@ -415,8 +437,11 @@ pub const Found = struct {
     /// Its text was about to be saved after this copy was made: if this file has this hash, it was.
     saved: ?struct { path: []u8, hash: u64 } = null,
     saves: u32,
+    base: Base = .unknown,
     /// Someone was asked about it, and wants to decide later.
     asked: bool = false,
+    /// The file isn't the one this text began with.
+    changed: bool = false,
 
     /// Its text, whole, or an error when it isn't there or was damaged since. From `gpa`.
     pub fn read(f: *const Found, gpa: std.mem.Allocator) ![]u8 {
@@ -567,7 +592,7 @@ fn look(r: *Recovery, path: sys.Path) !?Found {
     if (st.size < h.end or st.size - h.end != h.size) return null;
     const file = try escape.unescape(r.gpa, h.path);
     errdefer r.gpa.free(file);
-    return .{ .copy = try r.gpa.dupe(u8, path.slice()), .path = file, .hash = h.hash, .size = h.size, .time = print.mtime_ns, .saves = h.saves };
+    return .{ .copy = try r.gpa.dupe(u8, path.slice()), .path = file, .hash = h.hash, .size = h.size, .time = print.mtime_ns, .saves = h.saves, .base = h.base };
 }
 
 /// Reads what `saving` noted beside a copy, if that was after the copy.
@@ -590,6 +615,7 @@ fn lookForMark(r: *Recovery, f: *Found) !void {
 const Header = struct {
     /// As written: with its odd bytes escaped.
     path: []const u8,
+    base: Base = .unknown,
     saves: u32,
     size: usize,
     hash: u64,
@@ -600,9 +626,12 @@ const Header = struct {
         var h: Header = .{ .path = "", .saves = 0, .size = 0, .hash = 0, .end = 0 };
         const starts = [_][]const u8{ magic, "path ", "saves ", "size ", "hash ", "" };
         for (starts, 0..) |start_text, i| {
-            const nl = std.mem.findScalarPos(u8, all, h.end, '\n') orelse return error.Damaged;
-            const line = all[h.end..nl];
-            h.end = nl + 1;
+            var line = try h.next(all);
+            // An older folio didn't write this one.
+            if (i == 2 and std.mem.startsWith(u8, line, "base ")) {
+                h.base = if (std.mem.eql(u8, line[5..], "none")) .none else .{ .hash = std.fmt.parseInt(u64, line[5..], 16) catch return error.Damaged };
+                line = try h.next(all);
+            }
             if (!std.mem.startsWith(u8, line, start_text)) return error.Damaged;
             const value = line[start_text.len..];
             switch (i) {
@@ -614,6 +643,12 @@ const Header = struct {
             }
         }
         return h;
+    }
+
+    fn next(h: *Header, all: []const u8) error{Damaged}![]const u8 {
+        const nl = std.mem.findScalarPos(u8, all, h.end, '\n') orelse return error.Damaged;
+        defer h.end = nl + 1;
+        return all[h.end..nl];
     }
 };
 

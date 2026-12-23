@@ -745,7 +745,7 @@ test "a click on a wrapped line, and the wheel, go where the drawing says" {
     try r.pump();
 }
 
-test "the compositor's close on a dirty document asks; Cancel keeps the window" {
+test "the compositor's close on a dirty document asks when no copy can be kept; Cancel keeps the window" {
     var r: Rig = .{};
     try r.start("abc\n", .on_commit);
     defer r.stop();

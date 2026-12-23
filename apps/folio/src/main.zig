@@ -7,8 +7,8 @@
 //!
 //! **Stopping with unsaved changes.** When the window fails for good (the compositor is gone)
 //! or a stop signal comes (SIGTERM, SIGHUP, SIGINT: a session ending, a kill, Ctrl+C in the
-//! terminal), unsaved changes go to their recovery copies first (`Recovery.zig`), which folio
-//! offers when the file is opened again. When that can't be written, they go to a rescue copy
+//! terminal), unsaved changes go to their recovery copies first (`Recovery.zig`), and folio puts
+//! them back when it starts again. When that can't be written, they go to a rescue copy
 //! beside the file (`rescue.zig`), and stderr says where; the status bar says so on the next open.
 //! Exit status 1 for a failed window, 128 + the signal for a signal.
 //!
@@ -175,6 +175,11 @@ fn run(io: Io, environ: std.process.Environ, paths: []const []const u8, started:
     var cache: zui.text.GlyphCache = zui.text.GlyphCache.init(gpa, .{}) catch return oom(io);
     defer cache.deinit();
 
+    // From here a stop signal waits for the loop, which keeps unsaved changes first. Before the app: a text that is put
+    // back starts the thread that writes copies, and a thread started earlier would let the signal end folio at once.
+    const stops: ?sys.fd_t = zui.os.signals.block() catch null;
+    defer if (stops) |fd| sys.close(fd);
+
     var app: App = undefined;
     openDocument(&app, gpa, io, dir, if (found == .folder) "" else first, &held, identity, &fonts) catch return oom(io);
     defer app.deinit();
@@ -191,10 +196,6 @@ fn run(io: Io, environ: std.process.Environ, paths: []const []const u8, started:
         _ = app.bring(front);
     }
     app.useRecovery(env);
-
-    // From here a stop signal waits for the loop, which keeps unsaved changes first.
-    const stops: ?sys.fd_t = zui.os.signals.block() catch null;
-    defer if (stops) |fd| sys.close(fd);
 
     var display: surface.Display = undefined;
     display.init(env) catch |err| {
@@ -246,12 +247,15 @@ fn stopNow(io: Io, env: sys.Environ, app: *App, why: []const u8, status: u8) u8 
 
 /// What stderr gets when folio must stop: `why`, then where unsaved changes went, if any.
 fn keepLine(io: Io, env: sys.Environ, app: *App, why: []const u8, w: *Io.Writer) !void {
+    files.stopping(app);
+    // The window was closed just before.
+    if (app.quit) return w.print("folio: {s}\n", .{why});
     var kept: usize = 0;
     for (app.tabs.items) |t| kept += @intFromBool(t.doc.dirty());
     const lost = app.keepAll();
     app.saveSession();
     try w.print("folio: {s}", .{why});
-    if (kept > 0 and lost == null) try w.writeAll(". Unsaved changes are kept: folio offers them when it opens the file again");
+    if (kept > 0 and lost == null) try w.writeAll(". Unsaved changes are kept: they are back when folio opens again");
     if (lost != null) for (app.tabs.items) |t| {
         if (!t.doc.dirty()) continue;
         // One too many is better than one too few: all of them go beside their files.
@@ -361,13 +365,12 @@ test "stopping: a clean file says why; unsaved changes are kept, or go beside th
         w = .fixed(&buf);
         try keepLine(io, env, &app, "stopped by signal 15", &w);
         if (n == 0) {
-            try std.testing.expectEqualStrings("folio: stopped by signal 15. Unsaved changes are kept: folio offers them when it opens the file again\n", w.buffered());
+            try std.testing.expectEqualStrings("folio: stopped by signal 15. Unsaved changes are kept: they are back when folio opens again\n", w.buffered());
             app.deinit();
             // And it does.
             try app.init(gpa, io, tmp.dir, path, "saved\n", null, &fonts);
             app.useRecovery(env);
-            try std.testing.expect(app.over == .question and app.over.question.about == .restore);
-            app.answer(.yes);
+            try std.testing.expect(app.over == .none);
             const now = app.tab.doc.slice(.{ .start = 0, .end = app.tab.doc.len() });
             try std.testing.expectEqualStrings("not saved\n", now);
             try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "#note.md#", .{}));

@@ -14,9 +14,9 @@
 //! **Saving** runs here, on the UI thread, and waits for the disk: for a small note that takes well
 //! under a frame. The save function is a field so tests can make every save error happen.
 //!
-//! **Unsaved text** is copied to folio's own folder while it is typed (Recovery.zig). A copy left by
-//! a folio that died is offered the next time: Restore puts it in as one step to undo, Later leaves it
-//! for the time after. Nothing on the disk changes by it.
+//! **Unsaved text** is copied to folio's own folder while it is typed (Recovery.zig). What was
+//! unsaved when folio closed or died is in its tab again the next time, as one step to undo. Only when its
+//! file changed since, folio asks: Restore, Discard, or Later. Nothing on the disk changes by it.
 
 const std = @import("std");
 const zui = @import("zui");
@@ -112,7 +112,7 @@ pub const Ask = struct {
     /// Why the name won't do. From `gpa`.
     problem: []const u8 = "",
 
-    pub const What = enum { new, save_as, @"export", rename };
+    pub const What = enum { save_as, @"export", rename };
 };
 
 /// A list to pick from: what was in use when it opened, and what is shown now.
@@ -236,7 +236,7 @@ closing: ?files.Closing = null,
 
 /// The serial of the key being handled; null for anything else.
 serial: ?u32 = null,
-/// The serial of the last key an overlay took. What that press types never reaches the editor, nor,
+/// The serial of the last key an overlay took, or that opened a new note. What that press types never reaches the editor, nor,
 /// once the overlay has gone, its repeats: holding Enter on Cancel must not type newlines afterwards. A
 /// repeat and its text carry the press's serial; the next press has its own.
 taken: ?u32 = null,
@@ -665,7 +665,7 @@ fn shortcut(a: *App, k: core.Input.Key) bool {
         'p' => a.openFinder(.notes),
         'q' => a.closeAsked(),
         'w' => if (a.shared.vim_keys) return false else a.closeTab(a.tab.id),
-        'n' => if (a.shared.vim_keys) return false else a.ask(.new, ""),
+        'n' => if (a.shared.vim_keys) return false else a.newNote(),
         else => return false,
     } else if (m.alt and !m.ctrl) switch (k.char) {
         'j' => a.openFonts(),
@@ -676,7 +676,7 @@ fn shortcut(a: *App, k: core.Input.Key) bool {
         'i' => formatting.toggle(a, .italic),
         'c' => formatting.toggle(a, .code),
         'x' => formatting.toggleTask(a),
-        'n' => a.ask(.new, ""),
+        'n' => a.newNote(),
         '#' => a.openFinder(.tag),
         else => return false,
     } else return false;
@@ -797,7 +797,7 @@ fn command(a: *App, c: Editor.Command) void {
         .quit_all => files.quitAll(a, c.force),
         .write_quit_all => if (files.saveAll(a)) files.quitAll(a, false),
         .edit => if (words.len == 0) files.reload(a, c.force) else files.edit(a, words),
-        .new => if (words.len == 0) a.ask(.new, "") else files.newNote(a, words) catch |err| a.say(.err, "{s}", .{files.nameTrouble(err)}),
+        .new => files.newNote(a, words) catch |err| a.say(.err, "{s}", .{files.nameTrouble(err)}),
         .next => files.step(a, 1),
         .previous => files.step(a, -1),
         .rename => if (words.len == 0) a.askRename() else files.rename(a, words) catch |err| a.say(.err, "{s}", .{files.nameTrouble(err)}),
@@ -954,6 +954,11 @@ pub fn ask(a: *App, what: Ask.What, words: []const u8) void {
     a.openOver(.{ .ask = .{ .what = what, .field = field } });
 }
 
+/// A text without a name, to write in at once. It asks for one when it is saved.
+fn newNote(a: *App) void {
+    files.newNote(a, "") catch a.noMemory();
+}
+
 fn askRename(a: *App) void {
     const t = a.tab;
     if (t.path.len == 0) return a.ask(.save_as, "");
@@ -1041,7 +1046,6 @@ fn foundHere(a: *const App) ?core.Document.Range {
 
 fn askPlaceholder(what: Ask.What) []const u8 {
     return switch (what) {
-        .new => "New file   e.g. journal/day.md",
         .save_as => "Name   e.g. journal/day.md",
         .@"export" => "Where to   e.g. ~/Documents/day.md",
         .rename => "New name",
@@ -1050,7 +1054,6 @@ fn askPlaceholder(what: Ask.What) []const u8 {
 
 fn askNote(what: Ask.What) []const u8 {
     return switch (what) {
-        .new => "Enter alone starts a note without a name.",
         .save_as => "Enter saves the note under this name.",
         .@"export" => "Enter writes a copy there, and this note stays open.",
         .rename => "Enter gives the file this name.",
@@ -1082,8 +1085,7 @@ fn questionText(a: *const App, q: Question, buf: []u8) []const u8 {
             const found = &a.left.?.items.items[i];
             if (found.path.len == 0) break :t std.fmt.bufPrint(buf, "Restore an unsaved text without a name?", .{});
             const its = std.fs.path.basename(found.path);
-            const newer = if (std.mem.eql(u8, found.path, a.tab.full)) if (a.tab.identity) |id| id.mtime_ns > found.time else false else false;
-            break :t if (newer)
+            break :t if (found.changed)
                 std.fmt.bufPrint(buf, "{s} was changed after folio stopped. Restore its unsaved text?", .{its})
             else
                 std.fmt.bufPrint(buf, "Restore unsaved text of {s}?", .{its});
@@ -1450,7 +1452,7 @@ pub fn press(a: *App, x: f32, y: f32, how: How) Press {
         .home => a.browse(.folder),
         .find => a.openFinder(.notes),
         .open => a.browse(.file),
-        .new, .add => a.ask(.new, ""),
+        .new, .add => a.newNote(),
         .help => a.openHelp(),
         .theme => a.openThemes(),
         .menu => a.openMenu(),
@@ -1774,6 +1776,7 @@ fn keepCopies(a: *App, now: u64) ?u64 {
     }
     var all_kept = !failed;
     for (a.tabs.items) |tab| {
+        tab.copy.base = files.baseOf(tab);
         if (rec.tick(&tab.copy, &tab.doc, tab.full, now)) |at| next = @min(next orelse at, at);
         if (rec.busy(&tab.copy) or tab.copy.since != null) all_kept = false;
     }
@@ -1801,11 +1804,12 @@ fn scrollOn(a: *App, now: u64) ?u64 {
 
 // ── Unsaved text of an earlier folio ──
 
-/// Starts keeping copies of unsaved text, and looks for ones left behind. They are offered one after
-/// another, that of the file in front first. Once, after the files are open; the app must not move
+/// Starts keeping copies of unsaved text, and puts back what was left behind. What can't be without
+/// a question is offered one after another, that of the file in front first. Once, after the files are open; the app must not move
 /// after it.
 pub fn useRecovery(a: *App, env: sys.Environ) void {
     a.recovery = .init(a.gpa, env);
     a.left = a.recovery.?.scan();
+    files.putBack(a);
     files.offer(a);
 }

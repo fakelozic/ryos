@@ -10,9 +10,12 @@ inside scripts/window-sandbox.sh only (desk.py refuses elsewhere). The binary is
            (review A12)
   title    the title the desktop shows says "*" while unsaved (review A13; KWin only: the private
            Mutter has no way to read it)
-  killed   type, SIGKILL after the recovery delay, open again: "r" puts the text back, :wq saves it
+  killed   write a long line anew, shorter, SIGKILL after the recovery delay, open again: the text is there without a
+           question, the file as it was, and :wq saves it
   stopped  type, SIGTERM at once: the same, and stderr says it is kept
-  unnamed  the same twice with a text that has no name yet: it comes back each time
+  unnamed  Alt+N and type, no name is asked for: back after SIGKILL and after SIGTERM, and more is typed into it
+  closed   the same, and the desktop closes the window at once, twice: nothing is asked, no file is made, and the
+           text is back each time
   bar      the top bar: two quick clicks make the window as big as the screen, two more as it was, and a
            drag moves it
   select   drag over a word, Ctrl+C, "+p after the last line
@@ -242,29 +245,30 @@ def title():
     finish(app)
 
 
-def back(name, path, words):
-    """Opens `path` again and answers the question: is the unsaved text back?"""
+def back(name, path, was, want):
+    """Opens `path` again: is the unsaved text there, and nothing asked?"""
     app, _ = start(path, f"{name}2")
     save_png(desk.shot(), f"/out/{name}-{which}.png")
     disk = open(path).read()
-    desk.key(CODES["r"])
     command("wq")
     status = finish(app)
     got = open(path).read()
-    check(name, disk == "note\n" and got == words + "note\n" and status == 0, f"exit {status}, the file was {disk!r}, is {got!r}")
+    check(name, disk == was and got == want and status == 0, f"exit {status}, the file was {disk!r}, is {got!r}")
 
 
 def killed():
     path = f"{work}/killed.md"
+    was = "a first line that is much longer than what comes in its place\nnote\n"
     with open(path, "w") as f:
-        f.write("note\n")
+        f.write(was)
     app, _ = start(path, "killed")
-    desk.key(CODES["i"])
-    type_text("not saved yet ")
+    for c in ("d", "d", "i"):
+        desk.key(CODES[c])
+    type_text("short ")
     time.sleep(1.5)
     app.kill()
     app.wait()
-    back("killed", path, "not saved yet ")
+    back("killed", path, was, "short note\n")
 
 
 def stopped():
@@ -278,48 +282,81 @@ def stopped():
     status = app.wait()
     err = open(f"/out/stopped-{which}.err").read()
     check("stopped-says", status == 143 and "Unsaved changes are kept" in err, f"exit {status}, {err.strip().splitlines()[-1:]}")
-    back("stopped", path, "not saved yet ")
+    back("stopped", path, "note\n", "not saved yet note\n")
+
+
+def again(name, box):
+    """Folio without a name: the folder of the last time."""
+    x0, y0, w, h = box
+    app = subprocess.Popen(["/out/folio"], stderr=open(f"/out/{name}-{which}.err", "w"), env=dict(os.environ, FOLIO_TRACE="1"))
+    time.sleep(2)
+    desk.click(x0 + w // 2, y0 + h - 10)
+    save_png(desk.shot(), f"/out/{name}-{which}.png")
+    return app
 
 
 def unnamed():
     """Text without a name comes back, twice, and a stop signal waits for the loop in every thread."""
     base = f"{work}/unnamed"
     os.makedirs(base, exist_ok=True)
-    app, (x0, y0, w, h) = start(base, "unnamed")
+    app, box = start(base, "unnamed")
     held(ALT, CODES["n"])
-    time.sleep(0.2)
-    desk.key(ENTER)
-    desk.key(CODES["i"])
     type_text("one ")
-    app.terminate()
+    time.sleep(1.5)
+    app.kill()
     first = app.wait()
-    app = subprocess.Popen(["/out/folio"], stderr=open(f"/out/unnamed2-{which}.err", "w"), env=dict(os.environ, FOLIO_TRACE="1"))
-    time.sleep(2)
-    desk.click(x0 + w // 2, y0 + h - 10)
-    save_png(desk.shot(), f"/out/unnamed-{which}.png")
-    desk.key(CODES["r"])
-    time.sleep(0.3)
-    # SIGTERM, SIGINT and SIGHUP wait for the loop in every thread, or one of them ends folio by itself.
+    app = again("unnamed2", box)
+    desk.key(CODES["a"])
+    type_text("two ")
+    # The copy is written, so its thread is there. SIGTERM, SIGINT and SIGHUP wait for the loop in every thread, or
+    # one of them ends folio by itself.
+    time.sleep(1.5)
     stops = 1 << 14 | 1 << 1 | 1 << 0
     masks = []
     for t in os.listdir(f"/proc/{app.pid}/task"):
         line = next(x for x in open(f"/proc/{app.pid}/task/{t}/status") if x.startswith("SigBlk"))
         masks.append(int(line.split()[1], 16) & stops == stops)
-    desk.key(CODES["i"])
-    type_text("two ")
+    type_text("three ")
     app.terminate()
     second = app.wait()
-    app = subprocess.Popen(["/out/folio"], stderr=open(f"/out/unnamed3-{which}.err", "w"), env=dict(os.environ, FOLIO_TRACE="1"))
-    time.sleep(2)
-    desk.click(x0 + w // 2, y0 + h - 10)
-    desk.key(CODES["r"])
+    early = os.listdir(base)
+    app = again("unnamed3", box)
     command("w kept")
     command("qa")
     status = finish(app)
     found = {n: open(f"{base}/{n}").read() for n in os.listdir(base)}
-    got = "".join(found.values())
-    right = "one" in got and "two" in got and len(masks) > 1 and all(masks) and [first, second, status] == [143, 143, 0]
-    check("unnamed", right, f"exits {first} {second} {status}, threads that wait {masks}, files {found}")
+    right = not early and found == {"kept.md": "one two three "} and len(masks) > 1 and all(masks) and [first, second, status] == [-9, 143, 0]
+    check("unnamed", right, f"exits {first} {second} {status}, threads that wait {masks}, files {early} then {found}")
+
+
+def close_window():
+    """As the desktop's own button or key does it."""
+    if kwin:
+        kwin.run("w.closeWindow();")
+    else:
+        held(ALT, F4)
+
+
+def closed():
+    base = f"{work}/closed"
+    os.makedirs(base, exist_ok=True)
+    app, box = start(base, "closed")
+    held(ALT, CODES["n"])
+    type_text("bread ")
+    close_window()
+    statuses = [finish(app)]
+    app = again("closed2", box)
+    desk.key(CODES["a"])
+    type_text("milk ")
+    close_window()
+    statuses.append(finish(app))
+    early = os.listdir(base)
+    app = again("closed3", box)
+    command("w list")
+    command("qa")
+    statuses.append(finish(app))
+    found = {n: open(f"{base}/{n}").read() for n in os.listdir(base)}
+    check("closed", statuses == [0, 0, 0] and not early and found == {"list.md": "bread milk "}, f"exits {statuses}, files {early} then {found}")
 
 
 def bar():
@@ -386,7 +423,7 @@ def held(*codes):
         desk.key(c, False)
 
 
-CTRL, ALT, TAB = 29, 56, 15
+CTRL, ALT, TAB, F4 = 29, 56, 15, 62
 
 
 def folder():
@@ -567,14 +604,19 @@ def keys():
         ("Ctrl B", (CTRL, CODES["b"]), (CTRL, CODES["b"])),
         ("Alt J", (ALT, CODES["j"]), None),
         ("Alt #", (ALT, SHIFT, 4), None),
-        ("Alt N", (ALT, CODES["n"]), None),
+        ("Alt N", (ALT, CODES["n"]), "q"),
         ("Alt R", (ALT, CODES["r"]), (ALT, CODES["r"])),
         ("Alt Z", (ALT, CODES["z"]), (ALT, CODES["z"])),
     ):
         held(*down)
         if (shot() == before).mean() > 0.999:
             wrong.append(f"{name} opens nothing")
-        held(*(up or (ESC,)))
+        if up == "q":
+            # A note of its own: it is closed.
+            desk.key(ESC)
+            command("q")
+        else:
+            held(*(up or (ESC,)))
         if not (shot() == before).all():
             wrong.append(f"{name} leaves something behind")
     command("q")
@@ -604,7 +646,7 @@ def idle():
     check("idle", a == b, f"in 5 s {b[0] - a[0]} ticks of CPU, {b[1] - a[1]} wakeups")
 
 
-for test in (typing, click, wheel, title, killed, stopped, unnamed, bar, select, folder, find, reading, outside, theme, keys, idle):
+for test in (typing, click, wheel, title, killed, stopped, unnamed, closed, bar, select, folder, find, reading, outside, theme, keys, idle):
     try:
         test()
     except Exception as e:  # one broken check mustn't hide the others

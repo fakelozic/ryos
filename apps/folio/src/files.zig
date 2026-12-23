@@ -1,9 +1,12 @@
 //! What the app does with files and tabs: opening, saving, naming, closing, the open folder and its
 //! memory, and files other programs change. All of it on an `App`.
 //!
-//! **Closing is never silent** while something isn't saved: the window's close button, a tab's ×, and
-//! opening another folder ask about each such text in turn (Save, Discard, Cancel), and nothing is
-//! dropped before the last answer. `:q!` is the one way to close without asking, as in Vim.
+//! **Closing never loses a text, and rarely asks.** Closing the window keeps every unsaved text in its
+//! recovery copy, and it is in its tab again the next time (`putBack`). Closing the tab of a text without
+//! a name makes it a file in the open folder, called after its first line. Only the tab of a file with
+//! unsaved changes asks, and so does opening another folder: Save, Discard, Cancel, and nothing is dropped
+//! before the last answer. When a copy can't be written, the window asks too. `:q!` drops without asking,
+//! as in Vim.
 //!
 //! **A file has one tab.** Opening it again, by any path that leads to it, brings that in front.
 //!
@@ -443,7 +446,6 @@ pub fn nameTrouble(err: anyerror) []const u8 {
 /// A name was given in a dialog. On an error the dialog stays.
 pub fn named(a: *App, what: App.Ask.What, words: []const u8) !void {
     switch (what) {
-        .new => try newNote(a, words),
         .save_as => try nameIt(a, words, .{}),
         .@"export" => try exportCopy(a, words, .{}),
         .rename => try rename(a, words),
@@ -452,8 +454,8 @@ pub fn named(a: *App, what: App.Ask.What, words: []const u8) !void {
     if (what == .save_as) closeOn(a);
 }
 
-/// Makes the file, with the folders it is in, and opens it to write in. Without a name: a text that has
-/// no file yet.
+/// Without a name: a text that has no file yet, to write in at once. With one (`:new NAME`): makes the
+/// file, with the folders it is in, and opens it.
 pub fn newNote(a: *App, words: []const u8) !void {
     if (words.len == 0) {
         if (!a.finishPaste()) return;
@@ -477,7 +479,67 @@ pub fn newNote(a: *App, words: []const u8) !void {
     if (openAs(a, full, true)) startWriting(a);
 }
 
+/// The text in front, which has no name, becomes a file in the open folder, called after its first line.
+/// Never one that is there already. On an error it is as it was.
+fn nameByItself(a: *App) !void {
+    var first: [name_most + 4]u8 = undefined;
+    const name = nameFrom(&a.tab.doc, &first);
+    var buf: [name_most + 16]u8 = undefined;
+    for (1..1000) |n| {
+        const words = if (n == 1) std.fmt.bufPrint(&buf, "{s}.md", .{name}) catch unreachable else std.fmt.bufPrint(&buf, "{s} {d}.md", .{ name, n }) catch unreachable;
+        nameIt(a, words, .{}) catch |err| switch (err) {
+            // A folder can be called so too.
+            error.AlreadyExists, error.OpenElsewhere, error.IsDir => continue,
+            else => return err,
+        };
+        return;
+    }
+    return error.AlreadyExists;
+}
+
+const name_most = 60;
+
+/// The first line with something in it, without the signs of a heading, a list or a task, and without what a
+/// file's name can't have.
+fn nameFrom(doc: *core.Document, buf: *[name_most + 4]u8) []const u8 {
+    for (0..doc.lineCount()) |i| {
+        const range = doc.lineRange(i);
+        var n: usize = 0;
+        var it = doc.slice(.{ .start = range.start, .end = doc.floorBoundary(@min(range.end, range.start + 400)) });
+        for ([_][]const u8{ " \t", "#>-*+", " \t" }) |signs| it = std.mem.trimStart(u8, it, signs);
+        for ([_][]const u8{ "[ ]", "[x]" }) |task| if (std.mem.startsWith(u8, it, task)) {
+            it = it[task.len..];
+        };
+        // A dot in front would hide it.
+        it = std.mem.trimStart(u8, it, " \t.");
+        for (it) |c| {
+            if (n == buf.len) break;
+            const good = switch (c) {
+                0...0x1f, 0x7f => ' ',
+                '/' => '-',
+                else => c,
+            };
+            if (good == ' ' and (n == 0 or buf[n - 1] == ' ')) continue;
+            buf[n] = good;
+            n += 1;
+        }
+        const name = std.mem.trimEnd(u8, zui.text.graphemePrefix(buf[0..n], name_most), " .");
+        // "list.md" as a first line: the ending comes by itself.
+        const stem = if (std.ascii.endsWithIgnoreCase(name, ".md")) std.mem.trimEnd(u8, name[0 .. name.len - 3], " .") else name;
+        if (stem.len > 0) return stem;
+    }
+    return "Note";
+}
+
+/// Nothing in it but blanks.
+fn nothingIn(doc: *const core.Document) bool {
+    for (doc.bytes(.{ .start = 0, .end = doc.len() })) |part| if (std.mem.trim(u8, part, " \t\r\n").len > 0) return false;
+    return true;
+}
+
 fn startWriting(a: *App) void {
+    // The key that asked for it, held a little long, isn't for the text.
+    a.taken = a.serial;
     if (a.shared.vim_keys and a.tab.ed.mode == .normal) _ = a.tab.ed.input(.{ .text = "i" }) catch {};
     a.after(true);
 }
@@ -731,9 +793,9 @@ pub fn saveAll(a: *App) bool {
 
 // ── Closing ──
 
-/// The compositor's close button: closes the window, and asks about every text that isn't saved.
+/// The compositor's close button: closes the window. What isn't saved is kept for the next time.
 pub fn closeAsked(a: *App) void {
-    // What an earlier folio left is kept until someone has the time.
+    // What an earlier folio left stays until someone has the time.
     while (a.over == .question and a.over.question.about == .restore) a.answer(.cancel);
     if (a.over == .question) return;
     startClosing(a, .window, false);
@@ -781,7 +843,8 @@ fn startClosing(a: *App, c: Closing, force: bool) void {
     }
     // A picker shows what it would do: back to what is.
     if (a.over != .none) a.dismiss();
-    setClosing(a, c);
+    // With the last tab goes the window.
+    setClosing(a, if (c == .tab and !force and a.tabs.items.len == 1 and tabOf(a, c.tab) != null) .window else c);
     if (force) for (a.tabs.items) |t| {
         if (c != .tab or t.id == c.tab) t.unwanted = true;
     };
@@ -801,14 +864,54 @@ fn toAsk(a: *App, c: *const Closing) ?*Tab {
         return if (t.doc.dirty() and !t.unwanted) t else null;
     }
     // The one in front first: that is what the person sees.
-    if (a.tab.doc.dirty() and !a.tab.unwanted) return a.tab;
-    for (a.tabs.items) |t| if (t.doc.dirty() and !t.unwanted) return t;
+    if (matters(a.tab, c)) return a.tab;
+    for (a.tabs.items) |t| if (matters(t, c)) return t;
     return null;
+}
+
+fn matters(t: *const Tab, c: *const Closing) bool {
+    // One without a name goes along to the other folder.
+    return t.doc.dirty() and !t.unwanted and !(c.* == .folder and t.path.len == 0);
+}
+
+/// Closes without a question where nothing gets lost by it. False when there is something to ask.
+fn closeQuietly(a: *App) bool {
+    for (a.tabs.items) |t| if (t.path.len == 0 and t.doc.dirty() and nothingIn(&t.doc)) {
+        if (a.closing.? != .tab or a.closing.?.tab == t.id) t.unwanted = true;
+    };
+    switch (a.closing.?) {
+        .window => {
+            for (a.tabs.items) |t| {
+                // A question was answered already, or another program changed the file: only a person can say what counts.
+                if (t.doc.dirty() and (t.told_changed or (t.unwanted and t.path.len > 0))) return false;
+            }
+            if (keepAll(a) != null) return false;
+            // First: it goes by what isn't wanted.
+            leave(a);
+            giveUpClosing(a);
+            return true;
+        },
+        .tab => |id| {
+            const t = tabOf(a, id) orelse return false;
+            if (t.path.len > 0 or !t.doc.dirty() or t.unwanted or a.tree == null) return false;
+            const back = a.tab.id;
+            _ = front(a, id);
+            nameByItself(a) catch return false;
+            var buf: [600]u8 = undefined;
+            const name = std.fmt.bufPrint(&buf, "{s}", .{t.name}) catch "a file";
+            giveUpClosing(a);
+            removeTab(a, t);
+            _ = front(a, back);
+            a.say(.info, "Kept as {s}", .{name});
+            return true;
+        },
+        .folder => return false,
+    }
 }
 
 /// Asks about the next text that isn't saved, or closes when there is none.
 fn closeOn(a: *App) void {
-    if (a.closing == null) return;
+    if (a.closing == null or closeQuietly(a)) return;
     while (toAsk(a, &a.closing.?)) |t| {
         if (t != a.tab) {
             _ = front(a, t.id);
@@ -820,6 +923,10 @@ fn closeOn(a: *App) void {
     var c = a.closing.?;
     a.closing = null;
     defer c.deinit(a.gpa);
+    // The answers were for this closing only.
+    defer for (a.tabs.items) |t| {
+        t.unwanted = false;
+    };
     switch (c) {
         // One that is gone (a second click on its ×, before a frame without it was seen) closes nothing:
         // least of all the window, with the text that is left.
@@ -829,10 +936,10 @@ fn closeOn(a: *App) void {
     }
 }
 
-/// Closes the window. What isn't saved now isn't wanted.
+/// Closes the window. The copy of a text that isn't saved stays, unless it isn't wanted.
 fn leave(a: *App) void {
     saveSession(a);
-    if (a.recovery) |*rec| for (a.tabs.items) |t| rec.forget(&t.copy);
+    if (a.recovery) |*rec| for (a.tabs.items) |t| if (t.unwanted or !t.doc.dirty()) rec.forget(&t.copy);
     a.quit = true;
 }
 
@@ -868,7 +975,7 @@ pub fn answered(a: *App, q: App.Question, choice: App.Choice) void {
         },
         .restore => |i| {
             switch (choice) {
-                .yes => restore(a, i),
+                .yes => _ = restore(a, i),
                 .no => a.left.?.discard(i),
                 .cancel => {
                     markAsked(a, i);
@@ -881,16 +988,31 @@ pub fn answered(a: *App, q: App.Question, choice: App.Choice) void {
     }
 }
 
-/// Folio has to stop: every text that isn't saved goes into its copy. Returns the first tab whose
-/// text couldn't be kept there.
+/// Folio has to stop now: what was typed while a paste was on its way goes into the text, and a Discard in
+/// a closing that wasn't done yet doesn't count.
+pub fn stopping(a: *App) void {
+    if (a.quit) return;
+    _ = a.finishPaste();
+    if (!a.quit) giveUpClosing(a);
+}
+
+/// Every text that isn't saved goes into its copy. Returns the first tab whose text couldn't be kept there.
 pub fn keepAll(a: *App) ?*Tab {
+    // The window was closed: what is to be kept is.
+    if (a.quit) return null;
     var none_for: ?*Tab = null;
     for (a.tabs.items) |t| {
-        if (!t.doc.dirty()) continue;
+        if (!t.doc.dirty() or t.unwanted) continue;
+        t.copy.base = baseOf(t);
         if (a.recovery) |*rec| if (rec.keepNow(&t.copy, &t.doc, t.full)) continue;
         if (none_for == null) none_for = t;
     }
     return none_for;
+}
+
+/// What the file of `t` was when its unsaved text began.
+pub fn baseOf(t: *const Tab) Recovery.Base {
+    return if (t.identity) |id| .{ .hash = id.hash } else .none;
 }
 
 // ── The open folder ──
@@ -967,7 +1089,13 @@ fn enterFolder(a: *App, path: []const u8) void {
         return;
     };
     _ = front(a, blank.id);
-    while (a.tabs.items.len > 1) removeTab(a, a.tabs.items[if (a.tabs.items[0] == a.tab) 1 else 0]);
+    // What has no file yet belongs to no folder: it comes along.
+    var n = a.tabs.items.len;
+    while (n > 0) {
+        n -= 1;
+        const t = a.tabs.items[n];
+        if (t != blank and (t.path.len > 0 or t.unwanted or !t.doc.dirty())) removeTab(a, t);
+    }
     setRoot(a, path, true) catch {
         _ = noMemory(a);
         return;
@@ -992,7 +1120,7 @@ fn enterFolder(a: *App, path: []const u8) void {
     }
     if (in_front) |id| _ = front(a, id);
     // It can't be read: another then.
-    while (a.tab == blank and a.tabs.items.len > 1) _ = front(a, a.tabs.items[1].id);
+    while (a.tab == blank and a.tabs.items.len > 1) _ = front(a, a.tabs.items[if (a.tabs.items[0] == blank) 1 else 0].id);
     if (a.tab != blank) removeTab(a, blank);
     if (missing == 1) a.say(.info, "{s} isn't there any more", .{missing_name}) else if (missing > 1) a.say(.info, "{d} files of the last time aren't there any more", .{missing});
     a.shell.show_file = true;
@@ -1014,13 +1142,14 @@ pub fn saveSession(a: *App) void {
     tree.openFolders(a.gpa, &open) catch return;
     var tabs: std.ArrayList([]const u8) = .empty;
     defer tabs.deinit(a.gpa);
-    var in_front: usize = 0;
+    // After the last one: a text without a name was in front.
+    var in_front: usize = if (a.tab.full.len == 0 and a.tab.doc.dirty()) std.math.maxInt(usize) else 0;
     for (a.tabs.items) |t| {
         if (t.full.len == 0) continue;
         if (t == a.tab) in_front = tabs.items.len;
         tabs.append(a.gpa, keyOf(a, t)) catch return;
     }
-    a.state.putFolder(tree.root, &a.memory, .{ .tabs = tabs.items, .front = in_front, .open = open.items });
+    a.state.putFolder(tree.root, &a.memory, .{ .tabs = tabs.items, .front = @min(in_front, tabs.items.len), .open = open.items });
 }
 
 /// Writes the session down a little after it changed.
@@ -1207,6 +1336,64 @@ fn look(a: *App, t: *Tab) void {
 
 // ── Unsaved text of an earlier folio ──
 
+/// Puts every unsaved text of the last time back into its tab, as if folio had never been closed. The one
+/// that was in front is again. What `offer` asks about stays: a file somebody changed since.
+pub fn putBack(a: *App) void {
+    const left = if (a.left) |*l| l else return;
+    // In the order of their tabs.
+    std.mem.sort(Recovery.Found, left.items.items, {}, struct {
+        fn less(_: void, x: Recovery.Found, y: Recovery.Found) bool {
+            const dir = std.mem.order(u8, std.fs.path.dirname(x.copy).?, std.fs.path.dirname(y.copy).?);
+            if (dir != .eq) return dir == .lt;
+            // "10.copy" comes after "9.copy".
+            return if (x.copy.len != y.copy.len) x.copy.len < y.copy.len else std.mem.lessThan(u8, x.copy, y.copy);
+        }
+    }.less);
+    const was = a.tab.id;
+    const none = a.tab.blank();
+    const unnamed_front = a.session and a.memory.unnamed_front;
+    var newest: ?struct { id: u32, time: i64 } = null;
+    var i: usize = 0;
+    while (i < left.items.items.len) {
+        const f = &left.items.items[i];
+        const named_text = f.path.len > 0;
+        if (isSaved(a, f)) {
+            left.discard(i);
+            continue;
+        }
+        f.changed = named_text and changedSince(a, f);
+        if (f.asked or f.changed or (named_text and left.of(f.path) != i)) {
+            i += 1;
+            continue;
+        }
+        const time = f.time;
+        const n = left.items.items.len;
+        const back = restore(a, i);
+        if (left.items.items.len == n) i += 1;
+        if (back and (none or (unnamed_front and !named_text)) and (newest == null or time > newest.?.time)) newest = .{ .id = a.tab.id, .time = time };
+    }
+    if (newest) |x| _ = front(a, x.id) else if (tabOf(a, was) != null and a.tab.id != was) _ = front(a, was);
+    // The one in front may have another text now: it is laid out anew before it is drawn.
+    if (a.tab.doc.dirty()) a.after(true);
+}
+
+/// The file has what the copy holds, or got it by a save after the copy.
+fn isSaved(a: *App, f: *const Recovery.Found) bool {
+    return (f.path.len > 0 and holds(a, f.path, f.hash)) or (if (f.saved) |m| holds(a, m.path, m.hash) else false);
+}
+
+/// The file isn't the one the unsaved text began with: somebody else wrote it. Its time alone doesn't tell: they
+/// may have done so before the copy was made, or with an older time, as programs that sync folders do.
+fn changedSince(a: *App, f: *const Recovery.Found) bool {
+    const id = disk.identify(a.io, a.gpa, a.dir, f.path) catch return false;
+    return switch (f.base) {
+        // An empty file has nothing to lose.
+        .none => id.size > 0,
+        .hash => |h| id.hash != h,
+        .unknown => id.mtime_ns > f.time,
+    };
+}
+
 /// Asks about the next copy that was left, unless it holds just what its file does. Unsaved text goes
 /// before anything else there is to ask at the start.
 pub fn offer(a: *App) void {
@@ -1218,8 +1405,7 @@ pub fn offer(a: *App) void {
             for (left.items.items, 0..) |f, i| if (!f.asked) break :i if (f.path.len > 0) left.of(f.path).? else i;
             break;
         };
-        const f = &left.items.items[i];
-        if ((f.path.len > 0 and holds(a, f.path, f.hash)) or (if (f.saved) |m| holds(a, m.path, m.hash) else false)) {
+        if (isSaved(a, &left.items.items[i])) {
             left.discard(i);
             continue;
         }
@@ -1246,29 +1432,41 @@ fn markAsked(a: *App, i: usize) void {
     };
 }
 
-fn restore(a: *App, i: usize) void {
+/// False when the text couldn't be put back; its copy is still there then.
+fn restore(a: *App, i: usize) bool {
     const left = &a.left.?;
     const f = &left.items.items[i];
     // An older copy of the same file is offered next then.
     f.asked = true;
-    const text = f.read(a.gpa) catch |err| return a.say(.err, "The unsaved text can't be read ({s}). It is still in {s}", .{ @errorName(err), f.copy });
+    const text = f.read(a.gpa) catch |err| {
+        a.say(.err, "The unsaved text can't be read ({s}). It is still in {s}", .{ @errorName(err), f.copy });
+        return false;
+    };
     defer a.gpa.free(text);
     markAsked(a, i);
-    // In its own tab; when its file can't be opened now, in one without a name.
-    const has_place = f.path.len > 0 and (std.mem.eql(u8, f.path, a.tab.full) or openAs(a, f.path, true));
+    // In its own tab; in one without a name when its file can't be opened now, or has unsaved text already, left
+    // under another path to it.
+    const has_place = f.path.len > 0 and (std.mem.eql(u8, f.path, a.tab.full) or openAs(a, f.path, true)) and !a.tab.doc.dirty();
     if (!has_place and !a.tab.blank()) {
-        const t = addTab(a, "", "", null) catch {
-            _ = noMemory(a);
-            return;
-        };
+        const t = addTab(a, "", "", null) catch return noMemory(a);
         // Never into another text. The copy is still there, for the next time.
-        if (!bring(a, t.id)) return;
+        if (!bring(a, t.id)) return false;
     }
     const t = a.tab;
-    t.ed.takeFile(text) catch |err| return a.say(.err, "The unsaved text couldn't be put back ({s})", .{@errorName(err)});
+    const no_name = f.path.len == 0;
+    const decided = f.changed;
+    t.ed.takeFile(text) catch |err| {
+        a.say(.err, "The unsaved text couldn't be put back ({s})", .{@errorName(err)});
+        return false;
+    };
     a.recovery.?.adopt(left, i, &t.copy, t.doc.version);
+    // Asked and answered: a new copy says that it is for the file as it is now.
+    if (decided) Recovery.renamed(&t.copy, sys.monoNs());
+    // On from where it ends: that is where someone was writing.
+    if (no_name) t.ed.place(t.doc.len());
     a.note(t);
-    a.say(.info, "Your unsaved text is back. Save to keep it", .{});
+    if (!no_name) a.say(.info, "Your unsaved text is back. Save to keep it", .{});
+    return true;
 }
 
 /// Says so when there is text of `t`'s file that a folio could only write beside it when it had to stop.
