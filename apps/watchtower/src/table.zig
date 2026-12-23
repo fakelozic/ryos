@@ -285,6 +285,7 @@ fn rows(ui: *Ui, app: *App, pal: *const Pal, places: []const Place, area: Rect, 
     }
     const who = app.who();
     const now = app.wall();
+    const names_end = places[0].w - app.across;
     const from: usize = @intFromFloat(app.scroll / each);
     const to = @min(app.rows.items.len, from + @as(usize, @intFromFloat(@ceil(area.h / each))) + 1);
     if (app.right) |p| if (app.dialog == null) for (app.rows.items) |row| if (row.item.id == p.id) {
@@ -315,7 +316,8 @@ fn rows(ui: *Ui, app: *App, pal: *const Pal, places: []const Place, area: Rect, 
         const deep = @as(f32, @floatFromInt(row.depth)) * if (app.mode == .tree) @as(f32, 18) else 29;
         const fx = edge - app.across + deep - 6;
         const fr: Rect = .{ .x = fx, .y = mid - 12.5, .w = 21, .h = 25 };
-        const fh: ?zui.ui.drag.Handle = if (row.under > 0) look.handleN(ui, "fold", it.id, fr) else null;
+        // Far down the tree it would stand in the next column.
+        const fh: ?zui.ui.drag.Handle = if (row.under > 0 and fr.right() <= names_end) look.handleN(ui, "fold", it.id, fr) else null;
         if (fh) |f| if (look.clicked(ui, f, fr)) {
             act = .{ .row = row, .what = .fold };
         };
@@ -408,7 +410,7 @@ fn bars(ui: *Ui, app: *App, pal: *const Pal, area: Rect, tall: f32, long: f32) v
 
 fn name(ui: *Ui, app: *App, pal: *const Pal, row: app_mod.Row, x0: f32, mid: f32, right: f32, lit: bool) void {
     const it = row.item;
-    if (row.under > 0) look.symbol(ui, if (row.open) .down else .right, x0 - 2.5, mid, 14, if (lit) pal.ink else pal.sub);
+    if (row.under > 0 and x0 + 11.5 <= right) look.symbol(ui, if (row.open) .down else .right, x0 - 2.5, mid, 14, if (lit) pal.ink else pal.sub);
     var x = x0 + if (app.mode == .processes) @as(f32, 0) else 20;
     const child = row.depth > 0;
     if (!child) {
@@ -421,8 +423,10 @@ fn name(ui: *Ui, app: *App, pal: *const Pal, row: app_mod.Row, x0: f32, mid: f32
     const paused = it.state == .stopped and app.pin == null;
     const after = (if (count.len > 0) look.wide(ui, small, count) + 9 else 0) + @as(f32, if (paused) 20 else 0);
     x += put(ui, style(if (child) .text else .medium, 13), it.name, x, mid, .left, right - x - after, if (child) pal.txt else pal.ink) + 9;
-    if (count.len > 0) x += put(ui, small, app.hold(count), x, mid, .left, null, pal.dim) + 9;
-    if (paused) look.symbol(ui, .pause, x, mid, 12, pal.sub);
+    // The name leaves room for these, but where it is far down the tree there is none.
+    const there = x + after <= right + 10;
+    if (count.len > 0 and there) x += put(ui, small, app.hold(count), x, mid, .left, null, pal.dim) + 9;
+    if (paused and there) look.symbol(ui, .pause, x, mid, 12, pal.sub);
     // What it does, where there is room to say.
     if (it.app != null and it.words.len > 0 and x + look.wide(ui, style(.text, 12), it.words) < right) _ = put(ui, style(.text, 12), it.words, x + if (paused) @as(f32, 20) else 0, mid, .left, null, pal.dim);
 }

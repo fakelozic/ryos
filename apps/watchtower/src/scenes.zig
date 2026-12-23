@@ -1647,6 +1647,35 @@ test "the tree: each started by the one before it, far down, and still found" {
     try testing.expectEqual(0, app.rows.items.len);
 }
 
+test "the tree: far down, neither the arrows nor the counts stand in the other columns" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 8 });
+    defer r.deinit();
+    r.app.setMode(.tree);
+    var s: read.Sample = .{ .arena = .init(testing.allocator) };
+    defer s.arena.deinit();
+    var procs: [60]read.Proc = undefined;
+    for (&procs, 0..) |*p, i| p.* = .{ .id = 1 + i, .pid = @intCast(i + 2), .parent = @intCast(i + 1), .app = 0, .name = "made up", .started = 1, .v = @splat(0) };
+    var apps = [_]read.App{.{ .id = 1 << 63, .name = "App", .icon = "", .kind = .app, .v = @splat(0), .parts = procs.len }};
+    s.apps = &apps;
+    s.procs = &procs;
+    try r.app.take(&s, r.h.now);
+    away(&r.p);
+    // About thirty levels down, where they would be in the middle of the window.
+    r.app.scroll = 27 * 39;
+    r.h.ui.refresh();
+    try r.p.frame();
+    const want = try testing.allocator.dupe(u32, r.h.pixels);
+    defer testing.allocator.free(want);
+    // Without them the rest is as it was.
+    for (r.app.rows.items) |*row| row.under = 0;
+    r.h.ui.refresh();
+    try r.p.frame();
+    const wide: usize = @intCast(r.h.width);
+    const list = r.app.list;
+    for (@intFromFloat(list.y + 1)..@intFromFloat(list.bottom() - 1)) |y| try testing.expectEqualSlices(u32, want[y * wide + wide / 2 .. (y + 1) * wide], r.h.pixels[y * wide + wide / 2 .. (y + 1) * wide]);
+}
+
 test "the menus: a press beside one only closes it, and the columns stay to pick more" {
     var r: Rig = .{};
     try r.start(.{ .name = "t", .seconds = 8 });
