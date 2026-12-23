@@ -1,0 +1,87 @@
+# Watchtower
+
+Watchtower is a Linux system monitor for Wayland. Track CPU, memory, GPU, disk
+and network activity, then select a point on the graph to find out which app was
+busy at that moment. This guide covers the native app, version 0.0.1.
+
+## Investigate a spike
+
+1. Choose a resource and a time range of 1, 5, 15 or 60 minutes. Blue shows total
+   usage. Orange or pink shows the selected app, or the busiest app if you haven't
+   selected one.
+2. Click the spike. The list shows the recorded sample for that second, including
+   processes that have since exited. Use the arrow keys to step through time with
+   no row selected. Press Space to return to live data.
+3. Switch between **Apps**, **Processes** and **Tree**. Choose from 22 columns.
+   Search by name, command or user, or combine terms such as `mem>1 firefox`.
+   Try `cpu>5` or `user:root` to narrow the list.
+4. Double-click a row or press **Enter** to inspect its command line, processes,
+   threads, open files and connections. Click a path, address or command line to copy it.
+5. To keep a snapshot, choose **Export activity as CSV** from the ⋯ menu. Watchtower
+   saves all processes from the selected sample to your downloads folder.
+
+## Manage the system
+
+- **Control** in the inspector lets you suspend or resume a process and adjust its priority.
+  **End task** requests a normal shutdown. **Force stop** in the context menu stops
+  the task immediately and can lose unsaved work. Both actions ask for confirmation.
+- **Hardware** shows CPU threads, memory use, GPU engines, disk health and capacity,
+  and network connections. **Resource pressure** shows how often work had to wait
+  for CPU time, memory or disk access.
+- **Services** lists system and user services. You can start or stop supported
+  services. System changes may require authentication.
+- **Startup** controls which apps launch when you sign in. Changes are limited to
+  your own `~/.config/autostart` directory.
+
+## Keys
+
+| Key | Action |
+|---|---|
+| / or Ctrl+F | Search |
+| Ctrl+V, Ctrl+C, Ctrl+X | Paste into the search; copy or cut what is selected there |
+| Ctrl+Z, Ctrl+Shift+Z | Undo or redo typing in the search |
+| 1 to 5 | Select CPU, memory, GPU, disk or network |
+| Space | Pause, or go live |
+| Left, Right | Step through time; with a row picked, fold or unfold it |
+| Up, Down, Page Up, Page Down, Home, End | Move through the list |
+| Enter | Inspect the selected row. Use Left and Right to change tabs. |
+| Delete | Request confirmation to end the selected task |
+| L | Light or dark |
+| ? | Show keyboard shortcuts |
+| Escape | Dismiss the current panel, clear search, return to live data or clear the selection |
+| Ctrl+Q, Ctrl+W | Close Watchtower |
+
+## Why some values show a dash
+
+Linux may restrict access to CPU power readings and details of processes owned by
+other users, including root. This can affect open files, connections, disk activity
+and some memory readings.
+
+Choose **Some numbers are locked** in the footer or **Show with password** in the
+inspector. Your desktop handles authentication through `pkexec`. Watchtower starts
+a [read-only helper](src/keeper.zig) that drops root privileges and retains the two
+capabilities it needs to read the restricted data. It exits with the window.
+Unlocking readings doesn't grant permission to control other users' processes.
+
+## Measurement and control limits
+
+- Increasing priority may require additional privileges. Lowering a process's
+  priority can last until it restarts. Scheduling groups also affect how CPU time
+  is shared between apps.
+- Per-app [network counters](src/net.zig) cover TCP. Watchtower attributes remaining
+  traffic to a single candidate when possible and otherwise groups it under
+  **System services**.
+- GPU reporting depends on the driver. NVIDIA supports per-app readings. AMD
+  lacks per-app breakdowns here, and Intel GPU reporting is unavailable.
+
+## Build
+
+Zig 0.17.1, Linux with systemd and Wayland. Drawn with [zui](https://github.com/fakelozic/zui).
+
+```sh
+scripts/check.sh     # every test, then the app
+scripts/install.sh   # for you only: the app, its menu entry and its icon (--uninstall takes them away)
+```
+
+`zig build shots -- DIR [NAMES]` renders sample data without a live session. See
+[how Watchtower collects a sample](src/read.zig).

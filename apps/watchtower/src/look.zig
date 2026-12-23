@@ -1,0 +1,225 @@
+//! The colours, and the small things every page is drawn with: words, boxes, symbols, buttons.
+
+const std = @import("std");
+const zui = @import("zui");
+const symbols = @import("symbols.zig");
+pub const Face = @import("fonts.zig").Face;
+pub const Symbol = symbols.Name;
+
+const draw = zui.draw;
+const text = zui.text;
+const Ui = zui.Ui;
+const Rect = draw.Rect;
+const Color = draw.Color;
+
+/// Blue, and one warm colour for what you look at.
+pub const Warm = enum { orange, pink };
+
+pub const Pal = struct {
+    light: bool,
+    warm: Warm,
+    bg: Color,
+    ink: Color,
+    txt: Color,
+    sub: Color,
+    dim: Color,
+    hair: Color,
+    flat: Color,
+    elev: Color,
+    pop: Color,
+    fade: Color,
+    sel: Color,
+    hot: Color,
+    cool: Color,
+    bad: Color,
+    good: Color,
+    track: Color,
+
+    pub fn of(light: bool, warm: Warm) Pal {
+        var p: Pal = if (light) .{
+            .light = true,
+            .warm = warm,
+            .bg = .hex(0xf1f3f8),
+            .ink = .hex(0x151720),
+            .txt = .hex(0x353945),
+            .sub = .hex(0x5d6476),
+            .dim = .hex(0x666f81),
+            .hair = .hex(0xd9dde6),
+            .flat = .hex(0xe5e8f0),
+            .elev = .hex(0xffffff),
+            .pop = .hex(0xfcfdff),
+            .fade = .hexAlpha(0x101632, 0.04),
+            .sel = .hexAlpha(0xef358d, 0.08),
+            .hot = .hex(0xdb146d),
+            .cool = .hex(0x364ddc),
+            .bad = .hex(0xb82236),
+            .good = .hex(0x007859),
+            .track = .hex(0xd0d6e2),
+        } else .{
+            .light = false,
+            .warm = warm,
+            .bg = .hex(0x101116),
+            .ink = .hex(0xf4f5fb),
+            .txt = .hex(0xc9cbd7),
+            .sub = .hex(0xa1a5b6),
+            .dim = .hex(0x858a9e),
+            .hair = .hex(0x272931),
+            .flat = .hex(0x1a1c24),
+            .elev = .hex(0x20222c),
+            .pop = .hex(0x1a1c25),
+            .fade = .hexAlpha(0xffffff, 0.043),
+            .sel = .hexAlpha(0xff62ae, 0.07),
+            .hot = .hex(0xff55a3),
+            .cool = .hex(0x8697ff),
+            .bad = .hex(0xff8888),
+            .good = .hex(0x62d5ac),
+            .track = .hex(0x323541),
+        };
+        if (warm == .orange) {
+            p.hot = if (light) .hex(0xd0440f) else .hex(0xff8045);
+            p.sel = .hexAlpha(0xff6b25, 0.10);
+        }
+        return p;
+    }
+};
+
+pub const Side = enum { left, middle, right };
+
+/// Letters a little closer than the font has them, as in the design.
+const tight = -0.012;
+
+pub fn style(face: Face, size: f32) text.Style {
+    return .{ .face = face.id(), .size = size, .spacing = tight * size, .tabular = true };
+}
+
+/// One line, its middle at `mid`: from `x`, round it, or up to it. Cut with "…" past `room`.
+/// Gives back its width.
+pub fn put(ui: *Ui, s: text.Style, w: []const u8, x: f32, mid: f32, side: Side, room: ?f32, color: Color) f32 {
+    if (w.len == 0 or (room != null and room.? <= 0)) return 0;
+    const full = text.measure(ui.fonts, s, w);
+    const width = @min(full, room orelse full);
+    const at = onPixel(ui.info.scale, switch (side) {
+        .left => x,
+        .middle => x - width / 2,
+        .right => x - width,
+    });
+    const top = mid - ui.fonts.get(s.face).lineHeight(s.size) / 2;
+    _ = text.render.addMeasured(&ui.list, ui.fonts, s, at, top, color, w, full, room) catch |e| ui.fail(e);
+    return width;
+}
+
+pub fn wide(ui: *Ui, s: text.Style, w: []const u8) f32 {
+    return text.measure(ui.fonts, s, w);
+}
+
+/// Words over as many lines as they need, up to `most`; `mid` is the first line's middle. Gives
+/// back how many lines.
+pub fn wrapped(ui: *Ui, s: text.Style, w: []const u8, x: f32, mid: f32, room: f32, step: f32, comptime most: usize, color: Color) f32 {
+    var lines: [most][]const u8 = undefined;
+    const n = @min(text.wrap(ui.fonts, s, w, room, &lines), most);
+    for (lines[0..n], 0..) |l, i| _ = put(ui, s, std.mem.trim(u8, l, " "), x, mid + @as(f32, @floatFromInt(i)) * step, .left, room, color);
+    return @floatFromInt(n);
+}
+
+pub fn element(ui: *Ui, name: []const u8) void {
+    ui.list.element(zui.ui.id.of(ui.scopeId(), name)) catch |e| ui.fail(e);
+}
+pub fn elementN(ui: *Ui, name: []const u8, n: u64) void {
+    ui.list.element(zui.ui.id.ofValue(zui.ui.id.of(ui.scopeId(), name), n)) catch |e| ui.fail(e);
+}
+pub fn box(ui: *Ui, r: Rect, s: draw.BoxStyle) void {
+    ui.list.box(r, s, null) catch |e| ui.fail(e);
+}
+pub fn circle(ui: *Ui, cx: f32, cy: f32, r: f32, c: Color) void {
+    box(ui, .{ .x = cx - r, .y = cy - r, .w = 2 * r, .h = 2 * r }, .{ .radius = r, .exponent = draw.circle_exponent, .fill = c });
+}
+/// A line one device pixel thick, two on a sharper screen.
+pub fn hair(ui: *Ui, x: f32, y: f32, w: f32, c: Color) void {
+    box(ui, .{ .x = x, .y = onPixel(ui.info.scale, y), .w = w, .h = thin(ui) }, .{ .fill = c });
+}
+pub fn thin(ui: *Ui) f32 {
+    const f = ui.info.scale.factor();
+    return @max(1, @floor(f)) / f;
+}
+
+pub fn symbol(ui: *Ui, n: Symbol, x: f32, mid: f32, size: f32, c: Color) void {
+    symbols.add(&ui.list, ui.info.scale, n, .{ .x = x, .y = mid - size / 2, .w = size, .h = size }, c, false) catch |e| ui.fail(e);
+}
+pub fn heavySymbol(ui: *Ui, n: Symbol, x: f32, mid: f32, size: f32, c: Color) void {
+    symbols.add(&ui.list, ui.info.scale, n, .{ .x = x, .y = mid - size / 2, .w = size, .h = size }, c, true) catch |e| ui.fail(e);
+}
+
+/// The two colours of the picture, as a round button.
+pub fn swatch(ui: *Ui, cx: f32, cy: f32, r: f32, warm: Warm) void {
+    var g: draw.Gradient = .{ .rect = .{ .x = cx - r, .y = cy - r, .w = 2 * r, .h = 2 * r }, .radius = r, .exponent = draw.circle_exponent, .angle = 135, .stop_count = 3 };
+    g.stops[0] = .{ .at = 0.42, .color = if (warm == .orange) .hex(0x637bff) else .hex(0x7087ff) };
+    g.stops[1] = .{ .at = 0.51, .color = .hex(0x403bbd) };
+    g.stops[2] = .{ .at = 0.58, .color = if (warm == .orange) .hex(0xff6c2e) else .hex(0xff4e9b) };
+    ui.list.gradient(g) catch |e| ui.fail(e);
+}
+
+pub fn clicked(ui: *Ui, h: zui.ui.drag.Handle, r: Rect) bool {
+    var hit = false;
+    while (ui.dragged(h)) |d| switch (d.phase) {
+        .release => hit = hit or r.contains(d.x, d.y),
+        else => {},
+    };
+    return hit;
+}
+
+/// `name` is short and one of ours: it is cut off otherwise, and two things of one name end the picture.
+pub fn handleN(ui: *Ui, name: []const u8, n: u64, r: Rect) zui.ui.drag.Handle {
+    var b: [40]u8 = undefined;
+    return ui.handle(std.fmt.bufPrint(&b, "{s}{x}", .{ name, n }) catch name, r);
+}
+
+/// Something to press that shows it when the pointer is there: hit, and lit.
+pub const Press = struct { hit: bool, over: bool };
+pub fn press(ui: *Ui, pal: *const Pal, name: []const u8, r: Rect, radius: f32) Press {
+    const h = ui.handle(name, r);
+    const hit = clicked(ui, h, r);
+    element(ui, name);
+    const over = h.hovered or h.held;
+    if (over) box(ui, r, .{ .radius = radius, .fill = if (h.held) pal.track.withAlpha(0.55) else pal.fade });
+    return .{ .hit = hit, .over = over };
+}
+
+/// A framed button as wide as its words, its right edge at `x`. Gives back its left edge.
+pub fn button(ui: *Ui, pal: *const Pal, id: []const u8, name: []const u8, x: f32, mid: f32, high: f32, ink: Color, hit: *bool) f32 {
+    const s = style(.medium, 12.5);
+    const w = @ceil(wide(ui, s, name)) + 24;
+    const r: Rect = .{ .x = x - w, .y = mid - high / 2, .w = w, .h = high };
+    const h = ui.handle(id, r);
+    hit.* = clicked(ui, h, r);
+    element(ui, id);
+    buttonFace(ui, pal, r, name, ink, if (h.held) .held else if (h.hovered) .over else .calm);
+    return r.x;
+}
+
+/// How a button looks; `off`: it can't be pressed now.
+pub fn buttonFace(ui: *Ui, pal: *const Pal, r: Rect, name: []const u8, ink: Color, how: enum { calm, over, held, off }) void {
+    const over = how == .over or how == .held;
+    box(ui, r, .{ .radius = 7, .fill = switch (how) {
+        .calm => pal.flat,
+        .over => pal.elev,
+        .held => pal.track,
+        .off => pal.flat.withAlpha(0),
+    }, .border = .{ .width = 1, .color = if (over) pal.track else pal.hair } });
+    _ = put(ui, style(.medium, 12.5), name, r.x + r.w / 2, r.y + r.h / 2, .middle, null, if (how == .off) pal.dim.withAlpha(0.6) else if (over and ink.eql(pal.txt)) pal.ink else ink);
+}
+
+/// The edge of what lies over the window: one pixel at every scale, lit from above.
+pub fn raised(pal: *const Pal) draw.Border {
+    // On a light one the shadow already hides half of what is faint.
+    return .lit(pal.pop, if (pal.light) 0.6 else 0.4);
+}
+
+/// What a menu or a dialog lies on.
+pub fn sheet(ui: *Ui, pal: *const Pal, r: Rect, radius: f32) void {
+    ui.list.box(r, .{ .radius = radius, .fill = pal.pop, .border = raised(pal) }, .{ .dy = 14, .blur = 34, .color = Color.black.withAlpha(if (pal.light) 0.14 else 0.34) }) catch |e| ui.fail(e);
+}
+
+/// The nearest place a device pixel starts, in logical pixels.
+pub fn onPixel(s: draw.Scale, at: f32) f32 {
+    return s.snap(at) / s.factor();
+}
