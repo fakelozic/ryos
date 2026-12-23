@@ -9,6 +9,7 @@ const std = @import("std");
 const zui = @import("zui");
 
 const Color = zui.draw.Color;
+const Tone = @import("../markdown/source.zig").Tone;
 
 pub const Theme = struct {
     /// The reference's `data-scheme` id.
@@ -57,6 +58,13 @@ pub const Theme = struct {
             .r = k * @abs(under.r - t.cursor.r) + (1 - k) * under.r,
             .g = k * @abs(under.g - t.cursor.g) + (1 - k) * under.g,
             .b = k * @abs(under.b - t.cursor.b) + (1 - k) * under.b,
+        };
+    }
+
+    /// The colour of a part of Markdown.
+    pub fn tone(t: *const Theme, which: Tone) Color {
+        return switch (which) {
+            inline else => |it| @field(t, @tagName(it)),
         };
     }
 

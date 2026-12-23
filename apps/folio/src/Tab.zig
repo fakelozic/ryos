@@ -6,6 +6,7 @@ const core = @import("core");
 const Recovery = @import("Recovery.zig");
 const Words = @import("Words.zig");
 const View = @import("view/View.zig");
+const Reader = @import("view/Reader.zig");
 const Family = @import("view/fonts.zig").Family;
 const entries = @import("workspace/entries.zig");
 
@@ -41,6 +42,11 @@ words: Words = .{},
 /// Where it was scrolled to when another tab came in front.
 scrolled: View.Anchor = .{},
 family: Family = .jb,
+/// It is shown to be read, not to be written.
+reading: bool = false,
+/// Where it was read when another tab came in front, and whether it was scrolled since it was opened to be read.
+read_at: ?Reader.Place = null,
+read_moved: bool = false,
 /// Someone else changed the file while there were changes here, and the person was told.
 told_changed: bool = false,
 /// Its changes aren't wanted: asked while closing.

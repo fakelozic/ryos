@@ -69,6 +69,11 @@ const shots = [_]Shot{
     .{ .name = "tags-1280x800", .size = .{ 1280, 800 }, .setup = tagList, .folder = true },
     .{ .name = "search-500x724", .size = .{ 500, 724 }, .setup = search, .folder = true },
     .{ .name = "found-1280x800", .size = .{ 1280, 800 }, .setup = foundPlace, .folder = true },
+    .{ .name = "read-1280x800", .size = .{ 1280, 800 }, .setup = read, .folder = true },
+    .{ .name = "read-920x724", .size = .{ 920, 724 }, .setup = read },
+    .{ .name = "read-500x724", .size = .{ 500, 724 }, .setup = read, .folder = true },
+    .{ .name = "kinds-1280x1500", .size = .{ 1280, 1500 }, .setup = kinds },
+    .{ .name = "source-1280x1500", .size = .{ 1280, 1500 }, .setup = kindsSource },
     .{ .name = "focus-1280x800", .size = .{ 1280, 800 }, .setup = focus, .folder = true },
 };
 
@@ -218,6 +223,69 @@ fn foundPlace(a: *App) !void {
 
 fn newNote(a: *App) !void {
     try click(a, .new);
+}
+
+fn read(a: *App) !void {
+    at(a, 4, 0);
+    a.key(&.{ .key = .r, .state = .pressed, .sym = 'r', .mods = .{ .alt = true }, .serial = 2 });
+}
+
+/// Every kind of thing Markdown has.
+const every_kind =
+    \\# Kinds of things
+    \\
+    \\A paragraph with **bold**, *italic*, `code`, ~~gone~~ and a [link](a.md), that goes
+    \\on for long enough to wrap in the window, with a hard break\
+    \\here &mdash; and <https://example.org/a_b>.
+    \\
+    \\1. First
+    \\2. Second, with more in it:
+    \\
+    \\   - a circle
+    \\     - a square, and a line that is long enough to go on in a second row under its own start, not under the sign
+    \\   - [x] done
+    \\   - [ ] not done, and long enough to wrap: the second row starts under the words of the first and not under the box
+    \\3. Third
+    \\
+    \\> A quote, *with some* **weight** in it.
+    \\>
+    \\> > One in it.
+    \\>
+    \\> - and a list
+    \\
+    \\```zig
+    \\const a = 1;
+    \\
+    \\  if (a) b();
+    \\```
+    \\
+    \\| Film | Speed | Notes |
+    \\|:-----|:-----:|------:|
+    \\| HP5 | 400 | the one for *everything* |
+    \\| Portra | 160 | people |
+    \\| Ektar | 100 | [reds](x) |
+    \\
+    \\---
+    \\
+    \\### Smaller
+    \\
+    \\<div class="x">
+    \\  raw & inert
+    \\</div>
+    \\
+    \\![a picture](pines.png) stays as it is written.
+    \\
+;
+
+fn kindsSource(a: *App) !void {
+    const d = &a.tab.doc;
+    try d.replace(.{ .start = 0, .end = d.len() }, every_kind);
+    at(a, 0, 0);
+}
+
+fn kinds(a: *App) !void {
+    try kindsSource(a);
+    try read(a);
 }
 
 fn focus(a: *App) !void {

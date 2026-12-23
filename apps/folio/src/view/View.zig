@@ -23,6 +23,7 @@ const metrics = @import("metrics.zig");
 const theme_mod = @import("theme.zig");
 const lettering = @import("lettering.zig");
 const Family = @import("fonts.zig").Family;
+const source = @import("../markdown/source.zig");
 
 const draw = zui.draw;
 const text = zui.text;
@@ -52,6 +53,10 @@ gpa: std.mem.Allocator,
 fonts: *const text.Fonts,
 /// What the text is written in. Line numbers and the `:` line are always JetBrains Mono.
 family: Family = .jb,
+/// The text is Markdown: its signs have looks.
+markdown: bool = false,
+fences: source.Fences = .{},
+painter: source.Painter = .{},
 theme: *const theme_mod.Theme = &theme_mod.gruvbox,
 m: metrics.Metrics = metrics.Metrics.forSize(0, 0, .{}),
 gutter: metrics.Gutter = .{ .width = 0, .numbers_right = 0 },
@@ -101,6 +106,8 @@ pub fn deinit(v: *View) void {
     v.spare.deinit(v.gpa);
     v.scratch.deinit(v.gpa);
     v.layout_scratch.deinit(v.gpa);
+    v.fences.deinit(v.gpa);
+    v.painter.deinit(v.gpa);
     v.* = undefined;
 }
 
@@ -140,10 +147,23 @@ pub fn setFamily(v: *View, doc: *const Document, cursor: usize, family: Family) 
     v.keepAt(doc, kept);
 }
 
+/// Reads the text as Markdown, or not (its file got another name).
+pub fn setMarkdown(v: *View, doc: *const Document, cursor: usize, markdown: bool) void {
+    if (markdown == v.markdown) return;
+    const kept = v.keep(doc, cursor);
+    v.markdown = markdown;
+    v.staleAll();
+    v.sync(doc);
+    v.keepAt(doc, kept);
+}
+
 /// Shows another document, from where it was left: `at` is what `place` gave then.
-pub fn show(v: *View, doc: *const Document, family: Family, at: Anchor) void {
+pub fn show(v: *View, doc: *const Document, family: Family, markdown: bool, at: Anchor) void {
     v.forgetAll();
+    v.fences.forget();
+    v.fences.version = doc.version;
     v.family = family;
+    v.markdown = markdown;
     v.version = doc.version;
     v.top_line = at.line;
     v.top_y = at.y;
@@ -158,7 +178,7 @@ pub fn scrolled(v: *const View) Anchor {
 }
 
 /// A place in the text and how far down it is on screen.
-const Kept = struct { at: usize, y: f32 };
+pub const Kept = struct { at: usize, y: f32 };
 
 /// What should stay where it is when the text is laid out anew: the cursor when it is in view, else the
 /// first row. Null at the very top, which stays the top.
@@ -171,6 +191,21 @@ fn keep(v: *View, doc: *const Document, cursor: usize) ?Kept {
     var y = v.top_y;
     while (y < 0 and row + 1 < l.rows.items.len) : (row += 1) y += v.m.line_h;
     return .{ .at = doc.lineStart(v.top_line) + l.rowBytes(l.rows.items[row])[0], .y = y };
+}
+
+/// What the reading view should show in the same place: the cursor when it is in view, else the first row.
+/// Null at the very top.
+pub fn passage(v: *View, doc: *const Document, cursor: usize) ?Kept {
+    return v.keep(doc, cursor);
+}
+
+/// Scrolls so that the row with `at.at` is `at.y` down, or to the top.
+pub fn showAt(v: *View, doc: *const Document, at: ?Kept) void {
+    if (at == null) {
+        v.top_line = 0;
+        v.top_y = std.math.inf(f32);
+    }
+    v.keepAt(doc, at);
 }
 
 /// How far down the row with `offset` is in the editor, when all of it is in view.
@@ -337,19 +372,23 @@ fn lineBytes(v: *View, doc: *const Document, line: usize) []const u8 {
 /// Line `line` laid out (cached). Out of memory gives an empty line, so drawing goes on.
 pub fn lineLayout(v: *View, doc: *const Document, line: usize) *const LineLayout {
     const cached = v.cache.get(line);
-    if (cached) |l| if (!l.stale) return l;
+    // An edit far above can begin or end the code this line is in.
+    const in_code = v.markdown and v.fences.has(v.gpa, doc, line);
+    if (cached) |l| if (!l.stale and l.in_code == in_code) return l;
     const l = cached orelse v.spare.pop() orelse blk: {
         const fresh = v.gpa.create(LineLayout) catch return v.emptyLayout();
         fresh.* = .{};
         break :blk fresh;
     };
     const bytes = v.lineBytes(doc, line);
-    l.layout(v.gpa, v.fonts, v.docStyle(), bytes, v.wrap_w, &v.layout_scratch) catch {
+    const spans: []const source.Span = if (v.markdown) v.painter.line(v.gpa, bytes, in_code) catch &.{} else &.{};
+    l.layout(v.gpa, v.fonts, v.docStyle(), bytes, spans, v.wrap_w, &v.layout_scratch) catch {
         if (cached != null) _ = v.cache.remove(line);
         v.retire(l);
         return v.emptyLayout();
     };
     l.stale = false;
+    l.in_code = in_code;
     v.laid_out += 1;
     if (cached == null) v.cache.put(v.gpa, line, l) catch {
         v.retire(l);
@@ -615,10 +654,8 @@ fn paintRows(v: *View, list: *draw.List, s: Scene) !void {
                 const w = text.measure(v.fonts, num_style, num);
                 _ = try text.render.addMeasured(list, v.fonts, num_style, area.x + v.gutter.numbers_right - w, lettering.top(v.fonts, face_regular, m.num_size, y, num_h), if (active) t.accent else t.dim, num, w, null);
             }
-            const top = lettering.top(v.fonts, doc_style.face, m.doc, y, m.line_h);
-            const x0 = v.textX() - l.rowX(row);
-            const p = l.pieceOf(row);
-            try v.addRun(list, p, bytes[p.start..][0..p.len], row.first, row.end, x0, top, t.text);
+            const base = lettering.baseline(v.fonts, doc_style, y, m.line_h);
+            try lettering.addRow(list, v.fonts, t, l, bytes, row, v.textX(), base);
             // The `:` line and dialogs take the keyboard: the reference hides the cursor then.
             if (active and !s.covered and s.ed.mode != .command) {
                 const at: u32 = @intCast(s.ed.cursor - start);
@@ -634,7 +671,9 @@ fn paintRows(v: *View, list: *draw.List, s: Scene) !void {
                         const end = if (at < bytes.len) layout.clusterEnd(bytes, at) else at;
                         if (end > at and bytes[at] != '\t') {
                             try list.pushClip(block);
-                            _ = try text.addText(list, v.fonts, doc_style, cx, top, t.blockOver(t.text), bytes[at..end], null);
+                            const look = l.lookAt(at).look;
+                            const style = layout.faceOf(doc_style, look);
+                            _ = try text.addText(list, v.fonts, style, cx, base - v.fonts.get(style.face).ascent(m.doc), t.blockOver(t.tone(look.tone)), bytes[at..end], null);
                             try list.popClip();
                         }
                     }
@@ -696,26 +735,6 @@ fn mark(v: *View, list: *draw.List, l: *const LineLayout, row: layout.Row, from:
 /// last pixel free, so the boxes of two rows never touch.
 fn markBox(v: *View, list: *draw.List, x0: f32, x1: f32, y: f32, color: Color) !void {
     try list.box(.{ .x = v.textX() + x0, .y = y + 1, .w = x1 - x0, .h = v.m.line_h - 2 }, .{ .radius = 2, .fill = color }, null);
-}
-
-/// Draws stops `first` to `end` of piece `p` (a row; `bytes` are the piece's), as runs between
-/// tabs, shifted by `x0`.
-fn addRun(v: *View, list: *draw.List, p: *const layout.Piece, bytes: []const u8, first: u32, end: u32, x0: f32, top: f32, color: Color) !void {
-    const stops = p.stops.items;
-    var i = first;
-    while (i < end) {
-        if (stops[i].kind == .tab) {
-            i += 1;
-            continue;
-        }
-        var j = i;
-        while (j < end and stops[j].kind != .tab) j += 1;
-        const from = stops[i].at;
-        const to = if (j < stops.len) stops[j].at else @as(u32, @intCast(bytes.len));
-        const right = p.xAt(j);
-        _ = try text.render.addMeasured(list, v.fonts, v.docStyle(), x0 + stops[i].x, top, color, bytes[from..to], right - stops[i].x, null);
-        i = j;
-    }
 }
 
 fn paintCommand(v: *View, list: *draw.List, ed: *const Editor) !void {
@@ -956,7 +975,7 @@ test "a resize wraps every line again at the new width, without laying out its g
     defer fresh.deinit(std.testing.allocator);
     var scratch: layout.Scratch = .{};
     defer scratch.deinit(std.testing.allocator);
-    try fresh.layout(std.testing.allocator, &f.fonts, f.view.docStyle(), f.view.lineBytes(&f.doc, 1), f.view.wrap_w, &scratch);
+    try fresh.layout(std.testing.allocator, &f.fonts, f.view.docStyle(), f.view.lineBytes(&f.doc, 1), &.{}, f.view.wrap_w, &scratch);
     try std.testing.expectEqualSlices(layout.Row, fresh.rows.items, l.rows.items);
 }
 

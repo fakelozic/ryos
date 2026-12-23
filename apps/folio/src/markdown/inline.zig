@@ -109,7 +109,8 @@ pub const Parser = struct {
                 },
                 '`' => {
                     while (tick == null or tick.?.start < at) {
-                        if (ticks.at < at) ticks.at = at;
+                        // Also when one found before began in what turned out to be a tag or an address.
+                        ticks.at = at;
                         tick = ticks.next() orelse break;
                     }
                     const s = if (tick) |s| s else {
@@ -138,7 +139,6 @@ pub const Parser = struct {
                 '[' => try p.brackets.append(gpa, .{ .at = @intCast(at), .image = false, .run = p.last, .node = @intCast(p.nodes.items.len) }),
                 ']' => i = try p.close(gpa, text, at, labels),
                 '<' => {
-                    if (missing.angle) continue;
                     if (addressEnd(text, at)) |end| {
                         try p.add(gpa, .address, at, end, at + 1, end - 1);
                         p.nodes.items[p.nodes.items.len - 1].to = .{ @intCast(at + 1), @intCast(end - 1) };
@@ -274,10 +274,10 @@ pub const Parser = struct {
             node.reference = true;
             node.end = @intCast(at + 1);
             node.to = .{ node.in_start, node.in_end };
-            if (at + 1 < text.len and text[at + 1] == '[') if (std.mem.findScalarPos(u8, text[0..@min(text.len, at + 1000)], at + 2, ']')) |e| {
+            if (labelEnd(text, at + 1)) |e| {
                 node.end = @intCast(e + 1);
                 if (e > at + 2) node.to = .{ @intCast(at + 2), @intCast(e) };
-            };
+            }
             if (node.to[1] - node.to[0] > 999 or node.to[0] == node.to[1] or !l.has(l.ctx, node.address(text))) return at + 1;
         } else return at + 1;
         // What is emphasised inside stays inside.
@@ -334,6 +334,19 @@ fn sideOf(text: []const u8, i: usize, which: enum { before, after }) Side {
 fn decode(s: []const u8) u21 {
     if ((std.unicode.utf8ByteSequenceLength(s[0]) catch 0) != s.len) return 0xfffd;
     return std.unicode.utf8Decode(s) catch 0xfffd;
+}
+
+/// Where the `]` is that closes the label starting with `[` at `at`, or null when there is none.
+fn labelEnd(text: []const u8, at: usize) ?usize {
+    if (at >= text.len or text[at] != '[') return null;
+    var i = at + 1;
+    while (i < @min(text.len, at + 1000)) : (i += 1) switch (text[i]) {
+        ']' => return i,
+        '[' => return null,
+        '\\' => i += 1,
+        else => {},
+    };
+    return null;
 }
 
 const Tail = struct { end: usize, to: [2]usize };
@@ -430,40 +443,40 @@ fn addressEnd(text: []const u8, at: usize) ?usize {
 }
 
 /// What doesn't come any more in the text, so that it isn't looked for again and again.
-const Missing = struct { angle: bool = false, comment: bool = false };
+const Missing = struct {
+    comment: bool = false,
+    question: bool = false,
+    angle: bool = false,
+    data: bool = false,
+
+    fn find(m: *Missing, comptime what: std.meta.FieldEnum(Missing), text: []const u8, from: usize, sign: []const u8) ?usize {
+        if (@field(m, @tagName(what))) return null;
+        const at = std.mem.findPos(u8, text, @min(from, text.len), sign) orelse {
+            @field(m, @tagName(what)) = true;
+            return null;
+        };
+        return at + sign.len;
+    }
+};
 
 /// An HTML tag, comment or the like at `at`.
 fn htmlEnd(text: []const u8, at: usize, missing: *Missing) ?usize {
     if (at + 2 >= text.len) return null;
-    const c = text[at + 1];
-    if (std.mem.startsWith(u8, text[at..], "<!--")) {
-        if (missing.comment) return null;
-        const end = std.mem.findPos(u8, text, at + 4, "-->") orelse {
-            missing.comment = true;
-            return null;
-        };
-        return end + 3;
+    const rest = text[at..];
+    if (std.mem.startsWith(u8, rest, "<!--")) {
+        // The shortest ones: `<!-->` and `<!--->`.
+        for ([_][]const u8{ ">", "->" }) |s| if (std.mem.startsWith(u8, rest[4..], s)) return at + 4 + s.len;
+        return missing.find(.comment, text, at + 4, "-->");
     }
-    if (c != '/' and c != '!' and c != '?' and !std.ascii.isAlphabetic(c)) return null;
-    if (c == '/' and !std.ascii.isAlphabetic(text[at + 2])) return null;
-    var i = at + 2;
-    // The name.
+    if (std.mem.startsWith(u8, rest, "<![CDATA[")) return missing.find(.data, text, at + 9, "]]>");
+    if (rest[1] == '?') return missing.find(.question, text, at + 2, "?>");
+    if (rest[1] == '!') return if (std.ascii.isAlphabetic(rest[2])) missing.find(.angle, text, at + 2, ">") else null;
+    const closes = rest[1] == '/';
+    const name = at + @as(usize, if (closes) 2 else 1);
+    if (!std.ascii.isAlphabetic(text[name])) return null;
+    var i = name;
     while (i < text.len and (std.ascii.isAlphanumeric(text[i]) or text[i] == '-')) i += 1;
-    if (i < text.len and text[i] != '>' and text[i] != '/' and !blankAt(text, i) and c != '!' and c != '?') return null;
-    var quote: u8 = 0;
-    const most = @min(text.len, at + most_link);
-    while (i < most) : (i += 1) {
-        if (quote != 0) {
-            if (text[i] == quote) quote = 0;
-        } else switch (text[i]) {
-            '>' => return i + 1,
-            '<' => return null,
-            '"', '\'' => quote = text[i],
-            else => {},
-        }
-    }
-    if (most == text.len and std.mem.findScalarPos(u8, text, at, '>') == null) missing.angle = true;
-    return null;
+    return code.tagEnd(text[0..@min(text.len, at + most_link)], i, closes);
 }
 
 /// A bare `http://` or `https://` address at `at`, without the signs that end the sentence.

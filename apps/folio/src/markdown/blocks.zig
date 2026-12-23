@@ -400,7 +400,10 @@ const Parser = struct {
             if (all or fresh) {
                 switch (p.leaf) {
                     .paragraph, .table, .html => try p.closeLeaf(),
-                    .indented => try p.add(),
+                    .indented => {
+                        if (p.indent() > 4) p.skipCols(4) else p.toWord();
+                        try p.add();
+                    },
                     else => {},
                 }
             } else if (kept < p.stack.items.len) {
@@ -651,12 +654,24 @@ const Parser = struct {
             };
             end = r.place();
         } else {
+            var depth: usize = 0;
             while (r.peek()) |c| {
-                if (c <= ' ') break;
+                if (c <= ' ' or c == 0x7f) break;
                 _ = r.next();
+                switch (c) {
+                    '\\' => if (r.peek()) |e| if (std.ascii.isPunctuation(e)) {
+                        _ = r.next();
+                    },
+                    '(' => depth += 1,
+                    ')' => {
+                        if (depth == 0) return null;
+                        depth -= 1;
+                    },
+                    else => {},
+                }
             }
             end = r.place();
-            if (end == start) return null;
+            if (end == start or depth != 0) return null;
         }
         const angle = p.text[start] == '<';
         const its: Address = if (angle) .{ .start = start + 1, .end = end - 1 } else .{ .start = start, .end = end };
@@ -700,7 +715,8 @@ const Parser = struct {
         if (b.end == b.first) return false;
         const head = p.d.lines.items[b.end - 1];
         const words = p.text[head.start..head.end];
-        if (std.mem.findScalar(u8, words, '|') == null and n == 1) return false;
+        // One column: only when a | says so.
+        if (n == 1 and std.mem.findScalar(u8, words, '|') == null) return false;
         if (Cells.count(words) != n) return false;
         if (b.end - b.first > 1) {
             // What stood before it is a paragraph of its own.
@@ -877,37 +893,8 @@ fn htmlOpens(s: []const u8, in_text: bool) u8 {
     if (!closes and apart) for (raw_names) |n| if (std.ascii.eqlIgnoreCase(n, name)) return 1;
     if (apart or std.mem.startsWith(u8, s[end..], "/>")) for (html_names) |n| if (std.ascii.eqlIgnoreCase(n, name)) return 6;
     if (in_text) return 0;
-    const e = tagEnd(s, end, closes) orelse return 0;
+    const e = code.tagEnd(s, end, closes) orelse return 0;
     return if (code.blank(s[e..])) 7 else 0;
-}
-
-/// Where the tag ends whose name ends at `from`, or null when it isn't a whole one.
-fn tagEnd(s: []const u8, from: usize, closes: bool) ?usize {
-    var i = from;
-    while (true) {
-        const gap = i;
-        while (i < s.len and (s[i] == ' ' or s[i] == '\t')) i += 1;
-        if (i >= s.len) return null;
-        if (s[i] == '>') return i + 1;
-        if (closes) return null;
-        if (s[i] == '/') return if (i + 1 < s.len and s[i + 1] == '>') i + 2 else null;
-        if (i == gap) return null;
-        if (!std.ascii.isAlphabetic(s[i]) and s[i] != '_' and s[i] != ':') return null;
-        while (i < s.len and (std.ascii.isAlphanumeric(s[i]) or std.mem.findScalar(u8, "_.:-", s[i]) != null)) i += 1;
-        var v = i;
-        while (v < s.len and (s[v] == ' ' or s[v] == '\t')) v += 1;
-        if (v >= s.len or s[v] != '=') continue;
-        v += 1;
-        while (v < s.len and (s[v] == ' ' or s[v] == '\t')) v += 1;
-        if (v >= s.len) return null;
-        if (s[v] == '"' or s[v] == '\'') {
-            i = (std.mem.findScalarPos(u8, s, v + 1, s[v]) orelse return null) + 1;
-        } else {
-            i = v;
-            while (i < s.len and std.mem.findScalar(u8, " \t\"'=<>`", s[i]) == null) i += 1;
-            if (i == v) return null;
-        }
-    }
 }
 
 /// Whether the HTML block of kind `which` ends with line `s`. (6 and 7 end at a blank line.)

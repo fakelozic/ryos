@@ -158,6 +158,7 @@ fn run(io: Io, environ: std.process.Environ, paths: []const []const u8, started:
     var app: App = undefined;
     openDocument(&app, gpa, io, dir, if (found == .folder) "" else first, &held, identity, &fonts) catch return oom(io);
     defer app.deinit();
+    app.open_fn = &@import("reading.zig").openAddress;
     app.useState(env);
     if (paths.len == 0) {
         app.openLast();
@@ -422,6 +423,12 @@ test {
     _ = @import("markdown/tags.zig");
     _ = @import("markdown/inline.zig");
     _ = @import("markdown/blocks.zig");
+    _ = @import("markdown/source.zig");
+    _ = @import("markdown/entity.zig");
+    _ = @import("markdown/format.zig");
+    _ = @import("view/Reader.zig");
+    _ = @import("reading.zig");
+    _ = @import("reading_test.zig");
     _ = @import("Field.zig");
     _ = @import("Browser.zig");
     _ = @import("Finder.zig");

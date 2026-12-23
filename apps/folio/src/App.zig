@@ -29,6 +29,9 @@ const Browser = @import("Browser.zig");
 const Finder = @import("Finder.zig");
 const Search = @import("search/Search.zig");
 const files = @import("files.zig");
+const reading = @import("reading.zig");
+const formatting = @import("formatting.zig");
+const Reader = @import("view/Reader.zig");
 const State = @import("workspace/State.zig");
 const tags = @import("markdown/tags.zig");
 const Tree = @import("workspace/Tree.zig");
@@ -87,6 +90,8 @@ pub const Question = struct {
         changed,
         /// It can't be saved the safe way.
         stuck: disk.SaveError,
+        /// Go where a link says? It is `asked_link`.
+        link,
     };
 
     fn labels(q: Question) *const [3][]const u8 {
@@ -95,6 +100,7 @@ pub const Question = struct {
             .restore => &.{ "Restore", "Discard", "Later" },
             .changed => &.{ "Save mine", "Load theirs", "Cancel" },
             .stuck => &.{ "Save anyway", "Export copy", "Cancel" },
+            .link => &.{ "Open", "Copy address", "Back" },
         };
     }
 };
@@ -163,6 +169,8 @@ tabs: std.ArrayList(*Tab) = .empty,
 tab: *Tab,
 next_id: u32 = 1,
 view: View,
+/// Shows a file to be read. The tabs share it, as they do `view`.
+reader: Reader,
 shell: Shell,
 save_fn: SaveFn = disk.save,
 /// The window's logical size.
@@ -198,6 +206,13 @@ recovery: ?Recovery = null,
 left: ?Recovery.Left = null,
 /// Looks through the notes while the finder is open.
 search: Search,
+/// The link the button went down on, and the one under the pointer.
+link: ?Reader.LinkRef = null,
+over_link: ?Reader.LinkRef = null,
+/// The link a question is about.
+asked_link: ?reading.Asked = null,
+/// Opens an address in another program. Null in tests: nothing does.
+open_fn: ?*const fn (io: Io, address: []const u8) anyerror!void = null,
 /// The place the finder jumped to, marked for a moment.
 found: ?Found = null,
 /// There is no folder to show: one is asked for once nothing is left to offer.
@@ -273,6 +288,7 @@ pub fn init(a: *App, gpa: std.mem.Allocator, io: Io, dir: Io.Dir, path: []const 
         .shared = .init(gpa),
         .tab = undefined,
         .view = .init(gpa, fonts),
+        .reader = .init(gpa, fonts),
         .shell = .init(gpa, fonts),
         .state = .{ .gpa = gpa, .base = null },
         .search = .init(gpa),
@@ -282,6 +298,7 @@ pub fn init(a: *App, gpa: std.mem.Allocator, io: Io, dir: Io.Dir, path: []const 
         a.tabs.deinit(gpa);
         a.shared.deinit();
         a.view.deinit();
+        a.reader.deinit();
         a.shell.deinit();
         a.memory.deinit();
         a.search.deinit();
@@ -291,6 +308,8 @@ pub fn init(a: *App, gpa: std.mem.Allocator, io: Io, dir: Io.Dir, path: []const 
 
 pub fn deinit(a: *App) void {
     a.closeOver();
+    if (a.asked_link) |*l| l.deinit(a.gpa);
+    a.reader.deinit();
     a.search.deinit();
     if (a.closing) |*c| c.deinit(a.gpa);
     // Copies of text that is still unsaved stay.
@@ -385,6 +404,7 @@ pub fn sideShown(a: *const App) bool {
 
 /// What is shown beside the text changed: the same text stays in the same place.
 pub fn relay(a: *App) void {
+    a.view.setMarkdown(&a.tab.doc, a.tab.ed.cursor, a.tab.kind == .markdown);
     a.view.resize(&a.tab.doc, a.tab.ed.cursor, a.size[0], a.size[1], .{
         .side = a.sideShown(),
         .focus = a.focus,
@@ -443,6 +463,8 @@ fn setFont(a: *App, family: Family) void {
 pub fn after(a: *App, reveal: bool) void {
     const t = a.tab;
     a.view.sync(&t.doc);
+    // A new name can make it Markdown, or plain text.
+    a.view.setMarkdown(&t.doc, t.ed.cursor, t.kind == .markdown);
     if (t.ed.place_row) |where| {
         t.ed.place_row = null;
         a.view.placeRow(&t.doc, t.ed.cursor, where);
@@ -451,6 +473,7 @@ pub fn after(a: *App, reveal: bool) void {
         a.view.reveal(&t.doc, if (t.ed.preview) |p| p.start else t.ed.cursor);
     }
     t.ed.view_rows = a.view.rowsShown();
+    if (t.reading) reading.sync(a);
     a.note(t);
     a.changed = true;
 }
@@ -474,6 +497,7 @@ pub fn paint(a: *App, list: *draw.List) !void {
     var home_buf: [4100]u8 = undefined;
     var over_buf: [600]u8 = undefined;
     var items: [menu_order.len]Shell.Over.Menu.Item = undefined;
+    const address = if (t.reading and a.over == .none) if (a.over_link orelse a.reader.focus) |k| a.reader.linkTo(k) else "" else "";
     const scene: Shell.Scene = .{
         .theme = a.view.theme,
         .home = if (a.tree) |*tree| a.shortPath(tree.root, &home_buf) else "Open folder\u{2026}",
@@ -481,7 +505,7 @@ pub fn paint(a: *App, list: *draw.List) !void {
         .current = if (a.tree) |*tree| tree.inside(t.full) orelse "" else "",
         .tabs = a.drawn_tabs.items,
         .front = front,
-        .mode = if (!a.shared.vim_keys) .edit else switch (ed.mode) {
+        .mode = if (t.reading) .read else if (!a.shared.vim_keys) .edit else switch (ed.mode) {
             .normal => .normal,
             .insert => .insert,
             .command => .command,
@@ -489,8 +513,9 @@ pub fn paint(a: *App, list: *draw.List) !void {
             .visual_line => .visual_line,
         },
         .label = t.label,
-        .message = ed.message.text(),
-        .trouble = ed.message.kind == .err,
+        // As in a browser: where the link under the pointer goes.
+        .message = if (address.len > 0) address else ed.message.text(),
+        .trouble = address.len == 0 and ed.message.kind == .err,
         .family = t.family,
         .words = t.words.count(),
         .kind = t.kind,
@@ -539,6 +564,7 @@ pub fn paint(a: *App, list: *draw.List) !void {
 }
 
 fn paintText(a: *App, list: *draw.List) error{OutOfMemory}!void {
+    if (a.tab.reading) return a.reader.paint(&a.view, list);
     return a.view.paint(list, .{ .doc = &a.tab.doc, .ed = &a.tab.ed, .covered = a.over != .none, .found = a.foundHere() });
 }
 
@@ -551,11 +577,19 @@ pub fn shortPath(a: *const App, path: []const u8, buf: []u8) []const u8 {
 /// The last list painted is on screen now: clicks and the pointer go by it (`View.presented`).
 pub fn presented(a: *App) void {
     a.view.presented();
+    a.reader.presented();
     a.shell.presented();
     a.seen = a.seen_painted;
     a.over_shown = a.over_painted;
     // Something else may lie under the pointer now.
-    if (a.drag == null) if (a.pointer) |p| a.setHover(a.shell.at(p[0], p[1]));
+    if (a.drag == null) if (a.pointer) |p| {
+        a.setHover(a.shell.at(p[0], p[1]));
+        const link = a.linkUnder(p[0], p[1]);
+        if (!std.meta.eql(link, a.over_link)) {
+            a.over_link = link;
+            a.changed = true;
+        }
+    };
 }
 
 // ── Keyboard ──
@@ -596,7 +630,7 @@ fn shortcut(a: *App, k: core.Input.Key) bool {
         .page_up, .page_down => if (m.ctrl and !m.alt) files.step(a, if (n == .page_up) -1 else 1) else return false,
         // One press does one thing: first what the editor has to end, then this.
         .escape => {
-            if (!none or a.waiting != null or !a.tab.ed.idle()) return false;
+            if (!none or a.tab.reading or a.waiting != null or !a.tab.ed.idle()) return false;
             if (a.side_over and a.sideShown()) {
                 a.side_over = false;
                 a.relay();
@@ -615,6 +649,11 @@ fn shortcut(a: *App, k: core.Input.Key) bool {
         'j' => a.openFonts(),
         't' => a.nextTheme(m.shift),
         'z' => a.toggleFocus(),
+        'r' => reading.toggle(a),
+        'b' => formatting.toggle(a, .bold),
+        'i' => formatting.toggle(a, .italic),
+        'c' => formatting.toggle(a, .code),
+        'x' => formatting.toggleTask(a),
         'n' => a.ask(.new, ""),
         '#' => a.openFinder(.tag),
         else => return false,
@@ -688,6 +727,7 @@ fn noMemory(a: *App) void {
 }
 
 fn give(a: *App, in: core.Input) void {
+    if (a.tab.reading) return reading.input(a, in);
     var left = in;
     const opened = a.seen_now.opened;
     while (true) {
@@ -915,6 +955,7 @@ pub fn browse(a: *App, what: Browser.For) void {
 
 /// Opens the search through all notes, or the list of their tags.
 pub fn openFinder(a: *App, what: Finder.For) void {
+    if (what == .tag and a.tab.reading) reading.leave(a);
     const space = files.searchSpace(a) catch return a.noMemory();
     a.openOver(.{ .find = .init(a.gpa, what) });
     a.search.open(space) catch |err| {
@@ -995,6 +1036,15 @@ fn questionText(a: *const App, q: Question, buf: []u8) []const u8 {
             error.FolderNotWritable => std.fmt.bufPrint(buf, "The folder of {s} is read-only.", .{name}),
             error.NoSpaceLeft, error.DiskQuota => std.fmt.bufPrint(buf, "The disk is full.", .{}),
             else => std.fmt.bufPrint(buf, "{s} can't be saved the safe way here.", .{name}),
+        },
+        .link => t: {
+            const l = a.asked_link orelse break :t "";
+            var short: [4100]u8 = undefined;
+            // The end of a long one is cut, not the part that says whose it is.
+            const to = if (l.web) l.to else a.shortPath(l.to, &short);
+            var cut = @min(to.len, 60);
+            while (cut > 0 and cut < to.len and to[cut] & 0xc0 == 0x80) cut -= 1;
+            break :t std.fmt.bufPrint(buf, "{s} {s}{s}?", .{ if (l.web) "Open" else "Outside this folder: open", to[0..cut], if (cut < to.len) "\u{2026}" else "" });
         },
         .restore => |i| t: {
             const found = &a.left.?.items.items[i];
@@ -1256,7 +1306,7 @@ fn submit(a: *App) void {
 
 // ── The menu ──
 
-const MenuItem = enum { find, open_files, open_folder, @"export", tag, focus, numbers, vim, help };
+const MenuItem = enum { find, open_files, open_folder, @"export", tag, read, focus, numbers, vim, help };
 const menu_order = std.enums.values(MenuItem);
 
 fn menuItems(a: *const App, out: *[menu_order.len]Shell.Over.Menu.Item) []const Shell.Over.Menu.Item {
@@ -1266,6 +1316,7 @@ fn menuItems(a: *const App, out: *[menu_order.len]Shell.Over.Menu.Item) []const 
         .open_folder => .{ .name = "Open folder\u{2026}" },
         .@"export" => .{ .name = "Export copy" },
         .tag => .{ .name = "Insert tag\u{2026}", .hint = "Alt #" },
+        .read => .{ .name = if (a.tab.reading) "Edit" else "Read", .hint = "Alt R" },
         .focus => .{ .name = "Focus", .hint = "Alt Z" },
         .numbers => .{ .name = if (a.state.settings.numbers) "Hide numbers" else "Show numbers" },
         .vim => .{ .name = if (a.shared.vim_keys) "Disable Vim" else "Enable Vim" },
@@ -1281,6 +1332,7 @@ fn menuDo(a: *App, item: MenuItem) void {
         .open_folder => a.browse(.folder),
         .@"export" => a.askExport(),
         .tag => a.openFinder(.tag),
+        .read => reading.toggle(a),
         .focus => a.toggleFocus(),
         .numbers => a.setNumbers(!a.state.settings.numbers),
         .vim => a.toggleVim(),
@@ -1295,12 +1347,13 @@ const help = [_][2][]const u8{
     .{ "Find in note \u{b7} next", "/  n" },
     .{ "Search all notes & tags", "Ctrl P" },
     .{ "Insert a tag", "Alt #  :tag" },
+    .{ "Bold \u{b7} italic \u{b7} code \u{b7} task", "Alt B  Alt I  Alt C  Alt X" },
     .{ "Toggle file tree", "Ctrl B" },
     .{ "Next tab \u{b7} close tab", "Ctrl Tab  :q" },
     .{ "File font", "Alt J  :font" },
     .{ "Cycle themes", "Alt T" },
     .{ "Preview themes", ":colo" },
-    .{ "Focus", "Alt Z" },
+    .{ "Read \u{b7} focus", "Alt R  Alt Z" },
     .{ "New note \u{b7} save", ":new  :w" },
     .{ "Rename \u{b7} export file", ":rename  :export" },
     .{ "Close this window", "Esc" },
@@ -1350,14 +1403,14 @@ pub fn press(a: *App, x: f32, y: f32, how: How) Press {
         .help => a.openHelp(),
         .theme => a.openThemes(),
         .menu => a.openMenu(),
-        .mode => a.toggleVim(),
+        .mode => if (a.tab.reading) reading.leave(a) else a.toggleVim(),
         .font => a.openFonts(),
-        .kind => {},
+        .kind => reading.toggle(a),
         .zen => a.toggleFocus(),
         .tab => |id| _ = a.bring(id),
         .tab_close => |id| a.closeTab(id),
         .row => |r| files.clickRow(a, r.version, r.index),
-        .text => a.pressText(x, y, how),
+        .text => if (a.tab.reading) reading.press(a, x, y, how) else a.pressText(x, y, how),
     }
     return .none;
 }
@@ -1412,6 +1465,7 @@ fn selectToPointer(a: *App) void {
     const d = a.drag.?;
     const r = a.view.editorRect();
     const y = std.math.clamp(d.y, r.y, r.y + @max(r.h - 1, 0));
+    if (a.tab.reading) return reading.drag(a, d.x, y);
     const at = a.view.hit(&a.tab.doc, d.x, y);
     const before = .{ a.tab.ed.cursor, a.tab.ed.anchor };
     a.tab.ed.dragTo(at);
@@ -1420,13 +1474,32 @@ fn selectToPointer(a: *App) void {
 
 /// The button came up, or the drag was taken away.
 pub fn release(a: *App) void {
+    const d = a.drag;
     a.drag = null;
+    if (d) |at| reading.release(a, at.x, at.y);
+}
+
+/// The press was taken away: it does nothing.
+pub fn dropPress(a: *App) void {
+    a.link = null;
+    a.release();
 }
 
 /// Whether a click at window point (`x`, `y`) places the cursor, in the frame on screen: on the
 /// text, with nothing over it and no `:` command being typed.
-pub fn placesCursor(a: *const App, x: f32, y: f32) bool {
-    return a.tab.ed.mode != .command and a.target(x, y) == .text;
+pub fn placesCursor(a: *App, x: f32, y: f32) bool {
+    return a.tab.ed.mode != .command and a.target(x, y) == .text and a.linkUnder(x, y) == null;
+}
+
+/// Whether a click there opens a link.
+pub fn opensLink(a: *App, x: f32, y: f32) bool {
+    return a.linkUnder(x, y) != null;
+}
+
+fn linkUnder(a: *App, x: f32, y: f32) ?Reader.LinkRef {
+    if (!a.tab.reading or a.target(x, y) != .text) return null;
+    reading.sync(a);
+    return a.reader.linkAt(&a.view, x, y);
 }
 
 /// The pointer moved to window point (`x`, `y`): lines of a menu follow it, as the reference's do.
@@ -1435,6 +1508,11 @@ pub fn pointTo(a: *App, x: f32, y: f32) void {
     if (a.drag != null) return;
     const at = a.target(x, y);
     a.setHover(at);
+    const link = a.linkUnder(x, y);
+    if (!std.meta.eql(link, a.over_link)) {
+        a.over_link = link;
+        a.changed = true;
+    }
     if (at != .item) return;
     const i = at.item;
     switch (a.over) {
@@ -1462,6 +1540,8 @@ fn pointRow(a: *App, rows: *Rows, i: usize) void {
 /// The pointer left the window.
 pub fn pointAway(a: *App) void {
     a.pointer = null;
+    if (a.over_link != null) a.changed = true;
+    a.over_link = null;
     a.setHover(.none);
 }
 
@@ -1511,6 +1591,11 @@ pub fn wheel(a: *App, x: f32, y: f32, steps120: i32, dy: f32) void {
         .text => {
             const px = if (steps120 != 0) notches * rows_per_notch * m.line_h else dy;
             if (px == 0) return;
+            if (a.tab.reading) {
+                reading.sync(a);
+                if (a.reader.scrollBy(px)) a.changed = true;
+                return;
+            }
             const before = .{ a.view.top_line, a.view.top_y };
             a.view.scrollBy(&a.tab.doc, px);
             if (before[0] != a.view.top_line or before[1] != a.view.top_y) a.changed = true;
@@ -1629,7 +1714,8 @@ fn scrollOn(a: *App, now: u64) ?u64 {
         // Faster the farther out the pointer is.
         const out = if (d.y < r.y) d.y - r.y else @max(d.y - (r.y + r.h), 1);
         const most = 1.5 * a.view.m.line_h;
-        a.view.scrollBy(&a.tab.doc, std.math.clamp(out * 0.2, -most, most));
+        const by = std.math.clamp(out * 0.2, -most, most);
+        if (a.tab.reading) _ = a.reader.scrollBy(by) else a.view.scrollBy(&a.tab.doc, by);
         a.changed = true;
         a.selectToPointer();
         d.due = now + autoscroll_ns;

@@ -16,6 +16,7 @@ const std = @import("std");
 const zui = @import("zui");
 const core = @import("core");
 const App = @import("App.zig");
+const reading = @import("reading.zig");
 const Tab = @import("Tab.zig");
 const Recovery = @import("Recovery.zig");
 const Browser = @import("Browser.zig");
@@ -174,6 +175,7 @@ pub fn bring(a: *App, id: u32) bool {
     if (t != a.tab) {
         const old = a.tab;
         a.view.sync(&old.doc);
+        reading.pause(a);
         old.scrolled = a.view.scrolled();
         remember(a, old);
         // A command half typed or a selection doesn't wait there: coming back begins afresh.
@@ -185,7 +187,7 @@ pub fn bring(a: *App, id: u32) bool {
         a.note(old);
         a.drag = null;
         a.tab = t;
-        a.view.show(&t.doc, t.family, t.scrolled);
+        a.view.show(&t.doc, t.family, t.kind == .markdown, t.scrolled);
         a.session_stale = true;
         look(a, t);
     }
@@ -328,6 +330,8 @@ pub fn openHit(a: *App, hit: *const Search.Hit, words: []const u8) void {
     } else if (hit.full.len == 0 or !openFile(a, hit.full)) return;
     const place = if (hit.place) |*p| p else return;
     const t = a.tab;
+    // It is marked where it is written.
+    reading.leave(a);
     // Leaving a line that has only its own indent takes that away: first, so that what is found stays put.
     t.ed.place(t.ed.cursor);
     const found = Finder.locate(&t.doc, place, words) orelse {
@@ -837,6 +841,7 @@ pub fn answered(a: *App, q: App.Question, choice: App.Choice) void {
             }
             offer(a);
         },
+        .link => reading.answered(a, choice),
     }
 }
 
@@ -877,7 +882,7 @@ pub fn openBeside(a: *App) void {
         relabel(a, t);
     }
     const t = a.tab;
-    a.view.show(&t.doc, t.family, t.scrolled);
+    a.view.show(&t.doc, t.family, t.kind == .markdown, t.scrolled);
     a.shell.show_file = true;
     a.relay();
     a.after(false);

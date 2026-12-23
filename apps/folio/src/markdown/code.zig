@@ -123,6 +123,39 @@ pub const Spans = struct {
     }
 };
 
+/// Where the HTML tag ends whose name ends at `from`, or null when it isn't a whole one.
+pub fn tagEnd(s: []const u8, from: usize, closes: bool) ?usize {
+    var i = from;
+    while (true) {
+        const gap = i;
+        i = pastBlanks(s, i);
+        if (i >= s.len) return null;
+        if (s[i] == '>') return i + 1;
+        if (closes) return null;
+        if (s[i] == '/') return if (i + 1 < s.len and s[i + 1] == '>') i + 2 else null;
+        if (i == gap) return null;
+        if (!std.ascii.isAlphabetic(s[i]) and s[i] != '_' and s[i] != ':') return null;
+        while (i < s.len and (std.ascii.isAlphanumeric(s[i]) or std.mem.findScalar(u8, "_.:-", s[i]) != null)) i += 1;
+        var v = pastBlanks(s, i);
+        if (v >= s.len or s[v] != '=') continue;
+        v = pastBlanks(s, v + 1);
+        if (v >= s.len) return null;
+        if (s[v] == '"' or s[v] == '\'') {
+            i = (std.mem.findScalarPos(u8, s, v + 1, s[v]) orelse return null) + 1;
+        } else {
+            i = v;
+            while (i < s.len and std.mem.findScalar(u8, " \t\r\n\"'=<>`", s[i]) == null) i += 1;
+            if (i == v) return null;
+        }
+    }
+}
+
+fn pastBlanks(s: []const u8, from: usize) usize {
+    var i = from;
+    while (i < s.len and std.mem.findScalar(u8, " \t\r\n", s[i]) != null) i += 1;
+    return i;
+}
+
 /// The character at `i` has a backslash before it that isn't one itself.
 pub fn escaped(s: []const u8, i: usize) bool {
     var n: usize = 0;

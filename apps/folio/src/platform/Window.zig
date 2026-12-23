@@ -291,13 +291,13 @@ fn pointer(w: *Window, f: *const input.pointer.Frame) !void {
             .move => try w.toplevel.move(w.seat.id, b.serial),
         }
     }
-    if (f.cancelled) w.app.release();
+    if (f.cancelled) w.app.dropPress();
     if (f.moved or f.entered) w.app.pointTo(f.x, f.y);
     if (f.moved) w.app.dragTo(f.x, f.y);
     if (f.surface == window) {
         // The I-beam only where a click places the cursor.
         const want: input.cursor.Shape = chrome.cursor(w.edge) orelse
-            if (w.app.placesCursor(f.x, f.y)) .text else .default;
+            if (w.app.placesCursor(f.x, f.y)) .text else if (w.app.opensLink(f.x, f.y)) .pointer else .default;
         if (f.entered or w.shape != want) {
             _ = try w.seat.setCursor(want);
             w.shape = want;

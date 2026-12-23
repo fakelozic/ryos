@@ -1583,6 +1583,63 @@ fn pasteHere(e: *Editor, text: []const u8) !void {
     e.settle();
 }
 
+/// Ends what is half typed, so that places in the text hold until `rewrite`. Returns the selection.
+pub fn hold(e: *Editor) ?Range {
+    e.message.kind = .none;
+    e.message.len = 0;
+    e.effect = .none;
+    if (e.mode == .command) e.closePrompt();
+    e.pending.clearRetainingCapacity();
+    const r = e.selection();
+    if (r == null) e.breakInsert();
+    e.keepWhole();
+    return r;
+}
+
+/// `[start, end)` becomes `with`.
+pub const Rewrite = struct { start: usize, end: usize, with: []const u8 };
+
+/// Carries out `edits` (in order, none inside another) as one step to undo. The cursor and the selection stay
+/// on the text they are on; Visual mode ends, as after any command.
+pub fn rewrite(e: *Editor, edits: []const Rewrite) !void {
+    if (edits.len == 0) return;
+    defer e.keepWhole();
+    const d = e.doc;
+    if (e.mode.selects()) {
+        e.cursor = @min(e.cursor, e.anchor.?);
+        e.endVisual();
+    }
+    var cursor = e.cursor;
+    var anchor = e.anchor;
+    d.begin(e.cursor);
+    {
+        defer d.commit() catch unreachable;
+        var i = edits.len;
+        while (i > 0) {
+            i -= 1;
+            const x = edits[i];
+            try d.replace(.{ .start = x.start, .end = x.end }, x.with);
+            // The far end of a selection stays before what is put in after it.
+            const far = anchor != null and cursor > anchor.?;
+            cursor = carried(cursor, x, !far);
+            if (anchor) |*a| a.* = carried(a.*, x, far);
+        }
+    }
+    e.cursor = d.floorBoundary(@min(cursor, d.len()));
+    e.anchor = if (anchor) |a| d.floorBoundary(@min(a, d.len())) else null;
+    e.auto_indent = null;
+    e.insert_start = e.spot(e.cursor);
+    e.forget();
+    e.settle();
+}
+
+/// Where place `at` is after edit `x`. `over`: what is put in right there comes before it.
+fn carried(at: usize, x: Rewrite, over: bool) usize {
+    if (at < x.start or (at == x.start and !over)) return at;
+    if (at < x.end) return x.start + x.with.len;
+    return at - (x.end - x.start) + x.with.len;
+}
+
 /// Puts `word` in the text as a word of its own, a step of its own to undo: where the cursor is, in Normal after
 /// the word it is on, and after a selection.
 pub fn insertWord(e: *Editor, word: []const u8) !void {

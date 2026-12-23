@@ -19,7 +19,7 @@ const sys = zui.os.sys;
 const disk = core.disk;
 
 /// A home folder with notes in it, and folios started in it one after the other.
-const World = struct {
+pub const World = struct {
     fonts: zui.text.Fonts,
     tmp: testing.TmpDir,
     root_buf: [4096]u8 = undefined,
@@ -32,7 +32,7 @@ const World = struct {
     serial: u32 = 100,
     now: u64 = 0,
 
-    fn init(w: *World, files: []const [2][]const u8) !void {
+    pub fn init(w: *World, files: []const [2][]const u8) !void {
         w.* = .{ .fonts = test_fonts.fonts(), .tmp = testing.tmpDir(.{}) };
         w.root = w.root_buf[0..try w.tmp.dir.realPath(testing.io, &w.root_buf)];
         w.block[0] = try std.fmt.bufPrintSentinel(&w.env_buf[0], "HOME={s}/home", .{w.root}, 0);
@@ -43,32 +43,32 @@ const World = struct {
         w.now = sys.monoNs();
     }
 
-    fn deinit(w: *World) void {
+    pub fn deinit(w: *World) void {
         w.stop();
         w.list.deinit();
         w.tmp.cleanup();
     }
 
-    fn write(w: *World, name: []const u8, bytes: []const u8) !void {
+    pub fn write(w: *World, name: []const u8, bytes: []const u8) !void {
         var buf: [300]u8 = undefined;
         const sub = try std.fmt.bufPrint(&buf, "home/{s}", .{name});
         try w.tmp.dir.createDirPath(testing.io, std.fs.path.dirname(sub).?);
         try w.tmp.dir.writeFile(testing.io, .{ .sub_path = sub, .data = bytes });
     }
 
-    fn path(w: *World, buf: []u8, name: []const u8) []const u8 {
+    pub fn path(w: *World, buf: []u8, name: []const u8) []const u8 {
         return std.fmt.bufPrint(buf, "{s}/home/{s}", .{ w.root, name }) catch unreachable;
     }
 
     /// Ends the one before it without a word, as if it died: what isn't saved is only in its copy.
-    fn stop(w: *World) void {
+    pub fn stop(w: *World) void {
         if (w.running) w.app.deinit();
         w.running = false;
     }
 
     const How = union(enum) { folder: []const u8, files: []const []const u8, last };
 
-    fn start(w: *World, how: How) !void {
+    pub fn start(w: *World, how: How) !void {
         w.stop();
         const a = &w.app;
         try a.init(gpa, testing.io, w.tmp.dir, "", "", null, &w.fonts);
@@ -106,13 +106,13 @@ const World = struct {
         try w.frame();
     }
 
-    fn frame(w: *World) !void {
+    pub fn frame(w: *World) !void {
         try w.app.paint(&w.list);
         w.app.presented();
         w.app.changed = false;
     }
 
-    fn click(w: *World, target: Shell.Target) !void {
+    pub fn click(w: *World, target: Shell.Target) !void {
         try w.frame();
         const r = w.app.shell.rectOf(target) orelse return error.NotOnScreen;
         _ = w.app.press(r.x + r.w / 2, r.y + r.h / 2, .{});
@@ -120,30 +120,30 @@ const World = struct {
     }
 
     /// Clicks file or folder `sub` in the tree.
-    fn clickFile(w: *World, sub: []const u8) !void {
+    pub fn clickFile(w: *World, sub: []const u8) !void {
         const tree = &w.app.tree.?;
         try w.click(.{ .row = .{ .version = tree.version, .index = @intCast(tree.rowOf(sub) orelse return error.NotInTree) } });
     }
 
-    fn down(w: *World, sym: u32, at: input.keys.Key, mods: input.keys.Mods) void {
+    pub fn down(w: *World, sym: u32, at: input.keys.Key, mods: input.keys.Mods) void {
         w.serial += 2;
         w.app.key(&.{ .key = at, .state = .pressed, .sym = sym, .label = if (sym < 0x80) sym else 0, .mods = mods, .serial = w.serial });
     }
 
-    fn repeat(w: *World, sym: u32, at: input.keys.Key) void {
+    pub fn repeat(w: *World, sym: u32, at: input.keys.Key) void {
         w.app.key(&.{ .key = at, .state = .repeated, .sym = sym, .label = if (sym < 0x80) sym else 0, .serial = w.serial });
     }
 
-    fn ctrl(w: *World, comptime c: u8) void {
+    pub fn ctrl(w: *World, comptime c: u8) void {
         w.down(c, @field(input.keys.Key, &.{c}), .{ .ctrl = true });
     }
 
-    fn alt(w: *World, comptime c: u8) void {
+    pub fn alt(w: *World, comptime c: u8) void {
         w.down(c, @field(input.keys.Key, &.{c}), .{ .alt = true });
     }
 
     /// Types as a keyboard does: each key an event, then its text. `\r` is Enter, `\x1b` Escape.
-    fn keys(w: *World, words: []const u8) void {
+    pub fn keys(w: *World, words: []const u8) void {
         for (words) |c| switch (c) {
             '\r' => w.down(ks.enter, .enter, .{}),
             0x1b => w.down(ks.escape, .escape, .{}),
@@ -155,7 +155,7 @@ const World = struct {
     }
 
     /// Time passes: everything that was due is done.
-    fn wait(w: *World) void {
+    pub fn wait(w: *World) void {
         for (0..20) |_| {
             w.now += std.time.ns_per_s;
             if (w.app.watch) |*watch| if (watch.fd != null) w.app.watchTold(w.now);
@@ -165,7 +165,7 @@ const World = struct {
     }
 
     /// Waits until the finder has all it finds.
-    fn search(w: *World) !void {
+    pub fn search(w: *World) !void {
         const until = sys.monoNs() + 20 * std.time.ns_per_s;
         while (sys.monoNs() < until) {
             _ = w.app.tick(w.now);
@@ -178,7 +178,7 @@ const World = struct {
     }
 
     /// The finder's rows, one a line: name, snippet and what is at the right.
-    fn expectRows(w: *World, want: []const u8) !void {
+    pub fn expectRows(w: *World, want: []const u8) !void {
         var out: std.Io.Writer.Allocating = .init(gpa);
         defer out.deinit();
         for (w.app.over.find.rows.items.items) |r| {
@@ -188,12 +188,12 @@ const World = struct {
     }
 
     /// The text that is marked as found.
-    fn marked(w: *World) []const u8 {
+    pub fn marked(w: *World) []const u8 {
         const f = w.app.found orelse return "";
         return w.app.tab.doc.slice(.{ .start = f.place.start, .end = f.place.end });
     }
 
-    fn expectTabs(w: *World, want: []const u8) !void {
+    pub fn expectTabs(w: *World, want: []const u8) !void {
         var out: std.ArrayList(u8) = .empty;
         defer out.deinit(gpa);
         for (w.app.tabs.items) |t| {
@@ -205,12 +205,12 @@ const World = struct {
         try testing.expectEqualStrings(want, out.items);
     }
 
-    fn expectText(w: *World, want: []const u8) !void {
+    pub fn expectText(w: *World, want: []const u8) !void {
         const d = &w.app.tab.doc;
         try testing.expectEqualStrings(want, d.slice(.{ .start = 0, .end = d.len() }));
     }
 
-    fn expectFile(w: *World, name: []const u8, want: ?[]const u8) !void {
+    pub fn expectFile(w: *World, name: []const u8, want: ?[]const u8) !void {
         var buf: [4200]u8 = undefined;
         const got = w.tmp.dir.readFileAlloc(testing.io, w.path(&buf, name), gpa, .limited(1 << 20)) catch |err| {
             if (err == error.FileNotFound and want == null) return;
@@ -220,11 +220,11 @@ const World = struct {
         try testing.expectEqualStrings(want orelse return error.FileIsThere, got);
     }
 
-    fn expectSaid(w: *World, want: []const u8) !void {
+    pub fn expectSaid(w: *World, want: []const u8) !void {
         try testing.expectEqualStrings(want, w.app.tab.ed.message.text());
     }
 
-    fn expectAsked(w: *World, want: []const u8) !void {
+    pub fn expectAsked(w: *World, want: []const u8) !void {
         var buf: [600]u8 = undefined;
         try testing.expectEqualStrings(want, w.app.asking(&buf));
     }
@@ -826,7 +826,7 @@ test "a menu has the keyboard while it is up: nothing reaches the text, and a cl
     try testing.expectEqual(cursor, w.app.tab.ed.cursor);
     // Down to "Hide numbers" by keys.
     try w.click(.menu);
-    for (0..7) |_| w.down(ks.down, .down, .{});
+    for (0..8) |_| w.down(ks.down, .down, .{});
     w.keys("\r");
     try testing.expect(!w.app.state.settings.numbers);
     try testing.expectEqual(w.app.view.m.pad_left, w.app.view.gutter.width);
