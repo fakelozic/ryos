@@ -13,7 +13,8 @@ const Extras = @import("extras.zig").Extras;
 const Types = @import("types.zig").Types;
 const Icons = @import("icons.zig").Icons;
 const Scaled = @import("scaled.zig").Scaled;
-const Field = @import("field.zig").Field;
+const Field = zui.Field;
+const fieldKey = zui.runner.fieldKey;
 const Space = @import("extras.zig").Space;
 const Symbol = @import("symbols.zig").Name;
 const draw_mod = @import("draw.zig");
@@ -35,7 +36,7 @@ const edge_px = 8;
 
 /// What the window has to do after an event. `menu`: look up what can open the files picked, then
 /// `fileMenu` at the pointer.
-pub const Want = enum { nothing, close, copy, cut, paste, open, open_with, terminal, window, details, copy_path, menu, choose, drag, maximize };
+pub const Want = enum { nothing, close, copy, cut, paste, open, open_with, terminal, window, details, copy_path, copy_text, cut_text, menu, choose, drag, maximize };
 
 /// What a click on a menu line or a button does.
 pub const Act = union(enum) {
@@ -215,7 +216,7 @@ pub const App = struct {
     /// The row the keyboard is at, and where a row of picks began.
     cursor: ?usize = null,
     anchor: usize = 0,
-    find: std.ArrayList(u8) = .empty,
+    find: Field = .{},
     /// The search field is open, though nothing may be in it.
     searching: bool = false,
     /// The picked item is the search's own guess: nobody pointed at it or went to it. Keys that would
@@ -425,7 +426,7 @@ pub const App = struct {
                 app.ahead.clearRetainingCapacity();
             }
             app.closeMenu();
-            app.find.clearRetainingCapacity();
+            app.find.set(app.gpa, "", 0);
             app.searching = false;
             app.peek = false;
             app.alone = false;
@@ -558,7 +559,7 @@ pub const App = struct {
         // Rows are about to be others: nothing is held any more.
         app.forget();
         const at: ?u32 = if (app.cursor) |c| if (c < app.order.items.len) app.order.items[c] else null else null;
-        list.arrange(app.gpa, &app.order, app.listing.items, app.find.items, app.sorted(), app.hidden) catch {};
+        list.arrange(app.gpa, &app.order, app.listing.items, app.find.text(), app.sorted(), app.hidden) catch {};
         if (app.choosing) |*c| if (c.kind != .save) {
             var n: usize = 0;
             for (app.order.items) |o| if (app.suits(c, &app.listing.items[o])) {
@@ -924,9 +925,11 @@ pub const App = struct {
             },
             .search => {
                 const open_ = app.seeking();
-                app.find.clearRetainingCapacity();
+                app.find.set(app.gpa, "", 0);
                 if (open_) app.found();
                 app.searching = !open_;
+                // The caret is there now: a file picked before is safe from Delete.
+                app.guessed = true;
             },
             .art, .openers => unreachable, // `mouse`, `choose`
             .more, .places, .sorting, .filters, .fold => unreachable, // menus: `press`
@@ -1041,7 +1044,7 @@ pub const App = struct {
             for (app.listing.items) |i| if (i.picked and i.folder) return app.open();
             return .choose;
         }
-        const name = std.mem.trim(u8, c.name.words.items, " ");
+        const name = std.mem.trim(u8, c.name.text(), " ");
         if (name.len == 0) return .nothing;
         if (name[0] == '/' or name[0] == '~') {
             app.field.set(app.gpa, name, name.len);
@@ -1076,7 +1079,7 @@ pub const App = struct {
     /// What was chosen, as paths.
     pub fn chosen(app: *const App, a: std.mem.Allocator) ![]const [:0]const u8 {
         const c = &(app.choosing orelse return &.{});
-        const here: []const [:0]const u8 = try a.dupe([:0]const u8, &.{if (c.kind == .save) try fs.joinPath(a, app.listing.path, std.mem.trim(u8, c.name.words.items, " ")) else try a.dupeSentinel(u8, app.listing.path, 0)});
+        const here: []const [:0]const u8 = try a.dupe([:0]const u8, &.{if (c.kind == .save) try fs.joinPath(a, app.listing.path, std.mem.trim(u8, c.name.text(), " ")) else try a.dupeSentinel(u8, app.listing.path, 0)});
         if (c.kind == .save) return here;
         const paths = try app.pickedPaths(a);
         return if (paths.len == 0 and c.wantsFolder()) here else paths;
@@ -1284,7 +1287,7 @@ pub const App = struct {
     fn typed(app: *App) void {
         const what = app.editing;
         app.stopEditing();
-        const words = std.mem.trim(u8, app.field.words.items, " ");
+        const words = std.mem.trim(u8, app.field.text(), " ");
         switch (what) {
             .name => {
                 const c = app.cursor orelse return;
@@ -1315,31 +1318,49 @@ pub const App = struct {
     pub fn pasteText(app: *App, s: []const u8) void {
         const one = std.mem.sliceTo(std.mem.trim(u8, s, " \r\n\t"), '\n');
         switch (app.spot().what) {
-            .field => app.field.put(app.gpa, one),
-            .name => app.choosing.?.name.put(app.gpa, one),
-            .find => if (one.len > 0 and one.len < 200 and std.unicode.utf8ValidateSlice(one)) app.seek(one),
+            .field => app.field.paste(app.gpa, one),
+            .name => app.choosing.?.name.paste(app.gpa, one),
+            .find => if (one.len > 0) app.seek(one),
         }
         app.dirty = true;
     }
 
     /// Whether the search field shows.
     pub fn seeking(app: *const App) bool {
-        return app.searching or app.find.items.len > 0;
+        return app.searching or app.find.text().len > 0;
     }
-    /// The search is being typed, and nothing it found has been chosen yet.
+    /// The search is being typed, and nothing it found has been chosen yet: the keys are the text's.
     fn typingFind(app: *const App) bool {
         return app.guessed and app.seeking();
     }
     pub fn seek(app: *App, s: []const u8) void {
-        app.find.appendSlice(app.gpa, s) catch {};
+        app.find.paste(app.gpa, s);
         app.found();
+    }
+    /// Gives the search a key. False: it means something else.
+    fn findKey(app: *App, e: *const input.KeyEvent) bool {
+        const was = app.find.changes;
+        if (!fieldKey(&app.find, app.gpa, e)) return false;
+        // Only another text finds other files: the caret may move without anything else moving.
+        if (app.find.changes != was) app.retyped();
+        return true;
+    }
+    fn retyped(app: *App) void {
+        // Emptied, it stays open: the next Ctrl+Z is still the text's, not the files'.
+        app.searching = true;
+        app.found();
+    }
+    /// Takes away the words of the search that `cut_text` asked to have copied.
+    pub fn cutText(app: *App) void {
+        app.find.erase(app.gpa, .back, .letter);
+        app.retyped();
     }
     fn found(app: *App) void {
         app.target = 0;
         app.pickNone();
         app.arrange();
         app.cursor = null;
-        if (app.find.items.len > 0 and app.order.items.len > 0) app.pickOnly(0);
+        if (app.find.text().len > 0 and app.order.items.len > 0) app.pickOnly(0);
         app.guessed = true;
         app.point();
     }
@@ -1390,7 +1411,7 @@ pub const App = struct {
                 .escape => app.stopEditing(),
                 .enter, .kp_enter => app.typed(),
                 else => if (e.mods.ctrl and e.isKey(.v)) return .paste else {
-                    _ = app.field.key(app.gpa, e);
+                    _ = fieldKey(&app.field, app.gpa, e);
                 },
             }
             return .nothing;
@@ -1428,11 +1449,24 @@ pub const App = struct {
                 else => {},
             }
             if (e.key == .tab) return .nothing;
-            if (c.typing and (c.name.key(app.gpa, e) or !e.mods.ctrl)) return .nothing;
+            if (c.typing and (fieldKey(&c.name, app.gpa, e) or !e.mods.ctrl)) return .nothing;
         } else if (c.kind == .save and e.key == .tab) {
             c.typing = true;
             return .nothing;
         };
+        // An empty box has no use for these two: they look closer, and close it.
+        const spare = app.find.text().len == 0 and (e.key == .backspace or std.mem.eql(u8, e.text(), " "));
+        if (app.typingFind() and !spare) {
+            const len = app.find.text().len;
+            if (app.findKey(e)) {
+                if (e.key == .delete and !held and len == app.find.text().len and app.picked() > 0) app.say("Click a file or press Down to choose it first", .{}, false);
+                return .nothing;
+            }
+            if (e.mods.ctrl and !e.mods.alt and !e.mods.shift and app.find.picked().len > 0) {
+                if (e.isKey(.c)) return .copy_text;
+                if (e.isKey(.x)) return .cut_text;
+            }
+        }
         if (e.mods.ctrl and !e.mods.alt) {
             if (held and !e.isKey(.z)) return .nothing;
             if (e.isKey(.c)) return if (e.mods.shift) .copy_path else app.act(.copy);
@@ -1450,6 +1484,7 @@ pub const App = struct {
                 app.field.set(app.gpa, if (app.isVirtual()) "" else app.listing.path, std.math.maxInt(usize));
             } else if (e.isKey(.f)) {
                 if (!app.seeking()) return app.act(.search);
+                app.guessed = true;
             } else if (e.isKey(.digit_1) or e.isKey(.digit_2)) {
                 // Beside the folder above there are only names, whatever the view.
                 if (app.panes() != .columns) return app.act(.{ .view = if (e.isKey(.digit_1)) .list else .grid });
@@ -1476,14 +1511,11 @@ pub const App = struct {
             .f9 => if (!held) return app.act(.panes),
             .f11 => if (!held and app.panes() == .places) return app.act(.preview),
             // Up and down in a list; in a grid these two only move.
-            .left => if (!held and !app.typingFind()) app.up(),
-            .right => if (!held and !app.typingFind()) if (app.looked()) |i| if (opens(i)) app.enter(i),
-            .delete => if (!held) if (app.typingFind()) app.say("Click a file or press Down to choose it first", .{}, false) else app.discard(),
-            .backspace => if (app.find.items.len > 0) {
-                var n = app.find.items.len - 1;
-                while (n > 0 and app.find.items[n] & 0xc0 == 0x80) n -= 1;
-                app.find.shrinkRetainingCapacity(n);
-                app.found();
+            .left => if (!held) app.up(),
+            .right => if (!held) if (app.looked()) |i| if (opens(i)) app.enter(i),
+            .delete => if (!held) app.discard(),
+            .backspace => if (app.find.text().len > 0) {
+                _ = app.findKey(e);
             } else if (app.searching) {
                 app.searching = false;
             } else if (!held) app.up(),
@@ -1499,7 +1531,7 @@ pub const App = struct {
                 const s = e.text();
                 if (s.len == 0) return .nothing;
                 // A space belongs to what is being looked for, or else asks to look closer.
-                if (s[0] == ' ' and app.find.items.len == 0) app.peek = !held and app.looked() != null else app.seek(s);
+                if (s[0] == ' ' and app.find.text().len == 0) app.peek = !held and app.looked() != null else _ = app.findKey(e);
             },
         }
         return .nothing;
@@ -1952,8 +1984,11 @@ pub const App = struct {
             };
         }
         if (left) if (draw_mod.fieldAt(app, p)) |at| {
-            at.field.caret = draw_mod.caretIn(app, at, p[0]);
-            if (!app.mods.shift) at.field.mark = at.field.caret;
+            at.field.place(draw_mod.caretIn(app, at, p[0]), app.mods.shift);
+            if (at.field == &app.find) {
+                if (app.editing == .name) app.typed();
+                app.guessed = true;
+            }
             if (app.choosing) |*c| c.typing = at.field == &c.name;
             return .nothing;
         };

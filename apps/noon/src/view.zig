@@ -294,9 +294,9 @@ pub fn time(ui: *Ui, app: *const App, h: u32, m: u32, size: f32, x: f32, mid: f3
 }
 
 /// A field one line high with what is typed in it, `hint` while there is nothing.
-pub fn field(ui: *Ui, pal: *const Pal, f: *const @import("field.zig").Field, r: Rect, from: f32, hint: []const u8, active: bool) void {
+pub fn field(ui: *Ui, pal: *const Pal, f: *const zui.Field, r: Rect, from: f32, hint: []const u8, active: bool) void {
     const s = style(.text, 13);
-    const text = f.words.items;
+    const text = f.text();
     const mid = r.y + r.h / 2;
     const room: Rect = .{ .x = r.x + from, .y = r.y, .w = r.w - from - 9, .h = r.h };
     ui.list.pushClip(room) catch |e| ui.fail(e);
@@ -315,19 +315,15 @@ pub fn field(ui: *Ui, pal: *const Pal, f: *const @import("field.zig").Field, r: 
     if (active and f.caret == f.mark) look.box(ui, .{ .x = look.onPixel(ui.info.scale, x + at), .y = mid - 8, .w = look.thin(ui), .h = 16 }, .{ .fill = pal.ink });
 }
 
-/// Which part of it a press at `x` in the field means.
-pub fn place(ui: *Ui, f: *@import("field.zig").Field, from: f32, x: f32) void {
+/// Puts the caret where a press at `x` in the field means: between two letters, never inside one.
+pub fn place(ui: *Ui, f: *zui.Field, from: f32, x: f32) void {
     const s = style(.text, 13);
-    const text = f.words.items;
-    var i: usize = 0;
-    while (i < text.len) {
-        const n = std.unicode.utf8ByteSequenceLength(text[i]) catch 1;
-        const next = @min(text.len, i + n);
-        const a = look.wide(ui, s, text[0..i]);
-        const b = look.wide(ui, s, text[0..next]);
-        if (x - from < (a + b) / 2) break;
-        i = next;
+    const text = f.text();
+    f.place(0, false);
+    while (f.caret < text.len) {
+        const left = f.caret;
+        f.move(.on, .letter, false);
+        const middle = (look.wide(ui, s, text[0..left]) + look.wide(ui, s, text[0..f.caret])) / 2;
+        if (x - from < middle) return f.place(left, false);
     }
-    f.caret = i;
-    f.mark = i;
 }

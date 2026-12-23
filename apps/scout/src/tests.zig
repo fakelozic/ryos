@@ -125,3 +125,66 @@ test "the wheel moves the rows and stops at both ends" {
     try p.click("row27");
     try t.expectEqual(39, p.app.want.?.row);
 }
+
+test "keys in the field: another word is asked for, a moved caret asks for nothing" {
+    var w: Window = undefined;
+    var p = try w.open(nothing);
+    defer w.deinit();
+    const f = &p.app.field;
+    const press = struct {
+        fn press(a: *app_mod.App, key: zui.input.Key, letters: []const u8, mods: zui.input.Mods) bool {
+            var k: zui.input.KeyEvent = .{ .key = key, .state = .pressed, .mods = mods };
+            @memcpy(k.text_buf[0..letters.len], letters);
+            k.text_len = @intCast(letters.len);
+            return a.fieldKey(&k);
+        }
+    }.press;
+    for ("my trip") |c| try t.expect(press(p.app, .m, &.{c}, .{}));
+    try t.expect(press(p.app, .backspace, "", .{ .ctrl = true }));
+    try t.expectEqualStrings("my ", f.text());
+    try t.expect(press(p.app, .z, "", .{ .ctrl = true }));
+    try t.expectEqualStrings("my trip", f.text());
+    try t.expect(press(p.app, .z, "", .{ .ctrl = true, .shift = true }));
+    try t.expectEqualStrings("my ", f.text());
+    for ([_]zui.input.Key{ .home, .end, .left, .right }) |k| try t.expect(!press(p.app, k, "", .{}));
+    try t.expect(!press(p.app, .left, "", .{ .ctrl = true, .shift = true }));
+    try t.expectEqualStrings("my ", f.picked());
+    try t.expect(!press(p.app, .a, "", .{ .ctrl = true }));
+    try t.expect(press(p.app, .delete, "", .{}));
+    try t.expectEqualStrings("", f.text());
+    // Nothing left to take away.
+    try t.expect(!press(p.app, .backspace, "", .{}));
+}
+
+test "the pointer in the field goes by whole letters, and picks up to one" {
+    var w: Window = undefined;
+    var p = try w.open(nothing);
+    defer w.deinit();
+    // Each of these is one letter to a person.
+    const letters = [_][]const u8{ "a", "e\u{301}", "\u{1f469}\u{200d}\u{1f469}\u{200d}\u{1f467}", "ö", "b" };
+    var ends: [letters.len + 1]usize = undefined;
+    ends[0] = 0;
+    for (letters, 0..) |l, i| {
+        try p.type_(l);
+        ends[i + 1] = p.app.field.text().len;
+    }
+    const box = (try p.h.handle("field")).rect;
+    const y = box.y + box.h / 2;
+    var x = box.x + 30;
+    p.h.press(x, y);
+    try p.frame();
+    try t.expectEqual(0, p.app.field.caret);
+    var seen: usize = 0;
+    while (x < box.x + 300) : (x += 1) {
+        p.h.move(x, y);
+        try p.frame();
+        // Never back, and never past one that wasn't reached.
+        if (p.app.field.caret != ends[seen]) seen += 1;
+        try t.expectEqual(ends[seen], p.app.field.caret);
+        try t.expectEqual(ends[seen], p.app.field.picked().len);
+    }
+    try t.expectEqual(letters.len, seen);
+    p.h.release(x, y);
+    try p.frame();
+    try t.expectEqualStrings(p.app.field.text(), p.app.field.picked());
+}

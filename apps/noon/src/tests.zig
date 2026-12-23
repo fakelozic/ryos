@@ -142,6 +142,84 @@ test "cities are found, added by key and by pointer, and removed" {
     try t.expectEqual(before + 1, p.app.places.items.len);
 }
 
+/// A key as the keyboard gives it, `letters` being what it types.
+fn press(p: *Play, key: zui.input.Key, letters: []const u8, mods: zui.input.Mods) !void {
+    var k: zui.input.KeyEvent = .{ .key = key, .state = .pressed, .mods = mods };
+    @memcpy(k.text_buf[0..letters.len], letters);
+    k.text_len = @intCast(letters.len);
+    p.app.fieldKey(p.app.field().?, &k);
+    p.h.ui.refresh();
+    try p.frame();
+}
+
+test "keys in the city's field: what is found follows what is typed, erased and undone" {
+    var w: Window = undefined;
+    var p = try w.open(.{ .name = "" });
+    defer w.deinit();
+    try p.click("add0");
+    const f = p.app.field().?;
+    const offered = p.app.found[0].id;
+    try p.type_("sao paulo");
+    try t.expectEqualStrings("São Paulo", p.app.found[0].name);
+    try press(&p, .backspace, "", .{ .ctrl = true });
+    try t.expectEqualStrings("sao ", f.text());
+    try press(&p, .z, "", .{ .ctrl = true });
+    try t.expectEqualStrings("sao paulo", f.text());
+    try press(&p, .a, "", .{ .ctrl = true });
+    try press(&p, .p, "p", .{});
+    try t.expectEqualStrings("p", f.text());
+    // Moving and selecting leaves the picked city picked.
+    try p.key(.down);
+    try press(&p, .left, "", .{});
+    try press(&p, .right, "", .{ .shift = true });
+    try t.expectEqualStrings("p", f.picked());
+    try press(&p, .home, "", .{});
+    try press(&p, .end, "", .{});
+    try t.expectEqual(1, p.app.pick);
+    // Something else is found: the first of it.
+    try press(&p, .home, "", .{});
+    try press(&p, .delete, "", .{});
+    try t.expectEqual(0, p.app.pick);
+    try t.expectEqual(offered, p.app.found[0].id);
+    // Only blanks and signs are nothing typed.
+    try press(&p, .minus, "-", .{});
+    try t.expectEqual(offered, p.app.found[0].id);
+    try press(&p, .q, "q", .{});
+    try press(&p, .q, "qqq", .{});
+    try t.expectEqual(0, p.app.found_n);
+}
+
+test "a press in a field puts the caret between whole letters" {
+    var w: Window = undefined;
+    var p = try w.open(.{ .name = "" });
+    defer w.deinit();
+    try p.click("add0");
+    const f = p.app.field().?;
+    // Each of these is one letter to a person.
+    const letters = [_][]const u8{ "a", "e\u{301}", "\u{1f469}\u{200d}\u{1f469}\u{200d}\u{1f467}", "ö", "b" };
+    var ends: [letters.len + 1]usize = undefined;
+    ends[0] = 0;
+    for (letters, 0..) |l, i| {
+        try p.type_(l);
+        ends[i + 1] = f.text().len;
+    }
+    const box = (try p.h.handle("city field")).rect;
+    var seen: usize = 0;
+    var x = box.x + 20;
+    while (x < box.right() - 4) : (x += 1) {
+        p.h.move(x, box.y + 17);
+        p.h.press(x, box.y + 17);
+        try p.frame();
+        p.h.release(x, box.y + 17);
+        try p.frame();
+        // Never back, and never past one that wasn't reached.
+        if (f.caret != ends[seen]) seen += 1;
+        try t.expectEqual(ends[seen], f.caret);
+        try t.expectEqual(0, f.picked().len);
+    }
+    try t.expectEqual(letters.len, seen);
+}
+
 test "a press beside a menu closes it and does nothing else" {
     var w: Window = undefined;
     var p = try w.open(.{ .name = "" });

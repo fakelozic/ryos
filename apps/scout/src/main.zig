@@ -154,9 +154,8 @@ const Main = struct {
                     }
                     if (k.isKey(.v)) return m.paste();
                     if (k.isKey(.c) or k.isKey(.x)) {
-                        const r = f.range();
-                        if (r[0] == r[1]) return;
-                        m.clipboard.copy(.{ .text = f.words.items[r[0]..r[1]] }, m.seat.lastSerial()) catch return;
+                        if (f.picked().len == 0) return;
+                        m.clipboard.copy(.{ .text = f.picked() }, m.seat.lastSerial()) catch return;
                         if (k.isKey(.x)) {
                             f.put(m.gpa, "");
                             m.typed();
@@ -164,8 +163,7 @@ const Main = struct {
                         return;
                     }
                 }
-                const was = std.hash.Wyhash.hash(0, f.words.items);
-                if (f.key(m.gpa, k) and was != std.hash.Wyhash.hash(0, f.words.items)) m.typed();
+                if (app.fieldKey(k)) m.typed();
             },
         }
     }
@@ -464,7 +462,6 @@ test {
     _ = @import("glow.zig");
     _ = @import("words.zig");
     _ = @import("symbols.zig");
-    _ = @import("field.zig");
     _ = @import("dark.zig");
     _ = @import("types.zig");
     _ = @import("icons.zig");

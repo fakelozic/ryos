@@ -180,7 +180,7 @@ fn long(p: *Play) !void {
 }
 fn pickedWords(p: *Play) !void {
     try found(p);
-    p.app.field.mark = 0;
+    p.app.field.pickAll();
     p.h.ui.refresh();
 }
 fn rolling(p: *Play) !void {

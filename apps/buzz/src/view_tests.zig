@@ -327,7 +327,7 @@ test "Space looks closer" {
     b.write("photo");
     _ = b.app.key(&space, b.app.now);
     try expect(!b.app.peek);
-    try expectEqualStrings("photo ", b.app.find.items);
+    try expectEqualStrings("photo ", b.app.find.text());
 }
 
 test "searching by Ctrl+F, by the button and by just typing" {
@@ -471,7 +471,7 @@ test "a name is changed where it stands, in every view" {
     _ = b.clickOn(.folder);
     b.settle();
     try expect(b.app.editing == .name and r.has("docs/New folder"));
-    try expectEqualStrings("New folder", b.app.field.words.items);
+    try expectEqualStrings("New folder", b.app.field.text());
 }
 
 test "a menu stays in the window, and scrolls where that is too low" {
@@ -594,7 +594,7 @@ test "no button lies on another, whatever is shown, down to the smallest window"
             b.app.view = v;
             b.app.note_len = 0;
             b.app.ask = null;
-            b.app.find.clearRetainingCapacity();
+            b.app.find.set(gpa, "", 0);
             b.app.searching = false;
             b.app.alone = state == 1;
             if (state == 2 and b.app.order.items.len > 0) b.key(.home, false);

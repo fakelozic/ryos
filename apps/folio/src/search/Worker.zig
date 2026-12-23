@@ -350,20 +350,44 @@ fn rankOf(shown: []const u8, words: []const u8) ?u8 {
     return if (core.search.find(shown, 0, .{ .needle = words, .fold = true }) != null) 2 else null;
 }
 
-/// The files `words` are in the names of, best first.
-fn byName(a: std.mem.Allocator, all: []File, words: []const u8) error{OutOfMemory}![]const u32 {
-    var out: std.ArrayList(u32) = .empty;
-    for ([_]u8{ 0, 1, 2 }) |rank| for (all, 0..) |f, i| {
-        if (rankOf(f.shown, words) == rank) try out.append(a, @intCast(i));
+/// The files that fit by their names, best first: those with the words as they stand, then those with each
+/// word somewhere in the name or the folders' names, accents or not. `slips` forgives typing mistakes in these.
+fn byName(w: *Worker, a: std.mem.Allocator, all: []const File, q: Question, slips: bool) Stop![]const u32 {
+    // "C#", "#tag" and "[ ]" are meant as they stand: without their signs they fit far too much.
+    const as_is = for (q.words) |c| {
+        if (c < 0x80 and !std.ascii.isAlphanumeric(c) and std.mem.findScalar(u8, " \t-_./,'", c) == null) break true;
+    } else false;
+    const question: zui.find.Question = .init(if (as_is) "" else q.words);
+    const Fit = struct {
+        file: u32,
+        points: u32,
+        fn better(_: void, x: @This(), y: @This()) bool {
+            return x.points > y.points;
+        }
     };
-    return out.items;
+    var fits: std.ArrayList(Fit) = .empty;
+    for (all, 0..) |f, i| {
+        if (i % 1024 == 0) try w.check(q.number);
+        const points = if (rankOf(f.shown, q.words)) |rank|
+            @as(u32, std.math.maxInt(u32)) - rank
+        else if (!question.empty())
+            question.score(&.{ std.fs.path.stem(f.shown), std.fs.path.dirname(f.shown) orelse "" }, .{ .slips = slips, .shorter = false })
+        else
+            0;
+        if (points > 0) try fits.append(a, .{ .file = @intCast(i), .points = points });
+    }
+    // Stable: what fits as well stays in the order of the folder.
+    std.mem.sort(Fit, fits.items, {}, Fit.better);
+    const out = try a.alloc(u32, fits.items.len);
+    for (fits.items, out) |f, *o| o.* = f.file;
+    return out;
 }
 
 fn findText(w: *Worker, all: []File, q: Question, out: *Out) Stop!void {
     var scratch: std.heap.ArenaAllocator = .init(w.gpa);
     defer scratch.deinit();
     const a = scratch.allocator();
-    const first = try byName(a, all, q.words);
+    const first = try w.byName(a, all, q, false);
     var done: std.bit_set.DynamicBitSetUnmanaged = try .initEmpty(a, all.len);
     for (first) |i| {
         if (out.full()) return;
@@ -377,6 +401,11 @@ fn findText(w: *Worker, all: []File, q: Question, out: *Out) Stop!void {
         _ = try w.textHits(f, q, out);
         try out.pause();
     }
+    // Nowhere: names that are nearly it.
+    if (out.total == 0) for (try w.byName(a, all, q, true)) |i| {
+        if (out.full()) return;
+        try out.add(try w.named(&all[i], out));
+    };
 }
 
 /// Adds the places in one file. False when there are none.
@@ -525,7 +554,7 @@ fn findTag(w: *Worker, all: []File, q: Question, out: *Out) Stop!void {
         }
         try out.pause();
     }
-    if (q.words.len > 1) for (try byName(a, all, q.words)) |i| {
+    if (q.words.len > 1) for (try w.byName(a, all, q, false)) |i| {
         if (out.full()) return;
         try out.add(try w.named(&all[i], out));
     };

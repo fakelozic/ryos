@@ -7,7 +7,6 @@ const glow = @import("glow.zig");
 const words = @import("words.zig");
 const app_mod = @import("app.zig");
 const engine = @import("engine.zig");
-const Field = @import("field.zig").Field;
 
 const Ui = zui.Ui;
 const Rect = zui.draw.Rect;
@@ -68,17 +67,13 @@ fn typing(ui: *Ui, app: *App, pal: *const Pal, r: Rect) void {
     const f = &app.field;
     const s = style(.text, typed_size);
     const room: Rect = .{ .x = r.x + left, .y = r.y, .w = r.w - left - 22, .h = r.h };
-    const text = f.words.items;
+    const text = f.text();
     const at = look.wide(ui, s, text[0..f.caret]);
     // The caret stays in sight.
     const x = room.x - @max(0, at - room.w + 3);
     const h = ui.handle("field", r);
-    while (ui.dragged(h)) |d| if (d.phase == .grab) {
-        f.caret = place(ui, s, text, d.x - x);
-        f.mark = f.caret;
-        ui.refresh();
-    } else if (d.phase == .move) {
-        f.caret = place(ui, s, text, d.x - x);
+    while (ui.dragged(h)) |d| if (d.phase == .grab or d.phase == .move) {
+        place(ui, s, f, d.x - x, d.phase == .move);
         ui.refresh();
     };
     const mid = r.y + r.h / 2 + 1;
@@ -95,18 +90,18 @@ fn typing(ui: *Ui, app: *App, pal: *const Pal, r: Rect) void {
     if (f.caret == f.mark) look.box(ui, .{ .x = look.onPixel(ui.info.scale, x + at), .y = mid - 12, .w = 2 * look.thin(ui), .h = 24 }, .{ .fill = pal.hot });
 }
 
-/// The letter a press at `x` means.
-fn place(ui: *Ui, s: zui.text.Style, text: []const u8, x: f32) usize {
-    var i: usize = 0;
+/// Puts the caret where `x` means: between two letters, never inside one.
+fn place(ui: *Ui, s: zui.text.Style, f: *zui.Field, x: f32, select: bool) void {
+    const text = f.text();
     var before: f32 = 0;
-    while (i < text.len) {
-        const next = @min(text.len, i + (std.unicode.utf8ByteSequenceLength(text[i]) catch 1));
-        const after = look.wide(ui, s, text[0..next]);
-        if (x < (before + after) / 2) break;
+    f.place(0, select);
+    while (f.caret < text.len) {
+        const at = f.caret;
+        f.move(.on, .letter, select);
+        const after = look.wide(ui, s, text[0..f.caret]);
+        if (x < (before + after) / 2) return f.place(at, select);
         before = after;
-        i = next;
     }
-    return i;
 }
 
 fn rows(ui: *Ui, app: *App, pal: *const Pal, r: Rect) void {

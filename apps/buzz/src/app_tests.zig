@@ -4,6 +4,7 @@ const std = @import("std");
 const zui = @import("zui");
 const app_mod = @import("app.zig");
 const bench = @import("bench.zig");
+const draw_mod = @import("draw.zig");
 const fs = @import("fs.zig");
 const list = @import("list.zig");
 
@@ -129,10 +130,10 @@ test "while a name is being looked for, keys leave the file it found and the fol
     b.app.pasteText("photo");
     const found = "[photo 2.jpg]|photo 10.jpg";
     try r.shows(found);
-    for ([_]zui.input.Key{ .delete, .left, .right }) |k| b.key(k, false);
-    b.key(.a, true);
+    for ([_]zui.input.Key{ .delete, .left, .right, .delete }) |k| b.key(k, false);
     b.settle();
     try r.shows(found);
+    try testing.expectEqualStrings("Click a file or press Down to choose it first", b.app.note[0..b.app.note_len]);
     try testing.expect(r.has("photo 2.jpg") and std.mem.eql(u8, b.app.listing.path, r.home));
     // Gone to with a key it is theirs, until more is typed.
     b.key(.down, false);
@@ -146,6 +147,125 @@ test "while a name is being looked for, keys leave the file it found and the fol
     b.key(.delete, false);
     b.settle();
     try testing.expect(!r.has("photo 10.jpg"));
+}
+
+/// A key with Ctrl or Shift.
+fn modded(b: *bench.Bench, k: zui.input.Key, mods: zui.input.Mods) app_mod.Want {
+    return b.app.key(&.{ .key = k, .state = .pressed, .mods = mods }, b.app.now);
+}
+
+test "the search is a line of text: caret, selection, undo; the files under it stay as they are" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    // Something Ctrl+Z could take back among the files.
+    b.app.pickName("notes.txt");
+    b.key(.delete, false);
+    b.settle();
+    try testing.expect(!r.has("notes.txt"));
+    // In a grid the arrows, Home and End would move among the files, too.
+    for ([_]@TypeOf(b.app.view){ .list, .grid }) |view| {
+        b.app.view = view;
+        b.write("photo 2");
+        try r.shows("[photo 2.jpg]");
+        for ([_]zui.input.Key{ .left, .left }) |k| b.key(k, false);
+        try testing.expectEqual(5, b.app.find.caret);
+        b.key(.delete, false); // the blank
+        try testing.expectEqualStrings("photo2", b.app.find.text());
+        b.write(" ");
+        try r.shows("[photo 2.jpg]");
+        b.key(.home, false);
+        try testing.expectEqual(0, b.app.find.caret);
+        for (0..6) |_| b.key(.delete, false);
+        try testing.expectEqualStrings("2", b.app.find.text());
+        try r.shows("[photo 2.jpg]");
+        // Emptied by Delete, and Delete again: the box stays, nothing is thrown away.
+        for (0..3) |_| b.key(.delete, false);
+        try testing.expectEqualStrings("", b.app.find.text());
+        try testing.expect(b.app.seeking());
+        // Back to the first letter and on: never the files' own undo.
+        for (0..20) |_| b.key(.z, true);
+        try testing.expectEqualStrings("", b.app.find.text());
+        for (0..20) |_| _ = modded(b, .z, .{ .ctrl = true, .shift = true });
+        try testing.expectEqualStrings("", b.app.find.text());
+        for (0..2) |_| b.key(.z, true);
+        b.settle();
+        try testing.expect(b.app.find.text().len > 0 and !r.has("notes.txt"));
+        b.key(.end, false);
+        b.write(" x");
+        b.key(.backspace, true);
+        b.key(.a, true);
+        try testing.expectEqualStrings(b.app.find.text(), b.app.find.picked());
+        // Copying is for the words that are selected, not for the file that was found.
+        try testing.expectEqual(.copy_text, modded(b, .c, .{ .ctrl = true }));
+        try testing.expectEqual(.cut_text, modded(b, .x, .{ .ctrl = true }));
+        b.app.cutText();
+        try testing.expectEqualStrings("", b.app.find.text());
+        b.write("deep");
+        b.key(.a, true);
+        b.write("mus");
+        try r.shows("[music]");
+        _ = modded(b, .left, .{ .shift = true });
+        try testing.expectEqualStrings("s", b.app.find.picked());
+        b.key(.escape, false); // what Buzz said about Delete
+        b.key(.escape, false);
+        try testing.expect(!b.app.seeking());
+    }
+    b.settle();
+    try testing.expect(r.has("photo 2.jpg") and r.has("photo 10.jpg") and r.has("music") and std.mem.eql(u8, b.app.listing.path, r.home));
+}
+
+test "Delete throws nothing away while the search has the keys, however it got them" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    const Way = enum { ctrl_f, button, typed, again, clicked };
+    for (std.enums.values(Way)) |w| {
+        // Chosen by hand first.
+        b.app.now += std.time.ns_per_s;
+        _ = b.clickRow(0x110, 2);
+        try r.shows("docs|music|[notes.txt]|photo 2.jpg|photo 10.jpg");
+        switch (w) {
+            .ctrl_f => b.key(.f, true),
+            .button => _ = b.clickOn(.search),
+            .typed => b.write("notes"),
+            .again, .clicked => {
+                b.write("notes");
+                b.key(.down, false);
+                const f = draw_mod.fieldAt(&b.app, .{ b.app.layout().path.x + 40, b.app.layout().path.y + 10 }).?;
+                if (w == .again) b.key(.f, true) else b.press(0x110, f.x + 1, f.box.y + 5);
+                try testing.expectEqual(@as(usize, if (w == .again) 5 else 0), b.app.find.caret);
+            },
+        }
+        try testing.expectEqual(1, b.app.picked());
+        for ([_]zui.input.Mods{ .{}, .{ .shift = true }, .{ .ctrl = true } }) |mods| for (0..7) |_| {
+            _ = modded(b, .delete, mods);
+        };
+        b.settle();
+        try testing.expect(r.has("notes.txt") and b.app.ask == null);
+        b.key(.escape, false); // the note
+        b.key(.escape, false);
+        try testing.expect(!b.app.seeking());
+    }
+    // A copy that is done picks what came, but the keys stay where they were.
+    b.write("photo");
+    b.app.bring(b.app.listing.path, &.{try r.at("photo 2.jpg")}, false);
+    b.settle();
+    try testing.expect(r.has("photo 2 (2).jpg"));
+    try r.shows("photo 2.jpg|[photo 2 (2).jpg]|photo 10.jpg");
+    for (0..3) |_| b.key(.delete, false);
+    b.settle();
+    try testing.expect(r.has("photo 2 (2).jpg") and r.has("photo 2.jpg"));
+    b.key(.escape, false); // the note
+    b.key(.escape, false);
+    // Chosen while it was looked for, it is a file like any other.
+    b.write("notes");
+    b.key(.down, false);
+    b.key(.delete, false);
+    b.settle();
+    try testing.expect(!r.has("notes.txt"));
 }
 
 test "copy, cut, rename, new folder" {
@@ -332,7 +452,7 @@ test "saving for another app" {
     // Everything is there to see, the stem is picked: typing renames it, the ending stays.
     try r.shows("docs|music|notes.txt|photo 2.jpg|photo 10.jpg");
     b.write("cat");
-    try testing.expectEqualStrings("cat.jpg", b.app.choosing.?.name.words.items);
+    try testing.expectEqualStrings("cat.jpg", b.app.choosing.?.name.text());
     try testing.expectEqual(.choose, press(&r, .enter));
     try chosen(&r, "/cat.jpg");
     // Into a folder with the arrows; the name comes along.
@@ -343,7 +463,7 @@ test "saving for another app" {
     try chosen(&r, "/docs/cat.jpg");
     // A file there is asked about; no is the way out.
     _ = b.clickRow(0x110, 1);
-    try testing.expectEqualStrings("notes.txt", b.app.choosing.?.name.words.items);
+    try testing.expectEqualStrings("notes.txt", b.app.choosing.?.name.text());
     try testing.expectEqual(.nothing, press(&r, .enter));
     try r.shows("deep|[notes.txt]");
     try testing.expect(b.app.ask != null);

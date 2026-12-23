@@ -5,8 +5,9 @@
 //! on screen, in place of what the disk has (`Space`). There is no index: each question reads the
 //! files again, which finds the first place in 100 MB of notes well within a tenth of a second.
 //!
-//! **Order.** Files whose name is what was typed, whose name begins with it, whose path has it, then
-//! the rest, each with the places in its text. For a tag: that tag first, then longer ones, then the same
+//! **Order.** Files whose name is what was typed, whose name begins with it, whose path has it, whose path
+//! has its words in any order (`zui.find`), then the rest, each with the places in its text. When there is
+//! nothing at all, names that are nearly what was typed. For a tag: that tag first, then longer ones, then the same
 //! letters where they are no tag. What comes later is always added at the end, so nothing the person
 //! looks at moves.
 //!

@@ -63,6 +63,10 @@ and checks `rpm`, `pacman` or `dpkg` for the package that supplied a file.
 | Undo or redo a supported operation | Ctrl+Z, Ctrl+Shift+Z |
 | Refresh the folder | F5 |
 
+While you type a search, the arrows, Home, End, Delete, Ctrl+A, Ctrl+Z and the like edit its
+words. Click a file or press Down to choose one, and the keys work on files again. A search
+finds names in any word order and without their accents: `ecole` finds `École.txt`.
+
 To review the Details window without launching the desktop, run
 `zig build shots -- zig-out/shots details-`. The [scene generator](src/shots.zig)
 renders sample selections in both themes at two display scales.

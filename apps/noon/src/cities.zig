@@ -2,6 +2,7 @@
 //! (`tools/cities.py`). The list lies in the program's file and is read where it is.
 
 const std = @import("std");
+const Question = @import("zui").find.Question;
 
 const list = @embedFile("cities.txt");
 
@@ -61,44 +62,68 @@ fn same(plain: []const u8, own: []const u8) bool {
     return true;
 }
 
-/// The cities `words` may mean, the best first: those whose name begins so, then those with a word
-/// that does, then those of a country that does. Gives back how many it put into `out`.
-pub fn find(words: []const u8, out: []City) usize {
-    const w = std.mem.trim(u8, words, " ");
-    if (w.len == 0) return 0;
-    var n: usize = 0;
-    var level: u8 = 0;
-    while (level < 4 and n < out.len) : (level += 1) {
-        var lines = std.mem.tokenizeScalar(u8, list, '\n');
-        while (lines.next()) |l| {
-            if (n == out.len) break;
-            if (levelOf(l, w) != level) continue;
-            out[n] = .parse(l);
-            n += 1;
-        }
-    }
-    return n;
+/// Names people still type that aren't on the list, by the city's number.
+const old_names = [_]struct { u32, []const u8 }{
+    .{ 703448, "Kiev" },          .{ 698740, "Odessa" },         .{ 706483, "Kharkov" },
+    .{ 702550, "Lvov Lemberg" },  .{ 709930, "Dnepropetrovsk" }, .{ 498817, "St Petersburg Leningrad" },
+    .{ 472757, "Stalingrad" },
+    .{ 554234, "Königsberg" },
+    .{ 1275339, "Bombay" },       .{ 1275004, "Calcutta" },      .{ 1264527, "Madras" },
+    .{ 1277333, "Bangalore" },    .{ 1259229, "Poona" },         .{ 1262321, "Mysore" },
+    .{ 1273874, "Cochin" },       .{ 1254163, "Trivandrum" },    .{ 1253405, "Benares Banaras" },
+    .{ 1253573, "Baroda" },       .{ 1278994, "Allahabad" },     .{ 1253102, "Vizag" },
+    .{ 1270642, "Gurgaon" },      .{ 1263780, "Mangalore" },     .{ 1265873, "Calicut" },
+    .{ 1259425, "Pondicherry" },  .{ 1185241, "Dacca" },         .{ 1205733, "Chittagong" },
+    .{ 1566083, "Saigon" },       .{ 1298824, "Rangoon" },       .{ 1816670, "Peking" },
+    .{ 1809858, "Canton" },       .{ 1799962, "Nanking" },       .{ 1792947, "Tientsin" },
+    .{ 1797929, "Tsingtao" },     .{ 1642911, "Batavia" },       .{ 745044, "Constantinople" },
+    .{ 311046, "Smyrna" },        .{ 734077, "Salonica" },       .{ 611717, "Tiflis" },
+    .{ 1526273, "Nur-Sultan" },   .{ 1526384, "Alma-Ata" },      .{ 2028462, "Ulaanbaatar" },
+    .{ 3099434, "Danzig" },       .{ 3081368, "Breslau" },       .{ 2886242, "Cologne" },
+    .{ 2314302, "Leopoldville" }, .{ 964420, "Port Elizabeth" }, .{ 5128581, "New York City NYC" },
+};
+
+fn oldName(id: u32) []const u8 {
+    for (old_names) |o| if (o[0] == id) return o[1];
+    return "";
 }
 
-fn levelOf(line: []const u8, w: []const u8) u8 {
+/// The most cities `find` gives.
+pub const most_found = 64;
+
+/// The cities `q` may mean, the best first, and among equals the biggest: the list has them in that
+/// order. Gives back how many it put into `out`; none when nothing was typed.
+pub fn find(q: *const Question, out: []City) usize {
+    if (q.empty()) return 0;
+    std.debug.assert(out.len <= most_found);
+    var best: [most_found]struct { points: u32, line: []const u8 } = undefined;
+    // Mistakes are forgiven only when nothing fits without them.
+    for ([_]bool{ false, true }) |slips| {
+        var n: usize = 0;
+        var lines = std.mem.tokenizeScalar(u8, list, '\n');
+        while (lines.next()) |l| {
+            const points = pointsOf(q, l, slips);
+            if (points == 0) continue;
+            var at = n;
+            while (at > 0 and best[at - 1].points < points) at -= 1;
+            if (at == out.len) continue;
+            n = @min(n + 1, out.len);
+            @memmove(best[at + 1 .. n], best[at .. n - 1]);
+            best[at] = .{ .points = points, .line = l };
+        }
+        for (best[0..n], out[0..n]) |b, *o| o.* = .parse(b.line);
+        if (n > 0) return n;
+    }
+    return 0;
+}
+
+fn pointsOf(q: *const Question, line: []const u8, slips: bool) u32 {
     var it = std.mem.splitScalar(u8, line, ';');
-    _ = it.next();
+    const id = std.fmt.parseInt(u32, it.first(), 10) catch unreachable;
     const name = it.next().?;
     const plain = it.next().?;
-    if (std.ascii.eqlIgnoreCase(name, w) or std.ascii.eqlIgnoreCase(plain, w)) return 0;
-    if (begins(name, w) or begins(plain, w)) return 1;
-    if (within(name, w) or within(plain, w)) return 2;
     const country = it.next().?;
-    if (begins(country, w) or within(country, w)) return 3;
-    return 255;
-}
-fn begins(s: []const u8, w: []const u8) bool {
-    return s.len >= w.len and std.ascii.eqlIgnoreCase(s[0..w.len], w);
-}
-/// One of the later words of `s` begins with `w`.
-fn within(s: []const u8, w: []const u8) bool {
-    for (s, 0..) |c, i| if ((c == ' ' or c == '-' or c == '\'') and begins(s[i + 1 ..], w)) return true;
-    return false;
+    return q.score(&.{ name, plain, country, oldName(id) }, .{ .slips = slips, .shorter = false });
 }
 
 const testing = std.testing;
@@ -126,26 +151,94 @@ test "every line is a city with a zone Linux has" {
     try testing.expect(n > 1500 and n < 4000);
 }
 
+/// Finds what `typed` means.
+fn ask(typed: []const u8, out: []City) usize {
+    return find(&.init(typed), out);
+}
+fn expectFirst(want: []const u8, typed: []const u8) !void {
+    var out: [8]City = undefined;
+    const got = if (ask(typed, &out) > 0) out[0].name else "";
+    testing.expectEqualStrings(want, got) catch |e| {
+        std.debug.print("typed: \"{s}\"\n", .{typed});
+        return e;
+    };
+}
+
 test "finding one" {
     var out: [8]City = undefined;
-    const first = struct {
-        fn f(w: []const u8, o: []City) []const u8 {
-            return if (find(w, o) > 0) o[0].name else "";
-        }
-    }.f;
-    try testing.expectEqualStrings("London", first("london", &out));
+    for ([_][2][]const u8{
+        .{ "London", "london" },
+        .{ "São Paulo", "sao" },
+        .{ "São Paulo", "São P" },
+        .{ "New York", "york" },
+        .{ "Reykjavík", "iceland" },
+        .{ "Rio de Janeiro", " Janeiro " },
+        .{ "", "zzzz" },
+        .{ "", "  " },
+        // Any order of words, the country too; capitals, accents, signs and blanks don't count.
+        .{ "Paris", "paris france" },
+        .{ "Paris", "france paris" },
+        .{ "São Paulo", "SÃO PAULO" },
+        .{ "São Paulo", "sao  paulo" },
+        .{ "Xi'an", "xian" },
+        .{ "Xi'an", "Xi’an" },
+        .{ "Kyiv", "kiev" },
+        .{ "Ho Chi Minh City", "saigon vietnam" },
+        .{ "Üsküdar", "uskudar" },
+        .{ "Üsküdar", "ueskuedar" },
+        // A letter wrong or two swapped, when nothing fits.
+        .{ "Reykjavík", "reykjavk" },
+        .{ "Singapore", "signapore" },
+        .{ "Bucharest", "bucharset" },
+        .{ "Buenos Aires", "buenos aries" },
+    }) |c| try expectFirst(c[0], c[1]);
+    _ = ask("london", &out);
     try testing.expectEqualStrings("United Kingdom", out[0].country);
-    try testing.expectEqualStrings("São Paulo", first("sao", &out));
-    try testing.expectEqualStrings("São Paulo", first("São P", &out));
-    try testing.expectEqualStrings("New York", first("york", &out));
-    try testing.expectEqualStrings("Reykjavík", first("iceland", &out));
-    try testing.expectEqualStrings("Rio de Janeiro", first(" Janeiro ", &out));
-    try testing.expectEqualStrings("", first("zzzz", &out));
-    try testing.expectEqualStrings("", first("  ", &out));
-    try testing.expectEqual(@as(usize, 8), find("a", &out));
+    try testing.expectEqual(@as(usize, 8), ask("a", &out));
     for ([_]u32{ 2643743, 5128581, 1850147, 5391959 }) |id| try testing.expect(byId(id) != null);
     try testing.expect(byId(1) == null);
     try testing.expectEqualStrings("Berlin", ofZone("Europe/Berlin").?.name);
     try testing.expectEqualStrings("São Paulo", ofZone("America/Sao_Paulo").?.name);
     try testing.expect(ofZone("UTC") == null);
+}
+
+test "among cities that fit equally well the biggest comes first" {
+    // The ones of a country, in the list's own order.
+    var out: [most_found]City = undefined;
+    const n = ask("germany", &out);
+    try testing.expect(n > 10 and n < out.len);
+    var lines = std.mem.tokenizeScalar(u8, list, '\n');
+    for (out[0..n]) |c| while (lines.next()) |l| {
+        const next: City = .parse(l);
+        if (!std.mem.eql(u8, next.country, "Germany")) continue;
+        try testing.expectEqual(next.id, c.id);
+        break;
+    } else return error.TestUnexpectedResult;
+    // Two of one name: Argentina's is the bigger. The country's own word asks for the other.
+    try testing.expect(ask("cordoba", &out) >= 2);
+    try testing.expectEqualStrings("Argentina", out[0].country);
+    try testing.expectEqualStrings("Spain", out[1].country);
+    try testing.expectEqual(@as(usize, 1), ask("cordoba spain", &out));
+    // One that fits as it is typed keeps those with a mistake away.
+    for (out[0..ask("paris", &out)]) |c| try testing.expect(std.mem.find(u8, c.name, "Paris") != null);
+}
+
+test "every old name finds its city" {
+    var out: [8]City = undefined;
+    for (old_names) |o| {
+        const city = byId(o[0]) orelse return error.NotOnTheList;
+        try testing.expect(ask(o[1], &out) > 0);
+        try testing.expectEqual(city.id, out[0].id);
+        // One word of it is enough.
+        var it = std.mem.tokenizeScalar(u8, o[1], ' ');
+        while (it.next()) |w| if (w.len > 4) {
+            const n = ask(w, &out);
+            for (out[0..n]) |c| {
+                if (c.id == city.id) break;
+            } else {
+                std.debug.print("{s} doesn't find {s}\n", .{ w, city.name });
+                return error.TestUnexpectedResult;
+            }
+        };
+    }
 }

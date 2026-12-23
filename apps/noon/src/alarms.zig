@@ -239,10 +239,7 @@ fn editor(b: *Body, a: *const Alarm, top: f32, two: bool) ?Did {
             e.part = .name;
             if (was) {
                 if (ui.pointer) |p| view_mod.place(ui, &app.name, name.x + 10, p.x);
-            } else {
-                app.name.mark = 0;
-                app.name.caret = app.name.words.items.len;
-            }
+            } else app.name.pickAll();
         }
         look.element(ui, "edit name");
         const on = e.part == .name;

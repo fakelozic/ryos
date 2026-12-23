@@ -132,9 +132,8 @@ const Main = struct {
             if (k.mods.ctrl and !held) {
                 if (k.isKey(.v)) return m.paste();
                 if (k.isKey(.c) or k.isKey(.x)) {
-                    const r = f.range();
-                    if (r[0] == r[1]) return;
-                    m.clipboard.copy(.{ .text = f.words.items[r[0]..r[1]] }, m.seat.lastSerial()) catch return;
+                    if (f.picked().len == 0) return;
+                    m.clipboard.copy(.{ .text = f.picked() }, m.seat.lastSerial()) catch return;
                     if (k.isKey(.x)) {
                         f.put(m.gpa, "");
                         app.fieldTyped();
@@ -144,11 +143,7 @@ const Main = struct {
             }
             switch (k.key) {
                 .tab, .enter, .kp_enter, .escape, .up, .down => {},
-                else => {
-                    const was = std.hash.Wyhash.hash(0, f.words.items);
-                    if (f.key(m.gpa, k) and was != std.hash.Wyhash.hash(0, f.words.items)) app.fieldTyped();
-                    return;
-                },
+                else => return app.fieldKey(f, k),
             }
         } else if (!k.mods.ctrl and k.text().len > 0 and app.type_(k.text())) return;
         if (k.mods.ctrl) return;
@@ -456,7 +451,6 @@ test {
     _ = @import("glow.zig");
     _ = @import("words.zig");
     _ = @import("symbols.zig");
-    _ = @import("field.zig");
     _ = @import("dark.zig");
     _ = app_mod;
     _ = ring;

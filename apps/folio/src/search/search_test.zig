@@ -134,6 +134,39 @@ test "names first, then every place in the texts, in the order of the folder" {
     try testing.expect(!all.skipped.any() and !all.more);
 }
 
+test "names by their words in any order, with or without accents; mistakes only when there is nothing else" {
+    var b: Bench = undefined;
+    try b.init(&.{
+        .{ "travel/Trip to Lisbon.md", "tram 28\n" },
+        .{ "travel/Lisbon.md", "a trip in May\n" },
+        .{ "travel/École de surf.md", "boards\n" },
+        .{ "Cooking.md", "for the Lisbon trip: cod\n" },
+        .{ "code/cpp.md", "I like C++ and C#\n" },
+        .{ "todo/São Paulo, 2026.txt", "- [ ] visa\n" },
+    });
+    defer b.deinit();
+    try b.open(&.{});
+    // The name before the text that has the words as they stand.
+    _ = try b.expect(.text, "lisbon trip", "travel/Trip to Lisbon.md\nCooking.md:1 for the Lisbon trip: cod\n");
+    _ = try b.expect(.text, "LISBON  to", "travel/Trip to Lisbon.md\n");
+    // The name as it was typed is still first; a folder is a word like any other.
+    _ = try b.expect(.text, "lisbon", "travel/Lisbon.md\ntravel/Trip to Lisbon.md\nCooking.md:1 for the Lisbon trip: cod\n");
+    _ = try b.expect(.text, "lisbon travel", "travel/Lisbon.md\ntravel/Trip to Lisbon.md\n");
+    _ = try b.expect(.text, "ecole", "travel/École de surf.md\n");
+    _ = try b.expect(.text, "surf école", "travel/École de surf.md\n");
+    _ = try b.expect(.text, "2026 sao paulo", "todo/São Paulo, 2026.txt\n");
+    // Mistakes in a name, and not when some text has the words.
+    _ = try b.expect(.text, "lisbno trip", "travel/Trip to Lisbon.md\n");
+    _ = try b.expect(.text, "cokking", "Cooking.md\n");
+    _ = try b.expect(.text, "cod", "code/cpp.md\nCooking.md:1 for the Lisbon trip: cod\n");
+    _ = try b.expect(.text, "board", "travel/École de surf.md:1 boards\n");
+    _ = try b.expect(.text, "lisbon porto", "");
+    // Signs are for the texts: these don't list every name with a C, or every name.
+    _ = try b.expect(.text, "C#", "code/cpp.md:1 I like C++ and C#\n");
+    _ = try b.expect(.text, "- [ ]", "todo/São Paulo, 2026.txt:1 - [ ] visa\n");
+    _ = try b.expect(.text, "[x]", "");
+}
+
 test "a tag: itself first, then longer ones, then the letters elsewhere" {
     var b: Bench = undefined;
     try b.init(&notes);

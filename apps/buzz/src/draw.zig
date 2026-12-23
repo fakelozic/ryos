@@ -15,7 +15,7 @@ const trash_mod = @import("trash.zig");
 
 const App = app_mod.App;
 const Act = app_mod.Act;
-const Field = @import("field.zig").Field;
+const Field = zui.Field;
 const Layout = layout_mod.Layout;
 const Image = zui.draw.canvas.Image;
 const Symbol = symbols.Name;
@@ -412,31 +412,22 @@ fn bar(p: Pen) void {
     if (app.editing == .path or !app.seeking()) return;
     const r = pathBox(app, l);
     p.canvas.box(r, .{ .radius = 5, .exponent = round, .fill = p.c.canvas, .border = .{ .width = 1, .color = p.c.focus } });
-    const mid = r.y + r.h / 2;
     p.symbol(.search, .{ .x = r.x + 8, .y = r.y, .w = 14, .h = r.h }, 14, p.c.secondary);
-    const style: text.Style = .{ .size = navSize(l) };
-    const x = r.x + 28;
-    const room = r.right() - 30 - x;
-    if (app.find.items.len == 0) {
-        var buf: [300]u8 = undefined;
-        var tb: [max_crumbs]Crumb = undefined;
-        const t = trail(app, &tb);
-        caret(p, x, mid);
-        _ = p.write(style, x + 2, mid, p.c.secondary.withAlpha(0.8), std.fmt.bufPrint(&buf, "Search in {s}", .{t[t.len - 1].words}) catch "Search", room);
-        return;
-    }
-    const was = p.clip(.{ .x = x - 1, .y = r.y, .w = room + 2, .h = r.h });
-    defer p.canvas.clip = was;
-    const w = width(app, style, app.find.items);
-    const left = x - @max(0, w + 2 - room);
-    _ = p.write(style, left, mid, p.c.ink, app.find.items, null);
-    caret(p, left + w + 1, mid);
+    const f = finding(app, l).?;
+    if (app.find.text().len > 0) return typed(p, f, true);
+    const mid = r.y + r.h / 2;
+    var buf: [300]u8 = undefined;
+    var tb: [max_crumbs]Crumb = undefined;
+    const t = trail(app, &tb);
+    caret(p, f.x, mid);
+    _ = p.write(f.style, f.x + 2, mid, p.c.secondary.withAlpha(0.8), std.fmt.bufPrint(&buf, "Search in {s}", .{t[t.len - 1].words}) catch "Search", f.w);
 }
 
 // ── Fields ──
 
 /// A field being typed in: its box, and where its words are.
-pub const FieldAt = struct { field: *Field, box: Rect, x: f32, w: f32, style: text.Style };
+/// `off`: how far from the letter before it the caret stands.
+pub const FieldAt = struct { field: *Field, box: Rect, x: f32, w: f32, style: text.Style, off: f32 = 0 };
 
 /// The field `f` in `box`, its words `pad` from the sides.
 fn inBox(f: *Field, box: Rect, pad: f32, style: text.Style) FieldAt {
@@ -459,6 +450,14 @@ fn editing(app: *App, l: *const Layout) ?FieldAt {
     }
 }
 
+/// What is looked for, between its symbol and the ×.
+fn finding(app: *App, l: *const Layout) ?FieldAt {
+    if (app.editing == .path or !app.seeking()) return null;
+    const r = pathBox(app, l);
+    const end = app.find.caret == app.find.text().len;
+    return .{ .field = &app.find, .box = .{ .x = r.x, .y = r.y, .w = r.w - 28, .h = r.h }, .x = r.x + 28, .w = r.w - 58, .style = .{ .size = navSize(l) }, .off = if (end) 1 else 0 };
+}
+
 /// The name to save under.
 fn saveName(app: *App, l: *const Layout) ?FieldAt {
     const c = if (app.choosing) |*c| c else return null;
@@ -472,18 +471,18 @@ fn saveName(app: *App, l: *const Layout) ?FieldAt {
 /// The field at `p`.
 pub fn fieldAt(app: *App, p: [2]f32) ?FieldAt {
     const l = app.layout();
-    for ([_]?FieldAt{ editing(app, &l), saveName(app, &l) }) |maybe| if (maybe) |f| if (f.box.contains(p[0], p[1])) return f;
+    for ([_]?FieldAt{ editing(app, &l), finding(app, &l), saveName(app, &l) }) |maybe| if (maybe) |f| if (f.box.contains(p[0], p[1])) return f;
     return null;
 }
 
 /// How far left the words are pushed so that the caret stays in the box.
 fn leftOf(app: *const App, f: FieldAt) f32 {
-    return f.x - @max(0, width(app, f.style, f.field.words.items[0..f.field.caret]) - f.w + 2);
+    return f.x - @max(0, width(app, f.style, f.field.text()[0..f.field.caret]) - f.w + 2);
 }
 
 /// Where in the words a click at `x` puts the caret.
 pub fn caretIn(app: *const App, f: FieldAt, x: f32) usize {
-    const s = f.field.words.items;
+    const s = f.field.text();
     const left = leftOf(app, f);
     var best: usize = 0;
     var near = std.math.inf(f32);
@@ -502,9 +501,14 @@ pub fn caretIn(app: *const App, f: FieldAt, x: f32) usize {
 
 fn field(p: Pen, f: FieldAt, on: bool) void {
     p.canvas.box(f.box, .{ .radius = 5, .exponent = round, .fill = p.c.canvas, .border = .{ .width = 1, .color = if (on) p.c.focus else p.c.edge } });
+    typed(p, f, on);
+}
+
+/// The words of a field, what is selected in them and the caret.
+fn typed(p: Pen, f: FieldAt, on: bool) void {
     const was = p.clip(.{ .x = f.x - 1, .y = f.box.y, .w = f.w + 2, .h = f.box.h });
     defer p.canvas.clip = was;
-    const s = f.field.words.items;
+    const s = f.field.text();
     const mid = f.box.y + f.box.h / 2;
     const left = leftOf(p.app, f);
     const r = f.field.range();
@@ -513,7 +517,7 @@ fn field(p: Pen, f: FieldAt, on: bool) void {
         p.plate(.{ .x = a, .y = mid - 9, .w = left + width(p.app, f.style, s[0..r[1]]) - a, .h = 18 }, 2, p.c.focus.withAlpha(0.32));
     }
     _ = p.write(f.style, left, mid, p.c.ink, s, null);
-    if (on and r[0] == r[1]) caret(p, left + width(p.app, f.style, s[0..f.field.caret]), mid);
+    if (on and r[0] == r[1]) caret(p, left + width(p.app, f.style, s[0..f.field.caret]) + f.off, mid);
 }
 
 fn caret(p: Pen, x: f32, y: f32) void {
@@ -777,10 +781,10 @@ fn under(p: Pen, style: text.Style, r: Rect, color: Color, s: []const u8) void {
 
 fn empty(p: Pen) void {
     const app = p.app;
-    const s = if (app.listing.err) |e| fs.say(e) else if (app.find.items.len > 0) "No matches" else if (app.inTrash()) "Trash is empty" else "No items";
+    const s = if (app.listing.err) |e| fs.say(e) else if (app.find.text().len > 0) "No matches" else if (app.inTrash()) "Trash is empty" else "No items";
     const r = p.l.items;
     const y = r.y + (r.h - 57) / 2;
-    p.symbol(if (app.find.items.len > 0) .search else .folder, .{ .x = r.x, .y = y, .w = r.w, .h = 28 }, 28, p.c.secondary);
+    p.symbol(if (app.find.text().len > 0) .search else .folder, .{ .x = r.x, .y = y, .w = r.w, .h = 28 }, 28, p.c.secondary);
     const w = @min(width(app, .{}, s), r.w - 20);
     _ = p.write(.{}, r.x + (r.w - w) / 2, y + 47.5, p.c.secondary, s, r.w - 20);
 }
@@ -805,7 +809,7 @@ const Tiles = struct { items: [3]u32, at: [3]Rect, n: usize };
 
 /// A folder with pictures in it shows two or three of them until something is picked.
 fn tiles(app: *const App, l: *const Layout) ?Tiles {
-    if (l.info.w == 0 or app.picked() > 0 or app.find.items.len > 0) return null;
+    if (l.info.w == 0 or app.picked() > 0 or app.find.text().len > 0) return null;
     var t: Tiles = .{ .items = undefined, .at = undefined, .n = 0 };
     for (app.order.items) |o| if (app.extras.pictured(&app.listing.items[o])) {
         t.items[t.n] = o;
@@ -1152,7 +1156,7 @@ fn isPlace(app: *const App, i: *const list.Item) bool {
 fn ready(app: *const App) bool {
     const c = &app.choosing.?;
     return switch (c.kind) {
-        .save => std.mem.trim(u8, c.name.words.items, " ").len > 0,
+        .save => std.mem.trim(u8, c.name.text(), " ").len > 0,
         .folder, .folders => !app.isVirtual() or app.picked() > 0,
         else => app.picked() > 0,
     };
@@ -1221,7 +1225,7 @@ fn status(p: Pen, x: f32, mid: f32, end: f32, buf: *[400]u8) void {
     if (app.drag) |*d| if (d.row != null or taker(app) != null) return dragged(p, d, x, mid, end, buf);
     var size: [32]u8 = undefined;
     var room: [2][32]u8 = undefined;
-    const first = if (app.looked()) |i| i.shown else if (app.picked() > 0) many(buf, app.picked(), "item") else many(buf, app.order.items.len, if (app.find.items.len > 0) "match" else "item");
+    const first = if (app.looked()) |i| i.shown else if (app.picked() > 0) many(buf, app.picked(), "item") else many(buf, app.order.items.len, if (app.find.text().len > 0) "match" else "item");
     var more: [100]u8 = undefined;
     const second: []const u8 = if (app.looked()) |i| (if (i.folder) contents(app, i, &size) else list.size(&size, i.size)) else if (app.picked() > 0) (if (sizeOf(app) > 0) list.size(&size, sizeOf(app)) else "") else if (app.space) |s| std.fmt.bufPrint(&more, "{s} free of {s}", .{ list.size(&room[0], s.free), list.size(&room[1], s.total) }) catch "" else "";
     const tail = if (second.len > 0) 21 + width(app, small, second) else 0;

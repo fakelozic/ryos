@@ -2,6 +2,7 @@
 //! to show: read, sorted, sifted.
 
 const std = @import("std");
+const Question = @import("zui").find.Question;
 const fs = @import("fs.zig");
 const trash_mod = @import("trash.zig");
 const Types = @import("types.zig").Types;
@@ -264,49 +265,24 @@ fn number(s: []const u8, i: *usize) []const u8 {
     return s[from..i.*];
 }
 
-/// Whether every word of `find` is somewhere in `name`.
-pub fn fits(name: []const u8, find: []const u8) bool {
-    var words = std.mem.tokenizeScalar(u8, find, ' ');
-    while (words.next()) |w| if (at(name, w) == null) return false;
-    return true;
-}
-
-fn at(name: []const u8, word: []const u8) ?usize {
-    var start: Letters = .{ .s = name };
-    while (true) {
-        const here = start.i;
-        var x: Letters = .{ .s = name, .i = here };
-        var y: Letters = .{ .s = word };
-        while (y.next()) |c| {
-            if ((x.next() orelse return null) != c) break;
-        } else return here;
-        _ = start.next() orelse return null;
-    }
-}
-
 /// The items to show, in order: folders first, then by `sort`; the ones that begin with what is
 /// looked for before the ones that only have it somewhere.
 pub fn arrange(gpa: std.mem.Allocator, out: *std.ArrayList(u32), items: []const Item, find: []const u8, sort: Sort, hidden: bool) !void {
     out.clearRetainingCapacity();
-    var words = std.mem.tokenizeScalar(u8, find, ' ');
-    const word = words.next() orelse "";
-    // Those that begin with the first word, then the others.
-    var start: usize = 0;
-    for ([_]bool{ true, false }) |begins| {
-        for (items, 0..) |i, n| {
-            if (!hidden and i.ref == null and i.name[0] == '.' and !(word.len > 0 and word[0] == '.')) continue;
-            if (beginsWith(i.shown, word) == begins and fits(i.shown, find)) try out.append(gpa, @intCast(n));
-        }
-        std.mem.sort(u32, out.items[start..], By{ .items = items, .sort = sort }, By.less);
-        start = out.items.len;
+    var others: std.ArrayList(u32) = .empty;
+    defer others.deinit(gpa);
+    const wanted: Question = .init(find);
+    const all = hidden or std.mem.startsWith(u8, std.mem.trimStart(u8, find, " "), ".");
+    for (items, 0..) |i, n| {
+        if (!all and i.ref == null and i.name[0] == '.') continue;
+        // Without the mistakes `zui.find` can forgive: among many files something is always one letter away.
+        if (!wanted.fits(&.{i.shown})) continue;
+        try (if (wanted.begins(i.shown)) out else &others).append(gpa, @intCast(n));
     }
-}
-
-fn beginsWith(name: []const u8, word: []const u8) bool {
-    var x: Letters = .{ .s = name };
-    var y: Letters = .{ .s = word };
-    while (y.next()) |c| if ((x.next() orelse return false) != c) return false;
-    return true;
+    const by: By = .{ .items = items, .sort = sort };
+    std.mem.sort(u32, out.items, by, By.less);
+    std.mem.sort(u32, others.items, by, By.less);
+    try out.appendSlice(gpa, others.items);
 }
 
 const By = struct {
@@ -361,7 +337,6 @@ test "order" {
     const right = [_][]const u8{ "a", "B", "c", "File 2", "file 10", "file 10b", "part", "part 007", "part 8", "Übung", "übungen", "ß" };
     for (right[0..9], 0..) |x, i| for (right[0..9], 0..) |y, j| try testing.expectEqual(i < j, before(x, y));
     try testing.expect(before("Übung", "übungen") and !before("übungen", "Übung"));
-    try testing.expect(fits("Österreich Reise.txt", "ös rei") and !fits("abc", "abd") and fits("x", ""));
 }
 
 test "sizes and dates" {
@@ -392,6 +367,34 @@ test "each way of sorting, and back; folders stay first" {
         var got: [5]u8 = undefined;
         for (&got, out.items) |*g, o| g.* = items[o].name[0];
         try testing.expectEqualStrings(c[1], &got);
+    }
+}
+
+test "what a name has to have to be found" {
+    const Fit = enum { no, begins, has };
+    const Case = struct { []const u8, []const u8, Fit };
+    for ([_]Case{
+        .{ "Österreich Reise.txt", "ös rei", .begins },
+        .{ "abc", "abd", .no },
+        .{ "x", "", .begins },
+        .{ "x", " -", .begins },
+        .{ "École.txt", "ecole", .begins },
+        .{ "E\u{301}cole.txt", "ECOLE", .begins },
+        .{ "Wi-Fi codes.txt", "wifi", .begins },
+        .{ "São Paulo.jpg", "sao  paulo", .begins },
+        .{ "Trip to Lisbon.md", "lisbon trip", .has },
+        .{ "Trip to Lisbon.md", "trip lisbon", .begins },
+        .{ "report_final.pdf", "pdf", .has },
+        .{ "report_final.pdf", "- report", .begins },
+        // No mistakes: many files are one letter away from another.
+        .{ "Bluetooth.txt", "blutooth", .no },
+        .{ "report.pdf", "reprot", .no },
+        .{ "Messages.txt", "msg", .no },
+        .{ "photo 2.jpg", "photo 3", .no },
+    }) |c| {
+        const q: Question = .init(c[1]);
+        const got: Fit = if (!q.fits(&.{c[0]})) .no else if (q.begins(c[0])) .begins else .has;
+        try testing.expectEqual(c[2], got);
     }
 }
 

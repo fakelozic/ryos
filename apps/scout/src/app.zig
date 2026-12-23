@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const zui = @import("zui");
-const Field = @import("field.zig").Field;
+const Field = zui.Field;
 const engine = @import("engine.zig");
 const glow = @import("glow.zig");
 const Icons = @import("icons.zig").Icons;
@@ -80,6 +80,12 @@ pub const App = struct {
         a.painter.deinit();
     }
 
+    /// A key for what is being typed. True when that is something else now: `typed` comes next.
+    pub fn fieldKey(a: *App, k: *const zui.input.KeyEvent) bool {
+        const was = a.field.changes;
+        return zui.runner.fieldKey(&a.field, a.gpa, k) and a.field.changes != was;
+    }
+
     /// What was typed is not what it was.
     pub fn typed(a: *App) void {
         a.changed = true;
@@ -93,7 +99,7 @@ pub const App = struct {
     pub fn question(a: *App) ?[]const u8 {
         if (!a.changed) return null;
         a.changed = false;
-        a.asking = .of(a.field.words.items);
+        a.asking = .of(a.field.text());
         return a.asking.slice();
     }
 

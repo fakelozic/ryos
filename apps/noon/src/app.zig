@@ -9,7 +9,7 @@ const zone_mod = @import("zone.zig");
 const cities = @import("cities.zig");
 const civil = @import("civil.zig");
 const glow = @import("glow.zig");
-const Field = @import("field.zig").Field;
+const Field = zui.Field;
 
 const sys = zui.os.sys;
 const Zone = zone_mod.Zone;
@@ -232,15 +232,15 @@ pub const App = struct {
     pub fn search(app: *App) void {
         app.pick = 0;
         app.found_n = 0;
-        const words = std.mem.trim(u8, app.query.words.items, " ");
+        const q: zui.find.Question = .init(app.query.text());
         var buf: [most_found + state_mod.max_cities]cities.City = undefined;
         var n: usize = 0;
-        if (words.len == 0) {
+        if (q.empty()) {
             for (offered) |id| if (cities.byId(id)) |c| {
                 buf[n] = c;
                 n += 1;
             };
-        } else n = cities.find(words, &buf);
+        } else n = cities.find(&q, &buf);
         for (buf[0..n]) |c| {
             if (app.found_n == most_found) break;
             if (std.mem.findScalar(u32, app.state().cities.all(), c.id) != null) continue;
@@ -278,7 +278,7 @@ pub const App = struct {
         const a = app.store.state.alarm(id) orelse return;
         app.edit = .{ .id = id };
         app.name.set(app.gpa, a.name.slice(), a.name.len);
-        app.name.mark = app.name.caret;
+        app.name.move(.on, .all, false);
     }
     pub fn closeEdit(app: *App) void {
         const e = app.edit orelse return;
@@ -346,10 +346,7 @@ pub const App = struct {
             e.part = @fromBackingInt(@intCast((@backingInt(e.part) + if (back) n - 1 else 1) % n));
             if (e.part != .half or app.twelve()) break;
         }
-        if (e.part == .name) {
-            app.name.mark = 0;
-            app.name.caret = app.name.words.items.len;
-        }
+        if (e.part == .name) app.name.pickAll();
     }
 
     /// Something typed. True if it was for this.
@@ -400,7 +397,7 @@ pub const App = struct {
     pub fn nameTyped(app: *App) void {
         const e = app.edit orelse return;
         const s = app.begin();
-        if (s.alarm(e.id)) |a| a.name = .from(app.name.words.items);
+        if (s.alarm(e.id)) |a| a.name = .from(app.name.text());
         app.end(false);
     }
     /// The field that takes what is typed, if any.
@@ -411,6 +408,11 @@ pub const App = struct {
     }
     pub fn fieldTyped(app: *App) void {
         if (app.menu != null) app.search() else app.nameTyped();
+    }
+    /// A key for that field. What it changes counts at once.
+    pub fn fieldKey(app: *App, f: *Field, k: *const zui.input.KeyEvent) void {
+        const was = f.changes;
+        if (zui.runner.fieldKey(f, app.gpa, k) and f.changes != was) app.fieldTyped();
     }
 
     pub fn startTimer(app: *App) void {

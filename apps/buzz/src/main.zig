@@ -434,6 +434,11 @@ pub const Main = struct {
                 m.clipChanged();
                 m.app.say("Path copied", .{}, false);
             },
+            .copy_text, .cut_text => {
+                m.clip.copy(.{ .text = m.app.find.picked() }, m.seat.lastSerial()) catch return;
+                m.clipChanged();
+                if (w == .cut_text) m.app.cutText();
+            },
             .paste => try m.paste(),
             .choose => {
                 var out: std.Io.Writer.Allocating = .init(a);

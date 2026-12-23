@@ -468,21 +468,21 @@ test "text goes into the field it was asked for, or nowhere" {
     // Only text is asked for while a name is typed. It takes the place of what is marked.
     try w.key(.v, true);
     try w.give(plain, "words\n");
-    try testing.expectEqualStrings("words.txt", app.field.words.items);
+    try testing.expectEqualStrings("words.txt", app.field.text());
     try w.over();
     // An app that dies leaves the field as it is.
     try w.key(.a, true);
     try w.key(.v, true);
     try w.give(plain, "");
-    try testing.expectEqualStrings("words.txt", app.field.words.items);
+    try testing.expectEqualStrings("words.txt", app.field.text());
     // Closed before it comes, and closed with another opened.
     for ([_]bool{ false, true }) |again| {
         try w.key(.v, true);
         try w.key(.escape, false);
         if (again) try w.key(.f2, false);
         try w.give(plain, "late");
-        try testing.expectEqual(0, app.find.items.len);
-        if (again) try testing.expectEqualStrings("notes.txt", app.field.words.items) else try w.key(.f2, false);
+        try testing.expectEqual(0, app.find.text().len);
+        if (again) try testing.expectEqualStrings("notes.txt", app.field.text()) else try w.key(.f2, false);
     }
     try w.key(.escape, false);
     // With no field open, text is looked for in the folder it was pasted in.
@@ -490,10 +490,10 @@ test "text goes into the field it was asked for, or nowhere" {
     try w.key(.v, true);
     try w.go("docs");
     try w.give(plain, "notes");
-    try testing.expectEqual(0, app.find.items.len);
+    try testing.expectEqual(0, app.find.text().len);
     try w.key(.v, true);
     try w.give(plain, "notes");
-    try testing.expectEqualStrings("notes", app.find.items);
+    try testing.expectEqualStrings("notes", app.find.text());
     try w.over();
 }
 
