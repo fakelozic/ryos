@@ -726,6 +726,20 @@ test "what is typed after :q while a paste is on its way is never carried out" {
     try testing.expectEqualStrings("# One\n\nfirst folder\n", got);
 }
 
+test "another folder, asked for while keys that close the window wait for a paste, leaves nothing behind" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .folder = "one" });
+    try w.clickFile("todo.txt");
+    var nothing: u8 = 0;
+    w.app.clip = .{ .ctx = &nothing, .copy = undefined, .paste = Later.paste, .drop = Later.drop };
+    w.keys("\"+p:q!\r");
+    // The path is the app's own copy: the test's memory would tell if it stayed.
+    @import("files.zig").changeFolder(&w.app, "/somewhere/else");
+    try testing.expect(w.app.quit);
+}
+
 const Later = struct {
     fn paste(_: *anyopaque) anyerror!App.Clip.Pasted {
         return .later;

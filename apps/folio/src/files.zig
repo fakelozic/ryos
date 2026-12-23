@@ -775,7 +775,10 @@ fn setClosing(a: *App, c: Closing) void {
 fn startClosing(a: *App, c: Closing, force: bool) void {
     _ = a.finishPaste();
     // What was typed since the paste may have closed the window, or this tab.
-    if (a.quit) return;
+    if (a.quit) {
+        var mine = c;
+        return mine.deinit(a.gpa);
+    }
     // A picker shows what it would do: back to what is.
     if (a.over != .none) a.dismiss();
     setClosing(a, c);
