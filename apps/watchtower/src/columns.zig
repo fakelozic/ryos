@@ -2,6 +2,7 @@
 //! and terms such as `cpu>5`, `user:root`, `state:running`.
 
 const std = @import("std");
+const zui = @import("zui");
 const model = @import("model.zig");
 const words = @import("words.zig");
 const Item = model.Item;
@@ -218,11 +219,30 @@ pub const Filter = struct {
     count: usize = 0,
 
     const Term = union(enum) {
-        plain: []const u8,
+        plain: Plain,
         number: struct { column: Column, above: bool, same: bool = false, v: f32 },
         /// Not finished being typed: "cpu>". All fit.
         any,
         words: struct { column: Column, w: []const u8, whole: bool = false },
+    };
+
+    /// A word looked for in everything an app or a process is called: accents, signs and capitals don't
+    /// count, and typing mistakes aren't forgiven. In a list this long something is always one letter away.
+    pub const Plain = struct {
+        /// As it was typed.
+        w: []const u8,
+        q: zui.find.Question,
+
+        pub fn in(p: *const Plain, name: []const u8) bool {
+            return p.q.fits(&.{name});
+        }
+        /// A command is no name: as a whole "ub" would be the first letters of every "/usr/bin/…", and
+        /// only its first half would be looked at.
+        fn inCommand(p: *const Plain, cmd: []const u8) bool {
+            var it = std.mem.tokenizeAny(u8, cmd, " /");
+            while (it.next()) |x| if (p.in(x)) return true;
+            return false;
+        }
     };
 
     const names = .{
@@ -240,14 +260,27 @@ pub const Filter = struct {
         var f: Filter = .{};
         var it = std.mem.tokenizeScalar(u8, q, ' ');
         while (it.next()) |w| {
-            if (f.count == f.terms.len) break;
-            f.terms[f.count] = term(w);
-            f.count += 1;
+            if (term(w)) |t| {
+                f.add(t);
+                continue;
+            }
+            // A path's parts are words of their own. Only signs ask for nothing.
+            var parts = std.mem.tokenizeScalar(u8, w, '/');
+            while (parts.next()) |x| {
+                const plain: Plain = .{ .w = x, .q = .init(x) };
+                if (!plain.q.empty()) f.add(.{ .plain = plain });
+            }
         }
         return f;
     }
+    fn add(f: *Filter, t: Term) void {
+        if (f.count == f.terms.len) return;
+        f.terms[f.count] = t;
+        f.count += 1;
+    }
 
-    fn term(w: []const u8) Term {
+    /// Null for a plain word.
+    fn term(w: []const u8) ?Term {
         if (std.mem.findAny(u8, w, "<>:")) |i| {
             var low: [12]u8 = undefined;
             if (i <= low.len) if (table.get(std.ascii.lowerString(&low, w[0..i]))) |c| {
@@ -262,7 +295,7 @@ pub const Filter = struct {
                 }
             };
         }
-        return .{ .plain = w };
+        return null;
     }
 
     /// `user:sam` is only sam where there is one, not samuel too. Where nobody is called that, as
@@ -282,9 +315,9 @@ pub const Filter = struct {
     /// asks for nothing yet.
     pub fn forgive(f: *Filter, l: Look, procs: []const *Item, apps: []const *Item) void {
         for (f.terms[0..f.count]) |*t| switch (t.*) {
-            .plain => |w| {
+            .plain => |x| {
                 var low: [12]u8 = undefined;
-                if (w.len > low.len or table.get(std.ascii.lowerString(&low, w)) == null) continue;
+                if (x.w.len > low.len or table.get(std.ascii.lowerString(&low, x.w)) == null) continue;
                 var one: Filter = .{ .count = 1 };
                 one.terms[0] = t.*;
                 const there = for ([_][]const *Item{ procs, apps }) |list| {
@@ -300,7 +333,7 @@ pub const Filter = struct {
 
     /// Something asks for what is only read when it is wanted.
     pub fn wantsExtra(f: *const Filter) bool {
-        for (f.terms[0..f.count]) |t| switch (t) {
+        for (f.terms[0..f.count]) |*t| switch (t.*) {
             .number => |x| if (x.column.isExtra()) return true,
             .words => |x| if (x.column.isExtra()) return true,
             .plain, .any => {},
@@ -309,7 +342,7 @@ pub const Filter = struct {
     }
 
     pub fn matches(f: *const Filter, l: Look, i: *const Item) bool {
-        for (f.terms[0..f.count]) |t| switch (t) {
+        for (f.terms[0..f.count]) |*t| switch (t.*) {
             .number => |x| {
                 const v = l.number(i, x.column);
                 if (std.math.isNan(v) or !((if (x.above) v > x.v else v < x.v) or (x.same and v == x.v))) return false;
@@ -319,10 +352,10 @@ pub const Filter = struct {
                 const v = if (x.column == .pid) std.fmt.bufPrint(&b, "{d}", .{i.pid}) catch "" else if (x.column == .group) i.group else l.text(i, x.column);
                 if (!(if (x.whole) std.ascii.eqlIgnoreCase(v, x.w) else has(v, x.w))) return false;
             },
-            .plain => |w| {
+            .plain => |*x| {
                 var b: [24]u8 = undefined;
                 const pid = std.fmt.bufPrint(&b, "{d}", .{i.pid}) catch "";
-                const there = has(i.name, w) or has(i.user, w) or has(i.cmd, w) or has(i.words, w) or std.mem.eql(u8, pid, w) or (if (i.app) |a| has(a.name, w) else false);
+                const there = x.in(i.name) or x.in(i.user) or x.in(i.words) or std.mem.eql(u8, pid, x.w) or (if (i.app) |a| x.in(a.name) else false) or x.inCommand(i.cmd);
                 if (!there) return false;
             },
             .any => {},
@@ -330,7 +363,7 @@ pub const Filter = struct {
         return true;
     }
 
-    fn has(in: []const u8, w: []const u8) bool {
+    pub fn has(in: []const u8, w: []const u8) bool {
         return std.ascii.findIgnoreCase(in, w) != null;
     }
 };
@@ -360,6 +393,30 @@ test "the search takes words and terms, all of which have to fit" {
     for ([_][]const u8{ "films", "running", "81", "cpu<10", "cpu>=12.5", "cpu>x", "cpu>10 mem>1", "user:root", "write>4", "swap>0" }) |q| try testing.expect(!Filter.of(q).matches(l, &p));
     try testing.expect(Filter.of("Swap>0").wantsExtra());
     try testing.expect(!Filter.of("cpu>0 swap").wantsExtra());
+}
+
+test "plain words: accents, signs and their order don't count, but every letter does" {
+    var app: Item = .{ .id = 1, .name = "Éditeur de texte", .user = "ari", .pid = 7 };
+    var p: Item = .{ .id = 2, .name = "WebKitWebProcess", .user = "ari", .words = "Wi-Fi settings", .cmd = "/usr/libexec/WebKitWebProcess --lang=fr /home/user/École/notes.txt", .pid = 812, .app = &app };
+    const l: Look = .{};
+    for ([_][]const u8{ "editeur", "ÉDITEUR", "texte editeur", "wifi", "wi-fi", "settings wifi 812", "webkit", "ecole", "École/notes", "libexec/webkit", "/usr", "lang=fr", "-- web", "--", "/" }) |q| testing.expect(Filter.of(q).matches(l, &p)) catch |e| {
+        std.debug.print("typed: \"{s}\"\n", .{q});
+        return e;
+    };
+    // One letter wrong, some left out, one in the middle of a word, and the first letters of a path.
+    for ([_][]const u8{ "webkot", "wbkit", "itur", "x", "ul", "ulw", "81", "editeur films" }) |q| testing.expect(!Filter.of(q).matches(l, &p)) catch |e| {
+        std.debug.print("typed: \"{s}\"\n", .{q});
+        return e;
+    };
+    // Only signs are nothing typed.
+    try testing.expectEqual(@as(usize, 0), Filter.of(" -- / ").count);
+    // The end of a long command counts too.
+    var long: [1000]u8 = @splat('a');
+    for (0..long.len / 10) |i| long[i * 10] = ' ';
+    @memcpy(long[long.len - 9 ..], "last=Word");
+    var q: Item = .{ .id = 3, .name = "tool", .cmd = &long };
+    try testing.expect(Filter.of("lastword tool").matches(l, &q));
+    try testing.expect(Filter.of("word").matches(l, &q));
 }
 
 test "a user's whole name is only that user" {

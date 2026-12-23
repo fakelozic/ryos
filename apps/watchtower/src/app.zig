@@ -14,7 +14,7 @@ const stop = @import("stop.zig");
 const units = @import("units.zig");
 const services = @import("services.zig");
 const startup = @import("startup.zig");
-const Field = @import("field.zig").Field;
+const Field = zui.Field;
 const Settings = @import("settings.zig").Settings;
 const Rights = @import("keeper.zig").State;
 const Scroll = @import("page.zig").Scroll;
@@ -484,7 +484,7 @@ pub const App = struct {
         defer arena.deinit();
         const a = arena.allocator();
         const o: Order = .{ .by = app.sorting(), .rising = app.rising, .look = app.eyes() };
-        var f: columns.Filter = .of(app.query.words.items);
+        var f: columns.Filter = .of(app.query.text());
         f.knowUsers(app.model.procs.items);
         f.forgive(o.look, app.model.procs.items, app.model.apps.items);
         const all = f.count == 0;
@@ -1004,9 +1004,8 @@ pub const App = struct {
     /// Copies what is picked in the search, and takes it out with `cut`.
     pub fn copyPicked(app: *App, cut: bool) void {
         const f = app.field();
-        const r = f.range();
-        if (r[0] == r[1]) return;
-        app.copy(f.words.items[r[0]..r[1]]);
+        if (f.picked().len == 0) return;
+        app.copy(f.picked());
         if (!cut) return;
         f.put(app.gpa, "");
         app.queryChanged();
@@ -1072,6 +1071,14 @@ pub const App = struct {
         app.settings_changed = true;
     }
 
+    /// A key for what is being typed. False: not one of the field's.
+    pub fn fieldKey(app: *App, k: *const zui.input.KeyEvent) bool {
+        const f = app.field();
+        const was = f.changes;
+        if (!zui.runner.fieldKey(f, app.gpa, k)) return false;
+        if (f.changes != was) app.queryChanged();
+        return true;
+    }
     pub fn queryChanged(app: *App) void {
         if (app.page != .activity) {
             app.scrolled().at = 0;
@@ -1094,7 +1101,7 @@ pub const App = struct {
             var it = set.iterator();
             while (it.next()) |c| if (c.isExtra()) return true;
         }
-        const f: columns.Filter = .of(app.query.words.items);
+        const f: columns.Filter = .of(app.query.text());
         return f.wantsExtra();
     }
 
@@ -1176,9 +1183,9 @@ pub const App = struct {
                 } else app.fold(row, k == .right);
             },
             .enter => if (app.item()) |i| app.inspectIt(i.id, .overview),
-            .escape => if (app.typing or app.field().words.items.len > 0) {
+            .escape => if (app.typing or app.field().text().len > 0) {
                 app.typing = false;
-                if (app.field().words.items.len > 0) app.clearQuery();
+                if (app.field().text().len > 0) app.clearQuery();
             } else if (app.pin != null) app.pinAt(null) else if (app.page != .activity) {
                 app.goTo(.activity);
             } else app.pick(null),

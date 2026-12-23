@@ -9,6 +9,7 @@ const flow = @import("flow.zig");
 const table = @import("table.zig");
 const listing = @import("listing.zig");
 const units = @import("units.zig");
+const Filter = @import("columns.zig").Filter;
 const detail = @import("detail.zig");
 const model_mod = @import("model.zig");
 const view_mod = @import("view.zig");
@@ -136,39 +137,31 @@ pub fn fill(app: *App) error{OutOfMemory}!void {
     for (places.keys()) |id| if (!there.contains(id)) try l.order.append(app.gpa, id);
 
     const pids = try firsts(app, a);
+    const search: Filter = .of(app.filter.text());
     for (l.order.items) |id| {
         const at = places.get(id).?;
         const pid = if (pids.get(id)) |f| f.pid else 0;
-        if (fits(&list[at], pid, app.filter.words.items)) try l.rows.append(app.gpa, .{ .at = at, .pid = pid });
+        if (fits(&list[at], pid, &search)) try l.rows.append(app.gpa, .{ .at = at, .pid = pid });
     }
 }
 
 /// Every word of the search is in its name or what it is, or its number begins with it. `state:run`
 /// and `pid:81` ask for one of them, as on the first page.
-fn fits(s: *const Service, pid: u32, words: []const u8) bool {
+fn fits(s: *const Service, pid: u32, f: *const Filter) bool {
     var b: [12]u8 = undefined;
     const number = if (pid == 0) "" else std.fmt.bufPrint(&b, "{d}", .{pid}) catch "";
-    var it = std.mem.tokenizeAny(u8, words, " \t");
-    while (it.next()) |w| {
-        if (std.mem.findScalar(u8, w, ':')) |i| {
-            const rest = w[i + 1 ..];
-            const is = struct {
-                fn is(x: []const u8, name: []const u8) bool {
-                    return std.ascii.eqlIgnoreCase(x, name);
-                }
-            }.is;
-            const in: ?[]const u8 = if (is(w[0..i], "state") or is(w[0..i], "status")) s.state.words() else if (is(w[0..i], "name")) s.name else null;
-            if (in) |x| {
-                if (std.ascii.findIgnoreCase(x, rest) == null) return false;
-                continue;
-            }
-            if (is(w[0..i], "pid")) {
-                if (!std.mem.startsWith(u8, number, rest)) return false;
-                continue;
-            }
-        }
-        if (std.ascii.findIgnoreCase(s.name, w) == null and std.ascii.findIgnoreCase(s.words, w) == null and !std.mem.startsWith(u8, number, w)) return false;
-    }
+    for (f.terms[0..f.count]) |*t| if (!switch (t.*) {
+        .plain => |*x| x.in(s.name) or x.in(s.words) or std.mem.startsWith(u8, number, x.w),
+        .words => |x| switch (x.column) {
+            .state => Filter.has(s.state.words(), x.w),
+            .name => Filter.has(s.name, x.w),
+            .pid => std.mem.startsWith(u8, number, x.w),
+            else => false,
+        },
+        // Services have no numbers of their own.
+        .number => false,
+        .any => true,
+    }) return false;
     return true;
 }
 
@@ -375,7 +368,7 @@ test "whose service a control group is" {
 
 test "the search looks at names, what they are, and the start of the number" {
     const s: Service = .{ .name = "sound-server", .words = "All Sound", .state = .running };
-    for ([_][]const u8{ "", "  ", "SOUND", "all server", "13", "all 13", "state:running", "State:run sound", "state:", "pid:13", "name:server" }) |w| try testing.expect(fits(&s, 135, w));
-    for ([_][]const u8{ "35", "0", "all video", "state:failed", "pid:35", "name:all" }) |w| try testing.expect(!fits(&s, 135, w));
-    try testing.expect(!fits(&s, 0, "0"));
+    for ([_][]const u8{ "", "  ", "SOUND", "all server", "13", "all 13", "state:running", "State:run sound", "state:", "pid:13", "name:server", "server sound", "soundserver", "söund" }) |w| try testing.expect(fits(&s, 135, &.of(w)));
+    for ([_][]const u8{ "35", "0", "all video", "state:failed", "pid:35", "name:all", "sond", "cpu>5", "user:ari" }) |w| try testing.expect(!fits(&s, 135, &.of(w)));
+    try testing.expect(!fits(&s, 0, &.of("0")));
 }

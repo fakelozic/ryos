@@ -515,7 +515,7 @@ pub const Play = struct {
         p.app.key(.find);
         const f = p.app.field();
         f.set(p.app.gpa, words, words.len);
-        f.mark = f.caret;
+        f.move(.on, .all, false);
         p.app.queryChanged();
         p.h.ui.refresh();
         try p.frame();
@@ -1540,7 +1540,7 @@ test "the search finds apps by what is in them, and by numbers" {
     try testing.expectEqual(@as(usize, 2), r.app.rows.items.len);
     try testing.expectEqualStrings("web-browser", r.first());
     r.app.key(.escape);
-    try testing.expectEqual(@as(usize, 0), r.app.query.words.items.len);
+    try testing.expectEqual(@as(usize, 0), r.app.query.text().len);
     try testing.expect(!r.app.typing);
 }
 
@@ -2466,27 +2466,100 @@ test "paste: into the search of either page, and copied or cut from it" {
     const app = &r.app;
     // Nobody types: it goes nowhere.
     app.paste("films");
-    try testing.expectEqualStrings("", app.query.words.items);
+    try testing.expectEqualStrings("", app.query.text());
     app.key(.find);
     app.paste("films\n");
-    try testing.expectEqualStrings("films", app.query.words.items);
+    try testing.expectEqualStrings("films", app.query.text());
     try testing.expectEqualStrings("Films", r.first());
     try testing.expectEqual(@as(usize, 1), app.rows.items.len);
     app.copyPicked(false);
     try testing.expect(!app.clip_asked);
-    app.query.mark = 1;
+    app.query.place(1, false);
+    app.query.move(.on, .all, true);
     app.copyPicked(false);
     try testing.expectEqualStrings("ilms", app.clip.items);
     try testing.expect(app.clip_asked);
     app.copyPicked(true);
-    try testing.expectEqualStrings("f", app.query.words.items);
+    try testing.expectEqualStrings("f", app.query.text());
     try testing.expect(app.rows.items.len > 1);
     try goTo(&r.p, .services);
     app.key(.find);
     app.paste("remote\nlogin");
-    try testing.expectEqualStrings("remote login", app.filter.words.items);
-    try testing.expectEqualStrings("f", app.query.words.items);
+    try testing.expectEqualStrings("remote login", app.filter.text());
+    try testing.expectEqualStrings("f", app.query.text());
     try testing.expectEqual(@as(usize, 1), app.services.rows.items.len);
+}
+
+test "keys in the search: the list follows what is typed, erased and undone" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 3 });
+    defer r.deinit();
+    const app = &r.app;
+    const press = struct {
+        fn press(a: *App, key: zui.input.Key, letters: []const u8, mods: zui.input.Mods) bool {
+            var k: zui.input.KeyEvent = .{ .key = key, .state = .pressed, .mods = mods };
+            @memcpy(k.text_buf[0..letters.len], letters);
+            k.text_len = @intCast(letters.len);
+            return a.fieldKey(&k);
+        }
+    }.press;
+    const every = app.rows.items.len;
+    app.key(.find);
+    for ("films") |c| try testing.expect(press(app, .f, &.{c}, .{}));
+    try testing.expectEqual(@as(usize, 1), app.rows.items.len);
+    try testing.expect(press(app, .backspace, "", .{ .ctrl = true }));
+    try testing.expectEqual(every, app.rows.items.len);
+    try testing.expect(press(app, .z, "", .{ .ctrl = true }));
+    try testing.expectEqualStrings("films", app.query.text());
+    try testing.expectEqual(@as(usize, 1), app.rows.items.len);
+    try testing.expect(press(app, .z, "", .{ .ctrl = true, .shift = true }));
+    try testing.expectEqual(every, app.rows.items.len);
+    try testing.expect(press(app, .q, "qq", .{}));
+    try testing.expectEqual(@as(usize, 0), app.rows.items.len);
+    try testing.expect(press(app, .home, "", .{}) and press(app, .delete, "", .{}) and press(app, .end, "", .{}));
+    try testing.expect(press(app, .left, "", .{ .shift = true }));
+    try testing.expectEqualStrings("q", app.query.picked());
+    try testing.expect(press(app, .right, "", .{}) and press(app, .a, "", .{ .ctrl = true }) and press(app, .f, "f", .{}));
+    try testing.expectEqualStrings("f", app.query.text());
+    // These are the list's.
+    for ([_]zui.input.Key{ .up, .down, .enter, .escape, .page_down }) |k| try testing.expect(!press(app, k, "", .{}));
+}
+
+test "the pointer in the search goes by whole letters, and picks up to one" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 3 });
+    defer r.deinit();
+    const app = &r.app;
+    // Each of these is one letter to a person.
+    const letters = [_][]const u8{ "a", "e\u{301}", "\u{1f469}\u{200d}\u{1f469}\u{200d}\u{1f467}", "ö", "b" };
+    var ends: [letters.len + 1]usize = undefined;
+    ends[0] = 0;
+    app.key(.find);
+    for (letters, 0..) |l, i| {
+        app.query.put(app.gpa, l);
+        ends[i + 1] = app.query.text().len;
+    }
+    r.p.h.ui.refresh();
+    try r.p.frame();
+    const box = (try r.p.h.handle("search")).rect;
+    const y = box.y + box.h / 2;
+    r.p.h.press(box.x + 20, y);
+    try r.p.frame();
+    try testing.expectEqual(@as(usize, 0), app.query.caret);
+    var seen: usize = 0;
+    var x = box.x + 20;
+    while (x < box.right() - 32) : (x += 1) {
+        r.p.h.move(x, y);
+        try r.p.frame();
+        // Never back, and never past one that wasn't reached.
+        if (app.query.caret != ends[seen]) seen += 1;
+        try testing.expectEqual(ends[seen], app.query.caret);
+        try testing.expectEqual(ends[seen], app.query.picked().len);
+    }
+    try testing.expectEqual(letters.len, seen);
+    r.p.h.release(x, y);
+    try r.p.frame();
+    try testing.expectEqualStrings(app.query.text(), app.query.picked());
 }
 
 test "csv: a press in the menu, all that is read only when asked for, and a line for each" {

@@ -145,37 +145,35 @@ pub fn search(ui: *Ui, app: *App, pal: *const Pal, W: f32, hint: []const u8, lef
     const st = style(.text, 12.5);
     const f = app.field();
     const from = r.x + 9 + 16 + 7;
-    const key = W > 650 and !app.typing and f.words.items.len == 0;
-    const clear = f.words.items.len > 0;
+    const key = W > 650 and !app.typing and f.text().len == 0;
+    const clear = f.text().len > 0;
     const room = r.right() - from - if (key) @as(f32, 30) else if (clear) @as(f32, 28) else 10;
     // Long words move along so the caret shows.
-    const caret_x = look.wide(ui, st, f.words.items[0..f.caret]);
+    const caret_x = look.wide(ui, st, f.text()[0..f.caret]);
     const slid = @max(0, caret_x - room + 2);
     const h = ui.handle("search", r);
     while (ui.dragged(h)) |d| switch (d.phase) {
         .grab, .move => {
             app.typing = true;
             app.menu = null;
-            const at = letterAt(ui, st, f.words.items, d.x - from + slid);
-            f.caret = at;
-            if (d.phase == .grab) f.mark = at;
+            place(ui, st, f, d.x - from + slid, d.phase == .move);
         },
         else => {},
     };
     look.element(ui, "search");
     look.box(ui, r, .{ .radius = 7, .border = .{ .width = 1, .color = if (app.typing) pal.cool else if (h.hovered) pal.dim else pal.track } });
     look.symbol(ui, .search, r.x + 9, mid, 16, pal.sub);
-    if (f.words.items.len == 0) {
+    if (f.text().len == 0) {
         _ = put(ui, st, hint, from, mid, .left, room, pal.dim);
     } else {
         ui.list.pushClip(.{ .x = from - 1, .y = r.y, .w = room + 2, .h = r.h }) catch |e| ui.fail(e);
         const sel = f.range();
         if (app.typing and sel[0] != sel[1]) {
-            const a = look.wide(ui, st, f.words.items[0..sel[0]]);
-            const b = look.wide(ui, st, f.words.items[0..sel[1]]);
+            const a = look.wide(ui, st, f.text()[0..sel[0]]);
+            const b = look.wide(ui, st, f.text()[0..sel[1]]);
             look.box(ui, .{ .x = from + a - slid, .y = mid - 9, .w = b - a, .h = 18 }, .{ .radius = 2, .fill = pal.cool.withAlpha(0.3) });
         }
-        _ = put(ui, st, app.hold(f.words.items), from - slid, mid, .left, null, pal.ink);
+        _ = put(ui, st, app.hold(f.text()), from - slid, mid, .left, null, pal.ink);
         ui.list.popClip() catch |e| ui.fail(e);
     }
     if (app.typing) look.box(ui, .{ .x = look.onPixel(ui.info.scale, from + caret_x - slid), .y = mid - 8, .w = @max(1, look.thin(ui)), .h = 16 }, .{ .fill = pal.cool });
@@ -194,17 +192,18 @@ pub fn search(ui: *Ui, app: *App, pal: *const Pal, W: f32, hint: []const u8, lef
     return r.x;
 }
 
-fn letterAt(ui: *Ui, st: zui.text.Style, w: []const u8, x: f32) usize {
-    var i: usize = 0;
+/// Puts the caret where `x` means: between two letters, never inside one.
+fn place(ui: *Ui, st: zui.text.Style, f: *zui.Field, x: f32, select: bool) void {
+    const w = f.text();
     var before: f32 = 0;
-    while (i < w.len) {
-        const next = i + (std.unicode.utf8ByteSequenceLength(w[i]) catch 1);
-        const here = look.wide(ui, st, w[0..@min(next, w.len)]);
-        if (x < (before + here) / 2) return i;
+    f.place(0, select);
+    while (f.caret < w.len) {
+        const left = f.caret;
+        f.move(.on, .letter, select);
+        const here = look.wide(ui, st, w[0..f.caret]);
+        if (x < (before + here) / 2) return f.place(left, select);
         before = here;
-        i = @min(next, w.len);
     }
-    return i;
 }
 
 /// The metrics over the list have the plain names.
@@ -385,7 +384,7 @@ fn rows(ui: *Ui, app: *App, pal: *const Pal, places: []const Place, area: Rect, 
     }
     if (app.rows.items.len == 0 and app.model.now > 0) {
         look.element(ui, "nothing");
-        const say = if (app.query.words.items.len > 0) "No matches" else "Nothing here";
+        const say = if (app.query.text().len > 0) "No matches" else "Nothing here";
         _ = put(ui, style(.text, 13), say, area.w / 2, area.y + 50, .middle, null, pal.sub);
     }
     bars(ui, app, pal, area, tall, long);
@@ -532,7 +531,7 @@ fn foot(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32, edge: f32) void {
         const room = lock(ui, app, pal, W - edge, mid) - 16 - edge;
         look.element(ui, "foot words");
         var b: [3][32]u8 = undefined;
-        if (app.query.words.items.len > 0) {
+        if (app.query.text().len > 0) {
             _ = put(ui, st, app.hold(words.many(app.rows.items.len, "match", &b[0])), edge, mid, .left, room, pal.sub);
             return;
         }

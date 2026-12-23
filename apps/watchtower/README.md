@@ -39,6 +39,7 @@ busy at that moment. This guide covers the native app, version 0.0.1.
 |---|---|
 | / or Ctrl+F | Search |
 | Ctrl+V, Ctrl+C, Ctrl+X | Paste into the search; copy or cut what is selected there |
+| Ctrl+Z, Ctrl+Shift+Z | Undo or redo typing in the search |
 | 1 to 5 | Select CPU, memory, GPU, disk or network |
 | Space | Pause, or go live |
 | Left, Right | Step through time; with a row picked, fold or unfold it |

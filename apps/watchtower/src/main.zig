@@ -139,12 +139,7 @@ const Main = struct {
                 if (k.isKey(.v)) return m.paste();
                 if (k.isKey(.c) or k.isKey(.x)) return app.copyPicked(k.isKey(.x));
             }
-            const f = app.field();
-            const was = std.hash.Wyhash.hash(0, f.words.items);
-            if (f.key(m.gpa, k)) {
-                if (was != std.hash.Wyhash.hash(0, f.words.items)) app.queryChanged();
-                return;
-            }
+            if (app.fieldKey(k)) return;
         }
         if (k.mods.ctrl) return;
         const what: app_mod.Key = switch (k.key) {
@@ -524,7 +519,6 @@ test {
     _ = @import("detail.zig");
     _ = @import("inspect.zig");
     _ = @import("wire.zig");
-    _ = @import("field.zig");
     _ = @import("symbols.zig");
     _ = settings;
     _ = keeper;

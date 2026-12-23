@@ -422,8 +422,7 @@ fn users(app: *App, to: ?Draw) usize {
             app.goTo(.activity);
             app.setMode(.processes);
             app.query.set(app.gpa, app.fmt("user:{s}", .{u.name}), 0);
-            app.query.caret = app.query.words.items.len;
-            app.query.mark = app.query.caret;
+            app.query.move(.on, .all, false);
             app.queryChanged();
             d.ui.refresh();
         }
