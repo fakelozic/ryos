@@ -546,6 +546,20 @@ pub const App = struct {
         return s.anim.value(ui.time());
     }
 
+    /// When something is due next, in milliseconds, or null.
+    pub fn nextAt(app: *const App) ?i64 {
+        const alarm: ?i64 = if (app.next()) |n| n.at * 1000 else null;
+        const timer = app.state().timer.end;
+        if (timer <= app.wall) return alarm;
+        return @min(timer, alarm orelse timer);
+    }
+    /// Something should ring now, or was missed and nobody knows yet.
+    pub fn anyDue(app: *const App) bool {
+        if (app.state().timer.due(app.wall)) return true;
+        for (app.state().alarms.all()) |*a| if (a.due(&app.home, app.now()) != null) return true;
+        return false;
+    }
+
     /// What rings next: the alarm, and when.
     pub fn next(app: *const App) ?struct { alarm: *const alarm_mod.Alarm, at: i64 } {
         var best: ?*const alarm_mod.Alarm = null;

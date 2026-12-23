@@ -13,6 +13,7 @@ const dark_mod = @import("dark.zig");
 const fonts_mod = @import("fonts.zig");
 const card_mod = @import("card.zig");
 const Schedule = @import("schedule.zig").Schedule;
+const Moment = @import("moment.zig").Moment;
 const Sound = @import("sound.zig").Sound;
 const zone_mod = @import("zone.zig");
 const Zone = zone_mod.Zone;
@@ -86,6 +87,19 @@ fn stillDue(s: *const state_mod.State, zone: *const Zone, what: What, now: i64) 
     }
 }
 
+/// How many others should ring now besides `what`.
+fn waiting(s: *const state_mod.State, zone: *const Zone, what: What, now: i64) usize {
+    const sec = @divFloor(now, 1000);
+    var n: usize = 0;
+    for (s.alarms.all()) |*a| {
+        if (what == .alarm and what.alarm.id == a.id) continue;
+        const at = a.due(zone, sec) orelse continue;
+        if (sec - at <= alarm_mod.late_s) n += 1;
+    }
+    if (what != .timer and s.timer.due(now) and now - s.timer.end <= alarm_mod.late_s * 1000) n += 1;
+    return n;
+}
+
 const Answer = enum { later, stop, nobody };
 
 /// Writes down what was answered. What there is to tell after that, if anything.
@@ -133,12 +147,18 @@ const Ring = struct {
     name: alarm_mod.Name = .{},
     big: [24]u8 = undefined,
     small: [96]u8 = undefined,
+    more: [40]u8 = undefined,
     awake: ?spawn.pid_t = null,
+    /// Wakes it when the next one is due.
+    moment: Moment = .{},
+    /// The card's words are others now.
+    fresh: bool = false,
 
     /// Takes up `what`: its words, and its sound.
     fn begin(r: *Ring, what: What) void {
         r.what = what;
         r.since = sys.monoNs();
+        r.fresh = true;
         const app = r.app;
         const c = &r.card;
         c.answer = null;
@@ -231,7 +251,26 @@ const Ring = struct {
         }
         if (r.deadline()) |t| if (sys.monoNs() >= t) return r.next(.nobody);
         if (!stillDue(r.app.state(), &r.app.home, r.what, r.app.wall)) return r.next(.stop);
+        r.moment.arm(r.app.nextAt());
+        const more = waiting(r.app.state(), &r.app.home, r.what, r.app.wall);
+        if (r.what.rings() and r.what != .trial) {
+            const words_ = if (more == 0) "" else if (more == 1) "One more is waiting." else std.fmt.bufPrint(&r.more, "{d} more are waiting.", .{more}) catch "";
+            if (!std.mem.eql(u8, words_, r.card.small)) r.fresh = true;
+            r.card.small = words_;
+            return true;
+        }
+        if (more == 0) return true;
+        // Something rings now. For that a trial ends, and the real one comes; what was missed is
+        // written down, and makes room.
+        if (r.what == .trial) return false;
+        r.begin(due(&r.app.store, &r.app.home, r.app.wall) orelse return true);
         return true;
+    }
+    /// `moment` woke it. If the clock was set, what runs is moved and written down.
+    fn woke(r: *Ring) void {
+        if (!r.moment.heard()) return;
+        _ = r.app.begin();
+        r.app.end(false);
     }
     /// When it gives up.
     fn deadline(r: *const Ring) ?u64 {
@@ -263,6 +302,7 @@ const Shown = struct {
     chrome: surface.Chrome = .{},
     built: [3]u32 = .{ 0, 0, 0 },
     notify_slot: ?usize = null,
+    moment_slot: ?usize = null,
     going: bool = true,
 
     fn surfaceOf(m: *Shown) *surface.Surface {
@@ -302,12 +342,13 @@ const Shown = struct {
             _ = app.heard();
         };
         if (m.late_fonts.count > 0) _ = m.late_fonts.reap();
-        const was = m.r.since;
+        if (m.moment_slot) |i| if (loop.ready(i) != 0) m.r.woke();
         if (!m.r.step()) {
             m.going = false;
             return loop.stop();
         }
-        if (m.r.since != was) m.ui.refresh();
+        if (m.r.fresh) m.ui.refresh();
+        m.r.fresh = false;
         const s = m.surfaceOf();
         _ = s.check(now);
         const size = if (m.floats) m.layer.size() else m.window.size();
@@ -395,6 +436,7 @@ fn show(r: *Ring, env: sys.Environ) !void {
     defer if (m.floats) m.layer.deinit() else m.window.deinit();
     var loop: surface.Loop = .init(&display.conn);
     if (r.app.store.notify >= 0) m.notify_slot = try loop.add(r.app.store.notify, linux.POLL.IN);
+    if (r.moment.fd >= 0) m.moment_slot = try loop.add(r.moment.fd, linux.POLL.IN);
     try loop.run(&m);
     if (m.going) return error.CardGone;
 }
@@ -420,7 +462,8 @@ pub fn main(gpa: std.mem.Allocator, env: sys.Environ, folder: ?sys.Path, program
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    // One at a time: the one that rings looks for what comes after it.
+    // One at a time: the one that rings looks for what comes after it. A trial only looks whether
+    // one rings, and never keeps a real one from it.
     var alone: sys.fd_t = -1;
     if (folder) |*f| {
         sys.makePath(f.slice(), 0o700) catch {};
@@ -428,6 +471,10 @@ pub fn main(gpa: std.mem.Allocator, env: sys.Environ, folder: ?sys.Path, program
         if (zui.os.private_file.forLock(p.z())) |fd| {
             alone = fd;
             if (!(sys.tryLock(fd) catch true)) return;
+            if (trial) {
+                sys.close(fd);
+                alone = -1;
+            }
         } else |_| {}
     }
     defer if (alone >= 0) sys.close(alone);
@@ -446,6 +493,8 @@ pub fn main(gpa: std.mem.Allocator, env: sys.Environ, folder: ?sys.Path, program
     var r: Ring = .{ .gpa = gpa, .env = env, .app = &app, .card = .{ .painter = .{ .gpa = gpa } }, .what = .trial };
     defer r.card.deinit();
     defer r.quiet();
+    r.moment = .init();
+    defer r.moment.deinit();
     if (trial) r.begin(.trial) else {
         // A moment early is no reason to go home.
         const what = due(&app.store, &app.home, wallMs()) orelse blk: {
@@ -477,6 +526,7 @@ fn untilAnswered(r: *Ring, env: sys.Environ, arena: std.mem.Allocator) void {
         show(r, withDisplay(env, arena)) catch {
             sys.sleepNs(std.time.ns_per_s);
             _ = r.app.heard();
+            r.woke();
             if (!r.step()) return;
             if (!r.what.rings() and sys.monoNs() > patience) return;
             continue;
@@ -534,6 +584,24 @@ test "what is due, what comes after it, and what was missed" {
     try testing.expect(!stillDue(s, &z, t, ten + 62_000));
     try testing.expect(due(&store, &z, ten + 361_000 + 31 * 60_000).?.missed_timer.at == ten + 361_000);
     try testing.expectEqual(@as(i64, 60_000), s.timer.left);
+}
+
+test "what else is due is counted, and never what rings already" {
+    var s: state_mod.State = .{};
+    const z: Zone = .utc;
+    const day = 1_800_057_600;
+    const seven = day + 7 * 3600;
+    for (1..5) |i| _ = s.alarms.add(.{ .id = @intCast(i), .hour = 7, .min = @intCast(i), .days = 0b1111111, .done = day });
+    const what: What = .{ .alarm = .{ .id = 1, .at = seven + 60 } };
+    try testing.expectEqual(0, waiting(&s, &z, what, (seven + 61) * 1000));
+    try testing.expectEqual(1, waiting(&s, &z, what, (seven + 121) * 1000));
+    try testing.expectEqual(3, waiting(&s, &z, what, (seven + 300) * 1000));
+    try testing.expectEqual(4, waiting(&s, &z, .trial, (seven + 300) * 1000));
+    s.timer.set(60_000);
+    s.timer.start(seven * 1000);
+    try testing.expectEqual(4, waiting(&s, &z, what, (seven + 300) * 1000));
+    // Too late to ring.
+    try testing.expectEqual(0, waiting(&s, &z, what, (seven + 3 * 3600) * 1000));
 }
 
 test "a desktop nobody told systemd about is found" {

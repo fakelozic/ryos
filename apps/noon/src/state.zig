@@ -136,6 +136,10 @@ pub const State = struct {
     alarms: Few(Alarm, max_alarms) = .{},
     timer: Timer = .{},
     watch: Watch = .{},
+    /// Which start of the PC this was written in, and how far the clock was from the time since
+    /// then, in milliseconds. If that is another one later, the clock was set.
+    boot: u64 = 0,
+    ahead: i64 = 0,
 
     pub fn alarm(s: *State, id: u32) ?*Alarm {
         for (s.alarms.items()) |*a| if (a.id == id) return a;
@@ -145,6 +149,25 @@ pub const State = struct {
         var id: u32 = 1;
         while (s.alarm(id) != null) id += 1;
         return id;
+    }
+
+    /// Moves what was written down by the old clock to the new one: a timer has as long to go as
+    /// before, and a stopwatch has been going as long.
+    pub fn mend(s: *State, boot: u64, ahead: i64) void {
+        const same = s.boot == boot and boot != 0;
+        const by = ahead -| s.ahead;
+        // The clock is put right in small steps all day. They add up until they count.
+        if (same and @abs(by) < 2000) return;
+        s.boot = boot;
+        s.ahead = ahead;
+        if (!same) return;
+        if (s.timer.end != 0) s.timer.end = @max(1, s.timer.end +| by);
+        if (s.watch.since != 0) s.watch.since = @max(1, s.watch.since +| by);
+        const sec = @divFloor(by, 1000);
+        for (s.alarms.items()) |*a| {
+            if (a.done != 0) a.done = @max(0, a.done +| sec);
+            if (a.snooze != 0) a.snooze = @max(1, a.snooze +| sec);
+        }
     }
 
     pub fn write(s: *const State, w: *std.Io.Writer) std.Io.Writer.Error!void {
@@ -167,6 +190,7 @@ pub const State = struct {
         try w.print("stopwatch={d} {d}", .{ s.watch.since, s.watch.sum });
         for (s.watch.laps.all()) |l| try w.print(" {d}", .{l});
         try w.writeByte('\n');
+        if (s.boot != 0) try w.print("boot={x} {d}\n", .{ s.boot, s.ahead });
     }
 
     /// What can't be read is left as it is without it.
@@ -198,6 +222,13 @@ pub const State = struct {
             if (is(k, "timer")) if (numbers(4, v)) |n| {
                 const t: Timer = .{ .all = n[0], .span = n[1], .left = n[2], .end = n[3] };
                 if (t.all >= 1000 and t.all <= Timer.most and t.span >= 1000 and t.span <= Timer.most and t.left > 0 and t.left <= t.span and t.end >= 0 and t.end < far * 1000) s.timer = t;
+            };
+            if (is(k, "boot")) if (std.mem.cutScalar(u8, v, ' ')) |c| {
+                const ahead = std.fmt.parseInt(i64, c[1], 10) catch 0;
+                if (@abs(ahead) < far * 1000) {
+                    s.ahead = ahead;
+                    s.boot = std.fmt.parseInt(u64, c[0], 16) catch 0;
+                }
             };
             if (is(k, "stopwatch")) {
                 var it = std.mem.tokenizeScalar(u8, v, ' ');
@@ -262,12 +293,20 @@ pub const Store = struct {
     lock: sys.fd_t = -1,
     /// Tells when the other program has written the file.
     notify: sys.fd_t = -1,
-    /// The last write went wrong.
+    /// The last write went wrong. The change is kept here, and only here.
     failed: bool = false,
+    /// There is a file, and it couldn't be read. It is never written over.
+    unread: bool = false,
+    /// Such a file was put aside, as "clock.unread".
+    aside: bool = false,
+    boot: u64 = 0,
 
     pub fn init(gpa: std.mem.Allocator, folder: ?sys.Path) Store {
         var s: Store = .{ .gpa = gpa, .folder = folder };
-        if (s.folder) |*f| sys.makePath(f.slice(), 0o700) catch {};
+        if (s.folder) |*f| {
+            sys.makePath(f.slice(), 0o700) catch {};
+            s.boot = thisBoot();
+        }
         _ = s.refresh();
         return s;
     }
@@ -301,16 +340,26 @@ pub const Store = struct {
         const now = sys.versionAt(p.z());
         if (now.same(s.seen)) return false;
         var seen: sys.Version = .absent;
-        const bytes = zui.os.private_file.readAlloc(s.gpa, p.z(), most_bytes, &seen) catch return false;
+        const bytes = zui.os.private_file.readAlloc(s.gpa, p.z(), most_bytes, &seen) catch |err| {
+            s.unread = err != error.NotFound;
+            return false;
+        };
         defer s.gpa.free(bytes);
         s.state = .parse(bytes);
         s.seen = seen;
+        s.unread = false;
+        s.mend();
         return true;
+    }
+    fn mend(s: *Store) void {
+        if (s.boot != 0) s.state.mend(s.boot, @intCast(@divFloor(@as(i128, sys.wallNs()) - bootNs(), std.time.ns_per_ms)));
     }
 
     /// Before a change: nobody else changes the file until `commit`, and `state` is what is in it.
     pub fn begin(s: *Store) *State {
         std.debug.assert(s.lock < 0);
+        // Somebody may have deleted the folder meanwhile.
+        if (s.folder) |*f| if (sys.versionAt(f.z()) == .absent) sys.makePath(f.slice(), 0o700) catch {};
         if (s.path("lock")) |p| if (zui.os.private_file.forLock(p.z())) |fd| {
             s.lock = fd;
             // The other holds it for a moment only.
@@ -321,7 +370,22 @@ pub const Store = struct {
             }
         } else |_| {};
         _ = s.refresh();
+        s.mend();
         return &s.state;
+    }
+    /// Gives a file that can't be read another name, so what is in it isn't lost.
+    fn putAside(s: *Store) bool {
+        const from = s.path(file_name) orelse return true;
+        var b: [32]u8 = undefined;
+        for (1..100) |i| {
+            const to = s.path(if (i == 1) file_name ++ ".unread" else std.fmt.bufPrint(&b, file_name ++ ".unread-{d}", .{i}) catch return false) orelse return false;
+            if (sys.versionAt(to.z()) != .absent) continue;
+            sys.rename(from.z(), to.z()) catch return false;
+            s.unread = false;
+            s.aside = true;
+            return true;
+        }
+        return false;
     }
     pub fn commit(s: *Store) void {
         defer if (s.lock >= 0) {
@@ -335,9 +399,30 @@ pub const Store = struct {
             s.failed = true;
             return;
         };
-        s.failed = if (zui.os.private_file.replaceSeen(p.slice(), w.written(), &s.seen)) |_| false else |_| true;
+        if (s.unread and !s.putAside()) {
+            s.failed = true;
+            return;
+        }
+        // If it can't be written, `seen` stays what it was: the old file isn't read again over
+        // the change.
+        var seen: sys.Version = .unknown;
+        s.failed = if (zui.os.private_file.replaceSeen(p.slice(), w.written(), &seen)) |_| false else |_| true;
+        if (!s.failed) s.seen = seen;
     }
 };
+
+/// How long the PC has been on, with the time it slept.
+fn bootNs() i128 {
+    var t: linux.timespec = undefined;
+    _ = linux.clock_gettime(.BOOTTIME, &t);
+    return @as(i128, t.sec) * std.time.ns_per_s + t.nsec;
+}
+/// A number for this start of the PC, or 0.
+fn thisBoot() u64 {
+    var b: [64]u8 = undefined;
+    const id = zui.os.private_file.read("/proc/sys/kernel/random/boot_id", &b) catch return 0;
+    return std.hash.Wyhash.hash(0, id) | 1;
+}
 
 const testing = std.testing;
 const testing_dir = zui.os.private_file.testing_dir;
@@ -449,6 +534,79 @@ test "two programs change the file in turn, and neither loses the other's change
     none.begin().wake = false;
     none.commit();
     try testing.expect(!none.state.wake and !none.failed);
+}
+
+test "a file that can't be read is put aside and not written over" {
+    const dir = try testing_dir.make("noon-unread");
+    defer testing_dir.removeTree(dir.slice()) catch {};
+    const p = try sys.Path.join(&.{ dir.slice(), file_name });
+    const big = try testing.allocator.alloc(u8, most_bytes + 1);
+    defer testing.allocator.free(big);
+    @memset(big, 'x');
+    for (0..2) |_| {
+        try zui.os.private_file.replaceQuick(p.slice(), big);
+        var a: Store = .init(testing.allocator, dir);
+        defer a.deinit();
+        try testing.expect(a.unread and !a.aside);
+        a.begin().wake = false;
+        a.commit();
+        try testing.expect(!a.failed and a.aside and !a.unread);
+        try testing.expect(!a.refresh());
+    }
+    for ([_][]const u8{ "clock.unread", "clock.unread-2" }) |name| {
+        const kept = try zui.os.private_file.readAlloc(testing.allocator, (try sys.Path.join(&.{ dir.slice(), name })).z(), big.len, null);
+        defer testing.allocator.free(kept);
+        try testing.expectEqualStrings(big, kept);
+    }
+}
+
+test "what can't be saved is kept until it can" {
+    const dir = try testing_dir.make("noon-full");
+    defer testing_dir.removeTree(dir.slice()) catch {};
+    var a: Store = .init(testing.allocator, dir);
+    defer a.deinit();
+    a.begin().wake = false;
+    a.commit();
+    // Nobody may write there.
+    _ = linux.chmod(dir.z(), 0o500);
+    a.begin().warm = .pink;
+    a.commit();
+    if (!a.failed) return error.SkipZigTest; // root may
+    try testing.expect(a.begin().warm == .pink);
+    a.commit();
+    _ = linux.chmod(dir.z(), 0o700);
+    _ = a.begin();
+    a.commit();
+    try testing.expect(!a.failed);
+    var b: Store = .init(testing.allocator, dir);
+    defer b.deinit();
+    try testing.expect(b.state.warm == .pink and !b.state.wake);
+}
+
+test "a clock that is set moves what runs, and nothing else does" {
+    var s: State = .{};
+    const now = 1_800_000_000_000;
+    s.mend(7, 5000);
+    s.timer.set(300_000);
+    s.timer.start(now);
+    s.watch.start(now - 10_000);
+    _ = s.alarms.add(.{ .id = 1, .hour = 7, .min = 0, .days = 1, .done = 1_800_000_000, .snooze = 1_800_000_600 });
+    // An hour back.
+    s.mend(7, 5000 - 3_600_000);
+    const then = now - 3_600_000;
+    try testing.expectEqual(@as(i64, 300_000), s.timer.leftAt(then));
+    try testing.expectEqual(@as(i64, 10_000), s.watch.at(then));
+    try testing.expectEqual(@as(i64, 1_800_000_000 - 3600), s.alarms.buf[0].done);
+    try testing.expectEqual(@as(i64, 1_800_000_600 - 3600), s.alarms.buf[0].snooze);
+    // Small steps count once they add up; after the PC was started anew nothing can be told.
+    const end = s.timer.end;
+    s.mend(7, 5000 - 3_600_000 + 1500);
+    try testing.expectEqual(end, s.timer.end);
+    s.mend(7, 5000 - 3_600_000 + 3000);
+    try testing.expectEqual(end + 3000, s.timer.end);
+    s.mend(9, 77);
+    try testing.expectEqual(end + 3000, s.timer.end);
+    try testing.expectEqual(@as(i64, 77), s.ahead);
 }
 
 test "timer and stopwatch: stopping, going on, and never below nothing" {

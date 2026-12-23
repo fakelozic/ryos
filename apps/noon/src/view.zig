@@ -50,7 +50,15 @@ pub fn view(ui: *Ui, app: *App) void {
     };
     bar(ui, app, &pal, W);
 
-    var b: Body = .begin(ui, app, &pal, W, H);
+    // What went wrong stays in sight until it is right again.
+    const wrong: []const u8 = if (app.store.failed) "Nothing can be saved, so new alarms won’t ring. Is the disk full?" else if (app.store.aside) "Your old alarms couldn’t be read. They are in ~/.local/share/noon/clock.unread" else "";
+    const strip: f32 = if (wrong.len > 0) 40 else 0;
+    if (strip > 0) {
+        look.element(ui, "wrong");
+        look.hair(ui, 0, H - strip, W, pal.hair);
+        _ = put(ui, style(.medium, 12.5), wrong, edgeOf(W), H - strip / 2, .left, W - 2 * edgeOf(W), pal.hot);
+    }
+    var b: Body = .begin(ui, app, &pal, W, H - strip);
     switch (app.page) {
         .world => world.view(&b),
         .alarms => alarms.view(&b),

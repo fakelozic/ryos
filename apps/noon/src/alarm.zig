@@ -7,6 +7,8 @@ const Zone = @import("zone.zig").Zone;
 /// Later than this it doesn't ring any more: the PC was off or asleep, and it is only told.
 pub const late_s = 30 * 60;
 pub const snooze_s = 10 * 60;
+/// Answered so far in the future: the PC's clock was ahead then, and has been put right.
+const ahead_s = 60;
 
 /// A short text kept in place.
 pub const Name = struct {
@@ -92,10 +94,15 @@ pub const Alarm = struct {
         if (a.snooze != 0) return if (a.snooze <= now) a.snooze else a.usualDue(zone, now);
         return a.usualDue(zone, now);
     }
+    /// What a clock that was ahead wrote doesn't silence what comes now.
+    fn answered(a: *const Alarm, now: i64) i64 {
+        return if (a.done > now + ahead_s) now - 2 * 60 else a.done;
+    }
     fn usualDue(a: *const Alarm, zone: *const Zone, now: i64) ?i64 {
+        const done = a.answered(now);
         if (a.days == 0) {
             const t = a.on_(zone, a.date).t;
-            return if (t <= now and t > a.done) t else null;
+            return if (t <= now and t > done) t else null;
         }
         const today = civil.dayOf(zone.local(now));
         for (0..9) |k| {
@@ -103,7 +110,7 @@ pub const Alarm = struct {
             if (!a.wants(day)) continue;
             const t = a.on_(zone, day).t;
             if (t > now) continue;
-            return if (t > a.done) t else null;
+            return if (t > done) t else null;
         }
         return null;
     }
@@ -186,6 +193,18 @@ test "due until it is answered, and only the last time" {
     try testing.expectEqual(t + 605, a.next(&z, t + 5).?);
     a.stop(t + 610);
     try testing.expect(!a.on);
+}
+
+test "a clock that was hours ahead when it was answered doesn't silence it" {
+    const z: Zone = .utc;
+    const seven = when(2026, 12, 23, 7, 0);
+    var a: Alarm = .{ .id = 1, .hour = 7, .min = 0, .days = 0b1111111, .done = seven + 5 * 3600 };
+    try testing.expect(a.due(&z, seven - 1) == null);
+    try testing.expectEqual(seven, a.due(&z, seven + 1).?);
+    a.stop(seven + 20);
+    try testing.expect(a.due(&z, seven + 21) == null);
+    // A clock put back by some seconds doesn't make it ring twice.
+    try testing.expect(a.due(&z, seven + 5) == null);
 }
 
 test "a night whose clocks jump over it, and one that has it twice" {

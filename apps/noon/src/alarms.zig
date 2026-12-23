@@ -149,6 +149,8 @@ fn lines(b: *Body, r: Rect, pic: *const glow.Picture, start: i64) void {
     const ui = b.ui;
     const app = b.app;
     var ends: [2][2]f32 = @splat(.{ -99, -99 });
+    var marks: [@import("state.zig").max_alarms]struct { name: @import("alarm.zig").Name, minute: u32, mid: f32, half: f32, top: f32, id: u32 } = undefined;
+    var n: usize = 0;
     for (app.state().alarms.all()) |*a| {
         const at = a.next(&app.home, app.now()) orelse continue;
         if (at - start > civil.day_s) continue;
@@ -156,9 +158,8 @@ fn lines(b: *Body, r: Rect, pic: *const glow.Picture, start: i64) void {
         look.elementN(ui, "rings", a.id);
         const line = look.onPixel(ui.info.scale, x);
         var buf: [96]u8 = undefined;
-        var bt: [16]u8 = undefined;
         const m = civil.secondOf(app.home.local(at)) / 60;
-        const words_ = std.fmt.bufPrint(&buf, "{s} {s}", .{ a.name.slice(), words.clock(m / 60, m % 60, app.twelve(), &bt) }) catch "";
+        const words_ = ringWords(app, a.name.slice(), m, &buf);
         const s = style(.strong, 12);
         const half = @min(look.wide(ui, s, words_), 240) / 2;
         const mid = std.math.clamp(x, b.x + half, b.right - half);
@@ -171,8 +172,21 @@ fn lines(b: *Body, r: Rect, pic: *const glow.Picture, start: i64) void {
         } else null;
         const top = r.y + 12 + 17 * @as(f32, @floatFromInt(row orelse 1));
         look.box(ui, .{ .x = line, .y = top + 9, .w = look.thin(ui) * 1.5, .h = r.y + r.h - pic.base + 6 - top - 9 }, .{ .fill = b.pal.hot });
-        if (row != null) _ = put(ui, s, words_, mid, top, .middle, 240, b.pal.ink);
+        if (row == null) continue;
+        // No line of another goes through it: it stands on a bit of paper.
+        marks[n] = .{ .name = a.name, .minute = m, .mid = mid, .half = half, .top = top, .id = a.id };
+        n += 1;
     }
+    for (marks[0..n]) |*k| {
+        look.elementN(ui, "ring name", k.id);
+        look.box(ui, .{ .x = k.mid - k.half - 4, .y = k.top - 8, .w = 2 * k.half + 8, .h = 16 }, .{ .fill = b.pal.bg });
+        var buf: [96]u8 = undefined;
+        _ = put(ui, style(.strong, 12), ringWords(app, k.name.slice(), k.minute, &buf), k.mid, k.top, .middle, 240, b.pal.ink);
+    }
+}
+fn ringWords(app: *const app_mod.App, name: []const u8, minute: u32, buf: []u8) []const u8 {
+    var bt: [16]u8 = undefined;
+    return std.fmt.bufPrint(buf, "{s} {s}", .{ name, words.clock(minute / 60, minute % 60, app.twelve(), &bt) }) catch "";
 }
 
 const Did = union(enum) { done, delete, day: u3 };

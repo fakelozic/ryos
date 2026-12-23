@@ -1,6 +1,6 @@
 .{
     .name = .noon,
-    .version = "0.1.0",
+    .version = "0.1.1",
     .fingerprint = 0xf159e806e0062a89,
     .minimum_zig_version = "0.17.1",
     .dependencies = .{

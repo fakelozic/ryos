@@ -20,7 +20,8 @@ const service_name = "noon.service";
 pub fn timerText(w: *Writer, s: *const State, zone: *const Zone, now: i64) Writer.Error!void {
     var any = false;
     const sec = @divFloor(now, 1000);
-    const top = "[Unit]\nDescription=Alarms and timers of the clock (written by noon)\n\n[Timer]\n";
+    // Without the limit systemd refuses the sixth change within ten seconds, and nothing rings.
+    const top = "[Unit]\nDescription=Alarms and timers of the clock (written by noon)\nStartLimitIntervalSec=0\n\n[Timer]\n";
     for (s.alarms.all()) |*a| {
         const next = a.regular(zone, sec);
         const again = a.on and a.snooze > sec;
@@ -58,7 +59,8 @@ pub fn timerText(w: *Writer, s: *const State, zone: *const Zone, now: i64) Write
     if (!any) return;
     // As exact as it can be: systemd's own idea is within a minute. After the PC was off it starts
     // once, to tell what was missed.
-    try w.writeAll("AccuracySec=20ms\nPersistent=true\n");
+    // When the clock or the time zone is set it starts too, and moves what runs.
+    try w.writeAll("AccuracySec=20ms\nPersistent=true\nOnClockChange=yes\nOnTimezoneChange=yes\n");
     if (s.wake) try w.writeAll("WakeSystem=true\n");
     try w.writeAll("\n[Install]\nWantedBy=timers.target\n");
 }
@@ -71,7 +73,7 @@ fn moment(w: *Writer, ms: i64) Writer.Error!void {
 }
 
 pub fn serviceText(w: *Writer, program: []const u8) Writer.Error!void {
-    try w.writeAll("[Unit]\nDescription=Rings for the clock's alarms and timers (written by noon)\n\n[Service]\nType=exec\nExecStart=\"");
+    try w.writeAll("[Unit]\nDescription=Rings for the clock's alarms and timers (written by noon)\nStartLimitIntervalSec=0\n\n[Service]\nType=exec\nExecStart=\"");
     for (program) |c| switch (c) {
         // What systemd would take for something else.
         '%', '$' => try w.writeAll(&.{ c, c }),
@@ -125,7 +127,11 @@ pub const Schedule = struct {
         const command = s.write(state, zone, now) catch {
             s.works = false;
             return;
-        } orelse return;
+        } orelse {
+            // As it was left when it last went well.
+            s.works = true;
+            return;
+        };
         const sh = "/bin/sh";
         s.child = spawn.spawn(sh, &.{ sh, "-c", command }, .{ .environ = s.env }) catch {
             s.works = false;
@@ -237,6 +243,7 @@ test "a line for everything that rings, and no timer for nothing" {
     try testing.expectEqualStrings(
         \\[Unit]
         \\Description=Alarms and timers of the clock (written by noon)
+        \\StartLimitIntervalSec=0
         \\
         \\[Timer]
         \\OnCalendar=Mon,Tue,Wed,Thu,Fri *-*-* 07:05:00
@@ -246,6 +253,8 @@ test "a line for everything that rings, and no timer for nothing" {
         \\OnCalendar=2027-01-15 08:01:30.500 UTC
         \\AccuracySec=20ms
         \\Persistent=true
+        \\OnClockChange=yes
+        \\OnTimezoneChange=yes
         \\WakeSystem=true
         \\
         \\[Install]

@@ -61,6 +61,9 @@ pub const scenes = [_]Scene{
     .{ .name = "alarms-switching", .page = .alarms, .run = switching },
     .{ .name = "alarms-told", .page = .alarms, .run = told },
     .{ .name = "alarms-alone", .page = .alarms, .run = alone },
+    .{ .name = "alarms-close", .page = .alarms, .run = close },
+    .{ .name = "alarms-unsaved", .page = .alarms, .size = .{ 520, 620 }, .run = unsaved },
+    .{ .name = "alarms-aside-light", .page = .alarms, .dark = false, .run = aside },
     .{ .name = "alarms-2x", .page = .alarms, .scale = .{ .per120 = 240 }, .run = edit },
     .{ .name = "timer", .page = .timer },
     .{ .name = "timer-light", .page = .timer, .dark = false },
@@ -215,6 +218,18 @@ fn told(p: *Play) !void {
 fn alone(p: *Play) !void {
     p.app.rings_closed = false;
 }
+fn close(p: *Play) !void {
+    try p.click("new0");
+    try p.type_("505");
+}
+fn unsaved(p: *Play) !void {
+    p.app.store.failed = true;
+    p.h.ui.refresh();
+}
+fn aside(p: *Play) !void {
+    p.app.store.aside = true;
+    p.h.ui.refresh();
+}
 fn timerGoing(p: *Play) !void {
     try p.click("lengtha"); // 10 minutes
     try p.click("go0");
@@ -299,7 +314,7 @@ pub fn play(gpa: std.mem.Allocator, scene: Scene, h: *Harness, fonts: *const zui
 }
 
 const cards = [_]struct { name: []const u8, card: Card, scale: zui.draw.Scale = .one, over: []const u8 = "" }{
-    .{ .name = "card-alarm", .card = .{ .painter = undefined, .big = "7:00 AM", .name = "Wake up", .later = "Snooze 10 minutes" }, .over = "later" },
+    .{ .name = "card-alarm", .card = .{ .painter = undefined, .big = "7:00 AM", .name = "Wake up", .small = "One more is waiting.", .later = "Snooze 10 minutes" }, .over = "later" },
     .{ .name = "card-timer-light", .card = .{ .painter = undefined, .light = true, .big = "Time is up", .name = "25 min timer", .later = "5 more minutes" } },
     .{ .name = "card-24-2x", .card = .{ .painter = undefined, .big = "07:00", .name = "Wake up", .later = "Snooze 10 minutes", .warm = .pink }, .scale = .{ .per120 = 240 } },
     .{ .name = "card-missed", .card = .{ .painter = undefined, .big = "7:00 AM", .name = "Wake up, and a name that is as long as a name may ever be", .small = "You missed it: the PC was off or asleep.", .stop = "OK" }, .over = "stop" },

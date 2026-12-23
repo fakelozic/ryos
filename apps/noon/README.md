@@ -23,8 +23,11 @@ files are gone too.
 - It can wake a PC that sleeps, where the PC allows it. It can't turn one on.
 - What was due more than half an hour ago doesn't ring; it is shown as missed.
 - Without systemd it rings only while the window is open, and says so.
+- When the PC's clock is set, a timer still has as long to go, and nothing that was stopped by the
+  wrong clock stays silent.
 
-Everything it keeps is in `~/.local/share/noon/clock`, a small text file.
+Everything it keeps is in `~/.local/share/noon/clock`, a small text file. If that can't be read, it is
+kept as `clock.unread` and never written over.
 
 ## Where things come from
 

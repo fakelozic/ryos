@@ -12,6 +12,7 @@ const dark_mod = @import("dark.zig");
 const fonts_mod = @import("fonts.zig");
 const ring = @import("ring.zig");
 const Schedule = @import("schedule.zig").Schedule;
+const Moment = @import("moment.zig").Moment;
 
 const text = zui.text;
 const draw = zui.draw;
@@ -28,6 +29,13 @@ pub const std_options: std.Options = .{ .signal_stack_size = zui.os.signal_stack
 
 /// How far one notch of the wheel moves a page.
 const wheel_step: f32 = 60;
+/// systemd is told once nothing was changed for so long.
+const settle_ns = 400 * std.time.ns_per_ms;
+/// So long it has to start what is due. Then the window does.
+const patience_ns = 1500 * std.time.ns_per_ms;
+/// What went wrong is tried again.
+const again_save_ns = 5 * std.time.ns_per_s;
+const again_plan_ns = 60 * std.time.ns_per_s;
 /// The most of a paste that is looked at.
 const most_pasted = 1 << 16;
 
@@ -49,9 +57,16 @@ const Main = struct {
     dark: dark_mod.Watch,
     dark_slot: ?usize = null,
     notify_slot: ?usize = null,
-    /// Tells when the PC's clock is set, or it wakes up.
-    clock_fd: sys.fd_t = -1,
-    clock_slot: ?usize = null,
+    /// Tells when something is due, the PC's clock is set, or it wakes up.
+    moment: Moment = .{},
+    moment_slot: ?usize = null,
+    /// When systemd is told of the changes.
+    tell_at: ?u64 = null,
+    plan_again: ?u64 = null,
+    save_again: ?u64 = null,
+    /// When the window starts the ringing itself, and how often it did.
+    ring_at: ?u64 = null,
+    rung: u8 = 0,
     /// `noon --ring` or `--try`, started from here.
     child: ?spawn.pid_t = null,
     late_fonts: text.desktop.Late = .{},
@@ -212,13 +227,25 @@ const Main = struct {
     fn plan(m: *Main, loop: *surface.Loop) !void {
         const app = m.app;
         const s = &m.schedule;
-        if (m.schedule_slot) |i| if (loop.ready(i) != 0 and s.reap()) {
-            app.rings_changed = true;
-        };
+        if (m.schedule_slot) |i| if (loop.ready(i) != 0 and s.reap()) s.update(app.state(), &app.home, app.wall);
+        const now = sys.monoNs();
+        if (!s.works and s.child == null) {
+            // It may have been busy, or only just started.
+            if (m.plan_again) |t| {
+                if (now >= t) app.rings_changed = true;
+            } else m.plan_again = now + again_plan_ns;
+        } else m.plan_again = null;
         if (app.rings_changed) {
             app.rings_changed = false;
-            s.update(app.state(), &app.home, app.wall);
+            m.plan_again = null;
+            m.tell_at = now + settle_ns;
         }
+        if (m.tell_at) |t| if (now >= t) {
+            m.tell_at = null;
+            s.update(app.state(), &app.home, app.wall);
+        };
+        loop.wakeAt(m.tell_at);
+        loop.wakeAt(m.plan_again);
         if (m.schedule_slot) |i| loop.remove(i);
         m.schedule_slot = if (s.child_fd >= 0) try loop.add(s.child_fd, POLL.IN) else null;
         if (s.child == null and (app.rings_closed != s.works or app.can_wake == s.no_wake)) {
@@ -226,19 +253,22 @@ const Main = struct {
             app.can_wake = !s.no_wake;
             m.ui.refresh();
         }
-        if (s.works) return;
-        // Nobody else does it: from here then, while the window is open.
-        var at: ?i64 = if (app.next()) |n| n.at * 1000 else null;
-        const end = app.state().timer.end;
-        if (end != 0) at = @min(at orelse end, end);
-        const missing = for (app.state().alarms.all()) |*a| {
-            if (a.due(&app.home, app.now()) != null) break true;
-        } else false;
-        if (missing or app.state().timer.due(app.wall)) {
-            m.startRing("--ring");
-            loop.wakeAt(sys.monoNs() + std.time.ns_per_s);
+        // What is due and wasn't rung is rung from here: systemd may know nothing of it, or have
+        // been told a moment too late.
+        if (!app.anyDue()) {
+            m.ring_at = null;
+            m.rung = 0;
+            return m.moment.arm(app.nextAt());
         }
-        if (at) |t| if (t > app.wall) loop.wakeAt(sys.monoNs() + @as(u64, @intCast(t - app.wall + 1)) * std.time.ns_per_ms);
+        const at = m.ring_at orelse if (s.works) now + patience_ns else now;
+        m.ring_at = at;
+        if (m.rung == 2) return;
+        if (now >= at) {
+            m.startRing("--ring");
+            m.rung += 1;
+            m.ring_at = now + 30 * std.time.ns_per_s;
+        }
+        loop.wakeAt(m.ring_at);
     }
 
     pub fn update(m: *Main, loop: *surface.Loop) !void {
@@ -251,10 +281,22 @@ const Main = struct {
             m.ui.refresh();
         };
         if (m.notify_slot) |i| if (loop.ready(i) != 0 and app.heard()) m.ui.refresh();
-        if (m.clock_slot) |i| if (loop.ready(i) != 0) {
-            m.watchClock();
+        if (m.moment_slot) |i| if (loop.ready(i) != 0 and m.moment.heard()) {
+            // If the clock was set, what runs moves with it.
+            const ahead = app.state().ahead;
+            _ = app.begin();
+            app.end(app.state().ahead != ahead);
             m.ui.refresh();
         };
+        if (!app.store.failed) m.save_again = null else if (m.save_again) |t| {
+            if (now >= t) {
+                m.save_again = null;
+                _ = app.begin();
+                app.end(true);
+                m.ui.refresh();
+            }
+        } else m.save_again = now + again_save_ns;
+        loop.wakeAt(m.save_again);
         if (loop.ready(m.clipboard_slot) != 0) m.clipboard.step(now);
         if (m.late_fonts.count > 0) _ = m.late_fonts.reap();
         while (m.seat.repeat(now)) |event| try m.take(event);
@@ -308,14 +350,6 @@ const Main = struct {
         loop.wakeAt(m.clipboard.deadline());
         // Nobody sees a hidden window tick.
         if (!m.window.states.suspended) if (m.ui.deadline()) |t| if (t > now) loop.wakeAt(t);
-    }
-
-    /// Arms `clock_fd` for a time that never comes, but for a clock that is set before it.
-    fn watchClock(m: *Main) void {
-        var buf: [8]u8 = undefined;
-        _ = sys.read(m.clock_fd, &buf) catch {};
-        const far: linux.itimerspec = .{ .it_interval = .{ .sec = 0, .nsec = 0 }, .it_value = .{ .sec = 1 << 36, .nsec = 0 } };
-        _ = linux.timerfd_settime(m.clock_fd, .{ .ABSTIME = true, .CANCEL_ON_SET = true }, &far, null);
     }
 };
 
@@ -395,17 +429,18 @@ pub fn main(init: std.process.Init.Minimal) !void {
     if (m.dark.fd >= 0) m.dark_slot = try loop.add(m.dark.fd, POLL.IN);
     app.store.listen();
     if (app.store.notify >= 0) m.notify_slot = try loop.add(app.store.notify, POLL.IN);
-    if (sys.check(linux.timerfd_create(.REALTIME, .{ .CLOEXEC = true, .NONBLOCK = true }))) |fd| {
-        m.clock_fd = @intCast(fd);
-        m.watchClock();
-        m.clock_slot = try loop.add(m.clock_fd, POLL.IN);
-    } else |_| {}
+    m.moment = .init();
+    defer m.moment.deinit();
+    if (m.moment.fd >= 0) m.moment_slot = try loop.add(m.moment.fd, POLL.IN);
     try loop.run(&m);
     // What was typed last still gets its name, and systemd its times.
     app.wall = wallMs();
     app.closeEdit();
-    m.schedule.again = m.schedule.again or app.rings_changed;
+    m.schedule.again = m.schedule.again or app.rings_changed or m.tell_at != null or !m.schedule.works;
     m.schedule.finish(app.state(), &app.home, app.wall);
+    // It came due while that went on, and nobody else will ring it.
+    app.wall = wallMs();
+    if (app.anyDue() and m.rung == 0) m.startRing("--ring");
 }
 
 test {
@@ -414,6 +449,7 @@ test {
     _ = @import("alarm.zig");
     _ = @import("state.zig");
     _ = @import("schedule.zig");
+    _ = @import("moment.zig");
     _ = @import("sun.zig");
     _ = @import("cities.zig");
     _ = @import("sound.zig");
