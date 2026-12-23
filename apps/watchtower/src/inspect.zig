@@ -421,8 +421,8 @@ const Body = struct {
             b.y += 3;
             b.line("Protocol", app.fmt("{s} · {s}", .{ if (l.udp) "UDP" else "TCP", l.state.words() }));
             b.y -= 2;
-            b.place("Local", l.local, l.inode);
-            if (l.remote.len > 0) b.place("Remote", l.remote, l.inode);
+            b.place("Local", l.local, l.key());
+            if (l.remote.len > 0) b.place("Remote", l.remote, l.key());
             b.y = y + high;
         }
         if (d.more_links > 0) {

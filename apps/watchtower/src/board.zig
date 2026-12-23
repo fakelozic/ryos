@@ -241,7 +241,7 @@ pub const Board = struct {
             if (facts.line(buf, "{s}/block/{s}/queue/scheduler", .{ b.roots.sys, d })) |t| {
                 // "none [mq-deadline] kyber": the one in brackets.
                 const from = if (std.mem.findScalar(u8, t, '[')) |i| i + 1 else 0;
-                h.scheduler = try a.dupe(u8, t[from .. std.mem.findScalar(u8, t, ']') orelse t.len]);
+                h.scheduler = try a.dupe(u8, t[from .. std.mem.findScalarPos(u8, t, from, ']') orelse t.len]);
             }
             if (facts.line(buf, "{s}/block/{s}/inflight", .{ b.roots.sys, d })) |t| {
                 var n: u32 = 0;
@@ -477,13 +477,15 @@ pub const Board = struct {
     /// process: only done when there is a new one.
     fn talks(b: *Board, a: Allocator, buf: []u8, d: *detail.Detail, pids: []const u32, other: ?detail.Other) error{OutOfMemory}!void {
         var all: std.ArrayList(detail.Connection) = .empty;
+        // Linux may tell of one twice when the table changes while it is read.
+        var told: std.AutoHashMapUnmanaged(u64, void) = .empty;
         for ([_][]const u8{ "tcp", "tcp6", "udp", "udp6" }) |table| {
             var lines = detail.Lines.of(buf, "{s}/net/{s}", .{ b.roots.proc, table }) orelse continue;
             defer lines.close();
             while (lines.next()) |l| {
                 const c = detail.connection(l, table[0] == 'u') orelse continue;
                 if (c.state != .established or c.remote.port == 0 or c.remote.isHere()) continue;
-                if (all.items.len < 4000) try all.append(a, c);
+                if (all.items.len < 4000 and !(try told.getOrPut(a, c.inode)).found_existing) try all.append(a, c);
             }
         }
         var new = false;
@@ -500,8 +502,8 @@ pub const Board = struct {
             for (pids) |pid| detail.ownersIn(b.roots.proc, pid, &want);
             for (all.items) |c| try b.owners.put(b.gpa, c.inode, want.get(c.inode).?);
         }
-        if (helped) if (other.?.ask(a, pids, .sockets)) |told| {
-            for (told.links) |l| if (b.owners.getPtr(l.inode)) |o| {
+        if (helped) if (other.?.ask(a, pids, .sockets)) |seen| {
+            for (seen.links) |l| if (b.owners.getPtr(l.inode)) |o| {
                 o.* = l.pid;
             };
         };
@@ -827,6 +829,8 @@ test "numbers near the end of what a computer counts to, and words that are none
     try f.put("sys/block/disk0p2/size", "9\n");
     try f.put("sys/block/disk0p2/device/hwmon3/temp1_input", "2147483647\n");
     try testing.expect(std.math.isNan((try f.board.disk(a)).drives[0].heat));
+    try f.put("sys/block/disk0p2/queue/scheduler", "none] [kyber]\n");
+    try testing.expectEqualStrings("kyber", (try f.board.disk(a)).scheduler);
 }
 
 test "network: the counters, and whose the connections are" {

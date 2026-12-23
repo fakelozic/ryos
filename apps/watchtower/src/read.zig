@@ -291,7 +291,7 @@ pub const Sampler = struct {
         if (try s.whole("{s}/stat", .{s.options.proc})) |t| try s.processor(t, out, a, first);
         if (slurp(&buf, "{s}/meminfo", .{s.options.proc})) |t| {
             const all = field(t, "MemTotal:");
-            s.machine.memory = gbOf(all);
+            if (all > 0) s.machine.memory = gbOf(all);
             if (s.machine.installed == 0) s.machine.installed = installed(s.machine.memory);
             s.machine.swap = gbOf(field(t, "SwapTotal:"));
             out.fact(.mem).* = gbOf(all -| field(t, "MemAvailable:"));
@@ -676,10 +676,8 @@ pub const Sampler = struct {
                 _ = w.next();
                 const resident = std.fmt.parseInt(u64, w.next() orelse "0", 10) catch 0;
                 const shared = std.fmt.parseInt(u64, w.next() orelse "0", 10) catch 0;
-                // Nobody has more than there is.
-                const most = if (s.machine.memory > 0) s.machine.memory else std.math.inf(f32);
-                p.mem = @min(most, @as(f32, @floatCast(@as(f64, @floatFromInt(resident -| shared)) * s.page / gib)));
-                p.rss = @min(most, @as(f32, @floatCast(@as(f64, @floatFromInt(resident)) * s.page / gib)));
+                p.mem = @floatCast(@as(f64, @floatFromInt(resident -| shared)) * s.page / gib);
+                p.rss = @floatCast(@as(f64, @floatFromInt(resident)) * s.page / gib);
             }
             if (!p.foreign and !p.closed) {
                 if (slurp(buf, "{s}/{d}/io", .{ proc, pid })) |t| {
@@ -716,8 +714,10 @@ pub const Sampler = struct {
                 p.wrote = r.wrote;
             } else p.told = false;
         }
-        v[@backingInt(Part.mem)] = p.mem;
-        extra.rss = p.rss;
+        // Nobody has more than there is.
+        const most = if (s.machine.memory > 0) s.machine.memory else std.math.inf(f32);
+        v[@backingInt(Part.mem)] = @min(most, p.mem);
+        extra.rss = if (std.math.isNan(p.rss)) nan else @min(most, p.rss);
         if (s.extras.load(.monotonic)) s.more(pid, buf, foreign, &extra);
         // Asleep just now, but it did something in this second.
         const state: model.State = switch (st.state) {

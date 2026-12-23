@@ -132,6 +132,15 @@ pub const Link = struct {
     /// Whose it is; one of them when several share it.
     pid: u32 = 0,
 
+    /// No other one's in a look.
+    pub fn key(l: *const Link) u64 {
+        var h: std.hash.Wyhash = .init(l.inode);
+        h.update(l.local);
+        h.update(" ");
+        h.update(l.remote);
+        return h.final();
+    }
+
     pub const State = enum {
         established,
         connecting,
@@ -420,7 +429,18 @@ const Reader = struct {
                 return std.mem.lessThan(u8, x, y);
             }
         }.before);
-        r.d.links = list.items;
+        // Linux may tell of one twice when the table changes while it is read.
+        var n: usize = 0;
+        for (list.items) |l| {
+            var i = n;
+            while (i > 0 and list.items[i - 1].inode == l.inode) : (i -= 1) {
+                if (list.items[i - 1].key() == l.key()) break;
+            } else i = 0;
+            if (i > 0) continue;
+            list.items[n] = l;
+            n += 1;
+        }
+        r.d.links = list.items[0..n];
         r.d.unix_names = names.items;
     }
 
@@ -1271,6 +1291,19 @@ test "sockets: both kinds of address, and only the process's own" {
     try testing.expectEqualStrings("/run/made-up/a bus", d.unix_names[0]);
     d = try f.look(&.{ 60, 61 }, .sockets);
     try testing.expectEqual(want.len + 1, d.links.len);
+}
+
+test "a connection that Linux tells of twice is one" {
+    var f: Fake = try .make("watchtower-detail-9");
+    defer f.deinit();
+    try f.link("proc/30/fd/3", "socket:[500]");
+    try f.link("proc/30/fd/4", "socket:[501]");
+    const rest = " 00000000:00000000 00:00000000 00000000  1000        0 ";
+    const one = "   0: 070200C0:C350 010200C0:01BB 01" ++ rest ++ "500 1\n";
+    try f.put("proc/30/net/tcp", "  sl  local\n" ++ one ++ "   1: 070200C0:C351 010200C0:01BB 01" ++ rest ++ "501 1\n" ++ one);
+    const d = try f.look(&.{30}, .sockets);
+    try testing.expectEqual(@as(usize, 2), d.links.len);
+    try testing.expect(d.links[0].inode == 500 and d.links[1].inode == 501);
 }
 
 test "a long table is read through a small buffer" {
