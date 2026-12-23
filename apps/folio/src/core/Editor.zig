@@ -2418,12 +2418,13 @@ fn searchTyped(e: *Editor, forward: bool) !void {
 fn execute(e: *Editor, typed_line: []const u8) Effect {
     const cmd = std.mem.trimStart(u8, std.mem.trim(u8, typed_line, " \t"), ": \t");
     if (cmd.len == 0) return .none;
-    if (std.fmt.parseInt(usize, cmd, 10)) |n| {
-        // `:12` goes to line 12.
+    if (std.mem.findNone(u8, cmd, "0123456789") == null) {
+        // `:12` goes to line 12, one past the end to the last.
+        const n = std.fmt.parseInt(usize, cmd, 10) catch std.math.maxInt(usize);
         e.cursor = e.firstText(@min(@max(n, 1), e.doc.lineCount()) - 1);
         e.forget();
         return .none;
-    } else |_| {}
+    }
     var name_end: usize = 0;
     while (name_end < cmd.len and std.ascii.isAlphabetic(cmd[name_end])) name_end += 1;
     const name = cmd[0..name_end];

@@ -515,7 +515,7 @@ fn look(r: *Recovery, path: sys.Path) !?Found {
         n += got;
     }
     const h = Header.parse(buf[0..n]) catch return null;
-    if (st.size != h.end + h.size) return null;
+    if (st.size < h.end or st.size - h.end != h.size) return null;
     const file = try escape.unescape(r.gpa, h.path);
     errdefer r.gpa.free(file);
     return .{ .copy = try r.gpa.dupe(u8, path.slice()), .path = file, .hash = h.hash, .size = h.size, .time = print.mtime_ns };
@@ -793,6 +793,7 @@ test "damaged copies and odd names in the folder are left out" {
         .{ "5.copy", "folio recovery 1\npath /\nsize 99999999999999999999999\nhash 0\n\n" },
         .{ "6.copy", good[0 .. good.len - 3] ++ "abd" },
         .{ "7.txt", "?" },
+        .{ "8.copy", "folio recovery 1\npath /\nsize 18446744073709551615\nhash 0\n\nabc" },
     };
     for (files) |f| {
         var buf: [100]u8 = undefined;

@@ -585,3 +585,17 @@ test "a task made on a new line keeps the indent the line got" {
     try testing.expectEqualStrings("- a\n    - [ ] b\n    \nc\n", f.text());
     try testing.expectEqual(20, e.cursor);
 }
+
+test "a number is a line, however big, and nothing else is" {
+    var f: Fixture = try .init("a\nb\nc");
+    defer f.deinit();
+    const e = &f.ed;
+    // Vim's "one line on" isn't here, so it must not mean "line 1".
+    const lines = [_]struct { []const u8, usize }{ .{ ":2", 2 }, .{ ":99999999999999999999999", 4 }, .{ ":+1", 4 }, .{ ":1_0", 4 }, .{ ":-1", 4 } };
+    for (lines, 0..) |l, i| {
+        _ = try e.input(.{ .text = l[0] });
+        _ = try e.input(.named(.enter));
+        try testing.expectEqual(l[1], e.cursor);
+        try testing.expectEqual(i > 1, e.message.kind == .err);
+    }
+}
