@@ -5,6 +5,7 @@
 const std = @import("std");
 const zui = @import("zui");
 const facts = @import("facts.zig");
+const tidy = @import("tidy.zig").tidy;
 const sys = zui.os.sys;
 const linux = std.os.linux;
 
@@ -86,6 +87,7 @@ pub const Sockets = struct {
             u.up +|= m.up;
         }
         for (gone.items) |i| _ = s.known.remove(i);
+        tidy(&s.known, std.hash_map.AutoContext(u32){});
         return out.items;
     }
 

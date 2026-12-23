@@ -513,6 +513,7 @@ test {
     _ = @import("scenes.zig");
     _ = @import("facts.zig");
     _ = @import("net.zig");
+    _ = @import("tidy.zig");
     _ = @import("gpu.zig");
     _ = @import("columns.zig");
     _ = @import("detail.zig");

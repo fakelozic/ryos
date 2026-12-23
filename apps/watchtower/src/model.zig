@@ -4,6 +4,7 @@
 
 const std = @import("std");
 const read = @import("read.zig");
+const tidy = @import("tidy.zig").tidy;
 
 /// Seconds kept: an hour, and a little to hold a picture still in.
 pub const keep = 3720;
@@ -516,6 +517,8 @@ pub const Model = struct {
                 } else n += 1;
             }
         }
+        tidy(&m.byNo, std.hash_map.AutoContext(u32){});
+        tidy(&m.ids, std.hash_map.AutoContext(u64){});
     }
 
     fn has(m: *const Model, app: *const Item) bool {
@@ -695,4 +698,7 @@ test "a build that starts thousands of processes doesn't fill the memory" {
     }
     try testing.expect(m.procs.items.len < 4300);
     try testing.expectEqual(m.procs.items.len + 1, m.byNo.count());
+    // Nor does finding one of them take longer and longer.
+    const marks = @import("tidy.zig").marks;
+    try testing.expect(marks(&m.byNo) <= m.byNo.capacity() / 4 and marks(&m.ids) <= m.ids.capacity() / 4);
 }

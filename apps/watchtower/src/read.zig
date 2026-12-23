@@ -12,6 +12,7 @@ const facts = @import("facts.zig");
 const net = @import("net.zig");
 const Keeper = @import("keeper.zig").Keeper;
 const model = @import("model.zig");
+const tidy = @import("tidy.zig").tidy;
 const Part = model.Part;
 const Fact = model.Fact;
 const sys = zui.os.sys;
@@ -593,6 +594,9 @@ pub const Sampler = struct {
         var threads = s.kernel.iterator();
         while (threads.next()) |e| if (e.value_ptr.* != s.round) try gone.append(a, e.key_ptr.*);
         for (gone.items) |pid| _ = s.kernel.remove(@intCast(pid));
+        tidy(&s.stats, std.hash_map.AutoContext(u32){});
+        tidy(&s.procs, std.hash_map.AutoContext(u64){});
+        tidy(&s.kernel, std.hash_map.AutoContext(u32){});
     }
 
     const One = struct { id: u64, st: Stat, state: model.State, seen: *const Seen, v: Values, extra: Extra };
@@ -927,6 +931,7 @@ pub const Sampler = struct {
             p.unit = "";
         };
         for (gone.items) |g| if (s.units.fetchRemove(g)) |u| s.gpa.free(u.key);
+        tidy(&s.units, std.hash_map.StringContext{});
 
         // The rest: Linux itself, its services, and what is too small for a name.
         const back = &list[background];
@@ -1464,6 +1469,9 @@ test "apps and groups that come and go leave nothing behind" {
         most = @max(most, p.s.known.items.len);
     }
     try testing.expect(most <= 5 and p.s.units.count() <= 2);
+    const marks = @import("tidy.zig").marks;
+    try testing.expect(marks(&p.s.units) <= p.s.units.capacity() / 4);
+    try testing.expect(marks(&p.s.procs) <= p.s.procs.capacity() / 4 and marks(&p.s.stats) <= p.s.stats.capacity() / 4);
     // What is kept for good hasn't grown: only the PC's own names.
     try testing.expect(p.s.kept.queryCapacity() < 8192);
 }
