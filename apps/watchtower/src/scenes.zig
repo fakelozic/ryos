@@ -4,6 +4,8 @@
 const std = @import("std");
 const zui = @import("zui");
 const view_mod = @import("view.zig");
+/// Where a page starts: under the bar.
+const top: f32 = view_mod.bar_height;
 const app_mod = @import("app.zig");
 const read = @import("read.zig");
 const model_mod = @import("model.zig");
@@ -550,7 +552,7 @@ fn hardware(p: *Play, n: f32) !void {
         p.app.scrolls.getPtr(.hardware).at = 0;
         p.h.ui.refresh();
         try p.frame();
-        try p.click(p.width() / 5 * (n + 0.5), 205);
+        try p.click(p.width() / 5 * (n + 0.5), top + 148);
     }
     try p.second();
     try p.second();
@@ -595,17 +597,17 @@ fn hardwareBare(p: *Play) !void {
     try hardware(p, 0);
 }
 fn hover(p: *Play) !void {
-    p.h.move(420, 250);
+    p.h.move(420, top + 193);
     try p.frame();
     try p.second();
     try p.second();
 }
 fn hoverLeft(p: *Play) !void {
-    p.h.move(860, 250);
+    p.h.move(860, top + 193);
     try p.frame();
 }
 fn pin(p: *Play) !void {
-    try p.click(500, 250);
+    try p.click(500, top + 193);
     away(p);
 }
 fn pinkTree(p: *Play) !void {
@@ -652,14 +654,14 @@ fn askForce(p: *Play) !void {
 }
 fn menuRange(p: *Play) !void {
     p.app.menu = .range;
-    p.h.move(850, 200);
+    p.h.move(850, top + 143);
 }
 fn menuColumns(p: *Play) !void {
     p.app.menu = .columns;
     away(p);
 }
 fn menuMore(p: *Play) !void {
-    try p.click(p.width() - view_mod.edgeOf(p.width()) + 5 - 15, 28);
+    try p.click(p.width() - view_mod.edgeOf(p.width()) + 5 - 15, top / 2);
 }
 fn menuColours(p: *Play) !void {
     p.app.menu = .style;
@@ -1073,14 +1075,14 @@ test "pointing at the picture holds it still, and it goes on after" {
     var r: Rig = .{};
     try r.start(.{ .name = "t" });
     defer r.deinit();
-    r.h.move(400, 250);
+    r.h.move(400, top + 193);
     try r.p.frame();
     const paints = r.app.paints;
     const held = r.app.held.?;
     for (0..5) |_| try r.p.second();
     try testing.expectEqual(held, r.app.held.?);
     try testing.expectEqual(paints, r.app.paints);
-    r.h.move(400, 60);
+    r.h.move(400, top + 3);
     try r.p.frame();
     try r.p.frame();
     try testing.expectEqual(@as(?u64, null), r.app.held);
@@ -1581,7 +1583,7 @@ test "hardware opens by its name and by Details, scrolls, and leads back" {
     // Another of the five starts at its top; one second gone by asks for nothing.
     app.key(.down);
     try p.frame();
-    try p.click(p.width() / 5 * 3.5, 205 - 60);
+    try p.click(p.width() / 5 * 3.5, top + 88);
     try testing.expectEqual(model_mod.Metric.disk, app.metric);
     try testing.expectEqual(@as(f32, 0), s.at);
     try testing.expectEqual(detail.Part.disk, app.wants().?.part);
@@ -1598,11 +1600,11 @@ test "hardware opens by its name and by Details, scrolls, and leads back" {
     try testing.expect(app.dialog == null);
     // Back by the button.
     try p.second();
-    try p.click(p.width() - view_mod.edgeOf(p.width()) - 40, 102);
+    try p.click(p.width() - view_mod.edgeOf(p.width()) - 40, top + 45);
     try testing.expectEqual(app_mod.Page.activity, app.page);
     try testing.expect(app.wants() == null);
     // By its name, and back by Escape.
-    try p.click(195, 28);
+    try p.click(195, top / 2);
     try testing.expectEqual(app_mod.Page.hardware, app.page);
     app.key(.escape);
     try testing.expectEqual(app_mod.Page.activity, app.page);
@@ -1614,26 +1616,26 @@ test "hardware: an address is copied, a locked number and the stalls lead on" {
     defer r.deinit();
     const p = &r.p;
     const app = &r.app;
-    try p.click(p.width() - 100, 490);
+    try p.click(p.width() - 100, top + 433);
     try testing.expect(app.clip_asked);
     try testing.expectEqualStrings("192.0.2.80:443", app.clip.items);
     // The connection of another user.
-    try p.click(p.width() - 90, 602);
+    try p.click(p.width() - 90, top + 545);
     try testing.expect(app.unlock_asked);
     app.unlock_asked = false;
     app.key(.home);
     app.setMetric(.cpu);
     p.h.ui.refresh();
     try p.frame();
-    try p.click(690, 390);
+    try p.click(690, top + 333);
     try testing.expect(app.dialog != null and app.dialog.? == .unlock);
     app.key(.escape);
     app.setRights(.on);
     p.h.ui.refresh();
     try p.frame();
-    try p.click(690, 390);
+    try p.click(690, top + 333);
     try testing.expect(app.dialog == null);
-    try p.click(870, 912);
+    try p.click(870, top + 855);
     try testing.expect(app.dialog != null and app.dialog.? == .pressure);
 }
 
@@ -1787,10 +1789,10 @@ test "the menus: a press beside one only closes it, and the columns stay to pick
     var r: Rig = .{};
     try r.start(.{ .name = "t", .seconds = 8 });
     defer r.deinit();
-    try r.p.click(r.p.width() - 60, 93);
+    try r.p.click(r.p.width() - 60, top + 36);
     try testing.expect(r.app.menu.? == .range);
     // The third range.
-    try r.p.click(r.p.width() - 120, 113 + 5 + 27 + 33 * 2.5);
+    try r.p.click(r.p.width() - 120, top + 56 + 5 + 27 + 33 * 2.5);
     try testing.expectEqual(app_mod.Range.quarter, r.app.range);
     try testing.expect(r.app.menu == null);
 
@@ -2284,7 +2286,7 @@ test "services: the search, the wheel and the keys, and a second gone by" {
     try testing.expect(app.wheel(300, 400, 0, 60));
     try testing.expectEqual(@as(f32, 60), s.at);
     // Over the titles the wheel does nothing: only the rows move.
-    try testing.expect(!app.wheel(300, 100, 0, 60));
+    try testing.expect(!app.wheel(300, top + 43, 0, 60));
     app.key(.end);
     r.h.ui.refresh();
     try r.p.frame();

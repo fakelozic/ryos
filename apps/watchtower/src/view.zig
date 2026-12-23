@@ -21,7 +21,8 @@ const style = look.style;
 pub const start_size: [2]u32 = .{ 980, 1000 };
 pub const min_size: [2]u32 = .{ 620, 680 };
 
-pub const bar_height = 57;
+/// The same in every app: the window's buttons will go here.
+pub const bar_height = 36;
 
 /// The room at the sides.
 pub fn edgeOf(W: f32) f32 {
@@ -65,13 +66,13 @@ fn bar(ui: *Ui, app: *App, pal: *const Pal, W: f32) void {
     const mid: f32 = bar_height / 2;
     look.element(ui, "bar");
     look.hair(ui, 0, bar_height - 1, W, pal.hair);
-    brand(ui, app, .{ .x = edge, .y = 12, .w = 32, .h = 32 });
-    var x = edge + 32 + 18;
+    brand(ui, app, .{ .x = edge, .y = 7, .w = 22, .h = 22 });
+    var x = edge + 22 + 14;
     for (std.enums.values(app_mod.Page)) |p| {
         const s = style(.medium, 13);
         const pad: f32 = if (W < 700) 7 else if (W < 805) 9 else 11;
         const w = @ceil(look.wide(ui, s, p.title())) + 2 * pad;
-        const r: Rect = .{ .x = x, .y = mid - 15.5, .w = w, .h = 31 };
+        const r: Rect = .{ .x = x, .y = mid - 14, .w = w, .h = 28 };
         const h = look.press(ui, pal, p.title(), r, 6);
         if (h.hit) {
             app.goTo(p);
@@ -83,17 +84,17 @@ fn bar(ui: *Ui, app: *App, pal: *const Pal, W: f32) void {
         x += w + 4;
     }
     const at = W - edge - 31;
-    const more: Rect = .{ .x = at, .y = mid - 15.5, .w = 31, .h = 31 };
+    const more: Rect = .{ .x = at, .y = mid - 14, .w = 31, .h = 28 };
     const m = look.press(ui, pal, "Options", more, 6);
     if (m.hit) app.menu = if (app.menu != null and app.menu.? == .more) null else .more;
     look.symbol(ui, .more, at + 6, mid, 19, if (m.over) pal.ink else pal.sub);
 
-    const theme: Rect = .{ .x = at - 35, .y = mid - 15.5, .w = 31, .h = 31 };
+    const theme: Rect = .{ .x = at - 35, .y = mid - 14, .w = 31, .h = 28 };
     const t = look.press(ui, pal, "Light or dark", theme, 6);
     if (t.hit) app.turnLook();
     look.symbol(ui, if (pal.light) .moon else .sun, theme.x + 6.5, mid, 18, if (t.over) pal.ink else pal.sub);
 
-    const colours: Rect = .{ .x = at - 70, .y = mid - 15.5, .w = 31, .h = 31 };
+    const colours: Rect = .{ .x = at - 70, .y = mid - 14, .w = 31, .h = 28 };
     const c = look.press(ui, pal, "Colours", colours, 6);
     if (c.hit) app.menu = if (app.menu != null and app.menu.? == .style) null else .style;
     look.swatch(ui, colours.x + 15.5, mid, 9, app.settings.warm);

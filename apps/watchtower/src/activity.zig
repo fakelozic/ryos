@@ -10,6 +10,8 @@ const words = @import("words.zig");
 const table = @import("table.zig");
 const metrics = @import("metrics.zig");
 const edgeOf = @import("view.zig").edgeOf;
+/// Where the page starts.
+const top: f32 = @import("view.zig").bar_height;
 
 const draw = zui.draw;
 const Ui = zui.Ui;
@@ -39,7 +41,7 @@ pub fn view(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
     const edge = edgeOf(W);
     // A low window keeps room for the list.
     const high = @round(@min(std.math.clamp(W * 0.3, 232, 280), @max(130, H - 640)));
-    const chart: Rect = .{ .x = 0, .y = 140, .w = W, .h = high };
+    const chart: Rect = .{ .x = 0, .y = top + 83, .w = W, .h = high };
     const y = chart.bottom();
 
     // The five first: what they change shows in this frame.
@@ -68,36 +70,36 @@ fn heading(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, W: f32
         .net => "Network traffic",
     };
     const big: zui.text.Style = .{ .face = look.Face.title.id(), .size = 22, .spacing = -0.62 };
-    const tw = put(ui, big, title, edge, 90, .left, null, pal.ink);
+    const tw = put(ui, big, title, edge, top + 33, .left, null, pal.ink);
 
     // Live or not, and how much is shown.
     const range = app.range.words();
     const small = style(.medium, 12.5);
     const rw = @ceil(look.wide(ui, small, range)) + 14 + 5 + 12;
-    const r: Rect = .{ .x = W - edge - rw + 6, .y = 78, .w = rw, .h = 30 };
+    const r: Rect = .{ .x = W - edge - rw + 6, .y = top + 21, .w = rw, .h = 30 };
     const p = look.press(ui, pal, "range", r, 6);
     if (p.hit) app.menu = if (app.menu != null and app.menu.? == .range) null else .range;
-    _ = put(ui, small, range, r.x + 6, 93, .left, null, if (p.over) pal.ink else pal.txt);
-    look.symbol(ui, .down, r.right() - 6 - 14, 93, 14, if (p.over) pal.ink else pal.txt);
-    look.box(ui, .{ .x = r.x - 12, .y = 86, .w = look.thin(ui), .h = 15 }, .{ .fill = pal.hair });
+    _ = put(ui, small, range, r.x + 6, top + 36, .left, null, if (p.over) pal.ink else pal.txt);
+    look.symbol(ui, .down, r.right() - 6 - 14, top + 36, 14, if (p.over) pal.ink else pal.txt);
+    look.box(ui, .{ .x = r.x - 12, .y = top + 29, .w = look.thin(ui), .h = 15 }, .{ .fill = pal.hair });
     const live = app.pin == null;
     const say = if (live) "Live" else "Go live";
     const lw = @ceil(look.wide(ui, small, say)) + 16 + 7 + if (live) @as(f32, 26) else 13;
-    const lr: Rect = .{ .x = r.x - 23 - lw, .y = 78, .w = lw, .h = 30 };
+    const lr: Rect = .{ .x = r.x - 23 - lw, .y = top + 21, .w = lw, .h = 30 };
     const l = look.press(ui, pal, "live", lr, 6);
     if (l.hit) app.key(.space);
     if (live) {
-        look.circle(ui, lr.x + 11, 93, 6, pal.good.withAlpha(0.12));
-        look.circle(ui, lr.x + 11, 93, 3, pal.good);
-        _ = put(ui, small, say, lr.x + 21, 93, .left, null, if (l.over) pal.ink else pal.txt);
-        look.symbol(ui, .pause, lr.right() - 8 - 13, 93, 13, if (l.over) pal.ink else pal.txt);
+        look.circle(ui, lr.x + 11, top + 36, 6, pal.good.withAlpha(0.12));
+        look.circle(ui, lr.x + 11, top + 36, 3, pal.good);
+        _ = put(ui, small, say, lr.x + 21, top + 36, .left, null, if (l.over) pal.ink else pal.txt);
+        look.symbol(ui, .pause, lr.right() - 8 - 13, top + 36, 13, if (l.over) pal.ink else pal.txt);
     } else {
         look.box(ui, lr, .{ .radius = 6, .fill = pal.sel });
-        look.symbol(ui, .play, lr.x + 8, 93, 13, pal.hot);
-        _ = put(ui, small, say, lr.x + 28, 93, .left, null, pal.hot);
+        look.symbol(ui, .play, lr.x + 8, top + 36, 13, pal.hot);
+        _ = put(ui, small, say, lr.x + 28, top + 36, .left, null, pal.hot);
     }
     look.element(ui, "device");
-    _ = put(ui, style(.text, 13), device(app, app.metric), edge + tw + 13, 90.5, .left, lr.x - 16 - (edge + tw + 13), pal.sub);
+    _ = put(ui, style(.text, 13), device(app, app.metric), edge + tw + 13, top + 33.5, .left, lr.x - 16 - (edge + tw + 13), pal.sub);
 
     // The mean and the most, and the way there.
     look.element(ui, "mean");
@@ -105,21 +107,21 @@ fn heading(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, W: f32
     var b: [32]u8 = undefined;
     const st = style(.text, 12.5);
     const st2 = style(.strong, 12.5);
-    if (app.pin) |t| x += put(ui, st2, app.hold(words.second(app.model.wall(t), app.twelve, &b)), x, 119, .left, null, pal.hot) + 16;
-    x += put(ui, st, "Average", x, 119, .left, null, pal.sub) + 7;
-    x += put(ui, st2, app.hold(words.amount(app.metric, s.mean, &b)), x, 119, .left, null, pal.ink) + 10;
+    if (app.pin) |t| x += put(ui, st2, app.hold(words.second(app.model.wall(t), app.twelve, &b)), x, top + 62, .left, null, pal.hot) + 16;
+    x += put(ui, st, "Average", x, top + 62, .left, null, pal.sub) + 7;
+    x += put(ui, st2, app.hold(words.amount(app.metric, s.mean, &b)), x, top + 62, .left, null, pal.ink) + 10;
     const v = app.hold(words.amount(app.metric, s.peak, &b));
     const pw = look.wide(ui, st, "Peak") + 6 + look.wide(ui, st2, v) + 7 + 14;
-    const pr: Rect = .{ .x = x, .y = 107, .w = pw + 12, .h = 24 };
+    const pr: Rect = .{ .x = x, .y = top + 50, .w = pw + 12, .h = 24 };
     const k = look.press(ui, pal, "peak", pr, 6);
     if (k.hit and s.peak_at > 0) {
         app.pick(null);
         app.pinAt(s.peak_at);
     }
     x += 6;
-    x += put(ui, st, "Peak", x, 119, .left, null, if (k.over) pal.ink else pal.sub) + 6;
-    x += put(ui, st2, v, x, 119, .left, null, pal.ink) + 7;
-    if (s.peak_at > 0) look.symbol(ui, .jump, x, 119, 14, if (k.over) pal.ink else pal.sub);
+    x += put(ui, st, "Peak", x, top + 62, .left, null, if (k.over) pal.ink else pal.sub) + 6;
+    x += put(ui, st2, v, x, top + 62, .left, null, pal.ink) + 7;
+    if (s.peak_at > 0) look.symbol(ui, .jump, x, top + 62, 14, if (k.over) pal.ink else pal.sub);
     if (p.hit or l.hit or k.hit) ui.refresh();
 }
 

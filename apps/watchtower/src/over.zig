@@ -84,13 +84,13 @@ fn menu(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
         .range => {
             l.appendAssumeCapacity(.{ .head = "History" });
             for (std.enums.values(app_mod.Range)) |r| l.appendAssumeCapacity(.{ .act = .{ .words = r.words(), .do = .{ .range = r }, .on = app.range == r } });
-            y = 113;
+            y = view_mod.bar_height + 56;
         },
         .style => {
             l.appendAssumeCapacity(.{ .head = "Graph colours" });
             l.appendAssumeCapacity(.{ .act = .{ .words = "Blue and orange", .do = .{ .warm = .orange }, .on = pal.warm == .orange } });
             l.appendAssumeCapacity(.{ .act = .{ .words = "Blue and pink", .do = .{ .warm = .pink }, .on = pal.warm == .pink } });
-            y = 50;
+            y = view_mod.bar_height - 2;
             right -= 65;
         },
         .more => {
@@ -102,7 +102,7 @@ fn menu(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
                 .{ .act = .{ .words = "Shortcuts and filters", .do = .help, .symbol = .keyboard } },
             }) |x| l.appendAssumeCapacity(x);
             if (app.rights == .off or app.rights == .refused) l.appendAssumeCapacity(.{ .act = .{ .words = "Unlock all numbers", .do = .unlock, .symbol = .lock } });
-            y = 50;
+            y = view_mod.bar_height - 2;
             right += 5;
         },
         .columns => {
