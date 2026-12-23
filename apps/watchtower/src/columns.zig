@@ -220,7 +220,7 @@ pub const Filter = struct {
     const Term = union(enum) {
         plain: []const u8,
         number: struct { column: Column, above: bool, v: f32 },
-        words: struct { column: Column, w: []const u8 },
+        words: struct { column: Column, w: []const u8, whole: bool = false },
     };
 
     const names = .{
@@ -260,6 +260,19 @@ pub const Filter = struct {
         return .{ .plain = w };
     }
 
+    /// `user:sam` is only sam where there is one, not samuel too. Where nobody is called that, as
+    /// while it is being typed, a part of the name does.
+    pub fn knowUsers(f: *Filter, procs: []const *Item) void {
+        for (f.terms[0..f.count]) |*t| switch (t.*) {
+            .words => |*x| if (x.column == .user) {
+                x.whole = for (procs) |p| {
+                    if (std.ascii.eqlIgnoreCase(p.user, x.w)) break true;
+                } else false;
+            },
+            else => {},
+        };
+    }
+
     /// Something asks for what is only read when it is wanted.
     pub fn wantsExtra(f: *const Filter) bool {
         for (f.terms[0..f.count]) |t| switch (t) {
@@ -279,7 +292,7 @@ pub const Filter = struct {
             .words => |x| {
                 var b: [24]u8 = undefined;
                 const v = if (x.column == .pid) std.fmt.bufPrint(&b, "{d}", .{i.pid}) catch "" else if (x.column == .group) i.group else l.text(i, x.column);
-                if (!has(v, x.w)) return false;
+                if (!(if (x.whole) std.ascii.eqlIgnoreCase(v, x.w) else has(v, x.w))) return false;
             },
             .plain => |w| {
                 var b: [24]u8 = undefined;
@@ -313,6 +326,24 @@ test "the search takes words and terms, all of which have to fit" {
     for ([_][]const u8{ "films", "running", "81", "cpu<10", "cpu>10 mem>1", "user:root", "write>4", "swap>0" }) |q| try testing.expect(!Filter.of(q).matches(l, &p));
     try testing.expect(Filter.of("Swap>0").wantsExtra());
     try testing.expect(!Filter.of("cpu>0 swap").wantsExtra());
+}
+
+test "a user's whole name is only that user" {
+    var sam: Item = .{ .id = 1, .name = "a", .user = "sam" };
+    var samuel: Item = .{ .id = 2, .name = "b", .user = "samuel" };
+    const l: Look = .{};
+    const S = struct {
+        fn finds(q: []const u8, i: *const Item, procs: []const *Item) bool {
+            var f: Filter = .of(q);
+            f.knowUsers(procs);
+            return f.matches(l, i);
+        }
+    };
+    const both = [_]*Item{ &sam, &samuel };
+    for ([_][]const u8{ "user:sa", "user:sam", "USER:Sam" }) |q| try testing.expect(S.finds(q, &sam, &both));
+    for ([_][]const u8{ "user:sa", "user:samu", "user:samuel", "sam" }) |q| try testing.expect(S.finds(q, &samuel, &both));
+    try testing.expect(!S.finds("user:sam", &samuel, &both));
+    try testing.expect(S.finds("user:sam", &samuel, both[1..]));
 }
 
 test "what can't be known has a dash" {

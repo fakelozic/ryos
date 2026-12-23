@@ -479,7 +479,8 @@ pub const App = struct {
         defer arena.deinit();
         const a = arena.allocator();
         const o: Order = .{ .by = app.sorting(), .rising = app.rising, .look = app.eyes() };
-        const f: columns.Filter = .of(app.query.words.items);
+        var f: columns.Filter = .of(app.query.words.items);
+        f.knowUsers(app.model.procs.items);
         const all = f.count == 0;
 
         var procs: std.ArrayList(*Item) = .empty;

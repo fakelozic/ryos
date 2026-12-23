@@ -254,6 +254,31 @@ fn header(ui: *Ui, app: *App, pal: *const Pal, places: []const Place, r: Rect, e
 
 const Act = union(enum) { pick, fold, open };
 
+/// How far to the right a name in the tree starts, in a column with `wide` for them: 18 for each
+/// level, and less and less far down, so that every name has some room left.
+fn inward(depth: u16, wide: f32) f32 {
+    const x = @as(f32, @floatFromInt(depth)) * 18;
+    const most = @max(0, wide - 95);
+    const even = most * 0.6;
+    if (x <= even) return x;
+    const rest = most - even;
+    if (rest <= 0) return 0;
+    return @round(even + rest * (x - even) / (x - even + rest));
+}
+
+test "the tree: every level is further to the right, and leaves room for a name" {
+    for ([_]f32{ 0, 95, 175, 260, 420, 900 }) |wide| {
+        var before: f32 = 0;
+        for (0..3000) |d| {
+            const x = inward(@intCast(d), wide);
+            try std.testing.expect(x >= before and x - before <= 18 and x <= @max(0, wide - 95));
+            before = x;
+        }
+    }
+    // Few levels are as they always were.
+    for (0..9) |d| try std.testing.expectEqual(@as(f32, @floatFromInt(d)) * 18, inward(@intCast(d), 420));
+}
+
 fn rows(ui: *Ui, app: *App, pal: *const Pal, places: []const Place, area: Rect, edge: f32, long: f32) void {
     const each: f32 = if (app.settings.compact) 31 else 39;
     app.row_height = each;
@@ -286,6 +311,7 @@ fn rows(ui: *Ui, app: *App, pal: *const Pal, places: []const Place, area: Rect, 
     const who = app.who();
     const now = app.wall();
     const names_end = places[0].w - app.across;
+    const names_wide = places[0].w - edge - @max(edge, 9);
     const from: usize = @intFromFloat(app.scroll / each);
     const to = @min(app.rows.items.len, from + @as(usize, @intFromFloat(@ceil(area.h / each))) + 1);
     if (app.right) |p| if (app.dialog == null) for (app.rows.items) |row| if (row.item.id == p.id) {
@@ -315,7 +341,7 @@ fn rows(ui: *Ui, app: *App, pal: *const Pal, places: []const Place, area: Rect, 
             },
             else => {},
         };
-        const deep = @as(f32, @floatFromInt(row.depth)) * if (app.mode == .tree) @as(f32, 18) else 29;
+        const deep = if (app.mode == .tree) inward(row.depth, names_wide) else @as(f32, @floatFromInt(row.depth)) * 29;
         const fx = edge - app.across + deep - 6;
         const fr: Rect = .{ .x = fx, .y = mid - 12.5, .w = 21, .h = 25 };
         // Far down the tree it would stand in the next column.
