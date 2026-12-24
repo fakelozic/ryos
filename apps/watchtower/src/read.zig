@@ -10,6 +10,8 @@ const names = @import("names.zig");
 const Gpu = @import("gpu.zig").Gpu;
 const facts = @import("facts.zig");
 const net = @import("net.zig");
+const recorder = @import("recorder.zig");
+const past = @import("past.zig");
 const Keeper = @import("keeper.zig").Keeper;
 const model = @import("model.zig");
 const tidy = @import("tidy.zig").tidy;
@@ -123,6 +125,9 @@ pub const Sample = struct {
     pressure: [3]facts.Pressure = @splat(.{}),
     /// Wall clock, seconds.
     wall: i64 = 0,
+    origin: model.Origin = .live,
+    /// So many seconds went by just before it that nobody knows.
+    missed: u32 = 0,
     /// What each disk moved.
     disks: []Moved = &.{},
     /// Percent of each of the processor's threads; `model.unknown` for one that is off.
@@ -150,6 +155,8 @@ pub const Options = struct {
     /// Its name, as `facts.desktop` gives it.
     desktop: []const u8 = "",
     gpu: bool = true,
+    /// Not even look for NVIDIA's library.
+    small: bool = false,
     net: bool = true,
     /// Keep files of /proc open from one look to the next.
     hold: bool = true,
@@ -184,6 +191,10 @@ pub const Sampler = struct {
     /// GB of files that lie in memory, and GB of all shared memory that isn't squeezed: files too.
     temporary: f32 = 0,
     shared_gb: f32 = 0,
+    /// GB that the background work's processes have together.
+    services_gb: f32 = 0,
+    /// The apps the recorder told of: who has the same name now is the same app.
+    before: []const recorder.Named = &.{},
     sockets: net.Sockets,
     /// Reads other users' processes, once the person has given their password.
     keeper: Keeper,
@@ -321,7 +332,7 @@ pub const Sampler = struct {
         const a = out.arena.allocator();
         s.round += 1;
         const first = s.last_ns == 0;
-        const secs: f32 = if (first) 1 else @max(0.05, @as(f32, @floatFromInt(now -| s.last_ns)) / std.time.ns_per_s);
+        const secs = s.gapTo(now);
         // It reads its part while this reads the rest.
         s.keeper.ask();
         // Files here say how long they are only by ending.
@@ -331,14 +342,61 @@ pub const Sampler = struct {
             s.machine.desktop = s.options.desktop;
             s.findHeat();
             // A first look that fails is made again.
-            if (s.options.gpu and s.gpu == null) s.gpu = Gpu.init(s.options.sys);
+            if (s.options.gpu and s.gpu == null) s.gpu = Gpu.init(s.options.proc, s.options.sys, s.options.small);
         }
         if (s.round % 10 == 1) try s.surroundings();
         out.wall = @intCast(sys.wallNs() / std.time.ns_per_s);
+        try s.pc(out, a, &buf, first, secs);
+        out.fact(.clock).* = facts.clock(s.options.roots(), s.machine.threads);
+        for ([_][]const u8{ "cpu", "memory", "io" }, [_]Fact{ .stall_cpu, .stall_mem, .stall_io }, &out.pressure) |what, f, *p| {
+            p.* = facts.pressure(s.options.roots(), what);
+            out.fact(f).* = p.some[0];
+        }
 
-        // The whole PC.
+        s.fresh = try s.keeper.answer(80 * std.time.ns_per_ms);
+        if (s.fresh) {
+            s.told_secs = if (s.told_at == 0) 0 else @as(f32, @floatFromInt(now -| s.told_at)) / std.time.ns_per_s;
+            s.told_at = now;
+            out.fact(.cpu_watts).* = s.keeper.watts;
+        } else if (s.keeper.pid == 0) s.told_at = 0;
+        try s.processes(out, a, &buf, first, secs);
+        try s.internet(out, a, first, secs);
+        try s.apps(out, a, &buf, first, secs, .processes);
+        out.machine = s.machine;
+        s.last_ns = now;
+    }
+
+    /// The same with only what `recorder.zig` keeps: the whole PC, and the apps' processor and memory.
+    /// Which apps there are the folders of their units say, not their processes: those are only asked
+    /// for the memory of the background work, now and then. What else an app has is of no use.
+    pub fn brief(s: *Sampler, out: *Sample, now: u64) Error!void {
+        _ = out.arena.reset(.retain_capacity);
+        out.* = .{ .arena = out.arena };
+        const a = out.arena.allocator();
+        s.round += 1;
+        const first = s.last_ns == 0;
+        const secs = s.gapTo(now);
+        var buf: [32 << 10]u8 = undefined;
+        if (first) {
+            s.findHeat();
+            if (s.options.gpu) s.gpu = Gpu.init(s.options.proc, s.options.sys, s.options.small);
+        }
+        out.wall = @intCast(sys.wallNs() / std.time.ns_per_s);
+        try s.pc(out, a, &buf, first, secs);
+        try s.unitsThere(&buf);
+        if (s.round % 15 == 1) s.askServices(&buf);
+        try s.apps(out, a, &buf, first, secs, .units);
+        s.last_ns = now;
+    }
+
+    fn gapTo(s: *const Sampler, now: u64) f32 {
+        return if (s.last_ns == 0) 1 else @max(0.05, @as(f32, @floatFromInt(now -| s.last_ns)) / std.time.ns_per_s);
+    }
+
+    /// The whole PC's processor, memory, disks, network, heat and graphics card.
+    fn pc(s: *Sampler, out: *Sample, a: std.mem.Allocator, buf: []u8, first: bool, secs: f32) error{OutOfMemory}!void {
         if (try s.whole("{s}/stat", .{s.options.proc})) |t| try s.processor(t, out, a, first);
-        if (slurp(&buf, "{s}/meminfo", .{s.options.proc})) |t| {
+        if (slurp(buf, "{s}/meminfo", .{s.options.proc})) |t| {
             const all = field(t, "MemTotal:");
             if (all > 0) s.machine.memory = gbOf(all);
             if (s.machine.installed == 0) s.machine.installed = installed(s.machine.memory);
@@ -373,11 +431,6 @@ pub const Sampler = struct {
         if (s.heat) |*p| if (facts.number(i32, "{s}", .{p.slice()})) |v| {
             out.fact(.heat).* = facts.degrees(v);
         };
-        out.fact(.clock).* = facts.clock(s.options.roots(), s.machine.threads);
-        for ([_][]const u8{ "cpu", "memory", "io" }, [_]Fact{ .stall_cpu, .stall_mem, .stall_io }, &out.pressure) |what, f, *p| {
-            p.* = facts.pressure(s.options.roots(), what);
-            out.fact(f).* = p.some[0];
-        }
         if (s.gpu) |*g| {
             g.step(a);
             out.gpu_shares = g.has_shares and !std.math.isNan(g.load);
@@ -390,18 +443,6 @@ pub const Sampler = struct {
             s.machine.gpu = g.name;
             s.machine.vram = g.vram_all;
         }
-
-        s.fresh = try s.keeper.answer(80 * std.time.ns_per_ms);
-        if (s.fresh) {
-            s.told_secs = if (s.told_at == 0) 0 else @as(f32, @floatFromInt(now -| s.told_at)) / std.time.ns_per_s;
-            s.told_at = now;
-            out.fact(.cpu_watts).* = s.keeper.watts;
-        } else if (s.keeper.pid == 0) s.told_at = 0;
-        try s.processes(out, a, &buf, first, secs);
-        try s.internet(out, a, first, secs);
-        try s.apps(out, a, &buf, first, secs);
-        out.machine = s.machine;
-        s.last_ns = now;
     }
 
     /// What may change while the PC runs, but not each second.
@@ -750,14 +791,7 @@ pub const Sampler = struct {
         v[@backingInt(Part.threads)] = @floatFromInt(st.threads);
         var extra: Extra = .{};
         if (!idle) {
-            if (slurp(buf, "{s}/{d}/statm", .{ proc, pid })) |t| {
-                var w = std.mem.tokenizeAny(u8, t, " \n");
-                _ = w.next();
-                const resident = std.fmt.parseInt(u64, w.next() orelse "0", 10) catch 0;
-                const shared = std.fmt.parseInt(u64, w.next() orelse "0", 10) catch 0;
-                p.mem = @floatCast(@as(f64, @floatFromInt(resident -| shared)) * s.page / gib);
-                p.rss = @floatCast(@as(f64, @floatFromInt(resident)) * s.page / gib);
-            }
+            if (slurp(buf, "{s}/{d}/statm", .{ proc, pid })) |t| p.mem, p.rss = s.memoryOf(t);
             p.moving = false;
             if (!p.foreign and !p.closed) {
                 if (slurp(buf, "{s}/{d}/io", .{ proc, pid })) |t| {
@@ -808,6 +842,60 @@ pub const Sampler = struct {
             else => if (v[@backingInt(Part.cpu)] >= 0.1) .running else .sleeping,
         };
         return .{ .id = id, .st = st, .state = state, .seen = p, .v = v, .extra = extra };
+    }
+
+    /// GB that a process has for itself, and all it has in memory, of its statm file.
+    fn memoryOf(s: *const Sampler, t: []const u8) [2]f32 {
+        var w = std.mem.tokenizeAny(u8, t, " \n");
+        _ = w.next();
+        const resident = std.fmt.parseInt(u64, w.next() orelse "0", 10) catch 0;
+        const shared = std.fmt.parseInt(u64, w.next() orelse "0", 10) catch 0;
+        return .{ @floatCast(@as(f64, @floatFromInt(resident -| shared)) * s.page / gib), @floatCast(@as(f64, @floatFromInt(resident)) * s.page / gib) };
+    }
+
+    /// Finds the units of all who are logged in, by their folders.
+    fn unitsThere(s: *Sampler, buf: []u8) Error!void {
+        const root = "{s}/fs/cgroup{s}";
+        var path: [1024]u8 = undefined;
+        var users = facts.Folder.at(std.fmt.bufPrint(&path, root, .{ s.options.sys, "/user.slice" }) catch return) orelse return if (short()) error.NoFiles else {};
+        defer users.close();
+        while (users.next()) |user| {
+            const uid = std.mem.cutSuffix(u8, std.mem.cutPrefix(u8, user, "user-") orelse continue, ".slice") orelse continue;
+            for ([_][]const u8{ "app", "session" }) |which| {
+                var cg: [512]u8 = undefined;
+                const slice = std.fmt.bufPrint(&cg, "/user.slice/{s}/user@{s}.service/{s}.slice/", .{ user, uid, which }) catch continue;
+                var units = facts.Folder.at(std.fmt.bufPrint(&path, root, .{ s.options.sys, slice }) catch continue) orelse {
+                    if (short()) return error.NoFiles;
+                    continue;
+                };
+                defer units.close();
+                while (units.next()) |unit| {
+                    const is_unit = for ([_][]const u8{ ".service", ".scope", ".slice" }) |end| {
+                        if (std.mem.endsWith(u8, unit, end)) break true;
+                    } else false;
+                    if (!is_unit or slice.len + unit.len > cg.len) continue;
+                    @memcpy(cg[slice.len..][0..unit.len], unit);
+                    _ = try s.unitOf(cg[0 .. slice.len + unit.len], buf);
+                }
+            }
+        }
+    }
+
+    /// Adds up what the background work's processes have in memory, as `apps` does.
+    fn askServices(s: *Sampler, buf: []u8) void {
+        var gb: f32 = 0;
+        var dir = facts.Folder.at(s.options.proc) orelse return;
+        defer dir.close();
+        while (dir.next()) |name| {
+            const pid = std.fmt.parseInt(u32, name, 10) catch continue;
+            // Linux's own threads have nothing.
+            const own_gb = s.memoryOf(slurp(buf, "{s}/{d}/statm", .{ s.options.proc, pid }) orelse continue)[0];
+            if (own_gb == 0) continue;
+            const place = Place.of(groupOf(slurp(buf, "{s}/{d}/cgroup", .{ s.options.proc, pid }) orelse continue));
+            if (place) |x| if (s.units.get(x.folder)) |u| if (u.app != background) continue;
+            gb += if (s.machine.memory > 0) @min(s.machine.memory, own_gb) else own_gb;
+        }
+        s.services_gb = gb;
     }
 
     /// A process's stat file. One held open only ever tells of the process it was opened for.
@@ -925,15 +1013,14 @@ pub const Sampler = struct {
         for (s.known.items, 0..) |k, i| {
             if (k.kind != .app) continue;
             if (std.mem.eql(u8, k.name, name)) return @intCast(i);
-            if (icon.len == 0 or !std.mem.eql(u8, k.icon, icon)) continue;
-            if (std.ascii.startsWithIgnoreCase(name, k.name)) return @intCast(i);
-            if (std.ascii.startsWithIgnoreCase(k.name, name)) {
+            if (!alike(k.name, k.icon, name, icon)) continue;
+            if (name.len < k.name.len) {
                 // The shorter name is the app's.
                 const shorter = try s.gpa.dupe(u8, name);
                 s.gpa.free(k.name);
                 s.known.items[i].name = shorter;
-                return @intCast(i);
             }
+            return @intCast(i);
         }
         // The place of one that is closed, or a new one.
         const at = for (s.known.items[own..], own..) |_, i| {
@@ -946,19 +1033,47 @@ pub const Sampler = struct {
         errdefer s.gpa.free(named);
         const pictured = try s.gpa.dupe(u8, icon);
         errdefer s.gpa.free(pictured);
-        const k: Known = .{ .id = app_bit | std.hash.Wyhash.hash(0, name), .name = named, .icon = pictured, .kind = .app };
+        const k: Known = .{ .id = s.idBefore(name, icon) orelse (app_bit | std.hash.Wyhash.hash(0, name)), .name = named, .icon = pictured, .kind = .app };
         if (at == s.known.items.len) try s.known.append(s.gpa, k) else {
             s.forget(s.known.items[at]);
             s.known.items[at] = k;
         }
         return @intCast(at);
     }
+    /// Before the first look: who the recorder saw.
+    fn remember(s: *Sampler, all: []const recorder.Named) error{OutOfMemory}!void {
+        const a = s.kept.allocator();
+        const list = try a.dupe(recorder.Named, all);
+        for (list) |*n| {
+            n.name = try a.dupe(u8, n.name);
+            n.icon = try a.dupe(u8, n.icon);
+        }
+        s.before = list;
+    }
+    /// The id that this app has in the recorder. It is the hash of the first name it was seen with there,
+    /// which may have been another of its names.
+    fn idBefore(s: *const Sampler, name: []const u8, icon: []const u8) ?u64 {
+        for ([_]bool{ true, false }) |same| for (s.before) |*n| {
+            if (n.kind != .app) continue;
+            if (if (same) !std.mem.eql(u8, n.name, name) else !alike(n.name, n.icon, name, icon)) continue;
+            // Never one that another app has.
+            for (s.known.items) |k| {
+                if (k.id == n.id) break;
+            } else return n.id;
+        };
+        return null;
+    }
+    /// The same picture, and one name goes on where the other ends.
+    fn alike(a: []const u8, a_icon: []const u8, b: []const u8, b_icon: []const u8) bool {
+        return a_icon.len > 0 and std.mem.eql(u8, a_icon, b_icon) and (std.ascii.startsWithIgnoreCase(a, b) or std.ascii.startsWithIgnoreCase(b, a));
+    }
     fn forget(s: *Sampler, k: Known) void {
         s.gpa.free(k.name);
         s.gpa.free(k.icon);
     }
 
-    fn apps(s: *Sampler, out: *Sample, a: std.mem.Allocator, buf: []u8, first: bool, secs: f32) error{OutOfMemory}!void {
+    /// `from`: what says which apps there are.
+    fn apps(s: *Sampler, out: *Sample, a: std.mem.Allocator, buf: []u8, first: bool, secs: f32, from: enum { processes, units }) error{OutOfMemory}!void {
         const list = try a.alloc(App, s.known.items.len);
         for (list, s.known.items) |*l, k| l.* = .{ .id = k.id, .name = k.name, .icon = k.icon, .kind = k.kind, .v = @splat(0), .parts = 0 };
         const m = struct {
@@ -967,13 +1082,13 @@ pub const Sampler = struct {
             const disk = @backingInt(Part.disk);
             const read = @backingInt(Part.read);
         };
-        var services: f32 = 0;
+        if (from == .processes) s.services_gb = 0;
         for (out.procs) |p| {
             list[p.app].parts += 1;
             // What the units don't tell.
             for ([_]Part{ .gpu, .net, .down, .threads }) |k| list[p.app].v[@backingInt(k)] += zero(p.v[@backingInt(k)]);
             // The services' memory is what theirs add up to: what is left is no service's.
-            if (p.app == background) services += zero(p.v[m.mem]);
+            if (p.app == background) s.services_gb += zero(p.v[m.mem]);
         }
         const swapped = try a.alloc(f32, list.len);
         @memset(swapped, 0);
@@ -992,6 +1107,14 @@ pub const Sampler = struct {
             const u = e.value_ptr;
             const cg = e.key_ptr.*;
             const new = u.usec == 0;
+            if (from == .units) {
+                if (u.round != s.round) try gone.append(a, cg);
+                if (u.round != s.round or u.app == background) continue;
+                // One whose processes have all ended may still have its folder.
+                const events = slurp(buf, "{s}/fs/cgroup{s}/cgroup.events", .{ s.options.sys, cg }) orelse continue;
+                if (field(events, "populated ") == 0) continue;
+                list[u.app].parts += 1;
+            }
             const t = slurp(buf, "{s}/fs/cgroup{s}/cpu.stat", .{ s.options.sys, cg }) orelse {
                 if (!short()) try gone.append(a, cg);
                 continue;
@@ -1005,6 +1128,7 @@ pub const Sampler = struct {
             u.usec = usec;
             if (slurp(buf, "{s}/fs/cgroup{s}/memory.stat", .{ s.options.sys, cg })) |w|
                 l.v[m.mem] += @floatCast(@as(f64, @floatFromInt(field(w, "anon ") +| field(w, "shmem "))) / gib);
+            if (from == .units) continue;
             if (slurp(buf, "{s}/fs/cgroup{s}/io.stat", .{ s.options.sys, cg })) |w| {
                 const n = s.unitBytes(w);
                 if (!first and !(new and u.read | u.wrote == 0 and n[0] +| n[1] > 1 << 30)) {
@@ -1040,7 +1164,7 @@ pub const Sampler = struct {
             }
         }
         const left_over = back.v[m.mem];
-        back.v[m.mem] = @min(services, left_over);
+        back.v[m.mem] = @min(s.services_gb, left_over);
         list[squeezed].v[m.mem] = @min(s.squeezedGb(), left_over - back.v[m.mem]);
         list[linux_own].v[m.mem] = left_over - back.v[m.mem] - list[squeezed].v[m.mem];
         const kids = try s.within(a, list, swapped, zero(out.fact(.swap).*));
@@ -1135,7 +1259,7 @@ pub const Sampler = struct {
 };
 
 /// Marks an app's id: a process's never has it.
-const app_bit: u64 = 1 << 63;
+pub const app_bit: u64 = 1 << 63;
 /// USER_HZ: what /proc counts time in, on every PC.
 const hz = 100;
 
@@ -1251,12 +1375,22 @@ pub const Worker = struct {
     back: Sample,
     /// Counts what `front` has held.
     number: u64 = 0,
+    /// Nobody has taken `front` yet, under `mutex`.
+    waits: bool = false,
+    /// What was recorded before the window opened, up to and with its first look; under `mutex`, for the
+    /// window to take before anything else.
+    past: ?model.Model = null,
+    /// A recorder is there, of an earlier Watchtower.
+    outdated: std.atomic.Value(bool) = .init(false),
     ready: zui.os.sync.Bell,
     stop: zui.os.sync.Bell,
     /// The keeper is wanted.
     nudge: zui.os.sync.Bell,
     env: ?sys.Environ = null,
     thread: ?std.Thread = null,
+
+    /// The second look comes so long after the first: the numbers are there sooner.
+    pub const soon = 400 * std.time.ns_per_ms;
 
     pub fn init(gpa: std.mem.Allocator, options: Options) !Worker {
         return .{
@@ -1279,6 +1413,7 @@ pub const Worker = struct {
         w.sampler.deinit();
         w.front.arena.deinit();
         w.back.arena.deinit();
+        if (w.past) |*p| p.deinit();
         w.ready.close();
         w.stop.close();
         w.nudge.close();
@@ -1297,10 +1432,30 @@ pub const Worker = struct {
         w.ready.ring();
     }
 
+    /// What the recorder has, if there is one.
+    fn before(w: *Worker) ?past.Past {
+        const gpa = w.sampler.gpa;
+        const bytes = switch (past.ask(gpa, w.env orelse return null)) {
+            .all => |b| b,
+            .older => {
+                w.outdated.store(true, .release);
+                w.ready.ring();
+                return null;
+            },
+            .none => return null,
+        };
+        defer gpa.free(bytes);
+        return past.Past.from(gpa, bytes, recorder.Beat.clock()) catch null;
+    }
+
     fn run(w: *Worker) void {
-        // The first two looks are close together: the numbers are there sooner.
+        var had = w.before();
+        defer if (had) |*p| p.deinit();
+        if (had) |*p| w.sampler.remember(p.names) catch {};
+        // Seconds are only counted where there are some from before: the picture goes on in step with them.
+        var beat: ?recorder.Beat = null;
         var next = sys.monoNs();
-        var gap: u64 = 400 * std.time.ns_per_ms;
+        var gap: u64 = soon;
         while (true) {
             const now = sys.monoNs();
             if (now < next) {
@@ -1318,11 +1473,26 @@ pub const Worker = struct {
                 }
                 continue;
             }
+            const time = recorder.Beat.clock();
             // One that isn't whole is thrown away: what is shown stands still until Linux can tell again.
             if (w.sampler.take(&w.back, now)) |_| {
+                const joined = if (had) |*p| p.join(&w.back, time) catch null else null;
+                had = null;
                 w.mutex.lock();
-                std.mem.swap(Sample, &w.front, &w.back);
-                w.number += 1;
+                if (joined) |j| {
+                    w.past = j.model;
+                    beat = .{ .last = j.due - std.time.ns_per_s };
+                    gap = j.due - time;
+                } else {
+                    if (beat) |*b| {
+                        w.back.missed = b.step(time);
+                        // One that nobody took is one that nobody saw.
+                        if (w.waits) w.back.missed +|= w.front.missed +| 1;
+                    }
+                    std.mem.swap(Sample, &w.front, &w.back);
+                    w.number += 1;
+                    w.waits = true;
+                }
                 w.mutex.unlock();
                 w.ready.ring();
             } else |_| {}
@@ -1689,6 +1859,31 @@ test "two apps without a picture aren't one because their names begin alike" {
     try testing.expectEqual(one, try p.s.appNamed("Films", ""));
 }
 
+test "an app the recorder told of keeps its id, whichever of its names it goes by now" {
+    var p: Pc = undefined;
+    try p.start("watchtower-before");
+    defer p.end();
+    const id = [_]u64{ app_bit | 77, app_bit | 78, app_bit | 79 };
+    try p.s.remember(&.{
+        .{ .id = id[0], .kind = .app, .name = "Photos", .icon = "photos" },
+        .{ .id = id[1], .kind = .app, .name = "Films", .icon = "" },
+        .{ .id = id[2], .kind = .background, .name = "Weather", .icon = "" },
+    });
+    const S = struct {
+        fn of(s: *Sampler, name: []const u8, icon: []const u8) !u64 {
+            const i = try s.appNamed(name, icon);
+            // It runs: its place isn't free.
+            try s.units.put(testing.allocator, try testing.allocator.dupe(u8, name), .{ .app = i, .round = 0 });
+            return s.known.items[i].id;
+        }
+    };
+    try testing.expectEqual(id[0], try S.of(&p.s, "Photos (Beta)", "photos"));
+    try testing.expectEqual(id[1], try S.of(&p.s, "Films", "films"));
+    // Neither what is no app, nor one that only begins alike, nor one that another has.
+    try testing.expectEqual(app_bit | std.hash.Wyhash.hash(0, "Weather"), try S.of(&p.s, "Weather", ""));
+    try testing.expectEqual(app_bit | std.hash.Wyhash.hash(0, "Films and more"), try S.of(&p.s, "Films and more", ""));
+}
+
 test "one that sleeps has no more memory than there is, whatever was read of it" {
     var p: Pc = undefined;
     try p.start("watchtower-asleep");
@@ -1723,7 +1918,7 @@ test "an app whose numbers can't be read for want of a file handle isn't gone" {
     const was = try std.posix.getrlimit(.NOFILE);
     try std.posix.setrlimit(.NOFILE, .{ .cur = 0, .max = was.max });
     var buf: [4096]u8 = undefined;
-    const got = p.s.apps(&p.out, p.out.arena.allocator(), &buf, false, 1);
+    const got = p.s.apps(&p.out, p.out.arena.allocator(), &buf, false, 1, .processes);
     try std.posix.setrlimit(.NOFILE, was);
     try got;
     try testing.expectEqual(units, p.s.units.count());

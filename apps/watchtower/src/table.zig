@@ -513,7 +513,7 @@ fn rows(ui: *Ui, app: *App, pal: *const Pal, places: []const Place, area: Rect, 
     }
     if (all.len == 0 and app.model.now > 0) {
         look.element(ui, "nothing");
-        const say = if (app.query.text().len > 0) "No matches" else "Nothing here";
+        const say = if (app.mode != .apps and app.recorded()) "Only whole apps were recorded then, not their processes" else if (app.query.text().len > 0) "No matches" else if (app.pin != null and app.model.origin(app.pin.?) == .none) "Nothing was recorded then" else "Nothing here";
         _ = put(ui, style(.text, 13), say, area.w / 2, area.y + 50, .middle, null, pal.sub);
     }
     bars(ui, app, pal, area, tall, long);
@@ -677,7 +677,7 @@ fn foot(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32, edge: f32) void {
             procs += 1;
             threads += l.part(p, .threads);
         };
-        if (procs > 0) _ = put(ui, st, app.fmt("{s}  ·  {s}  ·  {s}", .{ words.many(apps, "app", &b[0]), words.many(procs, "process", &b[1]), words.many(@intFromFloat(threads), "thread", &b[2]) }), edge, mid, .left, room, pal.sub);
+        if (procs > 0) _ = put(ui, st, app.fmt("{s}  ·  {s}  ·  {s}", .{ words.many(apps, "app", &b[0]), words.many(procs, "process", &b[1]), words.many(@intFromFloat(threads), "thread", &b[2]) }), edge, mid, .left, room, pal.sub) else if (app.recorded()) _ = put(ui, st, app.hold(words.many(apps, "app", &b[0])), edge, mid, .left, room, pal.sub);
         return;
     };
     const c: Rect = .{ .x = W - edge - 31 + 6, .y = mid - 15.5, .w = 31, .h = 31 };
@@ -707,6 +707,6 @@ fn foot(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32, edge: f32) void {
     if (hit or close.hit) ui.refresh();
     look.element(ui, "picked");
     const nw = put(ui, style(.strong, 13), i.name, edge, mid, .left, (x - edge) * 0.6, pal.ink);
-    const more = if (i.app == null and i.parts > 1) app.fmt("  ·  {d} processes  ·  {s}", .{ i.parts, i.state.words() }) else app.fmt("  ·  PID {d}  ·  {s}", .{ i.pid, i.state.words() });
+    const more = if (app.recorded()) "  ·  Only processor and memory were recorded" else if (i.app == null and i.parts > 1) app.fmt("  ·  {d} processes  ·  {s}", .{ i.parts, i.state.words() }) else app.fmt("  ·  PID {d}  ·  {s}", .{ i.pid, i.state.words() });
     _ = put(ui, st, more, edge + nw, mid, .left, x - edge - nw, pal.sub);
 }

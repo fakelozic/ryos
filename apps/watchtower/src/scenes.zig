@@ -19,6 +19,9 @@ const units = @import("units.zig");
 const startup = @import("startup.zig");
 const csv = @import("csv.zig");
 const autostart = @import("autostart.zig");
+const recorder = @import("recorder.zig");
+const Past = @import("past.zig").Past;
+const keeping = @import("keeping.zig");
 const App = app_mod.App;
 
 const Harness = zui.ui.testing.Harness;
@@ -352,8 +355,15 @@ pub const Scene = struct {
     size: [2]u32 = view_mod.start_size,
     scale: zui.draw.Scale = .one,
     seconds: u64 = 70,
+    /// What was recorded before the window opened.
+    past: []const Span = &.{},
     run: *const fn (*Play) anyerror!void = idle,
 };
+
+/// So many seconds nobody recorded, then so many that are. The last one may be only the first part: the
+/// recorder had ended before the window opened.
+const Span = struct { gap: u32 = 0, seconds: u32 = 0 };
+const partly = [_]Span{ .{ .seconds = 1100 }, .{ .gap = 700, .seconds = 800 }, .{ .gap = 240 } };
 
 pub const scenes = [_]Scene{
     .{ .name = "activity" },
@@ -494,6 +504,30 @@ pub const scenes = [_]Scene{
     .{ .name = "startup-nothing-yet", .run = startupNothingYet },
     .{ .name = "startup-none", .dark = false, .run = startupNone },
     .{ .name = "startup-many", .run = startupMany },
+    .{ .name = "past-hour", .past = &.{.{ .seconds = 3590 }}, .seconds = 10, .run = hour },
+    .{ .name = "past-just-opened", .past = &.{.{ .seconds = 70 }}, .seconds = 0 },
+    .{ .name = "past-few-seconds", .dark = false, .past = &.{.{ .seconds = 60 }}, .seconds = 12 },
+    .{ .name = "past-partly", .dark = false, .past = &partly, .seconds = 100, .run = hour },
+    .{ .name = "past-partly-graphics", .past = &partly, .seconds = 100, .run = pastGraphics },
+    .{ .name = "past-short-gap", .past = &.{ .{ .seconds = 25 }, .{ .gap = 9, .seconds = 10 } }, .seconds = 8 },
+    .{ .name = "past-second", .past = &.{.{ .seconds = 60 }}, .seconds = 12, .run = pin },
+    .{ .name = "past-second-disk", .dark = false, .past = &.{.{ .seconds = 60 }}, .seconds = 12, .run = pastDisk },
+    .{ .name = "past-second-processes", .dark = false, .past = &.{.{ .seconds = 60 }}, .seconds = 12, .run = pastProcesses },
+    .{ .name = "past-second-tree", .past = &.{.{ .seconds = 60 }}, .seconds = 12, .run = pastTree },
+    .{ .name = "past-second-search", .past = &.{.{ .seconds = 60 }}, .seconds = 12, .run = pastSearch },
+    .{ .name = "past-second-nobody-knows", .past = &.{ .{ .seconds = 25 }, .{ .gap = 9, .seconds = 10 } }, .seconds = 8, .run = pastGap },
+    .{ .name = "past-second-inspect", .past = &.{.{ .seconds = 60 }}, .seconds = 12, .run = inspectPast },
+    .{ .name = "past-second-inspect-linux", .dark = false, .past = &.{.{ .seconds = 60 }}, .seconds = 12, .run = inspectPastLinux },
+    .{ .name = "past-second-overview", .page = .overview, .past = &.{.{ .seconds = 60 }}, .seconds = 12, .run = overviewPinned },
+    .{ .name = "past-second-hardware", .dark = false, .past = &.{.{ .seconds = 60 }}, .seconds = 12, .run = hardwarePinned },
+    .{ .name = "past-second-services", .mood = .served, .past = &.{.{ .seconds = 60 }}, .seconds = 12, .run = servicesPinned },
+    .{ .name = "past-overview", .page = .overview, .past = &.{.{ .seconds = 70 }}, .seconds = 1 },
+    .{ .name = "past-overview-short-gap", .page = .overview, .dark = false, .past = &.{ .{ .seconds = 25 }, .{ .gap = 9, .seconds = 10 } }, .seconds = 8 },
+    .{ .name = "recording-off", .run = recordingOff },
+    .{ .name = "recording-on", .dark = false, .run = recordingOn },
+    .{ .name = "recording-failed", .run = recordingFailed },
+    .{ .name = "recording-stopped", .dark = false, .run = recordingStopped },
+    .{ .name = "recording-small", .size = view_mod.min_size, .run = recordingOn },
 };
 
 pub const Play = struct {
@@ -529,6 +563,41 @@ pub const Play = struct {
         p.n += 1;
         try sample(&p.out, p.mood, p.n, p.without);
         try p.app.take(&p.out, p.h.now);
+        try p.tell();
+        p.h.ui.refresh();
+    }
+    /// The window opens now, and a recorder ran before: all as it is for real but for the reading.
+    fn open(p: *Play, spans: []const Span) !void {
+        const gpa = p.app.gpa;
+        const second_ns = std.time.ns_per_s;
+        var log: recorder.Log = try .init();
+        defer log.deinit();
+        var at: u64 = second_ns;
+        var last: u64 = 0;
+        for (spans) |s| {
+            p.n += s.gap;
+            for (0..s.seconds) |i| {
+                p.n += 1;
+                try sample(&p.out, p.mood, p.n, p.without);
+                // What isn't recorded, as with a card that is asked with a library.
+                for (&p.out.facts, 0..) |*v, k| switch (@as(model_mod.Fact, @fromBackingInt(@intCast(k)))) {
+                    .gpu, .vram, .decode, .encode, .gpu_heat, .watts, .clock, .cpu_watts, .stall_cpu, .stall_mem, .stall_io => v.* = nan,
+                    else => {},
+                };
+                log.add(&p.out, if (i == 0) s.gap else 0);
+                last = p.n * second_ns;
+            }
+            at = p.n * second_ns;
+        }
+        // Its first look stands for the newest second, or for one of its own when that was long ago.
+        const told = try recorder.tell(&log, last, gpa);
+        defer gpa.free(told);
+        var past = (try Past.from(gpa, told, last)).?;
+        const late = at > last;
+        if (late) p.n += 1;
+        try sample(&p.out, p.mood, p.n, p.without);
+        const joined = try past.join(&p.out, if (late) at + second_ns else at + second_ns / 5);
+        try p.app.begin(joined.model, p.h.now);
         try p.tell();
         p.h.ui.refresh();
     }
@@ -855,6 +924,24 @@ fn menuColumns(p: *Play) !void {
 fn menuMore(p: *Play) !void {
     try p.click(p.width() - view_mod.edgeOf(p.width()) + 5 - 15, top / 2);
 }
+fn recording(p: *Play, s: keeping.Switch) !void {
+    p.app.recording = s;
+    try menuMore(p);
+    // The knob has arrived.
+    p.h.advance(ms(1000));
+}
+fn recordingOff(p: *Play) !void {
+    try recording(p, .{ .is = .{} });
+}
+fn recordingOn(p: *Play) !void {
+    try recording(p, .{ .is = .{ .running = true, .at_login = true } });
+}
+fn recordingFailed(p: *Play) !void {
+    try recording(p, .{ .is = .{}, .failed = .on });
+}
+fn recordingStopped(p: *Play) !void {
+    try recording(p, .{ .is = .{ .at_login = true } });
+}
 fn menuColours(p: *Play) !void {
     p.app.menu = .style;
     away(p);
@@ -1002,6 +1089,32 @@ fn hour(p: *Play) !void {
     away(p);
 }
 
+fn pastGraphics(p: *Play) !void {
+    try hour(p);
+    try graphics(p);
+}
+fn pastDisk(p: *Play) !void {
+    try pin(p);
+    try disk(p);
+}
+fn pastProcesses(p: *Play) !void {
+    try pin(p);
+    p.app.setMode(.processes);
+}
+fn pastTree(p: *Play) !void {
+    try pin(p);
+    p.app.setMode(.tree);
+}
+fn pastSearch(p: *Play) !void {
+    try pin(p);
+    try p.type_("mem>1");
+    away(p);
+}
+fn pastGap(p: *Play) !void {
+    p.app.pinAt(30);
+    away(p);
+}
+
 fn goTo(p: *Play, page: app_mod.Page) !void {
     p.app.goTo(page);
     p.h.ui.refresh();
@@ -1146,6 +1259,7 @@ pub fn play(p: *Play, gpa: std.mem.Allocator, scene: Scene, h: *Harness, fonts: 
     errdefer p.out.arena.deinit();
     errdefer p.fresh.arena.deinit();
     try p.frame();
+    if (scene.past.len > 0) try p.open(scene.past);
     for (0..scene.seconds) |i| if (i + 70 < scene.seconds) try p.quick() else try p.second();
     try scene.run(p);
     p.h.ui.refresh();
@@ -2975,4 +3089,118 @@ test "csv: a home without anything in it gets the file, and a home that is no fo
     try testing.expectEqualStrings("Saved to Downloads", app.note);
     csv.save(app, .{ .block = &.{"HOME=/dev/null"} });
     try testing.expectEqualStrings("The file couldn’t be saved.", app.note);
+}
+
+test "a second from before the window: its apps without their processes, and what nobody recorded" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .past = &.{ .{ .seconds = 25 }, .{ .gap = 9, .seconds = 10 } }, .seconds = 8 });
+    defer r.deinit();
+    const app = &r.app;
+    const m = &app.model;
+    // The window's first look is the newest recorded second.
+    try testing.expectEqual(25 + 9 + 10 + 8, m.now);
+    for (1..m.now + 1) |t| try testing.expectEqual(if (t > 25 and t <= 34) .none else if (t < 44) .recorded else model_mod.Origin.live, m.origin(t));
+    // A gap in the picture, not a 0.
+    const s = app.trace();
+    for (s.seconds[s.blank..s.steps], s.all[s.blank..s.steps], s.blank..) |t, v, k| {
+        const is = m.now - (s.steps - 1 - k);
+        try testing.expectEqual(m.origin(is) == .none, std.math.isNan(v));
+        try testing.expectEqual(if (m.origin(is) == .none) 0 else is, t);
+    }
+    var disk_of: [52]f32 = undefined;
+    m.trace(m.apps.items[0], .disk, 1, &disk_of);
+    // The first look alone doesn't tell how fast it is.
+    for (disk_of, 1..) |v, t| try testing.expectEqual(t <= 44, std.math.isNan(v));
+    // Nobody can go there by the picture, and the arrows go over it.
+    app.pinAt(25);
+    r.h.ui.refresh();
+    try r.p.frame();
+    try testing.expect(app.recorded() and app.rows.items.len > 5);
+    for (app.rows.items) |row| try testing.expect(!row.item.kind.bare() and row.item.app == null);
+    app.key(.right);
+    try testing.expectEqual(35, app.pin.?);
+    app.key(.left);
+    try testing.expectEqual(25, app.pin.?);
+    // At the ends they stay.
+    app.pinAt(1);
+    app.key(.left);
+    try testing.expectEqual(1, app.pin.?);
+    app.pinAt(m.now);
+    app.key(.right);
+    try testing.expectEqual(m.now, app.pin.?);
+    // No light for an app's disk where only the PC's is known.
+    app.pinAt(20);
+    app.setMetric(.disk);
+    const disks = app.trace();
+    for (disks.seconds[disks.blank..disks.steps], disks.all[disks.blank..disks.steps], disks.one[disks.blank..disks.steps]) |t, all, one| if (m.origin(t) == .recorded) {
+        try testing.expect(!std.math.isNan(all) and std.math.isNan(one));
+    };
+    app.setMetric(.cpu);
+    // No processes, but searching, sorting and inspecting an app go on.
+    app.pinAt(20);
+    app.setMode(.processes);
+    r.h.ui.refresh();
+    try r.p.frame();
+    try testing.expectEqual(0, app.rows.items.len);
+    app.setMode(.apps);
+    app.sortBy(.disk);
+    app.sortBy(.name);
+    try r.p.type_("mem>1");
+    try testing.expectEqual(2, app.rows.items.len);
+    try r.p.type_("");
+    app.key(.escape);
+    // The file has the apps then, with nothing for what isn't known.
+    var w: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer w.deinit();
+    app.pinAt(20);
+    try csv.write(app, &w.writer, testing.allocator);
+    var lines = std.mem.splitSequence(u8, w.written(), "\r\n");
+    _ = lines.next();
+    var n: usize = 0;
+    var before: []const u8 = "";
+    while (lines.next()) |l| if (l.len > 0) {
+        n += 1;
+        var cells = std.mem.splitScalar(u8, l, ',');
+        _ = cells.next();
+        const name = cells.next().?;
+        try testing.expect(std.ascii.lessThanIgnoreCase(before, name));
+        before = name;
+        for (2..24) |i| try testing.expectEqual(i != 6 and i != 7, std.mem.eql(u8, "\"\"", cells.next().?));
+        try testing.expectEqual(null, cells.next());
+    };
+    try testing.expectEqual(made.len, n);
+    // At one that nobody knows there is nothing, and nothing falls over.
+    app.pinAt(30);
+    r.h.ui.refresh();
+    try r.p.frame();
+    try testing.expect(app.rows.items.len == 0 and !app.recorded());
+}
+
+test "the switch for recording: a press turns it, the menu stays open and as big as it was" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 8 });
+    defer r.deinit();
+    const s = &r.app.recording;
+    try menuMore(&r.p);
+    const m = r.app.menu_rect;
+    const x = m.x + 60;
+    const y = m.bottom() - 90;
+    // Not before it is known how it is.
+    try r.p.click(x, y);
+    try testing.expectEqual(null, s.wish);
+    s.is = .{};
+    try r.p.click(x, y);
+    try testing.expectEqual(true, s.wish.?);
+    try testing.expect(r.app.menu.? == .more);
+    // Pressed again before it was done, and by the words nothing happens.
+    try r.p.click(x, y);
+    try testing.expectEqual(false, s.wish.?);
+    try r.p.click(x, y + 50);
+    try testing.expectEqual(false, s.wish.?);
+    for ([_]keeping.Switch{ .{ .is = .{}, .failed = .on }, .{ .is = .{ .running = true }, .failed = .off }, .{ .silent = true }, .{ .is = .{ .at_login = true, .broke = true } } }) |x2| {
+        s.* = x2;
+        r.h.ui.refresh();
+        try r.p.frame();
+        try testing.expectEqual(m, r.app.menu_rect);
+    }
 }

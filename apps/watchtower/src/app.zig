@@ -16,6 +16,7 @@ const stop = @import("stop.zig");
 const units = @import("units.zig");
 const services = @import("services.zig");
 const startup = @import("startup.zig");
+const keeping = @import("keeping.zig");
 const Field = zui.Field;
 const Settings = @import("settings.zig").Settings;
 const Rights = @import("keeper.zig").State;
@@ -182,6 +183,8 @@ pub const Series = struct {
     blank: u32 = 0,
     /// The second each step stands for: in a longer one, its highest.
     seconds: [glow.most]u64 = @splat(0),
+    /// NaN for a step nothing is known of, but for the first ones (`blank`); in `one` also where only
+    /// all together is known.
     all: [glow.most]f32 = @splat(0),
     one: [glow.most]f32 = @splat(0),
     most: f32 = 0,
@@ -351,6 +354,8 @@ pub const App = struct {
     services: services.List = .{},
     order_asked: ?units.Order = null,
     startup: startup.Switches = .{},
+    /// "Keep recording when closed": what `main.zig` has systemd do for it.
+    recording: keeping.Switch = .{},
     /// To save the activity as a file, since that second of the model.
     export_asked: ?u64 = null,
     /// Look again now, not only when it is time.
@@ -392,17 +397,34 @@ pub const App = struct {
     }
     /// How items are looked at: now, or at the pinned second.
     pub fn eyes(app: *const App) columns.Look {
-        return .{ .back = app.pin != null, .gpu = app.model.gpu_shares, .net = app.model.net_shares };
+        return .{ .back = app.pin != null, .gpu = app.model.gpu_shares, .net = app.model.net_shares, .recorded = app.recorded() };
+    }
+    /// The second shown was only recorded, without a window: there are apps, but no processes.
+    pub fn recorded(app: *const App) bool {
+        return app.pin != null and app.model.origin(app.pin.?) == .recorded;
     }
     pub fn there(app: *const App, i: *const Item) bool {
         const t = app.pin orelse return i.alive;
         // An app may have been closed and opened again: while it runs it has threads.
-        return Model.wasThere(i, t) and (i.app != null or i.kind != .app or i.then[@backingInt(model_mod.Part.threads)] > 0);
+        // How many isn't recorded, which is not none.
+        return Model.wasThere(i, t) and app.model.origin(t) != .none and (i.app != null or i.kind != .app or i.then[@backingInt(model_mod.Part.threads)] != 0);
     }
 
     /// One more second. `now` in the frames' clock.
     pub fn take(app: *App, s: *const read.Sample, now: u64) error{OutOfMemory}!void {
         try app.model.take(s);
+        try app.turned(now);
+    }
+
+    /// Before the first second: what was recorded until now. The model is the app's from here on.
+    pub fn begin(app: *App, past: Model, now: u64) error{OutOfMemory}!void {
+        app.model.deinit();
+        app.model = past;
+        try app.turned(now);
+    }
+
+    /// The newest second is another one.
+    fn turned(app: *App, now: u64) error{OutOfMemory}!void {
         app.came = now;
         const m = &app.model;
         // Without memory for the rest: rather no rows than some of those that are forgotten.
@@ -467,7 +489,7 @@ pub const App = struct {
         var best: ?*Item = null;
         for (app.model.apps.items) |i| {
             // Memory that is no app's has nothing to say here.
-            if (i.alive and !i.kind.bare() and (best == null or i.calm[k] > best.?.calm[k])) best = i;
+            if (i.alive and !i.kind.bare() and !std.math.isNan(i.calm[k]) and (best == null or i.calm[k] > best.?.calm[k])) best = i;
         }
         const b = best orelse return;
         if (app.model.byId(app.leader)) |old| if (old.alive and old.app == null and b.calm[k] < old.calm[k] * 1.3 + 0.01) return;
@@ -798,6 +820,17 @@ pub const App = struct {
         };
         app.sort();
         if (app.page == .services) services.fill(app) catch {};
+    }
+
+    /// The second before the one shown, or after it, that something is known of.
+    fn step(app: *App, back: bool) void {
+        const m = &app.model;
+        var t = app.at();
+        while (if (back) t > m.oldest() else t < m.now) {
+            t = if (back) t - 1 else t + 1;
+            if (m.origin(t) != .none) return app.pinAt(t);
+        }
+        app.pinAt(app.at());
     }
 
     pub fn setRange(app: *App, r: Range) void {
@@ -1296,10 +1329,10 @@ pub const App = struct {
                 const row = for (app.rows.items) |r| {
                     if (r.item.id == app.picked and app.page == .activity) break r;
                 } else {
-                    app.pinAt(if (k == .left) app.at() -| 1 else app.at() + 1);
+                    app.step(k == .left);
                     return;
                 };
-                if (app.pin != null and row.under == 0 and row.depth == 0) return app.pinAt(if (k == .left) app.at() -| 1 else app.at() + 1);
+                if (app.pin != null and row.under == 0 and row.depth == 0) return app.step(k == .left);
                 if (k == .left and (row.under == 0 or !row.open) and row.depth > 0) {
                     // Out to the one it is under.
                     var i = app.rows.items.len;
@@ -1439,12 +1472,13 @@ pub const App = struct {
                 }
             }
             if (std.math.isNan(best)) {
-                if (s.blank == k) s.blank = @intCast(k + 1);
+                if (s.blank == k) s.blank = @intCast(k + 1) else s.all[k] = best;
                 continue;
             }
             s.all[k] = best;
-            const v = one[@intCast(s.seconds[k] - from)];
-            s.one[k] = if (std.math.isNan(v)) 0 else @min(v, best);
+            // Nobody is named when no app's was recorded: that isn't 0.
+            const v = if (w == null and m.origin(s.seconds[k]) == .recorded) std.math.nan(f32) else one[@intCast(s.seconds[k] - from)];
+            s.one[k] = if (std.math.isNan(v)) v else @min(v, best);
         }
         // From every second, not from what the steps show.
         var sum: f64 = 0;

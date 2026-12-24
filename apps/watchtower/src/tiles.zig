@@ -222,17 +222,20 @@ pub fn graph(b: *Body, id: []const u8, r: Rect, all: *const Minute, one: ?*const
     if (r.bottom() <= b.clip.y or r.y >= b.clip.bottom() or all.blank == seconds) return;
     var pic: glow.Picture = .{ .width = 0, .height = 0, .scale = 1, .light = b.pal.light, .warm = b.pal.warm, .side = 4, .steps = seconds, .blank = all.blank, .base = 16 * how.fine, .top = how.above, .fine = how.fine, .paper = b.pal.flat };
     for (all.v, 0..) |v, i| {
-        pic.all[i] = part(v, most);
-        if (one) |o| pic.one[i] = @min(pic.all[i], part(o[i], most));
+        pic.all[i] = if (i < all.blank) 0 else part(v, most);
+        // Without it only all together shows.
+        if (one) |o| pic.one[i] = if (std.math.isNan(o[i])) 0 else @min(pic.all[i], part(o[i], most));
     }
     b.app.easel.glows(b.ui, id, 0, r, if (how.round) radius else 0, pic);
     // The newest one, as a light.
     const newest = pic.all[seconds - 1];
+    if (std.math.isNan(newest)) return;
     const floor = r.bottom() - pic.base;
     look.circle(b.ui, r.right() - 4, floor - newest * (r.h - pic.base - pic.top), 2.6, if (b.pal.light) b.pal.cool else .white);
 }
+/// NaN stays it.
 fn part(v: f32, most: f32) f32 {
-    return if (std.math.isNan(v)) 0 else std.math.clamp(v / most, 0, 1);
+    return if (std.math.isNan(v)) v else std.math.clamp(v / most, 0, 1);
 }
 
 /// Two that go opposite ways, one up and one down from the same middle.
@@ -247,7 +250,7 @@ pub fn mirror(b: *Body, id: []const u8, r: Rect, up: *const Minute, down: *const
         const fine = 0.3;
         var pic: glow.Picture = .{ .width = 0, .height = 0, .scale = 1, .light = b.pal.light, .warm = b.pal.warm, .side = 4, .steps = seconds, .blank = m.blank, .base = 0, .top = 6, .fine = fine, .paper = b.pal.flat, .hangs = hangs };
         // The root: next to a lot, a little can still be seen.
-        for (m.v, pic.all[0..seconds]) |v, *to| to.* = @sqrt(part(v, most));
+        for (m.v[m.blank..], pic.all[m.blank..seconds]) |v, *to| to.* = @sqrt(part(v, most));
         b.app.easel.glows(b.ui, id, i, if (hangs) .{ .x = r.x, .y = mid, .w = r.w, .h = r.bottom() - mid } else .{ .x = r.x, .y = r.y, .w = r.w, .h = mid - r.y }, 0, pic);
     }
     look.box(b.ui, .{ .x = r.x, .y = mid, .w = r.w, .h = look.thin(b.ui) }, .{ .fill = b.pal.track });
@@ -309,7 +312,7 @@ pub fn users(t: *Tile, id: []const u8, m: Metric, per: f32, comptime most: usize
         else => false,
     };
     t.y += 6;
-    t.say(if (!unknown) "Nobody right now." else if (m == .gpu) "This graphics card doesn’t say." else "Linux doesn’t say.");
+    t.say(if (!unknown and app.recorded()) "This wasn’t recorded then." else if (!unknown) "Nobody right now." else if (m == .gpu) "This graphics card doesn’t say." else "Linux doesn’t say.");
 }
 pub const user_height = 31;
 

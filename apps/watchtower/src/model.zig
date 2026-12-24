@@ -78,6 +78,15 @@ pub const Fact = enum(u5) {
 };
 pub const Facts = [Fact.count]f32;
 
+/// How a second is known.
+pub const Origin = enum(u8) {
+    /// Not at all: the PC slept, or nobody looked.
+    none,
+    /// While the window was closed (`recorder.zig`): the whole PC and the apps, but no processes.
+    recorded,
+    live,
+};
+
 pub const State = enum(u8) {
     running,
     sleeping,
@@ -230,6 +239,7 @@ pub const Model = struct {
     /// Second `t` is at `t % keep`.
     facts: []Half,
     walls: []i64,
+    origins: []Origin,
     /// Percent of each processor thread, `threads` of them for each second.
     cores: []u8 = &.{},
     threads: u32 = 0,
@@ -261,8 +271,11 @@ pub const Model = struct {
         errdefer gpa.free(facts);
         @memset(facts, @splat(std.math.nan(f16)));
         const walls = try gpa.alloc(i64, keep);
+        errdefer gpa.free(walls);
         @memset(walls, 0);
-        return .{ .gpa = gpa, .facts = facts, .walls = walls };
+        const origins = try gpa.alloc(Origin, keep);
+        @memset(origins, .none);
+        return .{ .gpa = gpa, .facts = facts, .walls = walls, .origins = origins };
     }
 
     pub fn deinit(m: *Model) void {
@@ -275,6 +288,7 @@ pub const Model = struct {
         for (&m.blocks) |*b| b.bytes.deinit(m.gpa);
         m.gpa.free(m.facts);
         m.gpa.free(m.walls);
+        m.gpa.free(m.origins);
         m.gpa.free(m.cores);
         for (m.disks.items) |d| m.dropDisk(d);
         m.disks.deinit(m.gpa);
@@ -319,17 +333,36 @@ pub const Model = struct {
         return i;
     }
 
-    /// Takes in one second.
-    pub fn take(m: *Model, s: *const read.Sample) error{OutOfMemory}!void {
+    /// The next second, with nothing known of it yet.
+    fn turn(m: *Model, wall_: i64) void {
         m.now += 1;
         const k = m.now % keep;
-        for (&m.facts[k], s.facts) |*to, v| to.* = half(v);
-        m.walls[k] = s.wall;
-        if (s.cores.len > m.threads) try m.widen(@intCast(s.cores.len));
-        const row = m.cores[k * m.threads ..][0..m.threads];
-        @memset(row, unknown);
-        @memcpy(row[0..s.cores.len], s.cores);
+        m.facts[k] = @splat(std.math.nan(f16));
+        m.walls[k] = wall_;
+        m.origins[k] = .none;
+        @memset(m.cores[k * m.threads ..][0..m.threads], unknown);
         for (m.disks.items) |*d| d.moved[k] = @splat(std.math.nan(f16));
+    }
+
+    /// Lets `n` seconds go by that nobody knows, before one at `wall_`. More than are kept are as many
+    /// as are kept.
+    pub fn skip(m: *Model, n: u32, wall_: i64) error{OutOfMemory}!void {
+        const all = @min(n, keep);
+        for (0..all) |i| {
+            m.turn(wall_ - @as(i64, @intCast(all - i)));
+            try m.settle();
+        }
+    }
+
+    /// Takes in one second.
+    pub fn take(m: *Model, s: *const read.Sample) error{OutOfMemory}!void {
+        try m.skip(s.missed, s.wall);
+        m.turn(s.wall);
+        const k = m.now % keep;
+        m.origins[k] = s.origin;
+        for (&m.facts[k], s.facts) |*to, v| to.* = half(v);
+        if (s.cores.len > m.threads) try m.widen(@intCast(s.cores.len));
+        @memcpy(m.cores[k * m.threads ..][0..s.cores.len], s.cores);
         for (s.disks) |x| {
             const d = m.diskOf(x.name) orelse try m.addDisk(x.name);
             d.moved[k] = .{ half(x.read), half(x.wrote) };
@@ -344,6 +377,7 @@ pub const Model = struct {
         defer m.gpa.free(places);
         for (s.apps, places) |a, *place| {
             const i = m.ids.get(a.id) orelse try m.add(&m.apps, .{ .id = a.id, .name = a.name, .icon = a.icon, .kind = a.kind, .of = a.of });
+            if (i.icon.len == 0) i.icon = try m.gpa.dupe(u8, a.icon);
             i.parts = a.parts;
             i.state = if (i.kind.bare()) .sleeping else .stopped;
             i.extra = .{};
@@ -378,6 +412,11 @@ pub const Model = struct {
             app.extra.add(&p.extra);
         }
         for (places) |*p| try m.learn(p.app, p.k);
+        try m.settle();
+    }
+
+    /// Ends a second: who isn't there any more, and all of it written down.
+    fn settle(m: *Model) error{OutOfMemory}!void {
         for ([_][]const *Item{ m.apps.items, m.procs.items }) |l| for (l) |i| {
             i.alive = i.seen == m.now;
             if (!i.alive) i.v = @splat(0);
@@ -555,7 +594,12 @@ pub const Model = struct {
         return i.from <= t and t <= i.seen;
     }
 
-    /// What `i` had of `metric` in each of the seconds from `first` on.
+    /// How second `t` is known.
+    pub fn origin(m: *const Model, t: u64) Origin {
+        return if (t == 0 or t > m.now or t < m.oldest()) .none else m.origins[t % keep];
+    }
+
+    /// What `i` had of `metric` in each of the seconds from `first` on; NaN where that isn't known.
     pub fn trace(m: *const Model, i: *const Item, metric: Metric, first: u64, out: []f32) void {
         @memset(out, 0);
         const bit = @as(u8, 1) << @backingInt(metric);
@@ -574,7 +618,13 @@ pub const Model = struct {
                     at_ += 5 + 2 * @as(usize, @popCount(mask));
                 }
                 const s = t + k;
-                if (s >= first and s < last and s <= m.now and wasThere(i, s)) out[s - first] = v;
+                if (s < first or s >= last or s > m.now) continue;
+                const known = switch (m.origins[s % keep]) {
+                    .none => false,
+                    .recorded => metric == .cpu or metric == .mem,
+                    .live => true,
+                };
+                if (!known) out[s - first] = std.math.nan(f32) else if (wasThere(i, s)) out[s - first] = v;
             }
         }
     }
@@ -651,7 +701,7 @@ pub const Model = struct {
 };
 
 /// Half floats: three digits are more than is ever shown.
-fn half(v: f32) f16 {
+pub fn half(v: f32) f16 {
     return if (std.math.isNan(v)) std.math.nan(f16) else @floatCast(@min(v, 60000));
 }
 

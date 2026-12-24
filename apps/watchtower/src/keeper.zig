@@ -78,13 +78,17 @@ fn giveUp() !void {
     if (sys.check(linux.setresuid(0, 0, 0))) |_| return error.StillRoot else |_| {}
 }
 
+/// Where this Watchtower is, in `buf`. A newer one may have been installed since this window opened: that
+/// one is started then, and its greeting says whether they still understand each other.
+pub fn program(buf: *[4096]u8) ![]const u8 {
+    const n = try sys.check(linux.readlink("/proc/self/exe", buf, buf.len));
+    return std.mem.cutSuffix(u8, buf[0..n], " (deleted)") orelse buf[0..n];
+}
+
 /// How this Watchtower is started a second time; the words in `a`.
 pub fn command(a: std.mem.Allocator) ![]const [*:0]const u8 {
     var buf: [4096]u8 = undefined;
-    const n = try sys.check(linux.readlink("/proc/self/exe", &buf, buf.len));
-    // A newer one may have been installed since this window opened: that one is asked then, and
-    // its greeting says whether they still understand each other.
-    const path = std.mem.cutSuffix(u8, buf[0..n], " (deleted)") orelse buf[0..n];
+    const path = try program(&buf);
     return a.dupe([*:0]const u8, &.{ "/usr/bin/pkexec", "--disable-internal-agent", try a.dupeSentinel(u8, path, 0), word });
 }
 

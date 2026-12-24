@@ -151,14 +151,15 @@ pub fn view(ui: *zui.Ui, app: *App, pal: *const look.Pal, W: f32, H: f32) void {
         const memory = memoryOf(app, list[i..][0..1], false);
         const here = !std.math.isNan(memory);
         _ = put(ui, style(.text, 13), app.hold(words.amount(.mem, memory, &n)), t.ends[0], mid, .right, null, pal.txt);
-        _ = put(ui, style(.text, 13), if (here) "Running" else "Not running", t.ends[1], mid, .right, null, if (here) pal.good else pal.sub);
+        _ = put(ui, style(.text, 13), if (here) "Running" else if (app.recorded()) "—" else "Not running", t.ends[1], mid, .right, null, if (here) pal.good else pal.sub);
         knob(ui, app, pal, s, id, e.on, press.over);
     }
     if (known and list.len == 0) t.nothing("No apps open when you log in.");
     t.end(list.len);
 }
 
-fn knob(ui: *zui.Ui, app: *App, pal: *const look.Pal, r: zui.draw.Rect, id: u64, on: bool, lit: bool) void {
+/// A switch in `r`, 34 × 20, which slides. `id` is no other one's.
+pub fn knob(ui: *zui.Ui, app: *App, pal: *const look.Pal, r: zui.draw.Rect, id: u64, on: bool, lit: bool) void {
     const to: f64 = @floatFromInt(@intFromBool(on));
     const at: f32 = blk: {
         const got = app.startup.knobs.getOrPut(app.gpa, id) catch break :blk @floatCast(to);

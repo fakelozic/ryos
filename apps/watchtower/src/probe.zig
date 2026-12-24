@@ -2,7 +2,8 @@
 //! tools; `zig build probe -- FILE.png [KEYS…]` draws the window with it, without opening one
 //! (the picture shows what really runs on this PC: keep it to yourself); `zig build probe --
 //! stop NAME` or `start NAME` does it to a service of the person's own session; `zig build probe --
-//! csv FILE` writes what "Export activity as CSV" would, `csv-made-up FILE` that of nasty names.
+//! csv FILE` writes what "Export activity as CSV" would, `csv-made-up FILE` that of nasty names;
+//! `zig build probe -- recorder` looks in the recorder's way and in the window's, side by side.
 
 const std = @import("std");
 const zui = @import("zui");
@@ -25,6 +26,7 @@ pub fn main(init: std.process.Init) !void {
     defer s.deinit();
     var out: read.Sample = .{ .arena = .init(gpa) };
     if (args.len == 2 and std.mem.eql(u8, args[1], "hardware")) return hardware(gpa, init.arena.allocator(), env, &s, &out);
+    if (args.len == 2 and std.mem.eql(u8, args[1], "recorder")) return both(gpa, &s, &out);
     if (args.len == 3) for ([_][]const u8{ "stop", "start" }) |w| if (std.mem.eql(u8, args[1], w)) return order(gpa, env, args[2], w.len == 5);
     if (args.len == 3 and std.mem.eql(u8, args[1], "csv")) return export_(init.io, gpa, &s, &out, args[2], false);
     if (args.len == 3 and std.mem.eql(u8, args[1], "csv-made-up")) return export_(init.io, gpa, &s, &out, args[2], true);
@@ -46,6 +48,36 @@ pub fn main(init: std.process.Init) !void {
     std.debug.print("{s} | {s} | {s} | {s} | {s}; most {d:.0} C {d:.1} GHz {d:.0} W; siblings {any}\n", .{ c.host, c.system, c.kernel, c.board, c.desktop, c.heat_most, c.clock_most, c.watts_most, c.siblings });
     for (out.disks) |d| std.debug.print("{s} read {d:.2} wrote {d:.2}\n", .{ d.name, d.read, d.wrote });
     for (m.apps.items) |a| std.debug.print("{s:<24} {d:>3} {s:<8} {t} cpu {d:.2} mem {d:.3} gpu {d:.1} disk {d:.2} net {d:.4} threads {d:.0} swap {d:.2} fds {d}\n", .{ a.name, a.parts, a.user, a.state, a.v[0], a.v[1], a.v[2], a.v[3], a.v[4], a.v[7], a.extra.swap, a.extra.fds });
+}
+
+/// The two ways to look at the PC have to say the same, or the graphs have a step where they join.
+fn both(gpa: std.mem.Allocator, s: *read.Sampler, out: *read.Sample) !void {
+    var o = s.options;
+    o.small = true;
+    var small: read.Sampler = try .init(gpa, o);
+    defer small.deinit();
+    var short: read.Sample = .{ .arena = .init(gpa) };
+    defer short.arena.deinit();
+    for (0..32) |i| {
+        const from = sys.monoNs();
+        try small.brief(&short, from);
+        const half = sys.monoNs();
+        try s.take(out, half);
+        std.debug.print("{d}: {d} us, {d} us\n", .{ i, (half - from) / 1000, (sys.monoNs() - half) / 1000 });
+        if (i % 10 == 1) {
+            for (std.enums.values(model_mod.Fact), short.facts, out.facts) |f, x, y| std.debug.print("  {t} {d:.3} {d:.3}\n", .{ f, x, y });
+            for (short.apps) |x| {
+                const y = for (out.apps) |*y| {
+                    if (std.mem.eql(u8, x.name, y.name)) break y;
+                } else null;
+                std.debug.print("  {s:<30} cpu {d:.2} {d:.2} mem {d:.3} {d:.3}{s}\n", .{ x.name, x.v[0], if (y) |a| a.v[0] else std.math.nan(f32), x.v[1], if (y) |a| a.v[1] else std.math.nan(f32), if (x.of != 0) " (part)" else "" });
+            }
+            for (out.apps) |y| for (short.apps) |x| {
+                if (std.mem.eql(u8, x.name, y.name)) break;
+            } else std.debug.print("  only the window has {s}: cpu {d:.2} mem {d:.3}, {d} parts{s}\n", .{ y.name, y.v[0], y.v[1], y.parts, if (y.of != 0) " (part)" else "" });
+        }
+        sys.sleepNs(std.time.ns_per_s - (sys.monoNs() - from));
+    }
 }
 
 fn export_(io: std.Io, gpa: std.mem.Allocator, s: *read.Sampler, out: *read.Sample, path: []const u8, made_up: bool) !void {

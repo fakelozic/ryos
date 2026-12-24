@@ -30,7 +30,8 @@ pub const Picture = struct {
     side: f32 = 38,
     /// How many steps there are.
     steps: u32 = 60,
-    /// 0 to 1 for each step, the oldest first: everything together, and the one app.
+    /// 0 to 1 for each step, the oldest first: everything together, and the one app. NaN in `all` for a
+    /// step that nothing is known about, but for the first ones (`blank`).
     all: [most]f32 = @splat(0),
     one: [most]f32 = @splat(0),
     /// How many of the first steps there is nothing known about.
@@ -202,6 +203,9 @@ pub const Painter = struct {
         const ink = inkOf(pic);
         // Before the first second there is nothing, not a glow of nothing.
         const from_x = side + @as(f32, @floatFromInt(pic.blank)) * step - 18;
+        const gaps = for (pic.all[@min(pic.blank, pic.steps)..pic.steps]) |v| {
+            if (std.math.isNan(v)) break true;
+        } else false;
         var highest: f32 = 0;
         for (0..stride) |at| {
             const x = (@as(f32, @floatFromInt(at)) - @as(f32, @floatFromInt(reach))) / d;
@@ -214,6 +218,7 @@ pub const Painter = struct {
             c.fall[at] = 1 / (36 + @min(57, a * 0.58));
             c.weak[at] = 0.72 + 0.28 * @min(1, a / 48);
             if (pic.blank > 0) c.weak[at] *= smooth((x - from_x) / 30);
+            if (gaps) c.weak[at] *= smooth((fromGap(pic, (x - side) / step) * step + 18) / 30);
             c.blur[at] = 1 / (5.5 + @min(6, b * 0.1));
             c.warm[at] = @min(1, b / 8);
             c.middle[at] = (a + b) * 0.49;
@@ -282,6 +287,10 @@ pub const Painter = struct {
         var before: ?f32 = null;
         for (0..pic.steps) |i| {
             if (i < pic.blank) continue;
+            if (std.math.isNan(pic.all[i])) {
+                before = null;
+                continue;
+            }
             const v = @min(1, pic.all[i]) * span;
             const y = floor - v * d;
             const at: f32 = @floatFromInt(i);
@@ -363,11 +372,28 @@ fn soft(pic: *const Picture, j: f32, step: f32, span: f32) [2]f32 {
         if (@abs(far) > 3.2) continue;
         const q = @exp(-0.5 * far * far);
         const k: usize = @intFromFloat(std.math.clamp(r, 0, @as(f32, @floatFromInt(pic.steps - 1))));
+        if (std.math.isNan(pic.all[k])) continue;
         sum[0] += q * @min(1, pic.all[k]);
         sum[1] += q * @min(1, pic.one[k]);
         all += q;
     }
-    return .{ sum[0] / all * span, sum[1] / all * span };
+    return if (all > 0) .{ sum[0] / all * span, sum[1] / all * span } else .{ 0, 0 };
+}
+
+/// How many steps `at` is away from the nearest one that nothing is known about, after the first ones;
+/// below 0 within such ones: how far in.
+fn fromGap(pic: *const Picture, at: f32) f32 {
+    var least = std.math.inf(f32);
+    var i = pic.blank;
+    while (i < pic.steps) : (i += 1) {
+        if (!std.math.isNan(pic.all[i])) continue;
+        const l: f32 = @floatFromInt(i);
+        while (i < pic.steps and std.math.isNan(pic.all[i])) i += 1;
+        // One at the end goes on beyond it.
+        const r: f32 = if (i == pic.steps) std.math.inf(f32) else @floatFromInt(i);
+        least = @min(least, if (at < l) l - at else if (at > r) at - r else @max(l - at, at - r));
+    }
+    return least;
 }
 
 fn unit(v: f32) f32 {
@@ -487,6 +513,35 @@ test "while it slides, the kept colours give what painting it anew gives" {
             try testing.expectEqualSlices(u32, anew.pixels, kept.pixels);
         }
     }
+}
+
+test "where nothing is known there is paper, and a little away from there all is as ever" {
+    var with: Painter = .{ .gpa = testing.allocator };
+    defer with.deinit();
+    var without: Painter = .{ .gpa = testing.allocator };
+    defer without.deinit();
+    var pic: Picture = .{ .width = 676, .height = 200, .scale = 1, .light = false, .steps = 60, .all = @splat(0.6), .one = @splat(0.3) };
+    try without.paint(&pic);
+    // Ten seconds in the middle, and the last three.
+    for (pic.all[25..35]) |*v| v.* = std.math.nan(f32);
+    for (pic.all[57..60]) |*v| v.* = std.math.nan(f32);
+    try with.paint(&pic);
+    const paper: u32 = 0xff101116;
+    const w = pic.width;
+    // A step is ten wide, and the first one begins at 38.
+    for (0..pic.height) |y| for (0..w) |x| {
+        const v = with.pixels[y * w + x];
+        const nothing = (x > 38 + 270 and x < 38 + 330) or x > w - 38;
+        if (!nothing and x >= 38 + 150 and (x <= 38 + 450 or x >= 38 + 470)) continue;
+        // But for the last bit, which is rounded.
+        const want = if (nothing) paper else without.pixels[y * w + x];
+        for (std.mem.toBytes(want), std.mem.toBytes(v)) |a, b| try testing.expect(@max(a, b) - @min(a, b) <= 1);
+    };
+    // Seconds known and not known by turns: nothing falls over.
+    for (pic.all[0..60], 0..) |*v, i| if (i % 2 == 1) {
+        v.* = std.math.nan(f32);
+    };
+    try with.paint(&pic);
 }
 
 test "a small one on another paper, and one that hangs is the same turned over" {

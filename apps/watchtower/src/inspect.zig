@@ -220,15 +220,16 @@ const Body = struct {
         const parts = app.parts(it);
         var n: [4][48]u8 = undefined;
         b.specs(&.{
-            .{ "Process ID", app.fmt("{d}", .{main.pid}) },
+            .{ "Process ID", if (app.recorded()) "—" else app.fmt("{d}", .{main.pid}) },
             .{ "User", if (it.user.len > 0) it.user else "—" },
             .{ "Status", if (back) "—" else it.state.words() },
             .{ "CPU", app.hold(words.amount(.cpu, eyes.part(it, .cpu), &n[0])) },
             .{ "Memory", app.hold(words.amount(.mem, eyes.part(it, .mem), &n[0])) },
-            .{ "Threads", app.fmt("{d:.0}", .{eyes.part(it, .threads)}) },
+            .{ "Threads", if (app.recorded()) "—" else app.fmt("{d:.0}", .{eyes.part(it, .threads)}) },
         });
 
         b.y += 8;
+        if (app.recorded()) return b.say("Only its processor and memory were recorded then.");
         if (b.shows(20)) {
             b.element();
             _ = put(b.ui, style(.text, 13), "Command line", b.x, b.y + 8, .left, null, b.pal.sub);

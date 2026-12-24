@@ -421,6 +421,7 @@ const Page = struct {
             const v = eyes.part(x, .mem);
             if (v > 0) in.add(x, v);
         };
+        if (in.count == 0 and app.recorded()) t.say("Its parts weren’t recorded then.");
         for (in.items[0..in.count], in.much[0..in.count], 0..) |x, v, k| {
             tiles.user(&t, if (i.kind == .squeezed) "squeezed" else "linux", k, x, x.words, v / all, false, p.say.amount(.mem, v), .mem);
         }

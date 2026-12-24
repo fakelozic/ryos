@@ -13,11 +13,13 @@ const detail = @import("detail.zig");
 const facts = @import("facts.zig");
 const stop = @import("stop.zig");
 const keeper = @import("keeper.zig");
+const recorder = @import("recorder.zig");
 const csv = @import("csv.zig");
 const units = @import("units.zig");
 const services = @import("services.zig");
 const autostart = @import("autostart.zig");
 const startup = @import("startup.zig");
+const keeping = @import("keeping.zig");
 const words = @import("words.zig");
 const names = @import("names.zig");
 const dark_mod = @import("dark.zig");
@@ -57,6 +59,9 @@ const Main = struct {
     /// Stops and starts services.
     doer: *units.Doer,
     doer_slot: usize = 0,
+    /// Turns the recorder on and off.
+    recording: *keeping.Doer,
+    recording_slot: usize = 0,
     folders: *const autostart.Folders,
     clipboard: input.Clipboard,
     clipboard_slot: usize = 0,
@@ -250,6 +255,22 @@ const Main = struct {
         m.ui.refresh();
     }
 
+    /// Has done what the switch for the recorder asks for, and looks how it is while the menu shows it.
+    fn record(m: *Main, loop: *surface.Loop, now: u64) void {
+        const s = &m.app.recording;
+        if (loop.ready(m.recording_slot) != 0) if (m.recording.take()) |came| {
+            s.done(came, now);
+            m.ui.refresh();
+        };
+        const open = if (m.app.menu) |x| x == .more else false;
+        // One of an earlier Watchtower is replaced, once.
+        if (s.doing == null and m.worker.outdated.swap(false, .acquire)) s.doing = .renew else if (s.next(open, now) == null) {
+            if (open and s.doing == null) loop.wakeAt(s.wake());
+            return;
+        }
+        if (!m.recording.begin(s.doing.?)) s.done(.{ .is = s.is, .refused = true }, now);
+    }
+
     pub fn update(m: *Main, loop: *surface.Loop) !void {
         if (m.closing) return loop.stop();
         const now = sys.monoNs();
@@ -261,7 +282,14 @@ const Main = struct {
             m.worker.mutex.lock();
             defer m.worker.mutex.unlock();
             // Without memory for it, what is shown stands still for a second.
-            m.app.take(&m.worker.front, now) catch {};
+            if (m.worker.past) |p| {
+                m.worker.past = null;
+                m.app.begin(p, now) catch {};
+            }
+            if (m.worker.waits) {
+                m.worker.waits = false;
+                m.app.take(&m.worker.front, now) catch {};
+            }
             m.ui.refresh();
         }
         if (loop.ready(m.closer_slot) != 0 and m.closer.ready.take() and m.closer.take(&m.fresh)) {
@@ -324,6 +352,7 @@ const Main = struct {
             m.app.clip_asked = false;
             m.clipboard.copy(.{ .text = m.app.clip.items }, m.seat.lastSerial()) catch m.app.say(4, "It couldn’t be copied.", .{});
         }
+        m.record(loop, now);
         if (m.app.settings_changed) {
             m.app.settings_changed = false;
             settings.save(m.env, m.app.settings);
@@ -395,7 +424,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     while (args.next()) |a| if (std.mem.eql(u8, a, "--version")) {
         try sys.writeAll(1, "watchtower " ++ build_options.version ++ "\n");
         return;
-    } else if (std.mem.eql(u8, a, keeper.word)) std.process.exit(keeper.main(gpa, env));
+    } else if (std.mem.eql(u8, a, keeper.word)) std.process.exit(keeper.main(gpa, env)) else if (std.mem.eql(u8, a, recorder.word)) std.process.exit(recorder.main(gpa, env));
 
     var names_arena: std.heap.ArenaAllocator = .init(gpa);
     defer names_arena.deinit();
@@ -412,6 +441,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     var doer: units.Doer = try .init(gpa, env);
     defer doer.deinit();
+
+    var recording: keeping.Doer = try .init(gpa, env);
+    defer recording.deinit();
 
     var fonts: text.Fonts = .{};
     const loaded = try fonts_mod.desktop(&fonts, env);
@@ -445,6 +477,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .worker = &worker,
         .closer = &closer,
         .doer = &doer,
+        .recording = &recording,
         .folders = &folders,
         .fresh = .{ .arena = .init(gpa) },
         .clipboard = try .init(gpa, &display.conn, &display.globals, seat.id),
@@ -470,6 +503,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     m.worker_slot = try loop.add(worker.ready.fd, std.os.linux.POLL.IN);
     m.closer_slot = try loop.add(closer.ready.fd, std.os.linux.POLL.IN);
     m.doer_slot = try loop.add(doer.ready.fd, std.os.linux.POLL.IN);
+    m.recording_slot = try loop.add(recording.ready.fd, std.os.linux.POLL.IN);
     m.clipboard_slot = try loop.add(m.clipboard.fd, std.os.linux.POLL.IN);
     if (m.dark.fd >= 0) m.dark_slot = try loop.add(m.dark.fd, std.os.linux.POLL.IN);
     try loop.run(&m);
@@ -527,10 +561,13 @@ test {
     _ = @import("symbols.zig");
     _ = settings;
     _ = keeper;
+    _ = recorder;
+    _ = @import("past.zig");
     _ = @import("bus.zig");
     _ = @import("board.zig");
     _ = csv;
     _ = units;
     _ = services;
     _ = autostart;
+    _ = keeping;
 }

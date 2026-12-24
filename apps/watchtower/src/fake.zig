@@ -11,6 +11,34 @@ pub const Systemd = struct {
     pub const Unit = struct { name: []const u8, words: []const u8 = "", load: []const u8 = "loaded", active: []const u8 = "active", sub: []const u8 = "running" };
     pub const Answer = enum(u8) { yes, denied, dismissed, gone, mute };
 
+    /// A unit that is turned on and off, and what was asked for it, in one letter each: Enable, Disable,
+    /// reLoad, reset Failed, Restart, Try to restart, Stop.
+    pub const Own = struct {
+        name: []const u8,
+        active: std.atomic.Value(Active) = .init(.gone),
+        enabled: std.atomic.Value(bool) = .init(false),
+        /// The desktop's target is there.
+        desktop: bool = true,
+        /// What becomes of it when it is started, and when it is stopped.
+        starts: Active = .active,
+        stops: Active = .gone,
+        asked: [64]u8 = undefined,
+        count: usize = 0,
+
+        pub const Active = enum(u8) { gone, active, failed, activating };
+
+        fn note(o: *Own, c: u8) void {
+            if (o.count == o.asked.len) return;
+            o.asked[o.count] = c;
+            o.count += 1;
+        }
+        /// Only while nothing is asked.
+        pub fn told(o: *Own) []const u8 {
+            defer o.count = 0;
+            return o.asked[0..o.count];
+        }
+    };
+
     gpa: std.mem.Allocator,
     line: [120:0]u8 = @splat(0),
     listener: sys.fd_t,
@@ -28,6 +56,8 @@ pub const Systemd = struct {
     /// Of the start, microseconds.
     firmware: u64 = 0,
     finish: u64 = 0,
+    /// The one unit that does what it is told.
+    own: ?*Own = null,
     /// The last order, "StopUnit x.service replace", with "!" when a password may be asked for.
     order_buf: [200]u8 = undefined,
     order: []const u8 = "",
@@ -89,6 +119,60 @@ pub const Systemd = struct {
         }
     }
 
+    fn obey(s: *Systemd, m: *const dbus.wire.Message, o: *Own) !void {
+        const f = &s.bus;
+        const Method = enum { ListUnitsByPatterns, GetUnitFileState, EnableUnitFiles, DisableUnitFiles, Reload, ResetFailedUnit, RestartUnit, TryRestartUnit, StopUnit };
+        const what = std.meta.stringToEnum(Method, m.member) orelse return f.failWith(m, "org.freedesktop.DBus.Error.UnknownMethod", m.member);
+        var r = m.body();
+        const active = o.active.load(.acquire);
+        switch (what) {
+            .ListUnitsByPatterns => {
+                try r.skip("as");
+                const end = try r.arrayEnd(4);
+                const name = if (r.pos < end) try r.string() else "";
+                var w = f.reply(m, "a(ssssssouso)");
+                const all = w.beginArray(8);
+                const mine = std.mem.eql(u8, name, o.name);
+                if (if (mine) active != .gone else o.desktop) {
+                    w.beginStruct();
+                    for ([_][]const u8{ name, "", "loaded", if (mine) @tagName(active) else "active", if (active == .activating) "auto-restart" else "running", "", "/x" }) |x| w.string(x);
+                    w.uint32(0);
+                    for ([_][]const u8{ "", "/" }) |x| w.string(x);
+                }
+                w.endArray(all);
+                f.send(&w);
+            },
+            .GetUnitFileState => {
+                if (!o.enabled.load(.acquire)) return f.failWith(m, "org.freedesktop.DBus.Error.FileNotFound", "no");
+                var w = f.reply(m, "s");
+                w.string("enabled");
+                f.send(&w);
+            },
+            .EnableUnitFiles, .DisableUnitFiles => {
+                o.note(if (what == .EnableUnitFiles) 'E' else 'D');
+                o.enabled.store(what == .EnableUnitFiles, .release);
+                var w = f.reply(m, if (what == .EnableUnitFiles) "ba(sss)" else "a(sss)");
+                if (what == .EnableUnitFiles) w.boolean(true);
+                w.endArray(w.beginArray(8));
+                f.send(&w);
+            },
+            .Reload, .ResetFailedUnit => {
+                o.note(if (what == .Reload) 'L' else 'F');
+                if (what == .ResetFailedUnit and active == .failed) o.active.store(.gone, .release);
+                var w = f.reply(m, "");
+                f.send(&w);
+            },
+            .RestartUnit, .TryRestartUnit, .StopUnit => {
+                o.note(m.member[0]);
+                if (what == .StopUnit and active == .gone) return f.failWith(m, "org.freedesktop.systemd1.NoSuchUnit", "no");
+                if (what != .TryRestartUnit or active == .active) o.active.store(if (what == .StopUnit) o.stops else o.starts, .release);
+                var w = f.reply(m, "o");
+                w.string("/org/freedesktop/systemd1/job/7");
+                f.send(&w);
+            },
+        }
+    }
+
     fn tell(s: *Systemd, m: *const dbus.wire.Message) !void {
         const f = &s.bus;
         const it = "org.freedesktop.systemd1.Manager";
@@ -104,6 +188,7 @@ pub const Systemd = struct {
             .gone => return f.failWith(m, "org.freedesktop.systemd1.NoSuchUnit", "no"),
             .yes => {},
         }
+        if (s.own) |o| if (std.mem.eql(u8, m.interface, it)) return s.obey(m, o);
         if (m.is(it, "ListUnitsByPatterns")) {
             var w = f.reply(m, "a(ssssssouso)");
             const all = w.beginArray(8);

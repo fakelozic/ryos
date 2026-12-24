@@ -21,7 +21,28 @@ native app, version 0.0.1.
 4. Double-click a row or press **Enter** to inspect its command line, processes,
    threads, open files and connections. Click a path, address or command line to copy it.
 5. To keep a snapshot, choose **Export activity as CSV** from the ⋯ menu. Watchtower
-   saves all processes from the selected sample to your downloads folder.
+   saves all processes from the selected sample to your downloads folder. For a second
+   that was [recorded while the window was closed](#keep-recording-when-closed), it saves
+   the apps.
+
+## Keep recording when closed
+
+Watchtower normally records only while its window is open. To find the graphs already
+filled when you open it, choose **Keep recording when closed** from the ⋯ menu. It is off
+until you turn it on.
+
+- It starts at once and whenever you log in. Turning it off stops it at once and removes
+  what turning it on had set up.
+- It keeps the last hour, in memory only. It never writes what it records to the disk, so
+  the hour starts again when you log out or restart, and after an update.
+- Once a second it records the PC's CPU, memory, disk, network, temperature and AMD
+  graphics, and each app's CPU and memory. It doesn't record single processes, an app's
+  disk or network use, or NVIDIA graphics. Where something wasn't recorded, the window
+  shows a dash or a gap. The same goes for the time the PC slept.
+- It is the same program, [started without a window](src/recorder.zig) by your own systemd.
+  **Services** lists it as `watchtower-recorder`. It takes a few MB of memory.
+- `scripts/install.sh` never turns it on. If it runs, installing moves it to the new
+  version. `scripts/install.sh --uninstall` stops and removes it.
 
 ## Manage the system
 

@@ -1,6 +1,6 @@
 //! "Export activity as CSV": every process that runs now, or ran at the pinned second, a line each,
-//! for a spreadsheet. Everything stands in quotes. A name that a spreadsheet would take for a sum to
-//! work out gets a ' before it.
+//! for a spreadsheet. Of a second that was only recorded: every app. Everything stands in quotes. A
+//! name that a spreadsheet would take for a sum to work out gets a ' before it.
 
 const std = @import("std");
 const zui = @import("zui");
@@ -50,9 +50,11 @@ pub fn write(app: *const App, w: *Writer, a: std.mem.Allocator) (Writer.Error ||
 
     var list: std.ArrayList(*model_mod.Item) = .empty;
     defer list.deinit(a);
-    for (app.model.procs.items) |p| if (app.there(p)) try list.append(a, p);
-    std.mem.sort(*model_mod.Item, list.items, {}, struct {
-        fn before(_: void, x: *model_mod.Item, y: *model_mod.Item) bool {
+    for (if (app.recorded()) app.model.apps.items else app.model.procs.items) |p| if (app.there(p) and !p.kind.bare()) try list.append(a, p);
+    std.mem.sort(*model_mod.Item, list.items, app.recorded(), struct {
+        fn before(recorded: bool, x: *model_mod.Item, y: *model_mod.Item) bool {
+            // Their processes aren't told of, so neither is their order.
+            if (recorded) return std.ascii.lessThanIgnoreCase(x.name, y.name);
             return if (x.pid != y.pid) x.pid < y.pid else x.id < y.id;
         }
     }.before);
@@ -70,7 +72,7 @@ pub fn write(app: *const App, w: *Writer, a: std.mem.Allocator) (Writer.Error ||
             }
             if (c.isText()) {
                 // All of its group, where the list shows the end.
-                try quoted(w, if (c == .group) p.group else eyes.text(p, c), true);
+                try quoted(w, if (c == .group and !eyes.recorded) p.group else eyes.text(p, c), true);
                 continue;
             }
             const v = eyes.number(p, c);

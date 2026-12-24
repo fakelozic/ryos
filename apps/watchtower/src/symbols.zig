@@ -34,6 +34,7 @@ const outlines = .{
     .tree = "M4 4h5v5H4zM6 9v9h8m0-3h6v6h-6zM6 12h5l3-5m0-3h6v6h-6z",
     .download = "M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
     .reset = "M3 11a9 9 0 1 1 2 7M3 4v7h7",
+    .history = "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2",
     .keyboard = "M2 5h20v14H2zM6 10h.1m4 0h.1m4 0h.1m4 0h.1M8 14h8",
     .user = "M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 20a8 6 0 0 1 16 0",
     .jump = "M6 18 18 6M7 6h11v11",

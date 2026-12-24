@@ -138,6 +138,8 @@ pub const Look = struct {
     back: bool = false,
     gpu: bool = true,
     net: bool = true,
+    /// That second was only recorded: of the apps their processor and memory, no more.
+    recorded: bool = false,
 
     pub fn part(l: Look, i: *const Item, p: Part) f32 {
         const nan = std.math.nan(f32);
@@ -153,6 +155,7 @@ pub const Look = struct {
     pub fn number(l: Look, i: *const Item, c: Column) f32 {
         const nan = std.math.nan(f32);
         if (i.kind.bare() and c != .mem) return nan;
+        if (l.recorded and c != .cpu and c != .mem) return nan;
         return switch (c) {
             .pid => @floatFromInt(i.pid),
             .ppid => if (i.app == null) nan else @floatFromInt(i.parent),
@@ -177,7 +180,7 @@ pub const Look = struct {
     }
 
     pub fn text(l: Look, i: *const Item, c: Column) []const u8 {
-        _ = l;
+        if (l.recorded and c != .name) return "";
         return switch (c) {
             .name => i.name,
             .user => i.user,
@@ -447,5 +450,11 @@ test "what can't be known has a dash" {
     for ([_]Column{ .gpu, .disk, .net, .read, .write, .up, .fds, .user }) |c| try testing.expectEqualStrings("—", l.cell(&p, c, 0, true, &b));
     try testing.expectEqualStrings("0%", l.cell(&p, .cpu, 0, true, &b));
     try testing.expectEqualStrings("0 KB/s", l.cell(&app, .disk, 0, true, &b));
+    // Of an app that was only recorded there is its processor and memory. The rest isn't 0.
+    app.user = "sam";
+    for (std.enums.values(Column)) |c| {
+        const known = c == .name or c == .cpu or c == .mem;
+        try testing.expectEqual(!known, std.mem.eql(u8, "—", (Look{ .back = true, .recorded = true }).cell(&app, c, 0, true, &b)));
+    }
     try testing.expectEqualStrings("app.slice/app-x.scope", shortGroup("/user.slice/u/app.slice/app-x.scope"));
 }

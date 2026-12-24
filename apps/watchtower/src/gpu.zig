@@ -53,9 +53,13 @@ pub const Gpu = struct {
     const nan = std.math.nan(f32);
     const gib = 1024.0 * 1024 * 1024;
 
-    pub fn init(sys_root: []const u8) ?Gpu {
+    /// `small`: without NVIDIA's library, which takes much memory. Then nothing is read where it would be
+    /// used, not another card.
+    pub fn init(proc_root: []const u8, sys_root: []const u8, small: bool) ?Gpu {
         // Without its driver loaded the library would only say no, slowly.
-        if (sys.stat("/proc/driver/nvidia/version", true)) |_| {
+        const driver = sys.Path.join(&.{ proc_root, "driver/nvidia/version" }) catch return null;
+        if (sys.stat(driver.z(), true)) |_| {
+            if (small) return null;
             if (nvml.get()) |n| if (n.nvmlInit_v2() == 0) {
                 var d: Device = undefined;
                 if (n.nvmlDeviceGetHandleByIndex_v2(0, &d) == 0) return .{ .from = .{ .nvidia = d }, .has_shares = true };

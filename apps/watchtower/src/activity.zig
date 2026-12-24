@@ -235,14 +235,16 @@ fn picture(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, r: Rec
         marks(ui, app, pal, s, &.{ .width = d.width(), .height = d.height(), .scale = factor, .light = pal.light, .warm = pal.warm, .side = edge, .steps = s.steps, .blank = s.blank }, r, edge);
         if (m.now > 2) {
             look.element(ui, "unknown");
-            _ = put(ui, style(.text, 13), if (app.metric == .gpu) "Watchtower can’t read a graphics card on this PC" else "This can’t be read on this PC", r.w / 2, r.y + r.h / 2 + 24, .middle, r.w - 2 * edge, pal.sub);
+            // What is known now can be read, only not then.
+            const then = !std.math.isNan(m.total(app.metric, m.now));
+            _ = put(ui, style(.text, 13), if (then) "This wasn’t recorded then" else if (app.metric == .gpu) "Watchtower can’t read a graphics card on this PC" else "This can’t be read on this PC", r.w / 2, r.y + r.h / 2 + 24, .middle, r.w - 2 * edge, pal.sub);
         }
         return null;
     }
     var pic: glow.Picture = .{ .width = d.width(), .height = d.height(), .scale = factor, .light = pal.light, .warm = pal.warm, .side = edge, .steps = s.steps, .blank = s.blank, .shift = shift };
     for (s.all[0..s.steps], s.one[0..s.steps], pic.all[0..s.steps], pic.one[0..s.steps]) |a, o, *to, *to2| {
         to.* = a / s.most;
-        to2.* = o / s.most;
+        to2.* = if (std.math.isNan(o)) 0 else o / s.most;
     }
     var hash: std.hash.Wyhash = .init(1);
     hash.update(std.mem.asBytes(&pic.all));
@@ -269,7 +271,8 @@ fn picture(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, r: Rec
     look.element(ui, "at");
     look.box(ui, .{ .x = x, .y = r.y + 18, .w = look.thin(ui), .h = r.h - glow.base - 18 + 11 }, .{ .fill = if (pal.light) .hexAlpha(0x161d49, 0.47) else .hexAlpha(0xe2e4f2, 0.55) });
     const Dot = struct { f32, draw.Color };
-    for ([_]Dot{ .{ pic.all[mark], .hex(0x637aff) }, .{ pic.one[mark], if (pal.warm == .orange) .hex(0xff6527) else .hex(0xfa398f) } }) |o| {
+    for ([_]Dot{ .{ pic.all[mark], .hex(0x637aff) }, .{ s.one[mark] / s.most, if (pal.warm == .orange) .hex(0xff6527) else .hex(0xfa398f) } }) |o| {
+        if (std.math.isNan(o[0])) continue;
         const y = r.y + glow.lineY(r.h, o[0]);
         look.circle(ui, x + 0.5, y, 5, .white);
         look.circle(ui, x + 0.5, y, 3.2, o[1]);
@@ -284,7 +287,8 @@ fn marks(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, pic: *co
     const right = r.w - edge;
     var b: [32]u8 = undefined;
     look.element(ui, "marks");
-    const newest = pic.all[pic.steps - 1];
+    const last = pic.all[pic.steps - 1];
+    const newest = if (std.math.isNan(last)) 0 else last;
     for ([_]f32{ 1, 0.5 }) |f| {
         const y = look.onPixel(ui.info.scale, r.y + glow.lineY(r.h, f));
         const w = app.hold(words.mark(app.metric, s.most * f, &b));
@@ -302,7 +306,7 @@ fn marks(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, pic: *co
         }
     }
     // The newest value, as a light.
-    if (pic.blank < pic.steps) {
+    if (pic.blank < pic.steps and !std.math.isNan(last)) {
         const y = r.y + glow.lineY(r.h, newest);
         ui.list.box(.{ .x = right - 3, .y = y - 3, .w = 6, .h = 6 }, .{ .radius = 3, .exponent = draw.circle_exponent, .fill = .white }, .{ .blur = 7, .spread = 1, .color = .hex(0x7083ff) }) catch |e| ui.fail(e);
     }
@@ -456,10 +460,11 @@ fn tip(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, r: Rect, s
     const was = m.then;
     m.lookAt(t);
     defer if (was != 0) m.lookAt(was) else m.lookNow();
-    const l: @import("columns.zig").Look = .{ .back = true, .gpu = m.gpu_shares, .net = m.net_shares };
+    const recorded = m.origin(t) == .recorded;
+    const l: @import("columns.zig").Look = .{ .back = true, .gpu = m.gpu_shares, .net = m.net_shares, .recorded = recorded };
     var best: [3]?*model_mod.Item = @splat(null);
     var n: usize = 0;
-    for (if (app.mode == .apps) m.apps.items else m.procs.items) |i| {
+    for (if (app.mode == .apps or recorded) m.apps.items else m.procs.items) |i| {
         const v = l.part(i, p);
         if (!model_mod.Model.wasThere(i, t) or i.of != 0 or !(v > 0)) continue;
         var j = n;

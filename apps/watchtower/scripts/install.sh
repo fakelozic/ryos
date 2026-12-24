@@ -1,5 +1,6 @@
 #!/bin/sh
-# Installs the built watchtower for this user only: the program, its app-menu entry and its icon. No sudo, no autostart.
+# Installs the built watchtower for this user only: the program, its app-menu entry and its icon. No sudo.
+# Nothing is turned on: a recorder ("Keep recording when closed" in the app) only moves to the new version if it runs.
 # Usage: scripts/install.sh [--uninstall]
 # Build and check first (scripts/check.sh). A running Watchtower keeps its old version until it is quit.
 set -eu
@@ -10,6 +11,8 @@ bin=$HOME/.local/bin/watchtower
 entry=$data/applications/watchtower.desktop
 icons=$data/icons/hicolor
 icon=$icons/scalable/apps/watchtower.svg
+recorder=watchtower-recorder.service  # the app writes it: src/keeping.zig
+services=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
 small_sizes="16 22 24"  # these get a simpler drawing: the panel, menus and title bars
 
 small_icon() { echo "$icons/$1x$1/apps/watchtower.svg"; }
@@ -30,6 +33,17 @@ refresh() {
 
 case ${1-} in
 --uninstall)
+  if [ -e "$services/$recorder" ] || systemctl --user --quiet is-active "$recorder" 2> /dev/null; then
+    systemctl --user --quiet stop "$recorder" || echo "The recorder couldn't be stopped. It is gone after the next login." >&2
+    systemctl --user --quiet disable "$recorder" || true
+    rm -f "$services/$recorder"
+    for target in graphical-session.target default.target; do  # the links stay when the file was already gone
+      rm -f "$services/$target.wants/$recorder"
+      rmdir "$services/$target.wants" 2> /dev/null || true
+    done
+    rmdir "$services" "${services%/*}" 2> /dev/null || true  # if they are empty now
+    systemctl --user daemon-reload || true
+  fi
   rm -f "$bin" "$entry" "$icon"
   for size in $small_sizes 32; do rm -f "$(small_icon "$size")"; done
   refresh
@@ -71,6 +85,10 @@ rm -f "$(small_icon 32)"  # the first version had one
 for size in $small_sizes; do put 644 packaging/watchtower-small.svg "$(small_icon "$size")"; done
 put 644 "$stage/watchtower.desktop" "$entry"
 refresh
+if command -v systemctl > /dev/null && systemctl --user --quiet is-active "$recorder"; then
+  systemctl --user reset-failed "$recorder" || true  # it counts all starts, and too many in a few minutes end it
+  systemctl --user try-restart "$recorder" || echo "The recorder keeps its old version until the next login." >&2
+fi
 
 echo "Installed watchtower:"
 printf '  %s\n' "$bin" "$entry" "$icon"

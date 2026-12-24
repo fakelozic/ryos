@@ -334,6 +334,7 @@ pub fn view(ui: *zui.Ui, app: *App, pal: *const look.Pal, W: f32, H: f32) void {
 /// Its state in a word, and how that is meant.
 fn stateOf(app: *const App, s: *const Service, pid: u32) struct { []const u8, enum { good, bad, quiet } } {
     // Of a second gone by only the processes are known.
+    if (app.pin != null and app.model.origin(app.pin.?) != .live) return .{ "—", .quiet };
     if (app.pin != null) return if (pid != 0) .{ "Running", .good } else .{ "Stopped", .quiet };
     if (app.services.doing) |d| if (d.order.id() == s.id()) return .{ if (d.order.start) "Starting …" else "Stopping …", .quiet };
     return switch (s.state) {

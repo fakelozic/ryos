@@ -10,6 +10,7 @@ const words = @import("words.zig");
 const table = @import("table.zig");
 const view_mod = @import("view.zig");
 const inspect = @import("inspect.zig");
+const startup = @import("startup.zig");
 
 const draw = zui.draw;
 const Ui = zui.Ui;
@@ -57,10 +58,15 @@ const Do = union(enum) {
     end,
     force,
 };
+/// Room for what the switch for the recorder says, whatever it is: nothing moves when that changes.
+const recording_lines = 3;
+
 const Line = union(enum) {
     /// A small heading.
     head: []const u8,
     rule,
+    /// "Keep recording when closed", its switch, and what it does.
+    recording,
     act: struct { words: []const u8, do: Do, symbol: ?look.Symbol = null, on: bool = false, bad: bool = false },
 
     fn height(l: Line) f32 {
@@ -68,6 +74,7 @@ const Line = union(enum) {
             .head => 27,
             .rule => 11,
             .act => 33,
+            .recording => 33 + recording_lines * 19 + 9,
         };
     }
 };
@@ -76,7 +83,7 @@ fn menu(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
     var buf: [40]Line = undefined;
     var l: std.ArrayList(Line) = .initBuffer(&buf);
     const edge = view_mod.edgeOf(W);
-    const wide: f32 = 229;
+    const wide: f32 = if (app.menu.? == .more) 300 else 229;
     // Its right edge and its top, or a point it opens from.
     var right = W - edge;
     var y: f32 = 0;
@@ -102,6 +109,8 @@ fn menu(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
                 .{ .act = .{ .words = "Shortcuts and filters", .do = .help, .symbol = .keyboard } },
             }) |x| l.appendAssumeCapacity(x);
             if (app.rights == .off or app.rights == .refused) l.appendAssumeCapacity(.{ .act = .{ .words = "Unlock all numbers", .do = .unlock, .symbol = .lock } });
+            l.appendAssumeCapacity(.rule);
+            l.appendAssumeCapacity(.recording);
             y = view_mod.bar_height - 2;
             right += 5;
         },
@@ -166,6 +175,24 @@ fn menu(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
         switch (line) {
             .head => |w| _ = put(ui, style(.text, 12.5), w, r.x + 15, top + 15, .left, wide - 30, pal.sub),
             .rule => look.hair(ui, r.x + 10, top + 5, wide - 20, pal.hair),
+            .recording => {
+                const lr: Rect = .{ .x = r.x + 5, .y = top + 0.5, .w = wide - 10, .h = 32 };
+                const p = ui.handle("recording", lr);
+                if (look.clicked(ui, p, lr)) {
+                    app.recording.flip();
+                    ui.refresh();
+                }
+                look.element(ui, "recording");
+                const lit = p.hovered or p.held;
+                if (lit) look.box(ui, lr, .{ .radius = 6, .fill = if (p.held) pal.track.withAlpha(0.55) else pal.fade });
+                const mid = lr.y + 16;
+                look.symbol(ui, .history, lr.x + 10, mid, 16, if (lit) pal.ink else pal.txt);
+                _ = put(ui, st, "Keep recording when closed", lr.x + 36, mid, .left, lr.w - 36 - 10 - 34 - 10, if (lit) pal.ink else pal.txt);
+                // Not known for a moment: rather none than one that slides at once.
+                if (app.recording.on()) |on| startup.knob(ui, app, pal, .{ .x = lr.right() - 10 - 34, .y = mid - 10, .w = 34, .h = 20 }, std.hash.Wyhash.hash(0, "recording"), on, lit);
+                const say = app.recording.words();
+                _ = look.wrapped(ui, style(.text, 13), say[0], lr.x + 36, lr.bottom() + 9, lr.w - 46, 19, recording_lines, if (say[1]) pal.bad else pal.sub);
+            },
             .act => |a| {
                 const lr: Rect = .{ .x = r.x + 5, .y = top + 0.5, .w = wide - 10, .h = 32 };
                 const p = look.handleN(ui, "line", n, lr);

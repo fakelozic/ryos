@@ -51,7 +51,8 @@ pub const Service = struct {
 };
 
 const manager = "org.freedesktop.systemd1.Manager";
-fn to(member: []const u8) @import("bus.zig").Call {
+/// Asks systemd itself.
+pub fn to(member: []const u8) @import("bus.zig").Call {
     return .{ .to = "org.freedesktop.systemd1", .path = "/org/freedesktop/systemd1", .interface = manager, .member = member };
 }
 
