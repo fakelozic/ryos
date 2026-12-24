@@ -414,6 +414,14 @@ pub const Server = struct {
         const f = &v.focus;
         f.snaps = c.snap;
         f.double_after = c.mouse.double;
+        const body: @TypeOf(v.cursors.body) = switch (c.mouse.pointer) {
+            inline else => |is| @field(@TypeOf(v.cursors.body), @tagName(is)),
+        };
+        if (body != v.cursors.body) {
+            v.cursors.become(v.gpa, v.cursors.scale, body);
+            f.cursor_version += 1;
+            v.changed();
+        }
         f.own = .{ .search = .read(c.keys.search), .desktop = .read(c.keys.desktop), .settings = .read(c.keys.settings), .clipboard = .read(c.keys.clipboard), .capture = .read(c.keys.capture) };
         f.setRepeat(v, c.keyboard.rate, c.keyboard.delay);
         v.scene.write(v, &c.text);
@@ -433,8 +441,7 @@ pub const Server = struct {
         v.capture.drop();
         try v.screen.become(to);
         v.scene.resized(v);
-        v.cursors.deinit(v.gpa);
-        v.cursors = .{ .scale = to.scale };
+        v.cursors.become(v.gpa, to.scale, v.cursors.body);
         if (v.app_cursor) |*image| image.deinit(v.gpa);
         v.app_cursor = null;
         v.focus.cursor_version += 1;

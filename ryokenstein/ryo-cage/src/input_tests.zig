@@ -621,7 +621,7 @@ test "an app's cursor: a shape, a picture of its own, or none, and only while th
     try S.set_shape(c, h.shapes, h.enter, 4);
     try k.app.sync(&d);
     try testing.expect(v.focus.cursor.kind == .hand and v.focus.cursor_version == version + 1);
-    try testing.expectEqual(@as(u32, 48), (try v.cursorImage()).?.width);
+    try testing.expectEqual(@as(u32, 60), (try v.cursorImage()).?.width);
 
     // Its own, drawn for scale 2, and drawn again.
     const s = try p.wl_compositor.create_surface(c, k.app.compositor);

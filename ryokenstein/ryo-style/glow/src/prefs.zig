@@ -104,6 +104,8 @@ pub const Prefs = struct {
     pub const Mouse = struct {
         /// Which button is the first one.
         main: enum { left, right } = .left,
+        /// What the pointer is made of; the line around it is the other one.
+        pointer: enum { white, black } = .white,
         /// 0 to 100. 50: as the mouse says.
         speed: u8 = 50,
         /// The pointer goes as far as the hand, however fast that is.

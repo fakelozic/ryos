@@ -69,6 +69,8 @@ pub const globals = [_]struct { *const wl.Interface, u32 }{
     .{ &more.zwp_idle_inhibit_manager_v1.interface, 1 },
     .{ &more.zxdg_exporter_v2.interface, 1 },
     .{ &more.zxdg_importer_v2.interface, 1 },
+    .{ &more.wp_content_type_manager_v1.interface, 1 },
+    .{ &p.ext_background_effect_manager_v1.interface, 1 },
     // Only for the panel.
     .{ &more.ryo_desk_v1.interface, 5 },
     .{ &more.ext_data_control_manager_v1.interface, 1 },
@@ -271,6 +273,10 @@ pub const Client = struct {
             .{ more.zwp_idle_inhibit_manager_v1, Rest.onInhibitManager },
             .{ more.zwp_idle_inhibitor_v1, Rest.onInhibitor },
             .{ more.ryo_frost_manager_v1, onFrostManager },
+            .{ more.wp_content_type_manager_v1, onContents },
+            .{ more.wp_content_type_v1, onContent },
+            .{ p.ext_background_effect_manager_v1, onEffects },
+            .{ p.ext_background_effect_surface_v1, onEffect },
             .{ more.zxdg_exporter_v2, onExporter },
             .{ more.zxdg_exported_v2, onExported },
             .{ more.zxdg_importer_v2, onImporter },
@@ -349,6 +355,10 @@ pub const Client = struct {
         if (interface == &more.ryo_desk_v1.interface) Shell.begin(c, id);
         if (interface == &more.ryo_frost_manager_v1.interface) {
             c.conn.send(more.ryo_frost_manager_v1, id, .{ .can = .{ .on = @intFromBool(c.server.screen.card != null) } });
+        }
+        if (interface == &p.ext_background_effect_manager_v1.interface) {
+            const I = p.ext_background_effect_manager_v1;
+            c.conn.send(I, id, .{ .capabilities = .{ .flags = if (c.server.screen.card != null) I.Capability.blur else 0 } });
         }
         if (interface == &more.wp_presentation.interface) {
             c.conn.send(more.wp_presentation, id, .{ .clock_id = .{ .clk_id = @backingInt(linux.CLOCK.MONOTONIC) } });
@@ -1536,6 +1546,52 @@ pub const Client = struct {
 
     fn onFractional(_: *Client, r: *Request) Allocator.Error!void {
         if (r.data == .surface) r.data.surface.fractional_id = 0;
+    }
+
+    fn onEffects(c: *Client, r: *Request) Allocator.Error!void {
+        const I = p.ext_background_effect_manager_v1;
+        if (r.opcode != op(I, "get_background_effect")) return;
+        const s = c.surfaceOf(r.object(1)) orelse return;
+        if (s.effect_id != 0) return c.conn.fail(r.id, I.Error.background_effect_exists, "wl_surface#{d} has one already", .{s.id});
+        s.effect_id = r.newId(0);
+        c.conn.setData(s.effect_id, .{ .surface = s });
+    }
+
+    fn onEffect(c: *Client, r: *Request) Allocator.Error!void {
+        const I = p.ext_background_effect_surface_v1;
+        const set = r.opcode == op(I, "set_blur_region");
+        if (r.data != .surface) return if (set) c.conn.fail(r.id, I.Error.surface_destroyed, "its surface is gone", .{});
+        const s = r.data.surface;
+        if (!set) s.effect_id = 0;
+        var blur: Region = .{};
+        errdefer blur.deinit(c.gpa());
+        if (set) if (c.regionOf(r.object(0))) |from| try blur.copyFrom(c.gpa(), from);
+        // They are drawn one by one.
+        blur.thin(Surface.most_blurs);
+        if (s.pending.blur) |*old| old.deinit(c.gpa());
+        s.pending.blur = blur;
+    }
+
+    fn onContents(c: *Client, r: *Request) Allocator.Error!void {
+        const I = more.wp_content_type_manager_v1;
+        if (r.opcode != op(I, "get_surface_content_type")) return;
+        const s = c.surfaceOf(r.object(1)) orelse return;
+        if (s.content_id != 0) return c.conn.fail(r.id, I.Error.already_constructed, "wl_surface#{d} has one already", .{s.id});
+        s.content_id = r.newId(0);
+        c.conn.setData(s.content_id, .{ .surface = s });
+    }
+
+    fn onContent(_: *Client, r: *Request) Allocator.Error!void {
+        const I = more.wp_content_type_v1;
+        if (r.data != .surface) return;
+        const s = r.data.surface;
+        if (r.opcode == op(I, "destroy")) {
+            s.content_id = 0;
+            s.pending.content = .none;
+        } else if (r.opcode == op(I, "set_content_type")) {
+            // It is a hint: a kind we don't know is none.
+            s.pending.content = std.enums.fromInt(@import("surface.zig").Content, r.uint(0)) orelse .none;
+        }
     }
 
     // ── "please bring me to the front" ───────────────────────────────────────────────────────

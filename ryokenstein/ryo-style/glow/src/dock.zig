@@ -336,7 +336,9 @@ fn ring(ui: *Ui, app: *App, ground: Rect, y: f32, k: f32, calm: f32) void {
     const open = app.open == .launcher;
     if (open or h.over) {
         const c = if (open) p.on else p.over;
-        kit.box(ui, .{ .x = x + 2, .y = ground.y + 6, .w = s.cell - 4, .h = s.high - 12 }, .{ .radius = look.round, .exponent = look.exponent, .fill = c.withAlpha(c.a * calm) });
+        // Round as the ring itself.
+        const wide = @min(s.cell - 4, s.high - 12);
+        kit.box(ui, .{ .x = x + (s.cell - wide) / 2, .y = ground.y + (s.high - wide) / 2, .w = wide, .h = wide }, .{ .radius = wide / 2, .exponent = zui.draw.circle_exponent, .fill = c.withAlpha(c.a * calm) });
     }
     const mid = x + s.cell / 2;
     const size = s.icon * d.scale(mid, k);

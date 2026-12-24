@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """RyOS on Arch, in a virtual machine nobody sees or hears, except with "window". Everything lands in out/arch.
+In its window it has this computer's sound, and all keys go to it while the mouse is over it: Super and Alt+Tab too.
 
   machine.py install          an empty disk, Arch's own installation system (out/arch/arch.iso), os/install.sh
   machine.py start [gl]       start what was installed; gl: with the graphics card
@@ -36,10 +37,11 @@ def qemu(*more, gl=False, wait=False, window=False):
     a = ["qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "host", "-smp", "4", "-m", os.environ.get("MEMORY", "3G"),
          "-drive", f"if=pflash,format=qcow2,readonly=on,file={ovmf}/OVMF_CODE_4M.qcow2", "-drive", f"if=pflash,format=qcow2,file={vars_}",
          "-drive", f"file={disk},if=virtio,cache=unsafe,discard=unmap",
-         "-audiodev", "none,id=silent", "-device", "intel-hda", "-device", "hda-duplex,audiodev=silent",
+         # Only what the person watches may be heard. The microphone stays out of it.
+         "-audiodev", "pipewire,id=sound,out.name=RyOS,in.voices=0" if window else "none,id=sound", "-device", "intel-hda", "-device", "hda-output,audiodev=sound",
          "-nic", "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22", "-device", "virtio-tablet-pci", "-device", "virtio-rng-pci",
          "-serial", f"file:{serial}", "-qmp", f"unix:{control},server=on,wait=off", "-global", "ICH9-LPC.disable_s3=0", "-vga", "none",
-         *(["-display", "gtk,gl=on,show-menubar=off,zoom-to-fit=on", "-name", "RyOS", "-device", f"virtio-vga-gl,xres={wide},yres={high}"] if window
+         *(["-display", "gtk,gl=on,show-menubar=off,zoom-to-fit=on,grab-on-hover=on", "-name", "RyOS", "-device", f"virtio-vga-gl,xres={wide},yres={high}"] if window
            else ["-display", "egl-headless,rendernode=" + os.environ.get("CARD", "/dev/dri/renderD128"), "-device", f"virtio-vga-gl,xres={wide},yres={high}"] if gl
            else ["-display", "none", "-device", f"virtio-vga,xres={wide},yres={high}"]), *more]
     p = subprocess.Popen(a, stdin=subprocess.DEVNULL, stdout=open(f"{out}/qemu.txt", "w"), stderr=subprocess.STDOUT, start_new_session=True)

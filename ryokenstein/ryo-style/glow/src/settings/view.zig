@@ -172,7 +172,6 @@ fn edge(v: *View) void {
     const k: f32 = if (v.s.active) 1 else 0.55;
     const all: Rect = .{ .x = 0, .y = 0, .w = v.w, .h = v.h };
     kit.box(v.ui, all, .{ .radius = 10, .exponent = look.exponent, .border = .{ .width = t, .color = v.t.rim.fade(k) } });
-    kit.box(v.ui, .{ .x = 9, .y = 0, .w = v.w - 18, .h = t }, .{ .fill = v.t.lip.fade(k) });
 }
 
 /// The title bar was taken by hand: the window goes along, and with two presses it becomes large.

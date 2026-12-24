@@ -171,6 +171,8 @@ pub const Window = struct {
     const patience_to_meet = 300;
     /// So far outside of a window its edge can be pulled, in units.
     const reach = 8;
+    /// The same for a half or a quarter that has no frame of ours: what the next one has at its edge must stay in reach.
+    const seam = 5;
 
     pub fn create(s: *Surface) Allocator.Error!*Window {
         const w = try s.client.gpa().create(Window);
@@ -408,6 +410,8 @@ pub const Window = struct {
             i -= 1;
             if (w.menus.items[i].shown) if (w.menus.items[i].pick(x, y)) |hit| return hit;
         }
+        // Beside a half there is the next one, not the shadow that this app may think is there.
+        if (w.kind == .window and w.goal.mode == .tiled and !trim.holds(w.place(), x, y)) return null;
         const at = w.origin();
         return w.surface.pick(x - @as(f64, @floatFromInt(at[0])), y - @as(f64, @floatFromInt(at[1])));
     }
@@ -415,7 +419,8 @@ pub const Window = struct {
     /// Which part we draw of it is at (x, y) on the screen: its title bar, or the edge around it.
     pub fn pickOurs(w: *Window, x: f64, y: f64) ?server_mod.Ours {
         const high = w.bar();
-        if (high == 0) return null;
+        const framed = high > 0;
+        if (!framed and (w.kind != .window or w.goal.mode != .tiled)) return null;
         const r = w.place();
         const at = [2]f64{ x - @as(f64, @floatFromInt(r.x0)), y - @as(f64, @floatFromInt(r.y0)) };
         const size = [2]i32{ r.width(), r.height() };
@@ -425,7 +430,7 @@ pub const Window = struct {
         }
         // Just outside it can be pulled, but for the sides that lie at the screen's edge.
         if (!w.resizable() or w.goal.mode == .maximized) return null;
-        var sides = arrange.edgeAt(at[0], at[1], size, reach);
+        var sides = arrange.edgeAt(at[0], at[1], size, if (framed) reach else seam);
         if (w.goal.mode == .tiled) sides = sides.without(w.want.tile.outer());
         if (sides.none()) return null;
         return .{ .window = w, .part = .{ .side = sides } };
@@ -467,17 +472,19 @@ pub const Window = struct {
 
         const S = p.xdg_toplevel.State;
         const version = if (conn.get(w.toplevel_id)) |o| o.version else 1;
-        // The sides that lie at the screen's edge: there it has no shadow and can't be pulled.
-        const flat: Edges = if (mode == .tiled) w.want.tile.outer() else .{};
+        // All four sides: at each lies the screen's edge or the next window. Told of fewer, Firefox has round corners
+        // at the bottom and nothing behind them, and GTK draws a line around it. We see to it that the inner sides
+        // can be pulled (`pickOurs`).
+        const half = mode == .tiled;
         const all = [_]struct { bool, u32, u32 }{
             .{ w.active, S.activated, 1 },
             .{ w.want.maximized, S.maximized, 1 },
             .{ w.want.fullscreen, S.fullscreen, 1 },
             .{ server.focus.pulls(w), S.resizing, 1 },
-            .{ flat.left, S.tiled_left, 2 },
-            .{ flat.right, S.tiled_right, 2 },
-            .{ flat.top, S.tiled_top, 2 },
-            .{ flat.bottom, S.tiled_bottom, 2 },
+            .{ half, S.tiled_left, 2 },
+            .{ half, S.tiled_right, 2 },
+            .{ half, S.tiled_top, 2 },
+            .{ half, S.tiled_bottom, 2 },
             .{ w.shown and !server.visible(w), S.suspended, 6 },
         };
         var states: [all.len]u32 = undefined;
@@ -719,7 +726,9 @@ pub const Window = struct {
         const had = w.shown and w.placed;
         // To another size on its own. In somebody's hand it still follows the hand.
         defer if (had and new and goal.pulled.none() and (goal.mode != was.mode or goal.mode != .normal) and !server.focus.pulls(w)) {
-            if ((goal.mode == .fullscreen) != (was.mode == .fullscreen)) server.scene.swap(server, w) else server.scene.glide(server, w, from);
+            // A film or a game is one picture in any size, and grows. A page is rebuilt.
+            const page = w.surface.content != .video and w.surface.content != .game;
+            if (page and (goal.mode == .fullscreen) != (was.mode == .fullscreen)) server.scene.swap(server, w) else server.scene.glide(server, w, from);
         };
         w.goal = goal;
         const in = w.inner();

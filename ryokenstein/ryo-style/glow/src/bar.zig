@@ -480,8 +480,8 @@ fn ring(ui: *Ui, app: *App) void {
     if (h.hit) app.toggle(.launcher, b.start);
     kit.element(ui, "start");
     const open = app.open == .launcher;
-    const r = d.ground(x + 2, ring_wide - 4);
-    if (open) kit.plate(ui, r, p.on) else if (h.over) kit.plate(ui, r, p.over);
+    // Round as the ring itself.
+    if (open or h.over) kit.box(ui, d.ground(x + (ring_wide - d.button) / 2, d.button), .{ .radius = d.button / 2, .exponent = zui.draw.circle_exponent, .fill = if (open) p.on else p.over });
     kit.box(ui, .{ .x = x + ring_wide / 2 - 10.5, .y = d.mid() - 10.5, .w = 21, .h = 21 }, .{ .radius = 10.5, .exponent = zui.draw.circle_exponent, .border = .{ .width = 2, .color = if (open) p.hot else p.ink } });
 }
 

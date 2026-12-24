@@ -926,6 +926,7 @@ pub const Settings = struct {
             .keys => return s.open(.{ .what = .keys, .title = titled("Shortcut for {s}", pages.shortcuts[id.n].title), .words = .of(press_them), .yes = "Save", .ready = false, .about = .of(pages.shortcuts[id.n].field) }),
             .reset_keys => return s.open(.{ .what = .reset_keys, .title = .of("Restore default shortcuts?"), .yes = "Restore" }),
             .main => p.mouse.main = E.pick(@TypeOf(p.mouse.main), v.pick),
+            .pointer => p.mouse.pointer = E.pick(@TypeOf(p.mouse.pointer), v.pick),
             .speed => p.mouse.speed = rounded(u8, v),
             .constant => p.mouse.constant = v.on,
             .double => p.mouse.double = rounded(u16, v),

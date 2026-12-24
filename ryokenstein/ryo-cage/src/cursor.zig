@@ -4,10 +4,18 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
-/// Width and height of a picture in units.
+/// Width and height of what is drawn, in units, and the room around it for its line and its shadow.
 const units = 24;
-/// The dark line around it.
-const line = 1.1;
+const room = 3;
+/// The line around it.
+const line = 1.0;
+/// The shadow: so far down and half of that to the right, so far out, and how dark right under it.
+const fall = 1.2;
+const soft = 2.4;
+const shade = 0.36;
+
+/// Its body, and the line around it the other way round.
+pub const Body = enum { white, black };
 
 pub const Kind = enum { arrow, hand, open_hand, fist, text, cross, move, ew, ns, nesw, nwse, no, wait };
 
@@ -48,19 +56,21 @@ const Shape = struct {
     parts: []const Part,
     /// The point that clicks.
     tip: Point = .{ 12, 12 },
+    /// Where its upright side is, if it has one that matters.
+    side: ?f64 = null,
     /// Turned around the middle, in eighths of a circle.
     turn: f64 = 0,
 };
 
 const both_ways = [_]Part{
-    .{ .line = .{ .a = .{ 6, 12 }, .b = .{ 18, 12 }, .r = 0.9 } },
+    .{ .line = .{ .a = .{ 6, 12 }, .b = .{ 18, 12 }, .r = 1 } },
     .{ .corners = &.{ .{ 2.5, 12 }, .{ 7, 7.8 }, .{ 7, 16.2 } } },
     .{ .corners = &.{ .{ 21.5, 12 }, .{ 17, 7.8 }, .{ 17, 16.2 } } },
 };
 
 fn shapeOf(kind: Kind) Shape {
     return switch (kind) {
-        .arrow => .{ .tip = .{ 1.5, 1.5 }, .parts = &.{.{ .corners = &.{ .{ 1.5, 1.5 }, .{ 1.5, 17.1 }, .{ 5.35, 13.55 }, .{ 8.05, 19.6 }, .{ 10.8, 18.4 }, .{ 8.2, 12.45 }, .{ 13.45, 12.45 } } }} },
+        .arrow => .{ .tip = .{ 2, 2 }, .side = 2, .parts = &.{.{ .corners = &.{ .{ 2, 2 }, .{ 2, 17.4 }, .{ 5.75, 13.9 }, .{ 8.3, 19.7 }, .{ 10.9, 18.55 }, .{ 8.4, 12.9 }, .{ 13.6, 12.9 } } }} },
         .hand => .{ .tip = .{ 9.4, 2.4 }, .parts = &.{
             .{ .line = .{ .a = .{ 9.4, 4 }, .b = .{ 9.4, 15 }, .r = 1.6 } },
             .{ .line = .{ .a = .{ 12.5, 10 }, .b = .{ 12.5, 15 }, .r = 1.6 } },
@@ -95,7 +105,7 @@ fn shapeOf(kind: Kind) Shape {
             .{ .cut = .{ .a = .{ 16.1, 10.6 }, .b = .{ 16, 12.6 }, .r = 0.4 } },
         } },
         // All in the middle of a pixel, so that it is sharp at scale 1.
-        .text => .{ .parts = &.{
+        .text => .{ .side = 12, .parts = &.{
             .{ .line = .{ .a = .{ 12.5, 4.5 }, .b = .{ 12.5, 19.5 }, .r = 0.5 } },
             .{ .line = .{ .a = .{ 10.5, 4.5 }, .b = .{ 14.5, 4.5 }, .r = 0.5 } },
             .{ .line = .{ .a = .{ 10.5, 19.5 }, .b = .{ 14.5, 19.5 }, .r = 0.5 } },
@@ -105,8 +115,8 @@ fn shapeOf(kind: Kind) Shape {
             .{ .line = .{ .a = .{ 4, 12.5 }, .b = .{ 21, 12.5 }, .r = 0.6 } },
         } },
         .move => .{ .parts = &.{
-            .{ .line = .{ .a = .{ 5, 12 }, .b = .{ 19, 12 }, .r = 0.9 } },
-            .{ .line = .{ .a = .{ 12, 5 }, .b = .{ 12, 19 }, .r = 0.9 } },
+            .{ .line = .{ .a = .{ 5, 12 }, .b = .{ 19, 12 }, .r = 1 } },
+            .{ .line = .{ .a = .{ 12, 5 }, .b = .{ 12, 19 }, .r = 1 } },
             .{ .corners = &.{ .{ 2, 12 }, .{ 5.8, 8.8 }, .{ 5.8, 15.2 } } },
             .{ .corners = &.{ .{ 22, 12 }, .{ 18.2, 8.8 }, .{ 18.2, 15.2 } } },
             .{ .corners = &.{ .{ 12, 2 }, .{ 8.8, 5.8 }, .{ 15.2, 5.8 } } },
@@ -137,32 +147,44 @@ pub const Image = struct {
     tip: [2]i32,
 
     /// `scale` in 120ths.
-    pub fn draw(gpa: Allocator, kind: Kind, scale: u32) Allocator.Error!Image {
+    pub fn draw(gpa: Allocator, kind: Kind, body: Body, scale: u32) Allocator.Error!Image {
         const shape = shapeOf(kind);
-        const size = (units * scale + 119) / 120;
+        const size = ((units + 2 * room) * scale + 119) / 120;
         const pixels = try gpa.alloc(u32, size * size);
         const per: f64 = @as(f64, @floatFromInt(scale)) / 120;
         const angle = shape.turn * std.math.pi / 4;
         const sin = @sin(angle);
         const cos = @cos(angle);
+        // The line is whole pixels thick, and an upright side lies between two of them: so both are sharp.
+        const thick = @max(1, @round(line * per)) / per;
+        const aside = if (shape.side) |x| @round((room + x) * per) / per - x else room;
+        const looks = 8;
         for (pixels, 0..) |*pixel, i| {
-            // 4 by 4 looks inside each pixel.
-            var white: u32 = 0;
-            var dark: u32 = 0;
-            for (0..16) |k| {
-                const x = (@as(f64, @floatFromInt(i % size)) + (@as(f64, @floatFromInt(k % 4)) + 0.5) / 4) / per - 12;
-                const y = (@as(f64, @floatFromInt(i / size)) + (@as(f64, @floatFromInt(k / 4)) + 0.5) / 4) / per - 12;
-                switch (look(shape.parts, .{ x * cos - y * sin + 12, x * sin + y * cos + 12 })) {
-                    .white => white += 1,
-                    .dark => dark += 1,
+            var inner: u32 = 0;
+            var outer: u32 = 0;
+            for (0..looks * looks) |k| {
+                const x = (@as(f64, @floatFromInt(i % size)) + (@as(f64, @floatFromInt(k % looks)) + 0.5) / looks) / per - aside - 12;
+                const y = (@as(f64, @floatFromInt(i / size)) + (@as(f64, @floatFromInt(k / looks)) + 0.5) / looks) / per - aside - 12;
+                switch (look(shape.parts, .{ x * cos - y * sin + 12, x * sin + y * cos + 12 }, thick)) {
+                    .inner => inner += 1,
+                    .outer => outer += 1,
                     .clear => {},
                 }
             }
-            const alpha = (white + dark) * 255 / 16;
-            const light = white * 255 / 16;
-            pixel.* = alpha << 24 | light << 16 | light << 8 | light;
+            const whole = looks * looks;
+            const alpha: f64 = @as(f64, @floatFromInt(inner + outer)) / whole;
+            const light = @as(f64, @floatFromInt(if (body == .white) inner else outer)) / whole;
+            const x = (@as(f64, @floatFromInt(i % size)) + 0.5) / per - aside - fall / 2.0 - 12;
+            const y = (@as(f64, @floatFromInt(i / size)) + 0.5) / per - aside - fall - 12;
+            const away = @max(0, distance(shape.parts, .{ x * cos - y * sin + 12, x * sin + y * cos + 12 }) - thick);
+            const under = shade * std.math.pow(f64, @max(0, 1 - away / soft), 2) * (1 - alpha);
+            pixel.* = byte(alpha + under) << 24 | byte(light) * 0x010101;
         }
-        return .{ .pixels = pixels, .width = size, .height = size, .tip = .{ @intFromFloat(@round(shape.tip[0] * per)), @intFromFloat(@round(shape.tip[1] * per)) } };
+        return .{ .pixels = pixels, .width = size, .height = size, .tip = .{ @intFromFloat(@round((shape.tip[0] + aside) * per)), @intFromFloat(@round((shape.tip[1] + aside) * per)) } };
+    }
+
+    fn byte(v: f64) u32 {
+        return @intFromFloat(@round(v * 255));
     }
 
     /// An app's picture of `size` units, for a screen with this scale. The caller has checked that
@@ -191,22 +213,35 @@ pub const Image = struct {
 /// Our own pictures, each drawn when it is needed first.
 pub const Theme = struct {
     scale: u32,
+    body: Body = .white,
     images: std.EnumArray(Kind, ?Image) = .initFill(null),
 
     pub fn deinit(t: *Theme, gpa: Allocator) void {
         for (&t.images.values) |*image| if (image.*) |*i| i.deinit(gpa);
     }
 
+    pub fn become(t: *Theme, gpa: Allocator, scale: u32, body: Body) void {
+        t.deinit(gpa);
+        t.* = .{ .scale = scale, .body = body };
+    }
+
     pub fn get(t: *Theme, gpa: Allocator, kind: Kind) Allocator.Error!*const Image {
         const at = t.images.getPtr(kind);
-        if (at.* == null) at.* = try .draw(gpa, kind, t.scale);
+        if (at.* == null) at.* = try .draw(gpa, kind, t.body, t.scale);
         return &at.*.?;
     }
 };
 
-fn look(parts: []const Part, at: Point) enum { white, dark, clear } {
+fn look(parts: []const Part, at: Point, thick: f64) enum { inner, outer, clear } {
+    const least = distance(parts, at);
+    if (least > 0) return if (least <= thick) .outer else .clear;
+    for (parts) |part| if (part == .cut and toLine(at, part.cut.a, part.cut.b) <= part.cut.r) return .outer;
+    return .inner;
+}
+
+/// How far a place is from the picture; in it, less than 0.
+fn distance(parts: []const Part, at: Point) f64 {
     var least: f64 = std.math.inf(f64);
-    var cut = false;
     for (parts) |part| switch (part) {
         .line => |l| least = @min(least, toLine(at, l.a, l.b) - l.r),
         .corners => |c| {
@@ -214,9 +249,9 @@ fn look(parts: []const Part, at: Point) enum { white, dark, clear } {
             least = @min(least, if (inside(c, at)) -away else away);
         },
         .ring => |r| least = @min(least, @abs(std.math.hypot(at[0] - r.at[0], at[1] - r.at[1]) - r.r) - r.r_line),
-        .cut => |l| cut = cut or toLine(at, l.a, l.b) <= l.r,
+        .cut => {},
     };
-    return if (least <= 0) (if (cut) .dark else .white) else if (least <= line) .dark else .clear;
+    return least;
 }
 
 fn inside(corners: []const Point, at: Point) bool {
@@ -262,8 +297,15 @@ test "every picture is seen, clear at its edge, and clicks inside itself" {
             try std.testing.expect(c.tip[0] > 0 and c.tip[0] < c.width and c.tip[1] > 0 and c.tip[1] < c.height);
         }
         const arrow = try theme.get(gpa, .arrow);
-        const mid = 4 * scale / 120;
-        try std.testing.expectEqual(@as(u32, 0xffffffff), arrow.pixels[(mid + 5 * scale / 120) * arrow.width + mid]);
+        const px = arrow.pixels;
+        const row = (room + 9) * scale / 120 * arrow.width;
+        try std.testing.expectEqual(@as(u32, 0xffffffff), px[row + (room + 4) * scale / 120]);
+        // Its upright side is sharp at every scale: a whole line, and right beside it all of the body.
+        const side: usize = @intCast(arrow.tip[0]);
+        const thick = @max(1, (scale + 60) / 120);
+        for (0..thick) |i| try std.testing.expectEqual(@as(u32, 0xff000000), px[row + side - 1 - i]);
+        try std.testing.expectEqual(@as(u32, 0xffffffff), px[row + side]);
+        try std.testing.expect(px[row + side - 1 - thick] >> 24 < 0x60);
     }
     try std.testing.expect(kindOf(0) == null and kindOf(37) == null and kindOf(4) == .hand);
 }

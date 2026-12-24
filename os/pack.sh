@@ -1,12 +1,12 @@
 #!/bin/bash
-# pack.sh FOLDER: all that makepkg needs for our two packages. The programs of out/real (scripts/ready.sh) and the
-# apps installed on this computer.
+# pack.sh FOLDER: all that makepkg needs for our packages: the programs of out/real (scripts/ready.sh), and the
+# apps and the icon theme installed on this computer.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$here/../ryokenstein/ryo-cage
 out=$(realpath -m "$1")
 rm -rf "$out"
-mkdir -p "$out"/{desktop,apps}/usr/bin "$out"/{desktop,apps}/usr/share/{applications,icons}
+mkdir -p "$out"/{desktop,apps}/usr/bin "$out"/{desktop,apps}/usr/share/{applications,icons} "$out"/icons/usr/share/icons
 cp "$here/PKGBUILD" "$out"
 cp -r "$here/files/." "$out/desktop"
 for f in ryo-cage ryo-panel ryo-settings; do install -m755 "$root/out/real/$f" "$out/desktop/usr/bin"; done
@@ -21,5 +21,8 @@ for a in buzz folio glance lull noon scout tally tape watchtower; do
   # A drawing for each size.
   (cd "$share/icons" && cp --parents hicolor/*/apps/"$a".svg "$out/apps/usr/share/icons")
 done
+# Search asks a program of its own, beside it.
+install -m755 "$HOME/.local/bin/scout-engine" "$out/apps/usr/bin"
+cp -r "$share/icons/Ryo" "$out/icons/usr/share/icons"
 chmod -R u=rwX,go=rX "$out"
 ! grep -rl "$HOME" "$out" --include='*.desktop' --include='*.svg'

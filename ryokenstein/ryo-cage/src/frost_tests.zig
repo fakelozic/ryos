@@ -16,6 +16,7 @@ const Shop = @import("card_tests.zig").Shop;
 const Card = @import("card.zig").Card;
 const Rect = @import("region.zig").Rect;
 const frost = @import("frost.zig");
+const windowOf = @import("window_tests.zig").windowOf;
 const F = more.ryo_frost_v1;
 const A = p.zwlr_layer_surface_v1.Anchor;
 const Fixed = zui.wl.Fixed;
@@ -371,6 +372,126 @@ test "the glass of windows shows only the desktop, and they share it" {
         try k.app.sync(d);
     }
     try testing.expectEqual(@as(usize, 0), card.shots);
+}
+
+const E = p.ext_background_effect_surface_v1;
+
+test "an app that only asks for a blur gets the same glass, and only in the pieces it names" {
+    for ([_]u32{ 120, 150 }) |scale| {
+        var r: Scene = undefined;
+        try r.init(scale);
+        defer r.deinit();
+        const d = &r.d;
+        d.server.scene.with_wall = true;
+        d.server.changed();
+        d.turn();
+        var k: Person = undefined;
+        try k.init(d, 60, 40, 200, 150, 0);
+        defer k.deinit();
+        const a = &k.app;
+        k.paper.deinit();
+        k.paper = try .init(a, 200, 150, t.argb, 0);
+        try k.win.show(a, d, &k.paper);
+        const card = d.server.screen.card.?;
+        const bare = try card.read(testing.allocator);
+        defer testing.allocator.free(bare);
+        // As one of ours says it.
+        const g: Pane = try .init(a, k.win.surface);
+        try g.shape(a, .of(0, 0, 200, 150), 0);
+        try g.glass(a, d.server.scene.style.glass.blur, d.server.scene.style.glass.saturation, 1, 1);
+        try t.present(a, k.win.surface, &k.paper);
+        try a.sync(d);
+        const ours = try card.read(testing.allocator);
+        defer testing.allocator.free(ours);
+        try F.destroy(&a.conn, g.id);
+        // And as everybody does: the corners are left out, line by line, and it may reach too far.
+        const effects = try a.bind(p.ext_background_effect_manager_v1, 1);
+        const e = try p.ext_background_effect_manager_v1.get_background_effect(&a.conn, effects, k.win.surface);
+        const region = try p.wl_compositor.create_region(&a.conn, a.compositor);
+        const pieces = [_]Rect{ .of(3, 0, 194, 1), .of(1, 1, 198, 1), .of(0, 2, 200, 500) };
+        for (pieces) |q| try p.wl_region.add(&a.conn, region, q.x0, q.y0, q.width(), q.height());
+        try E.set_blur_region(&a.conn, e, region);
+        try p.wl_region.destroy(&a.conn, region);
+        try a.sync(d);
+        try testing.expectEqual(@as(?bool, true), a.can_blur);
+        // It counts with the next picture.
+        try testing.expect(windowOf(&k).surface.blur.empty());
+        try t.present(a, k.win.surface, &k.paper);
+        try a.sync(d);
+        try d.checkRedraw();
+        const theirs = try card.read(testing.allocator);
+        defer testing.allocator.free(theirs);
+        const row = d.server.screen.width;
+        const px = struct {
+            fn px(v: i32, of: u32) i32 {
+                return @divFloor(v * @as(i32, @intCast(of)) + 60, 120);
+            }
+        }.px;
+        const at = windowOf(&k).origin();
+        var glass: usize = 0;
+        for (theirs, ours, bare, 0..) |is, soft, sharp, i| {
+            const x: i32 = @intCast(i % row);
+            const y: i32 = @intCast(i / row);
+            const in = for (pieces) |q| {
+                const cut = q.intersect(.of(0, 0, 200, 150));
+                if (x >= px(at[0] + cut.x0, scale) and x < px(at[0] + cut.x1, scale) and y >= px(at[1] + cut.y0, scale) and y < px(at[1] + cut.y1, scale)) break true;
+            } else false;
+            glass += @intFromBool(in);
+            // Ours is cut to a shape, which may round a colour the other way.
+            for ([_]u5{ 0, 8, 16 }) |shift| {
+                const off = @as(i32, @intCast(is >> shift & 0xff)) - @as(i32, @intCast((if (in) soft else sharp) >> shift & 0xff));
+                try testing.expect(@abs(off) <= @intFromBool(in));
+            }
+        }
+        try testing.expect(glass > 200 * 140);
+        // Without a region, without the object, and without the surface there is none.
+        try E.set_blur_region(&a.conn, e, 0);
+        try t.present(a, k.win.surface, &k.paper);
+        try a.sync(d);
+        try testing.expect(windowOf(&k).surface.blur.empty() and card.shots == 0);
+        const again = try p.wl_compositor.create_region(&a.conn, a.compositor);
+        // More pieces than anybody needs: the largest count.
+        for (0..200) |i| try p.wl_region.add(&a.conn, again, @intCast(i % 2), @intCast(2 * i), 10 + @as(i32, @intCast(i)), 1);
+        try E.set_blur_region(&a.conn, e, again);
+        try t.present(a, k.win.surface, &k.paper);
+        try a.sync(d);
+        const kept = windowOf(&k).surface.blur.rects();
+        try testing.expectEqual(@import("surface.zig").Surface.most_blurs, kept.len);
+        for (kept) |q| try testing.expect(q.width() >= 10 + 200 - 64);
+        try E.destroy(&a.conn, e);
+        try t.present(a, k.win.surface, &k.paper);
+        try a.sync(d);
+        try testing.expect(windowOf(&k).surface.blur.empty() and windowOf(&k).surface.effect_id == 0);
+    }
+}
+
+test "two effects for one surface, two kinds of content, or a blur for one that is gone end the app" {
+    const more_ = more.wp_content_type_manager_v1;
+    var d: Desk = try .init(testing.allocator, 100, 80, 120);
+    defer d.deinit();
+    for ([_][]const u8{ "has one already", "has one already", "its surface is gone" }, 0..) |words, which| {
+        var a: App = try .init(&d);
+        defer a.deinit();
+        const s = try p.wl_compositor.create_surface(&a.conn, a.compositor);
+        const effects = try a.bind(p.ext_background_effect_manager_v1, 1);
+        const kinds = try a.bind(more_, 1);
+        const e = try p.ext_background_effect_manager_v1.get_background_effect(&a.conn, effects, s);
+        _ = try more_.get_surface_content_type(&a.conn, kinds, s);
+        try a.sync(&d);
+        try testing.expect(!a.broken);
+        try testing.expectEqual(@as(?bool, false), a.can_blur);
+        t.reason_len = 0;
+        switch (which) {
+            0 => _ = try p.ext_background_effect_manager_v1.get_background_effect(&a.conn, effects, s),
+            1 => _ = try more_.get_surface_content_type(&a.conn, kinds, s),
+            else => {
+                try p.wl_surface.destroy(&a.conn, s);
+                try E.set_blur_region(&a.conn, e, 0);
+            },
+        }
+        try a.sync(&d);
+        try testing.expect(std.mem.find(u8, t.reason_buf[0..t.reason_len], words) != null);
+    }
 }
 
 test "the desktop's own glass, such as a panel on the wallpaper, has a picture of its own" {

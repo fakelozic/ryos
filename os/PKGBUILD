@@ -1,6 +1,6 @@
-# Our own programs as two packages for Arch. os/pack.sh puts what they hold beside this file.
+# RyOS as three packages for Arch. os/pack.sh puts what they hold beside this file.
 pkgbase=ryo
-pkgname=(ryo-desktop ryo-apps)
+pkgname=(ryo-desktop ryo-apps ryo-icons)
 pkgver=0.1.0
 pkgrel=1
 arch=(x86_64)
@@ -18,7 +18,7 @@ package_ryo-desktop() {
     libpulse pipewire pipewire-pulse pipewire-alsa wireplumber rtkit
     networkmanager iputils curl sudo                         # what Settings and the panel ask and change
     xdg-desktop-portal xdg-desktop-portal-gtk xdg-utils glib2 dconf gsettings-desktop-schemas
-    hwdata tzdata hicolor-icon-theme adwaita-cursors adwaita-icon-theme gnome-themes-extra
+    hwdata tzdata hicolor-icon-theme adwaita-cursors ryo-icons gnome-themes-extra
     dbus polkit
   )
   optdepends=('bluez: Bluetooth' 'power-profiles-daemon: the power mode' 'upower: how full batteries are')
@@ -26,6 +26,14 @@ package_ryo-desktop() {
   # As sudo itself has them; it reads no other.
   chmod 750 "$pkgdir/etc/sudoers.d"
   chmod 440 "$pkgdir/etc/sudoers.d/10-ryo"
+}
+
+package_ryo-icons() {
+  pkgdesc='Ryo, the icon theme of RyOS'
+  arch=(any)
+  # What it doesn't draw itself is theirs.
+  depends=(papirus-icon-theme breeze-icons adwaita-icon-theme hicolor-icon-theme)
+  cp -r "$startdir/icons/." "$pkgdir/"
 }
 
 package_ryo-apps() {

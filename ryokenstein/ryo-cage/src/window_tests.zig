@@ -102,8 +102,8 @@ test "the keys of KDE send a window to halves, quarters, everything and back" {
     press(&d, &.{ key.meta, key.left });
     try follow(&k, &d);
     try expectPlace(&k, 0, 0, 500, 600);
-    // Not pulled at the screen's edges, but where another window may meet it.
-    try testing.expectEqual(bit(S.activated) | bit(S.tiled_left) | bit(S.tiled_top) | bit(S.tiled_bottom), k.app.states);
+    // At its fourth side is the next window: nothing of it is round there either.
+    try testing.expectEqual(bit(S.activated) | bit(S.tiled_left) | bit(S.tiled_right) | bit(S.tiled_top) | bit(S.tiled_bottom), k.app.states);
     press(&d, &.{ key.meta, key.up });
     try follow(&k, &d);
     try expectPlace(&k, 0, 0, 500, 300);
@@ -287,7 +287,7 @@ test "two halves share the line between them" {
     try a.app.sync(&d);
     try p.xdg_toplevel.resize(&a.app.conn, a.win.toplevel, a.hands.seat, a.hands.press, p.xdg_toplevel.ResizeEdge.right);
     try a.app.sync(&d);
-    go(&d, 700, 300);
+    go(&d, 698, 300);
     try follow(&a, &d);
     try follow(&b, &d);
     try expectPlace(&a, 0, 0, 700, 600);
@@ -308,6 +308,50 @@ test "two halves share the line between them" {
     try follow(&a, &d);
     try expectPlace(&a, 700, 0, 250, 600);
     try testing.expect(windowOf(&a).want.mode() == .normal);
+}
+
+test "a half is pulled at its inner side, whatever its app does there, and only from outside" {
+    var d: Desk = try .init(testing.allocator, 1000, 600, 120);
+    defer d.deinit();
+    var a: Person = undefined;
+    try a.init(&d, 0, 0, 300, 200, 0xff0000);
+    defer a.deinit();
+    var b: Person = undefined;
+    try b.init(&d, 500, 0, 300, 200, 0xff00);
+    defer b.deinit();
+    press(&d, &.{ key.meta, key.right });
+    try follow(&b, &d);
+    d.server.raise(windowOf(&a));
+    press(&d, &.{ key.meta, key.left });
+    try follow(&a, &d);
+    // In the upper window and out of reach of its side.
+    for ([_]i32{ 499, 506 }) |x| {
+        go(&d, x, 300);
+        try testing.expectEqual(null, d.server.focus.ours);
+    }
+    go(&d, 502, 300);
+    try testing.expectEqual(@import("arrange.zig").Edges{ .right = true }, d.server.focus.ours.?.part.side);
+    // Nothing at the edge of the screen.
+    for ([_]i32{ 0, 250 }) |x| {
+        go(&d, x, 0);
+        try testing.expectEqual(null, d.server.focus.ours);
+    }
+    go(&d, 502, 300);
+    down(&d, left);
+    go(&d, 702, 300);
+    try follow(&a, &d);
+    try follow(&b, &d);
+    up(&d, left);
+    try expectPlace(&a, 0, 0, 700, 600);
+    try expectPlace(&b, 700, 0, 300, 600);
+    // Neither app heard of the press.
+    try testing.expect(std.mem.find(u8, a.hands.buf[0..a.hands.len], "press") == null);
+    try testing.expect(std.mem.find(u8, b.hands.buf[0..b.hands.len], "press") == null);
+    // In full, there is nothing to pull.
+    press(&d, &.{ key.meta, key.f });
+    try follow(&a, &d);
+    go(&d, 999, 599);
+    try testing.expectEqual(null, d.server.focus.ours);
 }
 
 test "workspaces keep their windows, and a window can be taken along" {

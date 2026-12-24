@@ -61,6 +61,7 @@ pub const Choices = struct {
 
     pub const Mouse = struct {
         main: enum { left, right } = .left,
+        pointer: enum { white, black } = .white,
         /// 0 to 100. 50: as the mouse says.
         speed: u8 = 50,
         constant: bool = true,

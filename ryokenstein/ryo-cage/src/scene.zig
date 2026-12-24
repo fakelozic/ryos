@@ -25,11 +25,13 @@ const Server = @import("server.zig").Server;
 const Window = @import("window.zig").Window;
 const Style = @import("style.zig").Style;
 const arrange = @import("arrange.zig");
+const Edges = arrange.Edges;
 const trim = @import("trim.zig");
 const layer_mod = @import("layer.zig");
 const wallpaper = @import("wallpaper.zig");
 const Wallpaper = wallpaper.Wallpaper;
 const frost = @import("frost.zig");
+const Surface = @import("surface.zig").Surface;
 const Region = @import("region.zig").Region;
 
 pub const Error = card_mod.Error;
@@ -148,6 +150,8 @@ pub const Dress = struct {
     /// What `bar` shows.
     bar_is: trim.Bar = .{},
     lit: [3]Track = @splat(.{}),
+    /// Whether it is the one in use.
+    use: Track = .{},
 
     moving: bool = false,
     place: Glide = .{},
@@ -169,8 +173,8 @@ pub const Dress = struct {
     /// What its glass shows. Null too if that is one of `Scene.panes`: then its number is in `pane`.
     under: ?Under = null,
     pane: ?u8 = null,
-    /// Eight for each kind of shadow: another picture is another thing to the painter.
-    const Key = enum(u8) { shade, bar = 48, live, old, glass, count };
+    /// Eight for each of the two shadows and for the lines: another picture is another thing to the painter.
+    const Key = enum(u8) { shade, edge = 16, bar = 24, live, old, glass, count = 27 + Surface.most_blurs };
 
     fn key(d: *Dress, v: *Server, which: Key) u64 {
         if (d.keys == 0) {
@@ -207,8 +211,9 @@ pub const Dress = struct {
 };
 
 /// A window that begins or ends to fill the screen. A site rebuilds itself for that in several steps, and a
-/// film jumps with each of them. So what was there stays where it is until the page is quiet, and only then
-/// the new one is faded in over it. Nothing is stretched and nothing moves.
+/// film jumps with each of them. So what was there stays where it is until the page is quiet, and then the new one is
+/// faded in over it. Nothing is stretched and nothing moves. It begins to fade right away, but slowly: otherwise a
+/// film stands still for a moment, and the key seems to have done nothing.
 pub const Swap = struct {
     /// Since when, and since when the page is quiet.
     since: u64,
@@ -221,6 +226,9 @@ pub const Swap = struct {
     /// Quiet for so long, it is done. A site that never is gets that much.
     const enough = 70 * ms;
     const most = 300 * ms;
+    /// Until then it goes towards so much of the new one, in so many thousandths of a second.
+    const early = 0.5;
+    const slow = 500;
 
     fn due(x: *const Swap, now: u64) bool {
         return now -| x.quiet >= enough or now -| x.since >= most;
@@ -290,9 +298,11 @@ pub const Scene = struct {
 
     wall: Wallpaper,
     wants: wallpaper.Wish = .{},
-    shades: [6]?Plate = @splat(null),
-    shades_are: [6]u32 = @splat(0),
+    /// Around a window, and around the one in use.
+    shades: [2]?Plate = @splat(null),
+    shades_are: [2]u32 = @splat(0),
     cool: ?Plate = null,
+    idle: ?Plate = null,
     dots_are: u32 = 0,
     keys: u64 = 0,
     ghosts: std.ArrayList(Ghost) = .empty,
@@ -336,7 +346,7 @@ pub const Scene = struct {
         s.faces.deinit(s.gpa);
         s.part.items.deinit(s.gpa);
         s.wall.deinit();
-        for ([_]*?Plate{ &s.cool, &s.chooser, &s.shades[0], &s.shades[1], &s.shades[2], &s.shades[3], &s.shades[4], &s.shades[5] }) |at| {
+        for ([_]*?Plate{ &s.cool, &s.idle, &s.chooser, &s.shades[0], &s.shades[1] }) |at| {
             if (at.*) |*plate| plate.deinit(s.gpa);
         }
         s.pen.deinit();
@@ -549,6 +559,8 @@ pub const Scene = struct {
         d.seen.jump(1) catch {};
         d.mix.jump(0) catch {};
         d.swap = .{ .since = s.now, .quiet = s.now };
+        d.mix.spring = spring(Swap.slow);
+        d.mix.to(Swap.early, s.now) catch {};
         v.changed();
     }
 
@@ -700,19 +712,29 @@ pub const Scene = struct {
     // ── glass and haze ───────────────────────────────────────────────────────────────────────
 
     /// Where a window's glass is, in pixels.
-    fn glassAt(w: *const Window, scale: u32) Rect {
+    fn glassAt(w: *const Window, r: Rect, scale: u32) Rect {
         const at = w.origin();
-        const r = w.surface.frost.shape;
-        return pixels(.of(at[0] +| r.x0, at[1] +| r.y0, r.width(), r.height()), scale);
+        return pixels(r.moved(at[0], at[1]), scale);
+    }
+
+    /// The glass of a window: as one of our programs wants it, or as every app gets it that asks for a blur.
+    fn frostOf(s: *const Scene, w: *const Window) frost.Frost {
+        const own = &w.surface.frost;
+        if (!own.shape.empty() or w.surface.blur.empty()) return own.*;
+        const size = w.surface.size() orelse return own.*;
+        return .{
+            .shape = w.surface.blur.bounds().intersect(.of(0, 0, size[0], size[1])),
+            .glass = .{ .blur = s.style.glass.blur, .saturation = s.style.glass.saturation, .from = if (w.kind == .window) .desktop else .below },
+        };
     }
 
     /// Makes what the glass of a window shows, if that changed. `list` has all that lies below it.
     fn lookBelow(s: *Scene, v: *Server, w: *Window, list: *paint.List) Error!void {
         const d = &w.dress;
-        const f = &w.surface.frost;
+        const f = &s.frostOf(w);
         const card = v.screen.card orelse return;
         const bounds = v.screen.painter.bounds();
-        const area = glassAt(w, list.scale).intersect(bounds);
+        const area = glassAt(w, f.shape, list.scale).intersect(bounds);
         if (f.shape.empty() or area.empty()) return d.dropGlass(s.gpa);
         if (f.glass.from == .desktop and s.desktop > 0) {
             // Of a list only the beginning.
@@ -773,18 +795,23 @@ pub const Scene = struct {
         const u = if (d.pane) |i| &s.panes[i] else if (d.under) |*u| u else return;
         const shot = if (u.shot) |*shot| shot else return;
         if (!shot.usable()) return;
-        const r = glassAt(w, list.scale);
-        const area = r.intersect(v.screen.painter.bounds());
-        if (area.empty()) return;
-        const f = &w.surface.frost;
-        try list.addShot(shot, .{
-            .key = d.key(v, .glass),
-            .rect = area,
-            .source = .{ @floatFromInt(area.x0 - shot.area.x0), @floatFromInt(area.y0 - shot.area.y0), @floatFromInt(area.width()), @floatFromInt(area.height()) },
-            .clip = .of(r, f.radius * @as(f32, @floatFromInt(list.scale)) / 120, f.exponent),
-            .solid = true,
-            .fresh = &u.fresh,
-        });
+        const f = s.frostOf(w);
+        const own = w.surface.frost.shape;
+        const first = d.key(v, .glass);
+        const pieces: []const Rect = if (own.empty()) w.surface.blur.rects() else &.{own};
+        for (pieces, 0..) |piece, i| {
+            const r = glassAt(w, piece.intersect(f.shape), list.scale);
+            const area = r.intersect(v.screen.painter.bounds()).intersect(shot.area);
+            if (area.empty()) continue;
+            try list.addShot(shot, .{
+                .key = first + i,
+                .rect = area,
+                .source = .{ @floatFromInt(area.x0 - shot.area.x0), @floatFromInt(area.y0 - shot.area.y0), @floatFromInt(area.width()), @floatFromInt(area.height()) },
+                .clip = if (own.empty()) list.clip else .of(r, f.radius * @as(f32, @floatFromInt(list.scale)) / 120, f.exponent),
+                .solid = true,
+                .fresh = &u.fresh,
+            });
+        }
     }
 
     /// The layer that wants haze: the highest, and of those the newest.
@@ -879,7 +906,7 @@ pub const Scene = struct {
     pub fn drawn(s: *Scene, v: *Server) void {
         if (s.moving) v.changed();
         v.capture.drawn();
-        for ([_]*?Plate{ &s.wall.plate, &s.wall.old, &s.cool, &s.chooser, &s.shades[0], &s.shades[1], &s.shades[2], &s.shades[3], &s.shades[4], &s.shades[5] }) |at| {
+        for ([_]*?Plate{ &s.wall.plate, &s.wall.old, &s.cool, &s.idle, &s.chooser, &s.shades[0], &s.shades[1] }) |at| {
             if (at.*) |*plate| plate.fresh.clear();
         }
         for (v.windows.items) |w| if (w.dress.bar) |*plate| plate.fresh.clear();
@@ -932,19 +959,24 @@ pub const Scene = struct {
             // it draws there may be for another size than its page has, while it is pulled.
             const r = pixels(w.place(), list.scale);
             const plain = if (w.xwin) |x| x.plain() else false;
-            if (w.kind == .window and !plain and w.goal.mode == .normal and !r.empty() and @max(r.width(), r.height()) <= 1 << 14) {
-                if (s.style.shadow.strength > 0) try s.addShade(v, d, r, w.active, .bare, list);
-                list.clip = .of(r, s.style.corner.radius * @as(f32, @floatFromInt(list.scale)) / 120, s.style.corner.exponent);
+            if (w.kind != .window or plain or w.goal.mode == .fullscreen or r.empty() or @max(r.width(), r.height()) > 1 << 14) {
+                try s.addGlass(v, w, list);
+                return w.collectOwn(list);
             }
+            const free = w.goal.mode == .normal;
+            if (free) try s.addShade(v, w, r, list);
+            // At the edge of the screen an app may still draw a line or a shadow around itself.
+            if (free or !s.meets(v, w).all()) list.clip = .of(r, if (free) s.style.corner.radius * @as(f32, @floatFromInt(list.scale)) / 120 else 0, s.style.corner.exponent);
             try s.addGlass(v, w, list);
-            return w.collectOwn(list);
+            try w.collectOwn(list);
+            return if (!free) s.addEdges(v, w, r, list);
         }
         const r = pixels(w.place(), list.scale);
         if (r.width() < 1 or r.width() > 1 << 14 or r.height() < 1) return w.collectOwn(list);
         const round = w.goal.mode == .normal;
         const radius = if (round) s.style.corner.radius * @as(f32, @floatFromInt(list.scale)) / 120 else 0;
         const clip: ?paint.Clip = if (round) .of(r, radius, s.style.corner.exponent) else null;
-        if (w.goal.mode != .maximized or w.goal.place.width() < v.work().width()) try s.addShade(v, d, r, w.active, if (round) .round else .square, list);
+        if (round) try s.addShade(v, w, r, list);
 
         const u = w.place();
         const top = pixels(.of(u.x0, u.y0, u.width(), high), list.scale);
@@ -953,6 +985,48 @@ pub const Scene = struct {
         list.clip = clip;
         try s.addGlass(v, w, list);
         try w.collectOwn(list);
+        if (!round) try s.addEdges(v, w, r, list);
+    }
+
+    /// The sides where a window lies at the edge of what the panel leaves free.
+    fn meets(_: *const Scene, v: *const Server, w: *const Window) Edges {
+        const r = w.place();
+        const all = v.work();
+        return .{ .left = r.x0 <= all.x0, .top = r.y0 <= all.y0, .right = r.x1 >= all.x1, .bottom = r.y1 >= all.y1 };
+    }
+
+    /// Whether it is the one in use, from 0 to 1: from one window to the next it goes over.
+    fn use(s: *Scene, w: *Window) f32 {
+        const t = &w.dress.use;
+        t.spring = spring(s.style.motion.open);
+        t.to(if (w.active) 1 else 0, s.now) catch {};
+        if (!s.style.motion.on) t.finish();
+        if (!done(t.*, s.now)) s.moving = true;
+        return std.math.clamp(t.value(s.now), 0, 1);
+    }
+
+    /// The line of a window that lies at an edge of the screen: only at its other sides, and in the window, because
+    /// the next one begins right there.
+    fn addEdges(s: *Scene, v: *Server, w: *Window, r: Rect, list: *paint.List) Error!void {
+        if (!s.with_shade or !s.style.shadow.line) return;
+        const at = s.meets(v, w);
+        if (at.all() or r.empty()) return;
+        try s.mixDots();
+        const thin = @max(1, @divFloor(list.scale, 120));
+        const px: i32 = @intCast(thin);
+        const top = if (at.top) r.y0 else r.y0 + px;
+        const bottom = if (at.bottom) r.y1 else r.y1 - px;
+        const lines = [4]?Rect{
+            if (at.left) null else .{ .x0 = r.x0, .y0 = top, .x1 = r.x0 + px, .y1 = bottom },
+            if (at.right) null else .{ .x0 = r.x1 - px, .y0 = top, .x1 = r.x1, .y1 = bottom },
+            if (at.top) null else .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y0 + px },
+            if (at.bottom) null else .{ .x0 = r.x0, .y0 = r.y1 - px, .x1 = r.x1, .y1 = r.y1 },
+        };
+        const k = s.use(w);
+        const first = w.dress.key(v, .edge);
+        for (lines, 0..) |line, i| for ([_]*Plate{ &s.idle.?, &s.cool.? }, [_]bool{ false, true }, [_]f32{ 1 - k, k }, 0..) |dot, active, much, j| {
+            try list.addPlate(dot, .{ .key = first + 2 * i + j, .rect = (line orelse continue).intersect(r), .opacity = much * trim.Pen.edge(&s.style, active).a });
+        };
     }
 
     fn drawBar(s: *Scene, v: *Server, w: *Window, at: Rect, scale: u32) Error!void {
@@ -982,12 +1056,20 @@ pub const Scene = struct {
         d.bar_is = is;
     }
 
-    /// The shadow: its picture's four corners as they are, and the edges between them stretched.
-    fn addShade(s: *Scene, v: *Server, d: *Dress, r: Rect, active: bool, kind: trim.Shade.Kind, list: *paint.List) Error!void {
-        if (!s.with_shade) return;
-        const which = @as(usize, @intFromBool(active)) * 3 + @backingInt(kind);
+    /// The shadow and the line around a window, as one that is in use has them or as one that isn't, or both of them
+    /// for the moment it changes.
+    fn addShade(s: *Scene, v: *Server, w: *Window, r: Rect, list: *paint.List) Error!void {
+        if (!s.with_shade or (s.style.shadow.strength == 0 and !s.style.shadow.line)) return;
+        const k = s.use(w);
+        if (k < 1) try s.addShadeOf(v, &w.dress, r, false, 1 - k, list);
+        if (k > 0) try s.addShadeOf(v, &w.dress, r, true, k, list);
+    }
+
+    /// Its picture's four corners as they are, and the edges between them stretched.
+    fn addShadeOf(s: *Scene, v: *Server, d: *Dress, r: Rect, active: bool, much: f32, list: *paint.List) Error!void {
+        const which: usize = @intFromBool(active);
         if (s.shades[which] == null or s.shades_are[which] != s.version) {
-            try s.pen.shade(&s.shades[which], active, kind, &s.style, list.scale);
+            try s.pen.shade(&s.shades[which], active, &s.style, list.scale);
             s.shades_are[which] = s.version;
         }
         const plate = &s.shades[which].?;
@@ -1039,6 +1121,7 @@ pub const Scene = struct {
                 .key = first + (if (n > 4) n - 1 else n),
                 .rect = .of(a.at, b.at, a.len, b.len),
                 .source = .{ @floatFromInt(a.from), @floatFromInt(b.from), @floatFromInt(a.of), @floatFromInt(b.of) },
+                .opacity = much,
             });
         };
     }
@@ -1083,7 +1166,7 @@ pub const Scene = struct {
         };
         if (!x.open and x.due(s.now)) {
             x.open = true;
-            d.mix = .{ .spring = spring(s.style.motion.move) };
+            d.mix.spring = spring(s.style.motion.move);
             d.mix.to(1, s.now) catch {};
         }
         if (x.open and done(d.mix, s.now)) {
@@ -1092,10 +1175,6 @@ pub const Scene = struct {
         }
         s.moving = true;
         const was: paint.List.Own = .{ .key = d.key(v, .old), .pose = pose(old, floats(d.old_place), list.scale) };
-        if (!x.open) {
-            try list.addShot(old, was);
-            return true;
-        }
         const shot = s.take(v, w, card, if (d.live) |*at| at else null, false, false) catch |err| {
             if (err == error.Lost) return err;
             d.rest();
@@ -1167,11 +1246,16 @@ pub const Scene = struct {
 
     // ── where the window in the hand will go ─────────────────────────────────────────────────
 
+    /// The colours that lines and panes are made of.
+    fn mixDots(s: *Scene) Error!void {
+        if (s.dots_are == s.version) return;
+        try s.pen.dot(&s.cool, s.style.colors().cool);
+        try s.pen.dot(&s.idle, if (s.style.look == .night) s.style.colors().hair else 0);
+        s.dots_are = s.version;
+    }
+
     fn aimZone(s: *Scene, v: *Server, drop: ?arrange.Drop) Error!void {
-        if (s.dots_are != s.version) {
-            try s.pen.dot(&s.cool, s.style.colors().cool);
-            s.dots_are = s.version;
-        }
+        try s.mixDots();
         const moves = s.style.motion.on;
         s.zone_seen.spring = spring(s.style.motion.open);
         if (drop) |to| {

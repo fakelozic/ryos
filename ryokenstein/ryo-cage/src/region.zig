@@ -131,6 +131,17 @@ pub const Region = struct {
         g.list.items.len = 1;
     }
 
+    /// The same where too much is wrong: only the largest parts are kept.
+    pub fn thin(g: *Region, most: usize) void {
+        if (g.list.items.len <= most) return;
+        std.mem.sort(Rect, g.list.items, {}, struct {
+            fn larger(_: void, a: Rect, b: Rect) bool {
+                return a.area() > b.area();
+            }
+        }.larger);
+        g.list.items.len = most;
+    }
+
     pub fn has(g: *const Region, x: i32, y: i32) bool {
         for (g.list.items) |r| if (r.has(x, y)) return true;
         return false;

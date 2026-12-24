@@ -462,6 +462,75 @@ test "the place a window will snap to is shown under it" {
     }
 }
 
+test "the window in use has a line in the cool colour, and it goes over from one to the next" {
+    for ([_]bool{ true, false }) |with_card| {
+        const card: ?*Card = if (with_card) try Shop.card() else null;
+        var d = try lively(1000, 600, 120, card);
+        defer d.deinit();
+        d.server.scene.with_wall = false;
+        var a: Person = undefined;
+        try a.init(&d, 100, 100, 200, 200, 0x00ff00);
+        defer a.deinit();
+        var b: Person = undefined;
+        try b.init(&d, 500, 100, 200, 200, 0x00ff00);
+        defer b.deinit();
+        try expectRest(&d);
+        const blue = struct {
+            fn at(desk: *Desk, x: usize, y: usize) i32 {
+                const c = desk.at(x, y);
+                return @as(i32, @intCast(c & 0xff)) - @as(i32, @intCast(c >> 16 & 0xff));
+            }
+        }.at;
+        // All around it, just outside, and one pixel wide.
+        for ([_][2]usize{ .{ 499, 200 }, .{ 700, 200 }, .{ 600, 99 }, .{ 600, 300 } }) |at| try testing.expect(blue(&d, at[0], at[1]) > 50);
+        try testing.expect(blue(&d, 498, 200) < 20 and blue(&d, 99, 200) < 20);
+        try testing.expectEqual(@as(u32, 0xff00ff00), d.at(500, 200));
+        // The other one has a fine line too: a little brighter than what is around it.
+        try testing.expect(green(&d, 99, 200) > green(&d, 96, 200));
+        const strong = blue(&d, 499, 200);
+        d.server.use(windowOf(&a));
+        _ = wait(&d, 42);
+        try testing.expect(blue(&d, 499, 200) < strong and blue(&d, 499, 200) > 20 and blue(&d, 99, 200) > 20);
+        try expectRest(&d);
+        try testing.expect(blue(&d, 99, 200) == strong and blue(&d, 499, 200) < 20);
+    }
+}
+
+test "a half has its line only where the next one begins, and nothing of the app is seen beside it" {
+    for ([_]bool{ true, false }) |with_card| {
+        const card: ?*Card = if (with_card) try Shop.card() else null;
+        var d = try lively(1000, 600, 120, card);
+        defer d.deinit();
+        d.server.scene.with_wall = false;
+        var k: Person = undefined;
+        try k.init(&d, 100, 100, 300, 200, 0x00ff00);
+        defer k.deinit();
+        wt.press(&d, &.{ key.meta, key.left });
+        // The app draws a line around its page: 502 by 602, of which 500 by 600 count.
+        try k.app.sync(&d);
+        try k.win.ack(&k.app);
+        k.paper.deinit();
+        k.paper = try .init(&k.app, 502, 602, t.xrgb, 0x00ff00);
+        try p.xdg_surface.set_window_geometry(&k.app.conn, k.win.xdg, 1, 1, 500, 600);
+        try k.win.show(&k.app, &d, &k.paper);
+        try expectRest(&d);
+        try wt.expectPlace(&k, 0, 0, 500, 600);
+        try testing.expectEqual(@as(u32, t.background), d.at(500, 300));
+        try testing.expect(d.at(499, 300) & 0xff > 0x60 and d.at(498, 300) == 0xff00ff00);
+        for ([_][2]usize{ .{ 0, 300 }, .{ 250, 0 }, .{ 250, 599 }, .{ 0, 599 } }) |at| try testing.expectEqual(@as(u32, 0xff00ff00), d.at(at[0], at[1]));
+        // A quarter has two lines, and they meet.
+        wt.press(&d, &.{ key.meta, key.up });
+        try wt.follow(&k, &d);
+        try p.xdg_surface.set_window_geometry(&k.app.conn, k.win.xdg, 0, 0, 500, 300);
+        try k.win.show(&k.app, &d, &k.paper);
+        try expectRest(&d);
+        const line = d.at(499, 100);
+        try testing.expect(line & 0xff > 0x60);
+        for ([_][2]usize{ .{ 499, 299 }, .{ 200, 299 }, .{ 0, 299 } }) |at| try testing.expectEqual(line, d.at(at[0], at[1]));
+        try testing.expectEqual(@as(u32, 0xff00ff00), d.at(498, 298));
+    }
+}
+
 test "the windows to choose from appear after a moment, and can be clicked" {
     for ([_]bool{ true, false }) |with_card| {
         const card: ?*Card = if (with_card) try Shop.card() else null;

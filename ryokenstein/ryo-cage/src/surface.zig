@@ -69,6 +69,9 @@ pub const Changes = struct {
     size: ?@FieldType(View, "size") = null,
     /// The glass below it.
     frost: ?Frost = null,
+    content: ?Content = null,
+    /// Where what lies below is to be seen soft (`ext_background_effect_surface_v1`), in surface units.
+    blur: ?Region = null,
     /// `.everywhere` or a region.
     input: ?Input = null,
     /// The box around what the app calls solid, in surface units.
@@ -99,6 +102,7 @@ pub const Changes = struct {
         ch.damage.deinit(gpa);
         ch.damage_units.deinit(gpa);
         if (ch.input) |*i| i.deinit(gpa);
+        if (ch.blur) |*g| g.deinit(gpa);
         for ([_]*?sync.Point{ &ch.acquire, &ch.release }) |point| if (point.*) |it| it.deinit();
         if (ch.stack) |*list| list.deinit(gpa);
         ch.places.deinit(gpa);
@@ -153,10 +157,10 @@ pub const Changes = struct {
         if (newer.window) |*what| if (what.frame == null) if (ch.window) |old| {
             what.frame = old.frame;
         };
-        inline for (.{ "scale", "transform", "source", "size", "frost", "solid", "window" }) |name| if (@field(newer, name)) |v| {
+        inline for (.{ "scale", "transform", "source", "size", "frost", "content", "solid", "window" }) |name| if (@field(newer, name)) |v| {
             @field(ch, name) = v;
         };
-        inline for (.{ "input", "stack" }) |name| if (@field(newer, name)) |v| {
+        inline for (.{ "input", "stack", "blur" }) |name| if (@field(newer, name)) |v| {
             if (@field(ch, name)) |*old| old.deinit(gpa);
             @field(ch, name) = v;
             @field(newer, name) = null;
@@ -219,6 +223,9 @@ fn discard(c: *Client, feedbacks: *std.ArrayList(u32)) void {
     feedbacks.clearRetainingCapacity();
 }
 
+/// What an app says it shows (`wp_content_type_v1`).
+pub const Content = enum(u32) { none, photo, video, game };
+
 pub const Input = union(enum) {
     everywhere,
     region: Region,
@@ -242,6 +249,9 @@ const Part = struct {
 };
 
 pub const Surface = struct {
+    /// So many pieces at most of what is seen soft below it.
+    pub const most_blurs = 64;
+
     client: *Client,
     id: u32,
     /// Its own number, never used again, so pictures of two frames can be compared.
@@ -261,6 +271,8 @@ pub const Surface = struct {
     frost: Frost = .{},
     /// The same with what counts from the next commit on.
     next_frost: Frost = .{},
+    content: Content = .none,
+    blur: Region = .{},
     input: Input = .everywhere,
     /// What the app calls solid, and what it did when it drew the picture that is seen. Only a hint, and some
     /// are wrong: `paint.zig` doesn't believe it.
@@ -291,6 +303,8 @@ pub const Surface = struct {
     fractional_id: u32 = 0,
     sync_id: u32 = 0,
     frost_id: u32 = 0,
+    content_id: u32 = 0,
+    effect_id: u32 = 0,
     /// Its `zwp_keyboard_shortcuts_inhibitor_v1`: with it, our keys are the app's.
     all_keys_id: u32 = 0,
     /// Its `xwayland_surface_v1`, and the number that says which X11 window it shows, from the next commit on.
@@ -310,7 +324,7 @@ pub const Surface = struct {
         c.server.focus.forget(c.server, s);
         const conn = &c.conn;
         s.client.server.rest.gone(s);
-        for ([_]u32{ s.xdg_id, s.part_id, s.viewport_id, s.fractional_id, s.sync_id, s.frost_id, s.all_keys_id, s.x11_id }) |id| conn.setData(id, .none);
+        for ([_]u32{ s.xdg_id, s.part_id, s.viewport_id, s.fractional_id, s.sync_id, s.frost_id, s.content_id, s.effect_id, s.all_keys_id, s.x11_id }) |id| conn.setData(id, .none);
         if (s.hold) |h| h.surface = null;
         @import("foreign.zig").gone(s);
         if (c.x11) |m| m.surfaceGone(s);
@@ -332,6 +346,7 @@ pub const Surface = struct {
         discard(c, &s.feedbacks);
         s.feedbacks.deinit(gpa);
         s.input.deinit(gpa);
+        s.blur.deinit(gpa);
         s.fresh.deinit(gpa);
         if (s.picture) |*pic| pic.deinit(gpa);
         c.surfaces -= 1;
@@ -701,6 +716,7 @@ pub const Surface = struct {
         if (ch.source) |v| s.view.source = v;
         if (ch.size) |v| s.view.size = v;
         if (ch.frost) |v| s.frost = v;
+        if (ch.content) |v| s.content = v;
         if (ch.solid) |v| s.solid = v;
         // Surface units are the picture's pixels for most apps. Of one that is turned, or seen in
         // another way from now on, all of it changed.
@@ -754,6 +770,11 @@ pub const Surface = struct {
         const drew = if (next == null) Rect{} else if (ch.damage.empty()) s.picture.?.bounds() else ch.damage.bounds();
         ch.damage.clear();
         s.fresh.roughen(damage_parts);
+        if (ch.blur) |g| {
+            s.blur.deinit(gpa);
+            s.blur = g;
+            ch.blur = null;
+        }
         if (ch.input) |i| {
             s.input.deinit(gpa);
             s.input = i;

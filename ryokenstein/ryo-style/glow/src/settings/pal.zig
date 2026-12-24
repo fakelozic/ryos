@@ -37,7 +37,6 @@ pub const Tint = struct {
     thick: Color,
     film: look.Film,
     /// The window's own edge: above, and at the sides.
-    lip: Color,
     rim: Color,
     /// Where the list ends, on solid grounds.
     shade: Color,
@@ -55,7 +54,6 @@ pub const Tint = struct {
             .thin = .rgba(236, 240, 251, 0.8),
             .thick = .rgba(251, 252, 255, 0.88),
             .film = .{ .blur = 84, .saturation = 1.8, .brightness = 1.05, .least = 0.3 },
-            .lip = .hex(0xffffff),
             .rim = over(0xffffff, 0xa6),
             .shade = .rgba(30, 41, 99, 0.018),
         } else .{
@@ -70,7 +68,6 @@ pub const Tint = struct {
             .thin = .rgba(26, 29, 42, 0.5),
             .thick = .rgba(17, 19, 27, 0.74),
             .film = .{ .blur = 84, .saturation = 1.9, .brightness = 0.72, .most = 0.6 },
-            .lip = over(0xffffff, 0x24),
             .rim = over(0xffffff, 0x12),
             .shade = .rgba(2, 3, 12, 0.07),
         };

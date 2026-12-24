@@ -191,6 +191,7 @@ pub const What = enum {
     keys,
     reset_keys,
     main,
+    pointer,
     speed,
     constant,
     double,
@@ -669,6 +670,7 @@ pub fn of(s: *Settings, a: Allocator, page: Page) ![]const Group {
             const q = &c.mouse;
             try m.group("Mouse");
             try m.choice("Primary button", .main, &.{ "Left", "Right" }, at(q.main), "left handed switch");
+            try m.choice("Pointer colour", .pointer, &.{ "White", "Black" }, at(q.pointer), "cursor arrow theme color");
             try m.range("Pointer speed", .speed, 0, 100, 1, @floatFromInt(q.speed), "%", "sensitivity cursor dpi");
             try m.toggle("Constant pointer speed", .constant, q.constant, "Turn off acceleration for more precise movements.", "");
             try m.range("Double-click interval", .double, 200, 800, 50, @floatFromInt(q.double), " ms", "");

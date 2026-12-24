@@ -126,6 +126,34 @@ test "two clicks are a double click for as long as the person chose" {
     }
 }
 
+test "the pointer is white or black, at once and at every size of the screen" {
+    var d: Desk = try .init(testing.allocator, 1000, 600, 120);
+    defer d.deinit();
+    const v = &d.server;
+    const middle = struct {
+        fn of(s: *@import("server.zig").Server) !u32 {
+            const i = try s.cursors.get(s.gpa, .arrow);
+            const x: usize = @intCast(i.tip[0] + 1);
+            return i.pixels[(@as(usize, @intCast(i.tip[1])) + 6) * i.width + x];
+        }
+    }.of;
+    try testing.expectEqual(@as(u32, 0xffffffff), try middle(v));
+    var version = v.focus.cursor_version;
+    choose(&d, .{ .mouse = .{ .pointer = .black } });
+    try testing.expectEqual(@as(u32, 0xff000000), try middle(v));
+    try testing.expect(v.focus.cursor_version == version + 1);
+    version = v.focus.cursor_version;
+    // Another choice leaves it as it is.
+    choose(&d, .{ .mouse = .{ .pointer = .black, .double = 300 } });
+    try testing.expectEqual(version, v.focus.cursor_version);
+    var to = v.screen.shape();
+    to.scale = 240;
+    try v.reshape(to);
+    try testing.expectEqual(@as(u32, 0xff000000), try middle(v));
+    choose(&d, .{});
+    try testing.expectEqual(@as(u32, 0xffffffff), try middle(v));
+}
+
 test "a new window opens where the last one of its app was" {
     const gpa = testing.allocator;
     const dir = try private_file.testing_dir.make("ryo-last-place");

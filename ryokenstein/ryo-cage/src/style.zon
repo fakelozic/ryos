@@ -8,6 +8,7 @@
     },
     .bar = .{ .height = 34, .text = 13 },
     .shadow = .{ .size = 40, .down = 12, .strength = 0.42 }, // strength: 0 to 1
+    .glass = .{ .blur = 60, .saturation = 1.4 }, // below apps that ask for a blur
     .motion = .{ .on = true, .open = 130, .move = 170 }, // thousandths of a second
     .keys = .{ .follow_mouse = true, .after = 300 }, // the window under the mouse gets the keys
     .night = .{

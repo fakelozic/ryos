@@ -16,6 +16,10 @@ pub const Edges = packed struct(u4) {
         return @as(u4, @bitCast(e)) == 0;
     }
 
+    pub fn all(e: Edges) bool {
+        return ~@as(u4, @bitCast(e)) == 0;
+    }
+
     pub fn with(a: Edges, b: Edges) Edges {
         return @bitCast(@as(u4, @bitCast(a)) | @as(u4, @bitCast(b)));
     }

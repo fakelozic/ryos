@@ -10,6 +10,7 @@ pub const Style = struct {
     corner: Corner = .{},
     bar: Bar = .{},
     shadow: Shadow = .{},
+    glass: Glass = .{},
     motion: Motion = .{},
     keys: Keys = .{},
     night: Colors = .{},
@@ -20,6 +21,13 @@ pub const Style = struct {
         radius: f32 = 10,
         /// 2 is a part of a circle, more is squarer.
         exponent: f32 = 2.378,
+    };
+
+    /// What lies below apps that only ask for it to be soft. Their own colours are made for a plain blur, so it is
+    /// made neither darker nor brighter.
+    pub const Glass = struct {
+        blur: f32 = 60,
+        saturation: f32 = 1.4,
     };
 
     pub const Bar = struct {
@@ -33,6 +41,8 @@ pub const Style = struct {
         down: f32 = 12,
         /// 0 to 1.
         strength: f32 = 0.42,
+        /// The fine line around windows, in the cool colour around the one in use.
+        line: bool = true,
     };
 
     pub const Motion = struct {
@@ -99,6 +109,8 @@ pub const Style = struct {
             .{ s.shadow.size, 0, 120, "shadow.size must be 0 to 120" },
             .{ s.shadow.down, 0, 60, "shadow.down must be 0 to 60" },
             .{ s.shadow.strength, 0, 1, "shadow.strength must be 0 to 1" },
+            .{ s.glass.blur, 1, 200, "glass.blur must be 1 to 200" },
+            .{ s.glass.saturation, 0, 4, "glass.saturation must be 0 to 4" },
             .{ @floatFromInt(s.motion.open), 0, 2000, "motion.open must be 0 to 2000" },
             .{ @floatFromInt(s.motion.move), 0, 2000, "motion.move must be 0 to 2000" },
             .{ @floatFromInt(s.motion.pop), 0, 2000, "motion.pop must be 0 to 2000" },

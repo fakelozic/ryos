@@ -4,6 +4,7 @@
 const std = @import("std");
 const zui = @import("zui");
 const p = zui.wl.protocol;
+const more = @import("more");
 const testing = std.testing;
 const build_options = @import("build_options");
 const t = @import("tests.zig");
@@ -81,7 +82,8 @@ const Browser = struct {
         go(d, x, y);
         wt.down(d, right);
         try a.sync(d);
-        try b.k.win.ack(a);
+        // The line between two halves stays where it is until the hand moves: nothing to tell yet.
+        b.k.win.ack(a) catch |err| if (err != error.NoConfigure) return err;
         try p.wl_surface.commit(&a.conn, b.k.win.surface);
         try a.sync(d);
     }
@@ -486,7 +488,7 @@ test "a half that is pulled stays at the screen's edge, however slow its page is
     try a.sync(&d);
     try expectPlace(&b.k, 500, 0, 500, 600);
     try b.pull(&d, 505, 300);
-    go(&d, 400, 300);
+    go(&d, 405, 300);
     try a.sync(&d);
     try testing.expectEqual([2]i32{ 600, 600 }, a.last_size);
     try b.k.win.ack(a);
@@ -629,7 +631,52 @@ test "a window sets out at once, with what it draws now" {
     try testing.expectEqual(@as(usize, 0), card.shots);
 }
 
-test "the screen is filled once the page is quiet, and what was there stays in its place until then" {
+test "a film grows until it fills the screen, and shrinks back to its window" {
+    const card = try Shop.card();
+    var d: Desk = try .initWith(testing.allocator, 1000, 600, 120, card);
+    defer d.deinit();
+    d.dress();
+    d.server.scene.with_wall = false;
+    var b: Browser = undefined;
+    try b.init(&d, 300, 200, 300, 200);
+    defer b.deinit();
+    const a = &b.k.app;
+    const w = windowOf(&b.k);
+    const kind = try more.wp_content_type_manager_v1.get_surface_content_type(&a.conn, try a.bind(more.wp_content_type_manager_v1, 1), b.k.win.surface);
+    try more.wp_content_type_v1.set_content_type(&a.conn, kind, 2);
+    try a.sync(&d);
+    // It counts from the next picture on.
+    try testing.expect(w.surface.content == .none);
+    try b.frame(300, 200);
+    try a.sync(&d);
+    try testing.expect(w.surface.content == .video);
+    wait(&d, 1000);
+    for ([_][2]i32{ .{ 1000, 600 }, .{ 300, 200 } }) |size| {
+        w.become(.{ .fullscreen = !w.want.fullscreen }, null);
+        d.turn();
+        try a.sync(&d);
+        try b.k.win.ack(a);
+        try b.frame(size[0], size[1]);
+        try b.draw(size[0], size[1], blue);
+        try a.sync(&d);
+        try testing.expect(w.dress.swap == null and w.dress.moving);
+        const from = w.dress.place.at(d.server.scene.now)[2];
+        wait(&d, 60);
+        const on_way = w.dress.place.at(d.server.scene.now)[2];
+        // Every picture on the way is between the two.
+        if (size[0] == 1000) try testing.expect(on_way > from and on_way < 1000) else try testing.expect(on_way < from and on_way > 300);
+        wait(&d, 1000);
+        try testing.expect(!w.dress.moving and !d.server.scene.moving);
+        try testing.expectEqual(@as(usize, 0), card.shots);
+    }
+    // Without the word it is a page again.
+    try more.wp_content_type_v1.destroy(&a.conn, kind);
+    try b.frame(300, 200);
+    try a.sync(&d);
+    try testing.expect(w.surface.content == .none and w.surface.content_id == 0);
+}
+
+test "the screen is filled once the page is quiet, and until then what was there stays in its place, nearly as it was" {
     const card = try Shop.card();
     var d: Desk = try .initWith(testing.allocator, 1000, 600, 120, card);
     defer d.deinit();
@@ -649,6 +696,7 @@ test "the screen is filled once the page is quiet, and what was there stays in i
         try b.k.win.ack(a);
         const size: [2]i32 = if (round == 0) .{ 1000, 600 } else .{ 300, 200 };
         try b.frame(size[0], size[1]);
+        var some: [2]u32 = @splat(if (round == 0) 0x10 else 0);
         // In steps, as big sites do: each draws another part of the page.
         try b.draw(size[0], size[1], 0xff0000);
         try a.sync(&d);
@@ -656,9 +704,14 @@ test "the screen is filled once the page is quiet, and what was there stays in i
             wait(&d, 50);
             try b.touch(r);
             try a.sync(&d);
-            // Nothing moves, nothing is stretched, nothing shines through.
-            try testing.expectEqual(old[0], d.at(450, 300));
-            try testing.expectEqual(old[1], d.at(50, 50));
+            // Nothing moves and nothing is stretched. The new one comes in only a little, but more with each picture.
+            for (old, &some, [_][2]usize{ .{ 450, 300 }, .{ 50, 50 } }) |was, *red, at| {
+                const now = d.at(at[0], at[1]);
+                try testing.expect(now >> 16 & 0xff > red.* and now >> 16 & 0xff < 0x70);
+                red.* = now >> 16 & 0xff;
+                const shift: u5 = if (was & 0xff00 > was << 8 & 0xff00) 8 else 0;
+                try testing.expect(now >> shift & 0xff >= (was >> shift & 0xff) * 6 / 10);
+            }
             // A panel stays away until it is over.
             try testing.expectEqual(@as(usize, 0), d.server.topAt());
         }
@@ -696,8 +749,8 @@ test "the screen is filled once the page is quiet, and what was there stays in i
         try a.sync(&d);
         wait(&d, 10);
         try testing.expect(!w.dress.swap.?.open);
-        try testing.expectEqual(@as(u32, 0xff00ff00), d.at(450, 300));
-        try testing.expectEqual(t.background, d.at(50, 50));
+        try testing.expect(greenOf(&d, 450, 300) > 0xe8);
+        try testing.expect(d.at(50, 50) & 0xff < 0x30);
     }
     wait(&d, 1000);
     try testing.expectEqual(@as(u32, 0xffff0000), d.at(450, 300));
@@ -727,6 +780,10 @@ test "the screen is filled once the page is quiet, and what was there stays in i
     d.server.minimize(w);
     wait(&d, 1000);
     try testing.expectEqual(@as(usize, 0), card.shots);
+}
+
+fn greenOf(d: *Desk, x: usize, y: usize) u32 {
+    return d.at(x, y) >> 8 & 0xff;
 }
 
 test "an app that is slow stays as it is in the hand: nothing is stretched or made up" {

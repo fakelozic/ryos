@@ -1076,7 +1076,12 @@ pub const Focus = struct {
                 if (w.goal.mode == .normal) f.carry(v, null);
             },
             .pull => |q| {
-                if (q.split) return v.resplit(arrange.resplit(v.splits[v.desk], w.want.tile, q.sides, at, v.work()));
+                if (q.split) {
+                    // The line itself moves as far as the hand, wherever beside it that took hold.
+                    const line = [2]i32{ if (q.sides.right) d.start.x1 else d.start.x0, if (q.sides.bottom) d.start.y1 else d.start.y0 };
+                    const to = [2]f64{ @as(f64, @floatFromInt(line[0])) + by[0], @as(f64, @floatFromInt(line[1])) + by[1] };
+                    return v.resplit(arrange.resplit(v.splits[v.desk], w.want.tile, q.sides, to, v.work()));
+                }
                 const whole = [2]i32{ @intFromFloat(@round(std.math.clamp(by[0], -1e6, 1e6))), @intFromFloat(@round(std.math.clamp(by[1], -1e6, 1e6))) };
                 const to = arrange.pull(d.start, q.sides, whole, w.outerLimits());
                 if (w.pulled) |old| if (std.meta.eql(old.place, to)) return;

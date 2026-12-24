@@ -72,10 +72,6 @@ pub const Shade = struct {
     out: i32,
     in: i32,
 
-    /// Around a window with our title bar, round or not, or around one that draws its own edge. The
-    /// last is thought to have the design's corners: ours do.
-    pub const Kind = enum(u2) { square, round, bare };
-
     pub fn of(s: *const Style, scale: u32) Shade {
         const per = @as(f32, @floatFromInt(scale)) / 120;
         const reach = s.shadow.size + s.shadow.down + 2;
@@ -215,26 +211,32 @@ pub const Pen = struct {
         }
     }
 
-    /// The shadow and the fine line around a window.
-    pub fn shade(q: *Pen, at: *?Plate, active: bool, kind: Shade.Kind, s: *const Style, scale: u32) Allocator.Error!void {
+    /// The line around a window: the one in use has the cool colour.
+    pub fn edge(s: *const Style, active: bool) Color {
+        const night = s.look == .night;
+        if (active) return Color.hex(s.colors().cool).withAlpha(if (night) 0.46 else 0.5);
+        return if (night) Color.hex(s.colors().hair).withAlpha(0.09) else Color.black.withAlpha(0.12);
+    }
+
+    /// The shadow of a window and the line around it. It lies outside, so nothing of the app is under it.
+    pub fn shade(q: *Pen, at: *?Plate, active: bool, s: *const Style, scale: u32) Allocator.Error!void {
         const m: Shade = .of(s, scale);
         const side = m.side();
         const to = try q.renew(at, @intCast(side), @intCast(side), false);
         var c = canvas(to, scale);
         const px = c.scale.fromDevice(1);
         const box: Area = .{ .x = c.scale.fromDevice(m.out), .y = c.scale.fromDevice(m.out), .w = c.scale.fromDevice(2 * m.in + 1), .h = c.scale.fromDevice(2 * m.in + 1) };
-        const round = kind != .square;
-        const radius = if (round) s.corner.radius else 0;
+        const radius = s.corner.radius;
         const e = s.corner.exponent;
         const night = s.look == .night;
         const much = s.shadow.strength * (if (active) @as(f32, 1) else 0.6) * (if (night) @as(f32, 1.25) else 0.7);
         c.shadow(box, radius, e, .{ .dy = s.shadow.down, .blur = s.shadow.size, .color = Color.black.withAlpha(@min(1, much)) });
         // Close by a second one, tighter, so the edge reads.
         c.shadow(box, radius, e, .{ .dy = 1, .blur = 4, .color = Color.black.withAlpha(@min(1, much * 0.5)) });
-        if (kind != .bare) c.box(.{ .x = box.x - px, .y = box.y - px, .w = box.w + 2 * px, .h = box.h + 2 * px }, .{
-            .radius = if (round) radius + px else 0,
+        if (s.shadow.line) c.box(.{ .x = box.x - px, .y = box.y - px, .w = box.w + 2 * px, .h = box.h + 2 * px }, .{
+            .radius = if (radius > 0) radius + px else 0,
             .exponent = e,
-            .fill = if (night) Color.hex(s.colors().hair).withAlpha(if (active) 0.13 else 0.08) else Color.black.withAlpha(0.10),
+            .fill = edge(s, active),
         });
         // The window itself lies there. Nothing of the shadow may shine through a see-through one.
         const hole = c.shapeOf(box, radius, e);
@@ -354,16 +356,16 @@ test "a shadow reaches into the round corners, and nothing of it is under the wi
     const s: Style = .{};
     var at: ?Plate = null;
     defer if (at) |*plate| plate.deinit(gpa);
-    for (std.enums.values(Shade.Kind)) |kind| {
-        try q.shade(&at, true, kind, &s, 120);
+    for ([_]bool{ true, false }) |active| {
+        try q.shade(&at, active, &s, 120);
         const m: Shade = .of(&s, 120);
         const wide = at.?.picture.width;
         const pixels = at.?.picture.pixels;
         const corner: usize = @intCast(m.out);
         const inside: usize = @intCast(m.out + m.in);
-        try std.testing.expect((pixels[corner * wide + corner] >> 24 > 0) == (kind != .square));
+        try std.testing.expect(pixels[corner * wide + corner] >> 24 > 0);
         try std.testing.expectEqual(@as(u32, 0), pixels[inside * wide + inside]);
-        try std.testing.expectEqual(@as(u32, 0), pixels[inside * wide + corner + 1]);
+        try std.testing.expectEqual(@as(u32, 0), pixels[inside * wide + corner]);
         try std.testing.expect(pixels[inside * wide + corner - 1] >> 24 > 0);
     }
 }
