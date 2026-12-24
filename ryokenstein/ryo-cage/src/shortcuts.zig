@@ -31,6 +31,8 @@ pub const Action = union(enum) {
     take: Way,
     /// The window next to this one.
     beside: Way,
+    /// The screen is locked.
+    lock,
     /// Something of the panel's, if there is one.
     panel: Press,
     /// A picture of the screen, also only with a panel. `at_once`: without choosing.
@@ -125,11 +127,12 @@ pub const Own = struct {
     desktop: ?Combo = .{ .mods = .{ .meta = true }, .sym = 'd' },
     settings: ?Combo = .{ .mods = .{ .meta = true }, .sym = 'i' },
     clipboard: ?Combo = .{ .mods = .{ .meta = true }, .sym = 'v' },
+    lock: ?Combo = .{ .mods = .{ .meta = true }, .sym = 'l' },
     capture: ?Combo = .{ .mods = .{ .meta = true, .shift = true }, .sym = 's' },
 
     /// They go before all others.
     pub fn find(o: *const Own, m: Mods, s: u32, count: u8) ?Action {
-        inline for (.{ .{ "search", Action{ .panel = .search } }, .{ "desktop", Action.bare }, .{ "settings", Action{ .panel = .settings } }, .{ "clipboard", Action{ .panel = .clipboard } }, .{ "capture", Action{ .capture = .{ .way = .area } } } }) |x| {
+        inline for (.{ .{ "search", Action{ .panel = .search } }, .{ "desktop", Action.bare }, .{ "settings", Action{ .panel = .settings } }, .{ "clipboard", Action{ .panel = .clipboard } }, .{ "lock", Action.lock }, .{ "capture", Action{ .capture = .{ .way = .area } } } }) |x| {
             if (@field(o, x[0])) |c| if (c.sym == s and c.mods == m) return x[1];
         }
         return builtIn(m, s, count);

@@ -15,10 +15,13 @@ pub const gap = 8;
 /// Around what opens: room for its shadow.
 pub const margin = 56;
 /// Every surface's corners, and those of all that lies in one.
-pub const round = 8;
-pub const inner = 4;
-/// The corners' shape, as every window has it.
-pub const exponent = 2.3784142;
+pub const round = 11;
+pub const inner = 5;
+/// A window's own, as ryo-cage cuts them.
+pub const window = 13;
+/// The corners' shape, as every window has it: Apple's curve, to within a hundredth of the radius. It begins to bend
+/// earlier than a circle's, so the same corner has a bigger radius here. DESIGN.md, "Corners".
+pub const exponent = 3.3;
 
 /// What the window program does behind glass. Nothing below is darker than `least` or brighter than `most` in it: a
 /// white window behind the dark menu would be a bright patch, however soft.

@@ -191,6 +191,7 @@ pub const App = struct {
     compositor: u32 = 0,
     subcompositor: u32 = 0,
     shm: u32 = 0,
+    output: u32 = 0,
     shell: u32 = 0,
     viewporter: u32 = 0,
     /// Serials of `xdg_surface.configure` not acked yet, by surface id.
@@ -208,6 +209,8 @@ pub const App = struct {
     enters: usize = 0,
     /// What its layers were told and didn't answer yet, by their id.
     layers: std.AutoHashMapUnmanaged(u32, Told) = .empty,
+    /// What its lock of the screen heard: "locked" and "finished".
+    locks: [2]usize = .{ 0, 0 },
     bounds: [2]i32 = .{ 0, 0 },
     /// Whether it was told that glass works here.
     can_frost: ?bool = null,
@@ -230,10 +233,10 @@ pub const App = struct {
         const pair = try sys.socketPair();
         var a: App = .{ .conn = try .fromFd(pair[0], .client), .client = try d.server.connect(pair[1]) };
         const registry = try p.wl_display.get_registry(&a.conn, 1);
-        inline for (.{ p.wl_compositor, p.wl_subcompositor, p.wl_shm, p.wl_output, p.xdg_wm_base, p.wp_viewporter }, .{ 6, 1, 1, 4, 6, 1 }, .{ 1, 2, 3, 4, 5, 7 }, .{ "compositor", "subcompositor", "shm", "", "shell", "viewporter" }) |I, version, name, field| {
+        inline for (.{ p.wl_compositor, p.wl_subcompositor, p.wl_shm, p.wl_output, p.xdg_wm_base, p.wp_viewporter }, .{ 6, 1, 1, 4, 6, 1 }, .{ 1, 2, 3, 4, 5, 7 }, .{ "compositor", "subcompositor", "shm", "output", "shell", "viewporter" }) |I, version, name, field| {
             const id = try a.conn.create(&I.interface, version);
             try a.conn.send(registry, 0, .{ @as(u32, name), @as([]const u8, I.name), @as(u32, version), id });
-            if (field.len > 0) @field(a, field) = id;
+            @field(a, field) = id;
         }
         return a;
     }
@@ -276,6 +279,8 @@ pub const App = struct {
                 .configure => |c| try a.layers.put(testing.allocator, m.id, .{ .serial = c.serial, .size = .{ @intCast(c.width), @intCast(c.height) } }),
                 .closed => a.closes += 1,
             };
+            if (try m.as(p.ext_session_lock_surface_v1)) |e| try a.layers.put(testing.allocator, m.id, .{ .serial = e.configure.serial, .size = .{ @intCast(e.configure.width), @intCast(e.configure.height) } });
+            if (try m.as(p.ext_session_lock_v1)) |e| a.locks[@backingInt(std.meta.activeTag(e))] += 1;
             if (try m.as(more.ryo_frost_manager_v1)) |e| a.can_frost = e.can.on != 0;
             if (try m.as(p.ext_background_effect_manager_v1)) |e| a.can_blur = e.capabilities.flags & 1 != 0;
             if (try m.as(p.wl_callback)) |_| {
@@ -955,7 +960,7 @@ fn scribble(rnd: std.Random, c: *Client, out: *std.ArrayList(u8), fds: *std.Arra
     const objects = c.conn.objects.items;
     const wild = rnd.uintLessThan(u32, 60) == 0;
     // First a kind of object, then one of that kind: otherwise a few kinds get all the messages.
-    const kinds = [_]type{ p.wl_surface, p.wl_surface, p.wl_surface, p.wl_surface, p.wl_compositor, p.wl_shm, p.wl_shm_pool, p.wl_shm_pool, p.wl_buffer, p.wl_region, p.wl_region, p.wl_registry, p.wl_display, p.wl_subcompositor, p.wl_subsurface, p.wl_subsurface, p.wl_output, p.xdg_wm_base, p.xdg_positioner, p.xdg_surface, p.xdg_surface, p.xdg_toplevel, p.xdg_popup, p.zxdg_decoration_manager_v1, p.zxdg_toplevel_decoration_v1, p.wp_viewporter, p.wp_viewport, p.wp_viewport, p.wp_fractional_scale_manager_v1, p.wp_fractional_scale_v1, p.zxdg_output_manager_v1, p.zxdg_output_v1, p.xdg_activation_v1, p.xdg_activation_token_v1, p.xdg_positioner, p.xdg_popup, p.wl_seat, p.wl_pointer, p.wl_pointer, p.wl_keyboard, p.wp_cursor_shape_manager_v1, p.wp_cursor_shape_device_v1, p.wl_data_device_manager, p.wl_data_source, p.wl_data_source, p.wl_data_device, p.wl_data_device, p.wl_data_offer, more.zwp_primary_selection_device_manager_v1, more.zwp_primary_selection_source_v1, more.zwp_primary_selection_device_v1, more.zwp_primary_selection_offer_v1, more.zwp_pointer_constraints_v1, more.zwp_locked_pointer_v1, more.zwp_confined_pointer_v1, more.zwp_relative_pointer_manager_v1, more.zwp_relative_pointer_v1, more.wp_presentation, more.zwp_linux_dmabuf_v1, more.zwp_linux_buffer_params_v1, more.zwp_linux_buffer_params_v1, more.zwp_linux_buffer_params_v1, more.wp_linux_drm_syncobj_manager_v1, more.wp_linux_drm_syncobj_timeline_v1, more.wp_linux_drm_syncobj_surface_v1, more.wp_linux_drm_syncobj_surface_v1, p.zwlr_layer_shell_v1, p.zwlr_layer_surface_v1, p.zwlr_layer_surface_v1, more.ryo_frost_manager_v1, more.ryo_frost_v1, more.ryo_frost_v1, more.ryo_desk_v1, more.ext_data_control_manager_v1, more.ext_data_control_source_v1, more.ext_data_control_source_v1, more.ext_data_control_device_v1, more.ext_data_control_offer_v1, more.zwp_keyboard_shortcuts_inhibit_manager_v1, more.zwp_keyboard_shortcuts_inhibitor_v1, more.ext_idle_notifier_v1, more.ext_idle_notification_v1, more.zwp_idle_inhibit_manager_v1, more.zwp_idle_inhibitor_v1, more.zxdg_exporter_v2, more.zxdg_exported_v2, more.zxdg_importer_v2, more.zxdg_imported_v2, more.zxdg_imported_v2, more.wp_content_type_manager_v1, more.wp_content_type_v1, p.ext_background_effect_manager_v1, p.ext_background_effect_surface_v1 };
+    const kinds = [_]type{ p.wl_surface, p.wl_surface, p.wl_surface, p.wl_surface, p.wl_compositor, p.wl_shm, p.wl_shm_pool, p.wl_shm_pool, p.wl_buffer, p.wl_region, p.wl_region, p.wl_registry, p.wl_display, p.wl_subcompositor, p.wl_subsurface, p.wl_subsurface, p.wl_output, p.xdg_wm_base, p.xdg_positioner, p.xdg_surface, p.xdg_surface, p.xdg_toplevel, p.xdg_popup, p.zxdg_decoration_manager_v1, p.zxdg_toplevel_decoration_v1, p.wp_viewporter, p.wp_viewport, p.wp_viewport, p.wp_fractional_scale_manager_v1, p.wp_fractional_scale_v1, p.zxdg_output_manager_v1, p.zxdg_output_v1, p.xdg_activation_v1, p.xdg_activation_token_v1, p.xdg_positioner, p.xdg_popup, p.wl_seat, p.wl_pointer, p.wl_pointer, p.wl_keyboard, p.wp_cursor_shape_manager_v1, p.wp_cursor_shape_device_v1, p.wl_data_device_manager, p.wl_data_source, p.wl_data_source, p.wl_data_device, p.wl_data_device, p.wl_data_offer, more.zwp_primary_selection_device_manager_v1, more.zwp_primary_selection_source_v1, more.zwp_primary_selection_device_v1, more.zwp_primary_selection_offer_v1, more.zwp_pointer_constraints_v1, more.zwp_locked_pointer_v1, more.zwp_confined_pointer_v1, more.zwp_relative_pointer_manager_v1, more.zwp_relative_pointer_v1, more.wp_presentation, more.zwp_linux_dmabuf_v1, more.zwp_linux_buffer_params_v1, more.zwp_linux_buffer_params_v1, more.zwp_linux_buffer_params_v1, more.wp_linux_drm_syncobj_manager_v1, more.wp_linux_drm_syncobj_timeline_v1, more.wp_linux_drm_syncobj_surface_v1, more.wp_linux_drm_syncobj_surface_v1, p.zwlr_layer_shell_v1, p.zwlr_layer_surface_v1, p.zwlr_layer_surface_v1, more.ryo_frost_manager_v1, more.ryo_frost_v1, more.ryo_frost_v1, more.ryo_desk_v1, more.ext_data_control_manager_v1, more.ext_data_control_source_v1, more.ext_data_control_source_v1, more.ext_data_control_device_v1, more.ext_data_control_offer_v1, more.zwp_keyboard_shortcuts_inhibit_manager_v1, more.zwp_keyboard_shortcuts_inhibitor_v1, more.ext_idle_notifier_v1, more.ext_idle_notification_v1, more.zwp_idle_inhibit_manager_v1, more.zwp_idle_inhibitor_v1, more.zxdg_exporter_v2, more.zxdg_exported_v2, more.zxdg_importer_v2, more.zxdg_imported_v2, more.zxdg_imported_v2, more.wp_content_type_manager_v1, more.wp_content_type_v1, more.wp_alpha_modifier_v1, more.wp_alpha_modifier_surface_v1, p.ext_background_effect_manager_v1, p.ext_background_effect_surface_v1 };
     const which = rnd.uintLessThan(usize, kinds.len);
     const interface = inline for (kinds, 0..) |I, i| {
         if (i == which) break &I.interface;
@@ -1118,6 +1123,8 @@ fn sensible(c: *Client, o: @import("wire.zig").Object, name: []const u8, body: [
     if (is(name, "get_background_effect")) return (Of.surface(c, body, 1) orelse return false).effect_id == 0;
     if (is(name, "set_blur_region")) return o.data == .surface;
     if (is(name, "get_surface_content_type")) return (Of.surface(c, body, 1) orelse return false).content_id == 0;
+    if (is(name, "get_surface") and o.interface == &more.wp_alpha_modifier_v1.interface) return (Of.surface(c, body, 1) orelse return false).opacity_id == 0;
+    if (is(name, "set_multiplier")) return o.data == .surface;
     if (is(name, "get_frost")) return (Of.surface(c, body, 1) orelse return false).frost_id == 0;
     if (is(name, "get_viewport")) return (Of.surface(c, body, 1) orelse return false).viewport_id == 0;
     if (is(name, "get_fractional_scale")) return (Of.surface(c, body, 1) orelse return false).fractional_id == 0;

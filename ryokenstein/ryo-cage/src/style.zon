@@ -3,8 +3,8 @@
 .{
     .look = .night, // or .day
     .corner = .{
-        .radius = 10,
-        .exponent = 2.378, // 2 is a part of a circle, more is squarer
+        .radius = 13,
+        .exponent = 3.3, // 2 is a part of a circle, more bends earlier and softer
     },
     .bar = .{ .height = 34, .text = 13 },
     .shadow = .{ .size = 40, .down = 12, .strength = 0.42 }, // strength: 0 to 1

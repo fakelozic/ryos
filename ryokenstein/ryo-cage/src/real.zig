@@ -62,6 +62,8 @@ pub const Real = struct {
     lost: usize = 0,
     /// The monitor is off because nobody looks.
     resting: bool = false,
+    /// What logind was told last.
+    told_locked: bool = false,
     /// The computer slept: until then the card may need more time.
     recovers: u64 = 0,
     /// When to offer the waiting picture again, or to try `renew` again.
@@ -225,6 +227,8 @@ pub const Real = struct {
                 // Now it may.
                 real.seat.ready();
             },
+            .lock => _ = server.lock.want(server),
+            .unlock => server.lock.open(server),
             .woke => {
                 real.seat.wait();
                 real.recovers = sys.monoNs() + recovery;
@@ -260,6 +264,10 @@ pub const Real = struct {
     /// Does what `Rest` decided: the monitor off, the computer to sleep. Once each turn.
     pub fn follow(real: *Real, server: *Server) void {
         const r = &server.rest;
+        if (server.lock.safe != real.told_locked) {
+            real.told_locked = server.lock.safe;
+            real.seat.locked(real.told_locked);
+        }
         if (r.sleep) {
             r.sleep = false;
             if (!real.seat.sleep()) say("the computer may not sleep now", .{});
@@ -301,7 +309,10 @@ pub const Real = struct {
             const real = sink.real;
             const server = sink.server;
             switch (event) {
-                .quit => real.quit = true,
+                // What comes after us may be open.
+                .quit => if (!server.lock.on) {
+                    real.quit = true;
+                },
                 .text_screen => |n| real.seat.switchTo(n),
                 .move => |e| server.movePointer(e.time, e.by),
                 .place => |e| server.placePointer(e.time, e.at),

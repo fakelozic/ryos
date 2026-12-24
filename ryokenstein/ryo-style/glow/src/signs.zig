@@ -218,8 +218,8 @@ pub fn paint(name: Name, px: u32, ink: Color, blue: Color, out: []u32) void {
     };
     for (shapes) |*s| {
         switch (s.how) {
-            .ink, .blue, .tint, .cut => fill(s, px, k, cover[0 .. px * px]),
-            .line, .blue_line, .faint, .cut_line => stroke(s, px, k, cover[0 .. px * px]),
+            .ink, .blue, .tint, .cut => covered(s, px, k, false, cover[0 .. px * px]),
+            .line, .blue_line, .faint, .cut_line => covered(s, px, k, true, cover[0 .. px * px]),
         }
         if (s.how == .cut or s.how == .cut_line) {
             for (sum[0 .. px * px], cover[0 .. px * px]) |*p, c| for (p) |*v| {
@@ -246,42 +246,21 @@ pub fn paint(name: Name, px: u32, ink: Color, blue: Color, out: []u32) void {
     }
 }
 
-fn fill(s: *const Shape, px: u32, k: f32, cover: []f32) void {
-    var acc: [(most_px + 2) * most_px]f32 = undefined;
-    var r: draw.raster.Raster = .init(&acc, px, px);
-    var from: usize = 0;
-    for (s.ends) |end| {
-        const c = s.points[from..end];
-        for (c, 0..) |a, i| {
-            const b = c[(i + 1) % c.len];
-            r.line(.{ a[0] * k, a[1] * k }, .{ b[0] * k, b[1] * k });
-        }
-        from = end;
-    }
-    @memset(cover, 0);
-    r.finish(cover);
-}
-
-fn stroke(s: *const Shape, px: u32, k: f32, cover: []f32) void {
-    const half = s.w * k / 2;
-    for (0..px) |y| for (0..px) |x| {
-        const p: [2]f32 = .{ @as(f32, @floatFromInt(x)) + 0.5, @as(f32, @floatFromInt(y)) + 0.5 };
-        var best: f32 = 1e9;
-        var from: usize = 0;
-        for (s.ends) |end| {
-            const c = s.points[from..end];
-            for (c[0 .. c.len - 1], c[1..]) |a, b| best = @min(best, distance(p, .{ a[0] * k, a[1] * k }, .{ b[0] * k, b[1] * k }));
-            from = end;
-        }
-        cover[y * px + x] = std.math.clamp(half + 0.5 - best, 0, 1);
-    };
-}
-
-fn distance(p: [2]f32, a: [2]f32, b: [2]f32) f32 {
-    const d: [2]f32 = .{ b[0] - a[0], b[1] - a[1] };
-    const long = d[0] * d[0] + d[1] * d[1];
-    const t = if (long == 0) 0 else std.math.clamp(((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / long, 0, 1);
-    return std.math.hypot(p[0] - a[0] - d[0] * t, p[1] - a[1] - d[1] * t);
+/// How much of each pixel one step covers. zui's canvas draws it, whose crossing lines cover what they cover together,
+/// and moves upright and level lines onto the pixels, as thick as they are, so a sign is as clear at 125% as at 100%.
+fn covered(s: *const Shape, px: u32, k: f32, line: bool, cover: []f32) void {
+    var buffer: [most_px * most_px]u32 = undefined;
+    @memset(buffer[0..cover.len], 0);
+    var c: draw.Canvas = .init(buffer[0..cover.len], px, px, .argb8888, .one);
+    c.tone = .plain;
+    const side: f32 = @floatFromInt(px);
+    c.symbol(.{ .x = 0, .y = 0, .w = side, .h = side }, .{ side / k, side / k }, s.points, s.ends, .{
+        .fill = if (line) .transparent else .white,
+        .stroke = if (line) .white else .transparent,
+        .stroke_width = if (line) s.w * k else 0,
+        .sharp = 0.5,
+    });
+    for (cover, buffer[0..cover.len]) |*v, p| v.* = @as(f32, @floatFromInt(p >> 24)) / 255;
 }
 
 /// The ones that are painted.
@@ -474,4 +453,34 @@ test "a sign is painted once" {
     const c = try k.get(.lens, 25, .hex(0), .hex(0xff));
     try t.expectEqual(a.pixels.ptr, b.pixels.ptr);
     try t.expect(a.id == b.id and a.id != c.id and a.pixels.ptr != c.pixels.ptr);
+}
+
+test "level lines lie on whole pixels at every size, as thick as they are" {
+    const t = std.testing;
+    var out: [40 * 40]u32 = undefined;
+    for (20..41) |px| {
+        paint(.words, @intCast(px), .hex(0xffffff), .hex(0xffffff), out[0 .. px * px]);
+        // Down through its three lines, near their beginning.
+        var sum: f32 = 0;
+        var soft: usize = 0;
+        for (0..px) |y| {
+            const a: f32 = @floatFromInt(out[y * px + px / 4] >> 24);
+            sum += a / 255;
+            soft += @intFromBool(a > 8 and a < 247);
+        }
+        try t.expectApproxEqAbs(3 * 1.75 * @as(f32, @floatFromInt(px)) / 20, sum, 0.08);
+        // At most the two edges of a line are soft, and never more than the same on all three.
+        try t.expect(soft <= 6);
+    }
+}
+
+test "crossing lines cover what they cover together" {
+    const t = std.testing;
+    // Each is one and a half pixels thick between two pixels: three quarters of each of the four in the middle, together
+    // fifteen sixteenths. The nearer one alone would leave them at three quarters.
+    const s: Shape = .{ .how = .line, .w = 1.5, .points = &.{ .{ 4, 8 }, .{ 12, 8 }, .{ 8, 4 }, .{ 8, 12 } }, .ends = &.{ 2, 4 } };
+    var cover: [16 * 16]f32 = undefined;
+    covered(&s, 16, 1, true, &cover);
+    for ([_]usize{ 7 * 16 + 7, 7 * 16 + 8, 8 * 16 + 7, 8 * 16 + 8 }) |i| try t.expectApproxEqAbs(15.0 / 16.0, cover[i], 0.02);
+    try t.expectApproxEqAbs(0.75, cover[7 * 16 + 5], 0.02);
 }

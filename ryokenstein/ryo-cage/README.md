@@ -11,7 +11,8 @@ six workspaces (the panel can make it one to ten), and Alt+Tab shows the windows
 Menus, clipboard transfers and pointer capture for games work. On supported hardware,
 the compositor can import GPU buffers from Firefox and games without copying the
 pixels through the CPU. A software renderer is available when GPU rendering is
-unavailable. Older apps, which speak X11, open like all others ([more](#older-apps-x11)). See the [remaining limitations](#not-there-yet) before trying a session.
+unavailable. Older apps, which speak X11, open like all others ([more](#older-apps-x11)). The screen can be locked
+([more](#lock)). See the [remaining limitations](#not-there-yet) before trying a session.
 
 ## Try it
 
@@ -40,6 +41,7 @@ the settings of a running one: another size, scale and brightness, a try that en
 | Meta+Shift+F | the whole screen, without a title bar |
 | Alt+Tab, Alt+` | the next window; the next one of the same app |
 | Alt+F4 | close |
+| Meta+L | lock, if there is a lock screen (`--lock`) |
 | Meta+1 to 9 and 0, Ctrl+F1 to F4 | go to a workspace; with Meta+Shift the window goes there |
 | Meta+Ctrl + left or right | the workspace beside this one; with Shift the window comes along |
 | Meta+D | show the desktop, and back |
@@ -230,6 +232,21 @@ and writes pictures and logs to `out/vm`:
     PART=clock scripts/vm/vm.py sleep               # nobody is there: the monitor goes off after a minute, the computer sleeps after two
     scripts/vm/faults.sh                            # broken copies and both cursors; every line must say "ok"
     scripts/check-headers.sh                        # our numbers against the system's headers
+
+## Lock
+
+`--lock PROGRAM` names the lock screen: a program that speaks `ext-session-lock-v1`, the standard one. Ryo-cage starts it when the
+screen is to be locked: on Meta+L, when the login service asks (`loginctl lock-session`), before the computer sleeps, and some
+minutes after the screen went dark (the `lock` choices). Without `--lock` other programs can lock too, such as swaylock.
+
+Ryo-cage does the hiding itself, so a fault never opens the screen. From the first moment nothing of the desktop is shown, not
+even in a screenshot or a shared screen, and no key or click reaches an app. If the lock screen is slow, the screen is plain; if
+it ends, or hasn't locked after five seconds, the screen stays locked and the program is started again. Only the program that holds the lock can open it, by
+saying so.
+
+Once it is open, the desktop is there at once, and the lock's last picture fades over it. A lock screen may lay pictures over
+each other and change how much of each is seen (`wp_alpha_modifier_v1`, for every app): a light can breathe without being
+painted again.
 
 ## Not there yet
 

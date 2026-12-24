@@ -145,7 +145,8 @@ pub const Rest = struct {
     /// What keeps it awake now: the panel's word, and apps whose windows are in sight.
     fn keeps(r: *const Rest, v: *const Server) Kept {
         var k = r.kept;
-        if (!k.screen) k.screen = for (r.keepers.items) |x| {
+        // On a locked screen no film is seen.
+        if (!k.screen and !v.lock.on) k.screen = for (r.keepers.items) |x| {
             const w = (x.surface orelse continue).topWindow() orelse continue;
             if (v.visible(w)) break true;
         } else false;
@@ -175,6 +176,9 @@ pub const Rest = struct {
             if (r.state != .awake) r.wake(v);
         } else if (r.quiet - after >= dimming) {
             r.state = .dark;
+            if (v.lock.wants.dark) |n| if (r.quiet - after - dimming >= @as(u64, n) * 60 * second) {
+                _ = v.lock.want(v);
+            };
         } else {
             if (r.state == .awake) v.changed();
             r.state = .dimming;
@@ -201,7 +205,9 @@ pub const Rest = struct {
             if (after > 0 and !k.screen) switch (r.state) {
                 .awake => least = @min(least, after -| r.quiet),
                 .dimming => least = @min(least, after + dimming -| r.quiet),
-                .dark => {},
+                .dark => if (!v.lock.on and v.lock.own_program) if (v.lock.wants.dark) |n| {
+                    least = @min(least, after + dimming + @as(u64, n) * 60 * second -| r.quiet);
+                },
             };
             const late = @as(u64, r.wants.sleep) * 60 * second;
             if (late > 0 and !k.computer) least = @min(least, (if (r.asked) |at| at + ask_again else late) -| r.calm);
@@ -231,6 +237,9 @@ pub const Rest = struct {
         r.asleep = true;
         r.sleep = false;
         r.state = .dark;
+        if (v.lock.wants.sleep) _ = v.lock.want(v);
+        // One that began a moment ago isn't on the screen yet, and may not wait for that until the morning.
+        v.lock.work(v);
     }
     /// It is awake again, or never slept.
     pub fn wakes(r: *Rest, v: *Server) void {

@@ -29,6 +29,9 @@ pub const Event = union(enum) {
     sleeps,
     /// It is awake again, or nothing came of it.
     woke,
+    /// Somebody asks to lock the screen (`loginctl lock-session`, the panel, any app), or lets the person in from outside.
+    lock,
+    unlock,
 };
 
 const manager = "org.freedesktop.login1.Manager";
@@ -69,6 +72,11 @@ pub const Seat = struct {
         };
         // Without these it still works, only less nicely.
         _ = bus.callTo("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "AddMatch", "s", .{"type='signal',sender='org.freedesktop.login1',interface='org.freedesktop.login1.Manager',member='PrepareForSleep'"}) catch {};
+        var rule: [300]u8 = undefined;
+        for ([_][]const u8{ "Lock", "Unlock" }) |member| {
+            const text = std.fmt.bufPrint(&rule, "type='signal',sender='org.freedesktop.login1',interface='{s}',path='{s}',member='{s}'", .{ session_interface, seat.path(), member }) catch continue;
+            _ = bus.callTo("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "AddMatch", "s", .{text}) catch {};
+        }
         seat.wait();
         seat.buttons = seat.inhibit("handle-power-key:handle-suspend-key:handle-hibernate-key", "block", "The button is for the desktop");
     }
@@ -85,6 +93,10 @@ pub const Seat = struct {
     pub fn ready(seat: *Seat) void {
         if (seat.hold >= 0) sys.close(seat.hold);
         seat.hold = -1;
+    }
+    /// Others ask logind whether this session is locked.
+    pub fn locked(seat: *Seat, on: bool) void {
+        if (seat.bus) |*bus| bus.tell(seat.path(), session_interface, "SetLockedHint", "b", .{on});
     }
     /// Puts the computer to sleep. False: logind said no, perhaps because something important runs.
     pub fn sleep(seat: *Seat) bool {
@@ -160,6 +172,12 @@ pub const Seat = struct {
         return if (seat.bus) |b| b.fd else -1;
     }
 
+    /// What is said of this session. Each has its own path, and those of other people are no business of ours.
+    fn asks(seat: *const Seat, m: wire.Message) ?Event {
+        if (seat.path_len == 0 or !std.mem.eql(u8, m.path, seat.path())) return null;
+        return if (m.is(session_interface, "Lock")) .lock else if (m.is(session_interface, "Unlock")) .unlock else null;
+    }
+
     /// Something that already arrived, or null. `Failed`: logind is gone.
     pub fn next(seat: *Seat) Error!?Event {
         const bus = if (seat.bus) |*b| b else return null;
@@ -184,6 +202,7 @@ pub const Seat = struct {
                 sys.setNonblocking(file, true) catch {};
                 return .{ .back = .{ .fd = file, .major = major, .minor = minor } };
             }
+            if (seat.asks(m)) |event| return event;
             if (m.is(manager, "PrepareForSleep") and std.mem.eql(u8, m.signature, "b")) return if (r.boolean() catch unreachable) .sleeps else .woke;
         }
     }
@@ -304,7 +323,7 @@ const Bus = struct {
         const file = m.is(session_interface, "ResumeDevice");
         const data = m.data;
         // Only these matter, and few can come at once.
-        if (!file and !m.is(session_interface, "PauseDevice") and !m.is(manager, "PrepareForSleep")) return;
+        if (!file and !m.is(session_interface, "PauseDevice") and !m.is(manager, "PrepareForSleep") and !m.is(session_interface, "Lock") and !m.is(session_interface, "Unlock")) return;
         if (data.len > b.kept.len - b.kept_len) {
             if (file) if (b.takeFile(b.kept_files)) |f| sys.close(f);
             return;
@@ -403,6 +422,15 @@ const Pretend = struct {
         wire.finish(&w);
         try sys.writeAll(q.fd, buf[0..w.len]);
     }
+    /// Something about a session.
+    fn of(q: *Pretend, path: []const u8, member: []const u8) !void {
+        var buf: [512]u8 = undefined;
+        var w: wire.Writer = .{ .buf = &buf };
+        q.serial += 1;
+        wire.begin(&w, .signal, 0, q.serial, .{ .path = path, .interface = session_interface, .member = member });
+        wire.finish(&w);
+        try sys.writeAll(q.fd, buf[0..w.len]);
+    }
     fn say(q: *Pretend, asleep: bool) !void {
         var buf: [512]u8 = undefined;
         var w: wire.Writer = .{ .buf = &buf };
@@ -457,4 +485,39 @@ test "the computer waits for us before it sleeps, and we hear of the morning" {
     try q.refuse(4);
     seat.wait();
     try testing.expectEqual(-1, seat.hold);
+}
+
+test "asked to lock and to open, but only for this session, and logind hears how it is" {
+    const pair = try sys.socketPair();
+    var q: Pretend = .{ .fd = pair[1] };
+    defer sys.close(q.fd);
+    sys.setNonblocking(pair[0], false) catch {};
+    var seat: Seat = .{ .bus = .{ .fd = pair[0] } };
+    defer seat.bus.?.close();
+    const mine = "/org/freedesktop/login1/session/_32";
+    try q.of(mine, "Lock");
+    try q.answer(1, &.{});
+    // A session without a name is nobody's.
+    try testing.expect(seat.sleep());
+    try testing.expectEqual(null, try seat.next());
+    @memcpy(seat.path_buf[0..mine.len], mine);
+    seat.path_len = mine.len;
+    try q.of("/org/freedesktop/login1/session/_33", "Unlock");
+    try q.of(mine, "Lock");
+    // They come while an answer is awaited, and aren't lost.
+    try q.of(mine, "Unlock");
+    try q.answer(2, &.{});
+    try testing.expect(seat.sleep());
+    try testing.expectEqual(Event.lock, (try seat.next()).?);
+    try testing.expectEqual(Event.unlock, (try seat.next()).?);
+    try testing.expectEqual(null, try seat.next());
+
+    var buf: [1024]u8 = undefined;
+    _ = try sys.read(q.fd, &buf);
+    seat.locked(true);
+    const said = buf[0..try sys.read(q.fd, &buf)];
+    const m = try wire.parse(said);
+    try testing.expect(m.is(session_interface, "SetLockedHint") and std.mem.eql(u8, m.path, mine));
+    var body = m.body();
+    try testing.expect(try body.boolean());
 }

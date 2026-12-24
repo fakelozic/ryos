@@ -76,7 +76,7 @@ fn search(v: *View, r: Rect) void {
     const some = s.field.text().len > 0;
     kit.element(v.ui, "search ground");
     v.box(r, look.inner, if (v.p.light) v.p.flat else Color.black.withAlpha(0.2), if (on) v.p.cool else null);
-    if (on) v.box(.{ .x = r.x - 1, .y = r.y - 1, .w = r.w + 2, .h = r.h + 2 }, 5, .transparent, v.p.cool);
+    if (on) v.box(.{ .x = r.x - 1, .y = r.y - 1, .w = r.w + 2, .h = r.h + 2 }, look.inner + 1, .transparent, v.p.cool);
     v.sign(.lens, r.x + 20, r.y + 19, v.p.sub);
     v.typing("search", r, 40, if (some) 40 else 10, faces.search, &s.field, "Search wallpapers", on);
     if (some and view.tool(v, .clear, .close, .{ .x = r.right() - 33, .y = r.y + 5, .w = 28, .h = 28 }, true)) {

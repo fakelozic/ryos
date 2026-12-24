@@ -5,19 +5,21 @@ What every design (ryo-style), app and drawing of RyOS has in common. A new one 
 
 ## Corners
 
-**One curve everywhere: it runs into the straight side without a step (G2), as on Apple's devices, but tighter.**
+**One curve everywhere: Apple's.** It runs into the straight side without a step (G2) and begins to bend early.
 
 | | |
 |---|---|
-| Shape | a superellipse with the exponent 2<sup>1.25</sup> = `2.3784142` (`look.exponent`) |
-| In a drawing (HTML) | `corner-shape: superellipse(1.25)` together with `border-radius` |
-| Windows | 10 |
-| Menus, messages, open folders | 8 to 10 |
-| Buttons, fields, rows in them | 4 |
+| Shape | a superellipse with the exponent `3.3` (`look.exponent`), within a hundredth of the radius of Apple's own |
+| In a drawing (HTML) | `corner-shape: superellipse(1.7225)` together with `border-radius` |
+| Windows | 13 |
+| Menus, messages, open folders | 11 |
+| Cards and wallpapers in Settings | 9 |
+| Buttons, fields, rows in them | 5 |
+| Dock | 19 |
 
 - Never a plain circle's corner (`border-radius` alone, exponent 2): there the bend starts all at once, and it is seen.
-- Never softer than this either. Apple's own corner is about 3.3 and starts bending a third earlier, zui's default is 5. So the exponent is
-  always given: a box that leaves it out gets zui's.
+- The curve needs a longer way than a circle's: the radius is one and a half times that of the circle that cuts off as much.
+- zui's default is 5. So the exponent is always given: a box that leaves it out gets zui's.
 - When a corner looks too round, the radius gets smaller. The curve stays.
 - Only what is truly round is a circle: dots, round buttons, the ends of a switch or a slider (`circle_exponent`).
 - Something round that lies in the corner of something round follows it: the inner radius is the outer one less the space between them.

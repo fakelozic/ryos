@@ -31,6 +31,7 @@ pub const Choices = struct {
     keyboard: Keyboard = .{},
     keys: Keys = .{},
     rest: Rest = .{},
+    lock: Lock = .{},
     displays: []const Display = &.{},
     /// Tried out for a moment: it counts more than the one with its name in `displays`.
     trial: ?Display = null,
@@ -102,6 +103,7 @@ pub const Choices = struct {
         desktop: []const u8 = "Super + D",
         settings: []const u8 = "Super + I",
         clipboard: []const u8 = "Super + V",
+        lock: []const u8 = "Super + L",
         capture: []const u8 = "Super + Shift + S",
     };
 
@@ -111,6 +113,14 @@ pub const Choices = struct {
         sleep: u16 = 30,
         /// What the button on the computer does.
         button: enum { sleep, off, nothing } = .sleep,
+    };
+
+    /// When it locks by itself.
+    pub const Lock = struct {
+        /// So many minutes after the screen went dark. Null: never.
+        dark: ?u16 = 0,
+        /// Before the computer sleeps.
+        sleep: bool = true,
     };
 
     pub const Display = struct {

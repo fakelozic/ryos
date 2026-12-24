@@ -210,7 +210,7 @@ pub const List = struct {
     pub fn add(list: *List, s: *Surface, x: i32, y: i32, units: [2]i32) Allocator.Error!void {
         const pic = &s.picture.?;
         const rect: Rect = .of(toPixels(x, list.scale), toPixels(y, list.scale), toPixels(units[0], list.scale), toPixels(units[1], list.scale));
-        if (rect.empty()) return;
+        if (rect.empty() or !(s.opacity > 0)) return;
         var element: Element = .{
             .key = s.key,
             .from = .{ .picture = pic },
@@ -223,6 +223,7 @@ pub const List = struct {
                 .scale = s.scale,
                 .transform = s.transform,
                 .source = s.view.source,
+                .opacity = s.opacity,
                 .solid = pic.solid,
             },
             .exact = false,

@@ -33,6 +33,8 @@ const sys = zui.os.sys;
 const p = zui.wl.protocol;
 const Ui = zui.Ui;
 const POLL = std.os.linux.POLL;
+/// Our window's own corners; what it draws at its edge is its own too.
+const own: surface.Chrome = .{ .outline = null, .radius = @import("look.zig").window, .exponent = @import("look.zig").exponent };
 const ms = std.time.ns_per_ms;
 const second = std.time.ns_per_s;
 
@@ -82,7 +84,7 @@ const Main = struct {
     /// Lets every key come here while a shortcut is chosen.
     all_keys: u32 = 0,
     all_keys_on: u32 = 0,
-    chrome: surface.Chrome = .{ .outline = null },
+    chrome: surface.Chrome = own,
     edge: u32 = 0,
     shape: input.Shape = .default,
     built: [3]u32 = .{ 0, 0, 0 },
@@ -482,7 +484,7 @@ const Main = struct {
         });
         if (m.frosts != 0) m.frost = try wire.ryo_frost_manager_v1.get_frost(&m.display.conn, m.frosts, m.window.surface.id);
         m.glass = .{};
-        m.chrome = .{ .outline = null };
+        m.chrome = own;
         m.built = .{ 0, 0, 0 };
         m.edge = 0;
         m.ui.invalidate();

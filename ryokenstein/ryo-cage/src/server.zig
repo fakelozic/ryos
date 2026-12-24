@@ -29,6 +29,7 @@ const layer_mod = @import("layer.zig");
 const Shell = @import("shell.zig").Shell;
 const Capture = @import("capture.zig").Capture;
 const Rest = @import("rest.zig").Rest;
+const Lock = @import("lock.zig").Lock;
 const Style = @import("style.zig").Style;
 const Choices = @import("choices.zig").Choices;
 const Places = @import("places.zig").Places;
@@ -92,6 +93,8 @@ pub const Server = struct {
     capture: Capture,
     /// Nobody is there, and sleep.
     rest: Rest = .{},
+    /// The locked screen.
+    lock: Lock = .{},
     serial: u32 = 1,
     keys: u64 = 0,
     /// Where the cursor is, in pixels.
@@ -172,6 +175,7 @@ pub const Server = struct {
         if (v.app_cursor) |*image| image.deinit(v.gpa);
         v.capture.deinit();
         v.rest.deinit(v.gpa);
+        v.lock.deinit(v.gpa);
         v.scene.deinit();
         v.screen.deinit();
         v.* = undefined;
@@ -361,6 +365,7 @@ pub const Server = struct {
 
     /// What is at a place on the screen, in units.
     pub fn under(v: *Server, x: f64, y: f64) ?Under {
+        if (v.lock.on) return if (v.lock.window) |w| if (w.pick(x, y)) |hit| .{ .app = hit } else null else null;
         // The screen is only a picture then.
         if (v.capture.on) return if (Capture.pick(v, x, y)) |hit| .{ .app = hit } else null;
         if (v.layerUnder(.overlay, x, y)) |hit| return .{ .app = hit };
@@ -411,6 +416,7 @@ pub const Server = struct {
         const style = c.over(design, hour);
         if (!std.meta.eql(style, v.scene.style)) v.wear(&style);
         v.rest.wants = c.rest;
+        v.lock.wants = c.lock;
         const f = &v.focus;
         f.snaps = c.snap;
         f.double_after = c.mouse.double;
@@ -422,7 +428,7 @@ pub const Server = struct {
             f.cursor_version += 1;
             v.changed();
         }
-        f.own = .{ .search = .read(c.keys.search), .desktop = .read(c.keys.desktop), .settings = .read(c.keys.settings), .clipboard = .read(c.keys.clipboard), .capture = .read(c.keys.capture) };
+        f.own = .{ .search = .read(c.keys.search), .desktop = .read(c.keys.desktop), .settings = .read(c.keys.settings), .clipboard = .read(c.keys.clipboard), .lock = .read(c.keys.lock), .capture = .read(c.keys.capture) };
         f.setRepeat(v, c.keyboard.rate, c.keyboard.delay);
         v.scene.write(v, &c.text);
         const wants = c.wallpaper(style.look == .day);
@@ -450,6 +456,7 @@ pub const Server = struct {
         const at = [2]f64{ v.pointer[0] * per, v.pointer[1] * per };
         for (v.clients.items) |c| c.screenChanged();
         v.arrangeLayers();
+        v.lock.resized(v);
         const area = v.work();
         for (v.windows.items) |w| {
             if (w.before) |b| {
@@ -659,7 +666,7 @@ pub const Server = struct {
     pub fn act(v: *Server, action: shortcuts.Action) void {
         v.focus.closeMenus(v);
         switch (action) {
-            .capture, .panel => unreachable,
+            .capture, .panel, .lock => unreachable,
             .go => |n| return v.goTo(n),
             .step => |way| return v.goTo(v.beside(way) orelse return),
             .bare => {
@@ -912,6 +919,7 @@ pub const Server = struct {
     pub fn settle(v: *Server, may_draw: bool) bool {
         if (v.screen.card) |card| card.settle();
         v.advance();
+        v.lock.work(v);
         v.rest.work(v);
         // Before the picture, so an app that ended isn't in it.
         v.reap();
@@ -977,6 +985,7 @@ pub const Server = struct {
     pub fn due(v: *Server, now: u32) ?u32 {
         var least = v.focus.due(now);
         if (v.capture.due(now)) |left| least = @min(least orelse left, left);
+        if (v.lock.due(now)) |left| least = @min(least orelse left, left);
         if (v.rest.due(v)) |left| least = @min(least orelse left, left);
         if (v.x11) |m| if (m.due(now)) |left| {
             least = @min(least orelse left, left);
@@ -994,8 +1003,8 @@ pub const Server = struct {
         if (c.x11) |m| return m.configure();
         if (!c.news) return;
         c.news = false;
-        for (c.conn.objects.items) |o| if (o.data == .surface and (o.interface == &p.xdg_surface.interface or o.interface == &p.zwlr_layer_surface_v1.interface)) {
-            o.data.surface.window.?.configure() catch return c.conn.outOfMemory();
+        for (c.conn.objects.items) |o| if (o.data == .surface and (o.interface == &p.xdg_surface.interface or o.interface == &p.zwlr_layer_surface_v1.interface or o.interface == &p.ext_session_lock_surface_v1.interface)) {
+            (o.data.surface.window orelse continue).configure() catch return c.conn.outOfMemory();
         };
     }
 
@@ -1035,9 +1044,15 @@ pub const Server = struct {
             try v.scene.collect(v, painter.begin());
             try painter.paint();
         }
-        for (v.windows.items) |w| if (v.visible(w)) w.drawn();
-        for (v.layers.items) |w| if (w.shown) w.drawn();
-        for (v.loose.items) |w| if (w.shown) w.drawn();
+        v.lock.drawn = v.lock.covered;
+        if (v.lock.covered) {
+            // The apps wait: nobody sees them.
+            if (v.lock.window) |w| w.drawn();
+        } else {
+            for (v.windows.items) |w| if (v.visible(w)) w.drawn();
+            for (v.layers.items) |w| if (w.shown) w.drawn();
+            for (v.loose.items) |w| if (w.shown) w.drawn();
+        }
         if (v.focus.cursor == .surface) v.focus.cursor.surface.surface.drawn();
         v.capture.drew(v) catch |err| if (v.log) |log| log(if (err == error.OutOfMemory) "no memory for a picture of the screen" else "the graphics card gave no picture of the screen");
         v.scene.drawn(v);
@@ -1059,6 +1074,7 @@ pub const Server = struct {
         if (!v.screen.pace.shown()) return;
         const ms: u32 = @truncate(now / std.time.ns_per_ms);
         v.shown_count += 1;
+        v.lock.shown();
         const F = more.wp_presentation_feedback;
         const seconds = now / std.time.ns_per_s;
         for (v.clients.items) |c| {

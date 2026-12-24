@@ -168,19 +168,24 @@ fn run(init: std.process.Init) !void {
         running += 1;
     }
     say("open at {s}", .{socket.name()});
-    var own_paths: [2]sys.Path = undefined;
-    // What starts the parts, and the panel.
-    var own: [2]?Panel = .{ null, null };
-    for (&own, &own_paths, [_]?[]const u8{ o.parts, o.panel }, 0..) |*q, *path, maybe, i| {
+    var own_paths: [3]sys.Path = undefined;
+    // What starts the parts, the panel, and the lock.
+    var own: [3]?Panel = .{ null, null, null };
+    for (&own, &own_paths, [_]?[]const u8{ o.parts, o.panel, o.lock }, 0..) |*q, *path, maybe, i| {
         const name = maybe orelse continue;
         path.* = if (std.mem.findScalar(u8, name, '/') != null) try sys.Path.from(name) else spawn.onPath(env, name) orelse {
             say("there is no program {s}", .{name});
             return error.Told;
         };
-        q.* = .{ .is = if (i == 0) .parts else .panel, .path = path.z(), .environ = env, .display = socket.name(), .older = display };
+        q.* = .{ .is = switch (i) {
+            0 => .parts,
+            1 => .panel,
+            else => .lock,
+        }, .path = path.z(), .environ = env, .display = socket.name(), .older = display };
     }
-    // The panel first: it asks the parts until its end.
-    defer for ([_]usize{ 1, 0 }) |i| if (own[i]) |q| if (q.running) |r| endApps(&.{.{ .pid = r.pid, .fd = r.fd }});
+    server.lock.own_program = own[2] != null;
+    // The parts last: the panel asks them until its end.
+    defer for ([_]usize{ 2, 1, 0 }) |i| if (own[i]) |q| if (q.running) |r| endApps(&.{.{ .pid = r.pid, .fd = r.fd }});
 
     var hands: ?act.Script = if (real == null) if (o.hands) |path| try readHands(gpa, path) else null else null;
     defer if (hands) |*h| h.deinit(gpa);
@@ -252,7 +257,7 @@ fn run(init: std.process.Init) !void {
         if (server.scene.spare_at) |at| wake = @min(wake, at);
         if (wishes.due(now)) |at| wake = @min(wake, at);
         if (wishes.followsClock()) wake = @min(wake, now + @as(u64, clock.now().left) * std.time.ns_per_s);
-        for (own) |maybe| if (maybe) |q| if (q.due) |at| {
+        for (&own) |*maybe| if (maybe.*) |*q| if (q.next(&server)) |at| {
             wake = @min(wake, at);
         };
         const wait: ?u64 = if (busy) 0 else if (wake == std.math.maxInt(u64)) null else wake -| now;
@@ -349,7 +354,7 @@ fn run(init: std.process.Init) !void {
         };
         for (&own, fds.items[own_at..][0..own.len]) |*maybe, fd| if (fd.revents != 0) {
             const q = &maybe.*.?;
-            if (q.ended(sys.monoNs())) |exit| say("the {t} ended: {f}", .{ q.is, exit });
+            if (q.ended(sys.monoNs())) |exit| if (q.is != .lock or !exit.success()) say("the {t} ended: {f}", .{ q.is, exit });
         };
         const had = running;
         var i = running;
@@ -586,6 +591,7 @@ test {
     _ = @import("shell_tests.zig");
     _ = @import("capture_tests.zig");
     _ = @import("rest_tests.zig");
+    _ = @import("lock_tests.zig");
     _ = @import("share_tests.zig");
     _ = @import("arrange.zig");
     _ = @import("shortcuts.zig");

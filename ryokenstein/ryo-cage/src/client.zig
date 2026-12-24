@@ -27,6 +27,7 @@ const card_mod = @import("card.zig");
 const sync = @import("sync.zig");
 const Rest = @import("rest.zig").Rest;
 const Hold = @import("hold.zig").Hold;
+const Lock = @import("lock.zig").Lock;
 const foreign = @import("foreign.zig");
 const layer_mod = @import("layer.zig");
 const Shell = @import("shell.zig").Shell;
@@ -70,7 +71,9 @@ pub const globals = [_]struct { *const wl.Interface, u32 }{
     .{ &more.zxdg_exporter_v2.interface, 1 },
     .{ &more.zxdg_importer_v2.interface, 1 },
     .{ &more.wp_content_type_manager_v1.interface, 1 },
+    .{ &more.wp_alpha_modifier_v1.interface, 1 },
     .{ &p.ext_background_effect_manager_v1.interface, 1 },
+    .{ &p.ext_session_lock_manager_v1.interface, 1 },
     // Only for the panel.
     .{ &more.ryo_desk_v1.interface, 5 },
     .{ &more.ext_data_control_manager_v1.interface, 1 },
@@ -123,6 +126,8 @@ pub const Client = struct {
     spent: u64 = 0,
     /// We started it to be the panel.
     is_panel: bool = false,
+    /// We started it to lock the screen.
+    is_lock: bool = false,
     /// It is the X11 server that shows the windows of older apps, and this is their window manager.
     x11: ?*X11 = null,
     is_x11: bool = false,
@@ -149,6 +154,7 @@ pub const Client = struct {
         if (c.x11) |m| m.client = null;
         c.server.focus.forgetClient(c);
         c.server.rest.forget(c, null);
+        c.server.lock.gone(c);
         if (c.server.shell) |s| if (s.client == c) {
             c.server.shell = null;
             // What it kept awake for other apps went with it.
@@ -171,7 +177,7 @@ pub const Client = struct {
             const o = &c.conn.objects.items[id];
             const data = o.data;
             switch (data) {
-                .none => {},
+                .none, .lock => {},
                 .region => |r| {
                     r.deinit(g);
                     g.destroy(r);
@@ -272,9 +278,14 @@ pub const Client = struct {
             .{ more.ext_idle_notification_v1, Rest.onWatch },
             .{ more.zwp_idle_inhibit_manager_v1, Rest.onInhibitManager },
             .{ more.zwp_idle_inhibitor_v1, Rest.onInhibitor },
+            .{ p.ext_session_lock_manager_v1, Lock.onManager },
+            .{ p.ext_session_lock_v1, Lock.onLock },
+            .{ p.ext_session_lock_surface_v1, Lock.onSurface },
             .{ more.ryo_frost_manager_v1, onFrostManager },
             .{ more.wp_content_type_manager_v1, onContents },
             .{ more.wp_content_type_v1, onContent },
+            .{ more.wp_alpha_modifier_v1, onOpacities },
+            .{ more.wp_alpha_modifier_surface_v1, onOpacity },
             .{ p.ext_background_effect_manager_v1, onEffects },
             .{ p.ext_background_effect_surface_v1, onEffect },
             .{ more.zxdg_exporter_v2, onExporter },
@@ -679,7 +690,7 @@ pub const Client = struct {
         }
         if (r.opcode != op(I, "get_xdg_surface")) return;
         const s = c.surfaceOf(r.object(1)) orelse return;
-        if (s.xdg_id != 0 or s.role == .part or s.role == .layer or s.role == .x11) return c.conn.fail(r.id, I.Error.role, "wl_surface#{d} already is something else", .{s.id});
+        if (s.xdg_id != 0 or s.role == .part or s.role == .layer or s.role == .lock or s.role == .x11) return c.conn.fail(r.id, I.Error.role, "wl_surface#{d} already is something else", .{s.id});
         if (s.picture != null or s.pending.picture == .buffer) {
             return c.conn.fail(r.id, I.Error.invalid_surface_state, "wl_surface#{d} already has a picture", .{s.id});
         }
@@ -1586,6 +1597,30 @@ pub const Client = struct {
         } else if (r.opcode == op(I, "set_content_type")) {
             // It is a hint: a kind we don't know is none.
             s.pending.content = std.enums.fromInt(@import("surface.zig").Content, r.uint(0)) orelse .none;
+        }
+    }
+
+    fn onOpacities(c: *Client, r: *Request) Allocator.Error!void {
+        const I = more.wp_alpha_modifier_v1;
+        if (r.opcode != op(I, "get_surface")) return;
+        const s = c.surfaceOf(r.object(1)) orelse return;
+        if (s.opacity_id != 0) return c.conn.fail(r.id, I.Error.already_constructed, "wl_surface#{d} has one already", .{s.id});
+        s.opacity_id = r.newId(0);
+        c.conn.setData(s.opacity_id, .{ .surface = s });
+    }
+
+    fn onOpacity(c: *Client, r: *Request) Allocator.Error!void {
+        const I = more.wp_alpha_modifier_surface_v1;
+        if (r.data != .surface) {
+            if (r.opcode == op(I, "set_multiplier")) c.conn.fail(r.id, I.Error.no_surface, "its wl_surface is gone", .{});
+            return;
+        }
+        const s = r.data.surface;
+        if (r.opcode == op(I, "destroy")) {
+            s.opacity_id = 0;
+            s.pending.opacity = 1;
+        } else if (r.opcode == op(I, "set_multiplier")) {
+            s.pending.opacity = @floatCast(@as(f64, @floatFromInt(r.uint(0))) / std.math.maxInt(u32));
         }
     }
 
