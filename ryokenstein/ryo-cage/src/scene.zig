@@ -458,6 +458,40 @@ pub const Scene = struct {
         v.changed();
     }
 
+    /// The lock is opened: what it looks like now lies over the desktop a moment longer, and fades. It is only a
+    /// picture, the desktop can be used at once.
+    pub fn unlock(s: *Scene, v: *Server) void {
+        const card = s.lively(v) orelse return;
+        if (!s.style.motion.appear or s.ghosts.items.len >= most_ghosts) return;
+        s.fadeLock(v, card) catch return;
+        v.changed();
+    }
+
+    fn fadeLock(s: *Scene, v: *Server, card: *Card) Error!void {
+        s.part.items.clearRetainingCapacity();
+        s.part.clip = null;
+        try v.lock.collect(v, &s.part);
+        const all: Rect = .of(0, 0, @intCast(v.screen.width), @intCast(v.screen.height));
+        var shot = try card.makeShot(v.screen.width, v.screen.height, false);
+        errdefer shot.deinit();
+        try card.shoot(&shot, &s.part, all, true);
+        shot.frame = all;
+        const place = floats(v.screen.logical());
+        var g: Ghost = .{
+            .shot = shot,
+            .key = v.nextKey(),
+            .from = place,
+            .left = .{ .spring = spring(s.style.motion.unlock), .from = 1, .target = 1 },
+            .level = 0,
+            .desk = v.desk,
+            .down = 0,
+            .layer = .overlay,
+            .to = place,
+        };
+        g.left.to(0, s.now) catch {};
+        try s.ghosts.append(s.gpa, g);
+    }
+
     /// It will be drawn in another size soon: keep what it looks like now.
     pub fn before(s: *Scene, v: *Server, w: *Window) void {
         const card = s.lively(v) orelse return;

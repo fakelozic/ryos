@@ -70,6 +70,8 @@ pub const Changes = struct {
     /// The glass below it.
     frost: ?Frost = null,
     content: ?Content = null,
+    /// How much of it is seen, from 0 to 1 (`wp_alpha_modifier_surface_v1`).
+    opacity: ?f32 = null,
     /// Where what lies below is to be seen soft (`ext_background_effect_surface_v1`), in surface units.
     blur: ?Region = null,
     /// `.everywhere` or a region.
@@ -272,6 +274,7 @@ pub const Surface = struct {
     /// The same with what counts from the next commit on.
     next_frost: Frost = .{},
     content: Content = .none,
+    opacity: f32 = 1,
     blur: Region = .{},
     input: Input = .everywhere,
     /// What the app calls solid, and what it did when it drew the picture that is seen. Only a hint, and some
@@ -304,6 +307,7 @@ pub const Surface = struct {
     sync_id: u32 = 0,
     frost_id: u32 = 0,
     content_id: u32 = 0,
+    opacity_id: u32 = 0,
     effect_id: u32 = 0,
     /// Its `zwp_keyboard_shortcuts_inhibitor_v1`: with it, our keys are the app's.
     all_keys_id: u32 = 0,
@@ -324,7 +328,7 @@ pub const Surface = struct {
         c.server.focus.forget(c.server, s);
         const conn = &c.conn;
         s.client.server.rest.gone(s);
-        for ([_]u32{ s.xdg_id, s.part_id, s.viewport_id, s.fractional_id, s.sync_id, s.frost_id, s.content_id, s.effect_id, s.all_keys_id, s.x11_id }) |id| conn.setData(id, .none);
+        for ([_]u32{ s.xdg_id, s.part_id, s.viewport_id, s.fractional_id, s.sync_id, s.frost_id, s.content_id, s.opacity_id, s.effect_id, s.all_keys_id, s.x11_id }) |id| conn.setData(id, .none);
         if (s.hold) |h| h.surface = null;
         @import("foreign.zig").gone(s);
         if (c.x11) |m| m.surfaceGone(s);
@@ -717,6 +721,7 @@ pub const Surface = struct {
         if (ch.size) |v| s.view.size = v;
         if (ch.frost) |v| s.frost = v;
         if (ch.content) |v| s.content = v;
+        if (ch.opacity) |v| s.opacity = v;
         if (ch.solid) |v| s.solid = v;
         // Surface units are the picture's pixels for most apps. Of one that is turned, or seen in
         // another way from now on, all of it changed.

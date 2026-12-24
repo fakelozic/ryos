@@ -71,6 +71,7 @@ pub const globals = [_]struct { *const wl.Interface, u32 }{
     .{ &more.zxdg_exporter_v2.interface, 1 },
     .{ &more.zxdg_importer_v2.interface, 1 },
     .{ &more.wp_content_type_manager_v1.interface, 1 },
+    .{ &more.wp_alpha_modifier_v1.interface, 1 },
     .{ &p.ext_background_effect_manager_v1.interface, 1 },
     .{ &p.ext_session_lock_manager_v1.interface, 1 },
     // Only for the panel.
@@ -283,6 +284,8 @@ pub const Client = struct {
             .{ more.ryo_frost_manager_v1, onFrostManager },
             .{ more.wp_content_type_manager_v1, onContents },
             .{ more.wp_content_type_v1, onContent },
+            .{ more.wp_alpha_modifier_v1, onOpacities },
+            .{ more.wp_alpha_modifier_surface_v1, onOpacity },
             .{ p.ext_background_effect_manager_v1, onEffects },
             .{ p.ext_background_effect_surface_v1, onEffect },
             .{ more.zxdg_exporter_v2, onExporter },
@@ -1594,6 +1597,30 @@ pub const Client = struct {
         } else if (r.opcode == op(I, "set_content_type")) {
             // It is a hint: a kind we don't know is none.
             s.pending.content = std.enums.fromInt(@import("surface.zig").Content, r.uint(0)) orelse .none;
+        }
+    }
+
+    fn onOpacities(c: *Client, r: *Request) Allocator.Error!void {
+        const I = more.wp_alpha_modifier_v1;
+        if (r.opcode != op(I, "get_surface")) return;
+        const s = c.surfaceOf(r.object(1)) orelse return;
+        if (s.opacity_id != 0) return c.conn.fail(r.id, I.Error.already_constructed, "wl_surface#{d} has one already", .{s.id});
+        s.opacity_id = r.newId(0);
+        c.conn.setData(s.opacity_id, .{ .surface = s });
+    }
+
+    fn onOpacity(c: *Client, r: *Request) Allocator.Error!void {
+        const I = more.wp_alpha_modifier_surface_v1;
+        if (r.data != .surface) {
+            if (r.opcode == op(I, "set_multiplier")) c.conn.fail(r.id, I.Error.no_surface, "its wl_surface is gone", .{});
+            return;
+        }
+        const s = r.data.surface;
+        if (r.opcode == op(I, "destroy")) {
+            s.opacity_id = 0;
+            s.pending.opacity = 1;
+        } else if (r.opcode == op(I, "set_multiplier")) {
+            s.pending.opacity = @floatCast(@as(f64, @floatFromInt(r.uint(0))) / std.math.maxInt(u32));
         }
     }
 

@@ -52,6 +52,8 @@ pub const Style = struct {
         move: u16 = 170,
         /// The same for what opens from the panel.
         pop: u16 = 130,
+        /// How long the lock's picture takes to fade once it is opened.
+        unlock: u16 = 360,
         /// Without it windows open and close at once, and only the rest moves.
         appear: bool = true,
     };

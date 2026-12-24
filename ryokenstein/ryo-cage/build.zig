@@ -10,6 +10,7 @@ const more = [_][]const u8{
     "relative-pointer-unstable-v1",           "presentation-time",       "primary-selection-unstable-v1",
     "keyboard-shortcuts-inhibit-unstable-v1", "ext-data-control-v1",     "ext-idle-notify-v1",
     "idle-inhibit-unstable-v1",               "xdg-foreign-unstable-v2", "content-type-v1",
+    "alpha-modifier-v1",
     // Our own.
     "ryo-desk-v1",                            "xwayland-shell-v1",
 };

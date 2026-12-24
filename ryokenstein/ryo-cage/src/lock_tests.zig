@@ -944,3 +944,152 @@ test "Super and L" {
     v.lock.open(v);
     try testing.expect(v.lock.wants.dark.? == 15 and v.lock.own_program);
 }
+
+/// Every pixel is this, give or take one of each colour.
+fn expectNear(d: *Desk, color: u32) !void {
+    const s = &d.server.screen;
+    const pixels = if (s.card) |card| try card.read(testing.allocator) else try testing.allocator.dupe(u32, s.painter.pixels);
+    defer testing.allocator.free(pixels);
+    for (pixels) |x| for ([_]u5{ 0, 8, 16 }) |shift| {
+        const off = @as(i32, @intCast(x >> shift & 255)) - @as(i32, @intCast(color >> shift & 255));
+        if (@abs(off) > 1) {
+            std.debug.print("{x} instead of {x}\n", .{ x, color });
+            return error.TestUnexpectedResult;
+        }
+    };
+}
+
+test "its light: two pictures below it, and only a word says how much of the upper one is seen" {
+    const O = more.wp_alpha_modifier_surface_v1;
+    for ([_]bool{ false, true }) |with| {
+        var r: Room = undefined;
+        try r.init(if (with) try Shop.card() else null);
+        defer r.deinit();
+        const d = &r.d;
+        var g: Guard = undefined;
+        try g.init(d, false);
+        defer g.deinit();
+        const a = &g.app;
+        try g.ask(d);
+        try g.hang();
+        var papers: [2]Paper = undefined;
+        var parts: [2]u32 = undefined;
+        for (&papers, &parts, [_]u32{ 0xff200040, 0xffe08000 }) |*paper, *s, color| {
+            s.* = try p.wl_compositor.create_surface(&a.conn, a.compositor);
+            const part = try p.wl_subcompositor.get_subsurface(&a.conn, a.subcompositor, s.*, g.surface);
+            try p.wl_subsurface.place_below(&a.conn, part, g.surface);
+            try p.wl_subsurface.set_desync(&a.conn, part);
+            paper.* = try .init(a, 200, 100, t.argb, color);
+            try t.present(a, s.*, paper);
+        }
+        defer for (&papers) |*x| x.deinit();
+        // The second was put right below the lock surface, so it is the upper of the two.
+        const manager = try a.bind(more.wp_alpha_modifier_v1, 1);
+        const light = try more.wp_alpha_modifier_v1.get_surface(&a.conn, manager, parts[1]);
+        try O.set_multiplier(&a.conn, light, 0);
+        try p.wl_surface.commit(&a.conn, parts[1]);
+        try g.draw(d, 0);
+        try a.sync(d);
+        try testing.expectEqual([2]usize{ 1, 0 }, a.locks);
+        try expectNear(d, 0xff200040);
+        for ([_]struct { u32, u32 }{ .{ 0x80000000, 0xff804020 }, .{ 0x40000000, 0xff502030 }, .{ 0xffffffff, 0xffe08000 } }) |c| {
+            const before = d.server.shown_count;
+            try O.set_multiplier(&a.conn, light, c[0]);
+            try a.sync(d);
+            // Said, but it counts with the next commit.
+            try testing.expectEqual(before, d.server.shown_count);
+            try p.wl_surface.commit(&a.conn, parts[1]);
+            try a.sync(d);
+            try expectNear(d, c[1]);
+            try d.checkRedraw();
+        }
+        // Without the word it is whole again.
+        try O.set_multiplier(&a.conn, light, 0x40000000);
+        try p.wl_surface.commit(&a.conn, parts[1]);
+        try O.destroy(&a.conn, light);
+        try a.sync(d);
+        try expectNear(d, 0xff502030);
+        try p.wl_surface.commit(&a.conn, parts[1]);
+        try a.sync(d);
+        try expectNear(d, 0xffe08000);
+        // One each, and none for a surface that is gone.
+        const again = try more.wp_alpha_modifier_v1.get_surface(&a.conn, manager, parts[1]);
+        try p.wl_surface.destroy(&a.conn, parts[1]);
+        try a.sync(d);
+        try expectNear(d, 0xff200040);
+        try testing.expect(!a.broken);
+        try O.set_multiplier(&a.conn, again, 5);
+        try a.sync(d);
+        try testing.expect(std.mem.find(u8, t.reason_buf[0..t.reason_len], "wl_surface is gone") != null);
+        try testing.expect(d.server.lock.on);
+    }
+}
+
+/// Pictures go by, seven thousandths of a second each.
+fn frames(d: *Desk, n: usize) void {
+    for (0..n) |_| {
+        d.server.time +%= 7;
+        d.turn();
+    }
+}
+
+test "opened, its picture fades from the desktop, which is there at once" {
+    var r: Room = undefined;
+    try r.init(try Shop.card());
+    defer r.deinit();
+    const d = &r.d;
+    const s = &d.server.scene;
+    s.style.motion.on = true;
+    const middle = [2]i32{ 100, 50 };
+    {
+        var g: Guard = undefined;
+        try g.init(d, false);
+        defer g.deinit();
+        try g.lock(d, blue);
+        try expectAll(d, blue);
+        try g.open(d);
+        try testing.expect(!d.server.lock.on and s.ghosts.items.len == 1);
+        // The hand and the keys find the desktop already.
+        try testing.expect(d.server.pick(middle[0], middle[1]).?.surface.client == r.a.app.client);
+        press(d, &.{letter});
+        try r.a.app.sync(d);
+        try testing.expect(std.mem.find(u8, r.a.hands.buf[0..r.a.hands.len], "down30") != null);
+        // Less of it with each picture, the same everywhere.
+        var last: u32 = 0xff;
+        for (0..6) |_| {
+            frames(d, 5);
+            const now = d.at(middle[0], middle[1]);
+            try testing.expect(now & 0xff < last and now >> 16 & 0xff > 0);
+            last = now & 0xff;
+            try expectAll(d, now);
+        }
+        d.rest();
+        frames(d, 60);
+        try testing.expect(s.ghosts.items.len == 0 and !s.moving);
+        try expectAll(d, red);
+        try d.checkRedraw();
+    }
+    // Locked again on the way: nothing of the desktop shines through.
+    {
+        var g: Guard = undefined;
+        try g.init(d, false);
+        defer g.deinit();
+        try g.lock(d, blue);
+        try g.open(d);
+        frames(d, 8);
+        try testing.expect(d.at(middle[0], middle[1]) != red);
+        try testing.expect(s.ghosts.items.len == 1);
+        var h: Guard = undefined;
+        try h.init(d, false);
+        defer h.deinit();
+        try h.lock(d, 0xff00ff00);
+        try expectAll(d, 0xff00ff00);
+        // Nobody sees a dark screen, so there is nothing to fade.
+        s.ghosts.items[0].shot.deinit();
+        s.ghosts.clearRetainingCapacity();
+        d.server.rest.state = .dark;
+        try testing.expect(d.server.rest.dark());
+        try h.open(d);
+        try testing.expectEqual(@as(usize, 0), s.ghosts.items.len);
+    }
+}

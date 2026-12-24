@@ -95,6 +95,7 @@ pub const Lock = struct {
 
     /// All is open again.
     fn end(l: *Lock, v: *Server) void {
+        if (l.window != null and l.drawn and !v.rest.dark() and !v.rest.elsewhere) v.scene.unlock(v);
         l.* = .{ .own_program = l.own_program, .wants = l.wants, .plate = l.plate, .plate_is = l.plate_is, .plate_key = l.plate_key };
         // Whoever was in use may have ended meanwhile.
         v.focus.setCursor(v, .{ .kind = .arrow });

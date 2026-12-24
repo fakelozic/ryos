@@ -365,4 +365,9 @@ seat.zig~if (seat.path_len == 0 or !std.mem.eql(u8, m.path, seat.path())) return
 seat.zig~ and !m.is(session_interface, "Unlock")) return;~) return;
 focus.zig~        if (it == .lock) return v.lock.want(v);~        if (it == .lock) { _ = v.lock.want(v); return true; }
 lock.zig~            l.drop(v, w);\n        };~        };
+surface.zig~        if (ch.opacity) |v| s.opacity = v;~
+paint.zig~.opacity = s.opacity~.opacity = 1
+client.zig~            s.opacity_id = 0;\n            s.pending.opacity = 1;~            s.opacity_id = 0;
+lock.zig~l.window != null and l.drawn and !v.rest.dark()~l.window != null and l.drawn
+lock.zig~!v.rest.elsewhere) v.scene.unlock(v);~!v.rest.elsewhere) {}
 L

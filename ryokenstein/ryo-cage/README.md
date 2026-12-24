@@ -242,6 +242,10 @@ even in a screenshot or a shared screen, and no key or click reaches an app. If 
 it ends, or hasn't locked after five seconds, the screen stays locked and the program is started again. Only the program that holds the lock can open it, by
 saying so.
 
+Once it is open, the desktop is there at once, and the lock's last picture fades over it. A lock screen may lay pictures over
+each other and change how much of each is seen (`wp_alpha_modifier_v1`, for every app): a light can breathe without being
+painted again.
+
 ## Not there yet
 
 - One monitor, chosen at the start. Plugging and unplugging isn't followed yet.
