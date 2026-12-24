@@ -41,6 +41,9 @@ const Plane = struct {
     dst: [4]u32 = @splat(0),
     /// "Wait for this fence first."
     fence: u32 = 0,
+    /// "COLOR_RANGE" and its value for all 256 steps. It is for films, but people see washed-out
+    /// colours on NVIDIA with what another desktop left there.
+    range: ?struct { prop: u32, full: u64 } = null,
 
     fn init(fd: sys.fd_t, id: u32, p: drm.Properties) Plane {
         const get = struct {
@@ -70,7 +73,19 @@ const Plane = struct {
         c.set(p.id, p.fb, 0);
         c.set(p.id, p.crtc, 0);
     }
+
+    /// What only needs saying when the screen is taken over.
+    fn setUp(p: Plane, c: *drm.Commit) void {
+        if (p.range) |r| c.set(p.id, r.prop, r.full);
+    }
 };
+
+/// When a picture was shown, by what the driver says. NVIDIA's has been seen to give times that can't be
+/// (Hyprland keeps a rule for it): then it was just now.
+fn timeOf(e: drm.FlipEvent, now: u64) u64 {
+    const at = @as(u64, e.sec) * std.time.ns_per_s + @as(u64, e.usec) * std.time.ns_per_us;
+    return if (at > now or now - at > std.time.ns_per_s) now else at;
+}
 
 /// One of the two pictures the processor's work is copied to.
 const Sheet = struct {
@@ -225,6 +240,11 @@ pub const Monitor = struct {
             if (kind.value == 2 and m.layer == null and wish.layer and has(p.formats, drm.format.argb8888)) m.layer = .init(fd, p.info.plane_id, p.props);
         }
         m.picture = picture orelse return error.NoPath;
+        for (all.planes) |p| {
+            const own = if (p.info.plane_id == m.picture.id) &m.picture else if (m.layer != null and p.info.plane_id == m.layer.?.id) &m.layer.? else continue;
+            const found = p.props.find(fd, "COLOR_RANGE") orelse continue;
+            if (try drm.enumValue(gpa, fd, found.id, "YCbCr full range")) |full| own.range = .{ .prop = found.id, .full = full };
+        }
 
         try m.setMode(m.mode);
         return m;
@@ -576,12 +596,14 @@ pub const Monitor = struct {
         var c: drm.Commit = .{};
         if (!m.ready) try m.setUp(&c) else if (m.dim.news) c.set(m.crtc, m.dim.prop, m.dim.blob);
         m.picture.show(&c, m.crtc, fb, 0, 0, m.mode.hdisplay, m.mode.vdisplay);
+        if (!m.ready) m.picture.setUp(&c);
         if (fence) |fd| c.set(m.picture.id, m.picture.fence, @intCast(fd));
         if (m.layer) |l| if (m.cursor != null and !m.inPicture()) {
             const a = &m.arrows.?[m.arrow];
             const tip = m.cursor.?.tip;
             l.show(&c, m.crtc, a.fb, m.x - tip[0], m.y - tip[1], a.width, a.height);
         } else l.hide(&c);
+        if (!m.ready) if (m.layer) |l| l.setUp(&c);
         const flag = drm.atomic_flag;
         if (!m.ready) {
             // Asked first: a refusal here changes nothing on the screen.
@@ -644,7 +666,7 @@ pub const Monitor = struct {
                 if (base.length < @sizeOf(drm.Event) or base.length > got - at) break;
                 if (base.type == drm.flip_complete and base.length >= @sizeOf(drm.FlipEvent)) {
                     const e = std.mem.bytesToValue(drm.FlipEvent, buf[at..][0..@sizeOf(drm.FlipEvent)]);
-                    if (e.crtc_id == m.crtc or e.crtc_id == 0) shown = @as(u64, e.sec) * std.time.ns_per_s + @as(u64, e.usec) * std.time.ns_per_us;
+                    if (e.crtc_id == m.crtc or e.crtc_id == 0) shown = timeOf(e, sys.monoNs());
                 }
                 at += base.length;
             }
@@ -778,6 +800,21 @@ test "a monitor's name is read, and nonsense isn't" {
     edid[72 + 6] = 7;
     try std.testing.expectEqualStrings("", labelIn(&edid));
     try std.testing.expectEqualStrings("", labelIn(edid[0..100]));
+}
+
+test "a time the driver can't mean isn't believed" {
+    const s = std.time.ns_per_s;
+    var e = std.mem.zeroes(drm.FlipEvent);
+    e.sec = 100;
+    e.usec = 5;
+    try std.testing.expectEqual(100 * s + 5000, timeOf(e, 100 * s + 9000));
+    try std.testing.expectEqual(100 * s + 5000, timeOf(e, 100 * s + 5000));
+    // Not yet, long ago, or none at all.
+    try std.testing.expectEqual(99 * s, timeOf(e, 99 * s));
+    try std.testing.expectEqual(102 * s, timeOf(e, 102 * s));
+    e.sec = 0;
+    e.usec = 0;
+    try std.testing.expectEqual(500 * s, timeOf(e, 500 * s));
 }
 
 test "dimmed, black stays black, and the darkest can still be read" {
