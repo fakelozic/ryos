@@ -817,6 +817,71 @@ test "X11 windows that begin in another way" {
     try testing.expect(small.window().minimized);
 }
 
+test "an X11 window that wants to be invisible is no window to the person" {
+    var d: Desk = try .init(testing.allocator, 1000, 600, 120);
+    defer d.deinit();
+    var f: Fake = undefined;
+    try f.init(&d);
+    defer f.deinit();
+    const other = try f.show(0x600001, 300, 200, 0x00ff0000);
+    const opacity = "_NET_WM_WINDOW_OPACITY";
+    try f.create(0x400001, .of(0, 0, 400, 100), false);
+    try f.setWords(0x400001, opacity, &.{0});
+    const x = try f.map(0x400001, 0x0000ff00);
+    const alone = struct {
+        fn alone(fake: *Fake, desk: *Desk, one: X) !void {
+            try testing.expectEqual(1, desk.server.windows.items.len);
+            try testing.expectEqual(one.window(), desk.server.in_use.?);
+            try testing.expectEqualSlices(u32, &.{one.id}, try fake.property(root, "_NET_ACTIVE_WINDOW"));
+            try desk.checkRedraw();
+        }
+    }.alone;
+    try alone(&f, &d, other);
+    // To its app it is on the screen like any other, and it may go on drawing.
+    try testing.expectEqualSlices(u32, &.{ 1, 0 }, try f.property(x.id, "WM_STATE"));
+    try x.draw(.{ 400, 100 }, 0x000000ff);
+    // It can't take the keys, nor come to the front.
+    f.clear();
+    try f.event(.{ ev.focus_in | 3 << 8, x.id, 0, 0, 0, 0, 0, 0 });
+    try f.message(x.id, "_NET_ACTIVE_WINDOW", .{ 1, 0, 0, 0, 0 });
+    try testing.expect(f.find(op.set_input_focus, &.{other.id}) != null);
+    try alone(&f, &d, other);
+    // Hardly anything is still nothing.
+    try f.setWords(x.id, opacity, &.{0x01010100});
+    try f.run();
+    try alone(&f, &d, other);
+    // It fades in, with the picture it has. We show no half ones.
+    for ([_]u32{ 0x01010101, 0x80000000, 0xffffffff }) |n| {
+        try f.setWords(x.id, opacity, &.{n});
+        try f.run();
+        try testing.expectEqual(2, d.server.windows.items.len);
+        try testing.expectEqual(x.window(), d.server.in_use.?);
+        try testing.expectEqual([2]i32{ 400, 100 + bar }, .{ x.window().place().width(), x.window().place().height() });
+    }
+    // It fades out while it fills the screen, and comes back like that.
+    try f.message(x.id, "_NET_WM_STATE", .{ 1, try f.atomOf("_NET_WM_STATE_FULLSCREEN"), 0, 1, 0 });
+    try x.draw(x.size(), 0x000000ff);
+    try f.setWords(x.id, opacity, &.{0});
+    try f.run();
+    try alone(&f, &d, other);
+    try f.drop(.{ .window = x.id, .name = try f.atomOf(opacity) });
+    try f.run();
+    try x.expectPlace(.of(0, 0, 1000, 600));
+    try testing.expectEqual(x.window(), d.server.in_use.?);
+    // It goes while nobody sees it, and is another time a window like all others.
+    try f.setWords(x.id, opacity, &.{0});
+    try f.run();
+    try p.wl_surface.destroy(&f.app.conn, x.surface);
+    try f.event(.{ ev.unmap, root, x.id, 0, 0, 0, 0, 0 });
+    try f.run();
+    try alone(&f, &d, other);
+    try testing.expectEqual(0, f.m.lonely.items.len);
+    try f.drop(.{ .window = x.id, .name = try f.atomOf(opacity) });
+    const again = try f.map(x.id, 0x0000ff00);
+    try testing.expectEqual(again.window(), d.server.in_use.?);
+    try testing.expectEqual(2, d.server.windows.items.len);
+}
+
 test "X11 dialogs belong to their window, and circles don't stop us" {
     var d: Desk = try .init(testing.allocator, 1000, 600, 120);
     defer d.deinit();
@@ -1274,9 +1339,10 @@ test "random X11 apps" {
                     });
                 },
                 3 => {
-                    const name = ([_][]const u8{ "WM_PROTOCOLS", "_NET_WM_WINDOW_TYPE", "_NET_WM_STATE", "_GTK_FRAME_EXTENTS", "_NET_WM_SYNC_REQUEST_COUNTER", "_MOTIF_WM_HINTS", "_XWAYLAND_RANDR_EMU_MONITOR_RECTS" })[rng.uintLessThan(usize, 7)];
+                    const name = ([_][]const u8{ "WM_PROTOCOLS", "_NET_WM_WINDOW_TYPE", "_NET_WM_STATE", "_GTK_FRAME_EXTENTS", "_NET_WM_SYNC_REQUEST_COUNTER", "_MOTIF_WM_HINTS", "_XWAYLAND_RANDR_EMU_MONITOR_RECTS", "_NET_WM_WINDOW_OPACITY" })[rng.uintLessThan(usize, 8)];
                     var words: [6]u32 = undefined;
                     for (&words) |*w| w.* = if (name[1] == 'G' or name[1] == 'X') rng.uintLessThan(u32, 100) else any.atom(rng, known);
+                    if (std.mem.endsWith(u8, name, "OPACITY") and rng.boolean()) words[0] = 0;
                     try f.setWords(id, name, words[0..rng.uintLessThan(usize, 7)]);
                 },
                 4 => {

@@ -114,8 +114,7 @@ pub const Start = struct {
             if (n == 0 or now >= end) break;
             sys.poll(fds[0..n], end - now) catch break;
         }
-        for (all) |*k| if (k.running) |r| {
-            signal(r.pid, .KILL);
+        for (all) |*k| if (k.running != null) {
             _ = collect(k);
         };
         for (all) |*k| if (k.listener) |l| {
@@ -337,12 +336,12 @@ fn signal(pid: spawn.pid_t, sig: linux.SIG) void {
     _ = linux.kill(pid, sig);
 }
 
-/// Takes what is left of a part that ended.
+/// Ends a part if it still runs, and takes what is left of it.
 fn collect(k: *Kept) ?spawn.Exit {
     const r = k.running.?;
     k.running = null;
     // What it started goes with it. Its number is nobody else's until we have waited for it.
-    spawn.signalGroup(r.pid, .KILL);
+    signal(r.pid, .KILL);
     const exit = spawn.wait(r.pid) catch null;
     sys.close(r.exit);
     return exit;

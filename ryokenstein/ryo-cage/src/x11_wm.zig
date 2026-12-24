@@ -70,6 +70,7 @@ pub const Name = enum {
     _NET_WM_DESKTOP,
     _NET_WM_MOVERESIZE,
     _NET_WM_USER_TIME,
+    _NET_WM_WINDOW_OPACITY,
     _NET_WM_CM_S0,
     _NET_WM_SYNC_REQUEST,
     _NET_WM_SYNC_REQUEST_COUNTER,
@@ -149,6 +150,7 @@ const Prop = enum {
     counter,
     screen,
     user_time,
+    opacity,
 
     const count = @typeInfo(Prop).@"enum".field_names.len;
 
@@ -170,6 +172,7 @@ const Prop = enum {
             .counter => .{ m.a(._NET_WM_SYNC_REQUEST_COUNTER), 2 },
             .screen => .{ m.a(._XWAYLAND_RANDR_EMU_MONITOR_RECTS), 4 },
             .user_time => .{ m.a(._NET_WM_USER_TIME), 1 },
+            .opacity => .{ m.a(._NET_WM_WINDOW_OPACITY), 1 },
         };
     }
 };
@@ -271,6 +274,8 @@ pub const XWin = struct {
     shaped: bool = false,
     /// It shows itself without wanting the keys.
     quiet: bool = false,
+    /// Nothing of it is to be seen, by its own wish: it is no window to anybody but the X11 server.
+    unseen: bool = false,
     want: Want = .{},
     skips: bool = false,
     modal: bool = false,
@@ -455,6 +460,8 @@ pub const XWin = struct {
             .user_time => if (x.phase == .reading) {
                 x.quiet = q.word(0) == 0;
             },
+            // All bits: nothing shines through. Less than a color has steps: nothing is left of it.
+            .opacity => x.unseen = (q.word(0) orelse std.math.maxInt(u32)) < 0x01010101,
         }
     }
 
@@ -486,6 +493,7 @@ pub const XWin = struct {
 
     /// Something of a window that is on the screen is new.
     fn changed(x: *XWin, what: Prop) void {
+        if (what == .opacity) return x.show(!x.unseen) catch x.m.outOfMemory();
         const w = x.window orelse return;
         switch (what) {
             .class => w.setText(.app_id, x.app) catch return x.m.outOfMemory(),
@@ -711,6 +719,18 @@ pub const XWin = struct {
             if (w.kind == .window) x.drew(.{ @intCast(pic.width), @intCast(pic.height) });
             w.afterCommit(w.commit().?);
         }
+    }
+
+    /// Whether there is anything of it to be seen changed. Its surface waits until there is again.
+    fn show(x: *XWin, seen: bool) Allocator.Error!void {
+        if (seen) return x.m.meet(x);
+        const w = x.window orelse return;
+        try x.m.lonely.append(x.m.server.gpa, .{ .serial = x.serial, .surface = w.surface });
+        // It comes back as large as it was.
+        x.want = w.want;
+        const serial = x.serial;
+        w.destroy();
+        x.serial = serial;
     }
 
     /// Where a window that places itself is.
@@ -1404,7 +1424,7 @@ pub const Manager = struct {
     }
 
     fn meet(m: *Manager, x: *XWin) Allocator.Error!void {
-        if (x.serial == 0 or x.window != null or x.phase != .shown) return;
+        if (x.serial == 0 or x.window != null or x.phase != .shown or x.unseen) return;
         for (m.lonely.items, 0..) |one, i| if (one.serial == x.serial) {
             _ = m.lonely.swapRemove(i);
             return x.joined(one.surface);

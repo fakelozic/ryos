@@ -328,7 +328,7 @@ test "what isn't a place on the bus is refused, whoever says so" {
     defer t.allocator.destroy(s);
     try s.init();
     defer s.deinit();
-    for ([_][]const u8{ ":1.5 x", ":1", ":", ":1.", ":1..2", ":1.5\n", ":1.5/a b", ":1.5//" }) |given|
+    for ([_][]const u8{ ":1.5 x", ":1", ":", ":1234", ":1.", ":1..2", ":1.5\n", ":1.5/a b", ":1.5//" }) |given|
         try t.expectEqual(.failure, (try s.call(":1.50", watch, "RegisterStatusNotifierItem", "s", .{given})).kind);
     try t.expectEqual(0, s.part.items.items.len);
     try s.register(":1.30", ":1.30");
@@ -470,6 +470,8 @@ test "an answer that never comes is asked for again" {
     try s.wait(3000);
     try g.hear(s);
     try t.expectEqualStrings(s.title, g.items[0].title);
+    // What was given up isn't waited for: only the two answers about its menu are.
+    try t.expectEqual(2, s.part.pending.len());
     try g.ask(s, open);
     try t.expect(g.menus == 1 and g.rows.items.len == 3);
     // The same for a menu that is open.

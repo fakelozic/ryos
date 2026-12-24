@@ -79,7 +79,7 @@ sound/sound.zig~p.told = m.version;\n                p.server.owe();~p.told = m.
 start/start.zig~if (now -| since >= s.options.long * ms) k.fails = 0;~_ = since;
 start/start.zig~k.fails += 1;~
 start/start.zig~            if (k.listener == null) s.later(k, sys.monoNs());\n~
-start/start.zig~    spawn.signalGroup(r.pid, .KILL);\n~
+start/start.zig~    signal(r.pid, .KILL);\n    const exit~    const exit
 start/start.zig~linux.getppid() == starter~starter > 0
 start/start.zig~@backingInt(linux.SIG.TERM), 0, 0, 0);\n    return~0, 0, 0, 0);\n    return
 start/start.zig~        if (fds[0].revents & linux.POLL.OUT == 0) return;\n~
@@ -90,7 +90,7 @@ start/start.zig~if (k.again) return;\n~
 start/start.zig~.own_group = true,~
 start/start.zig~if (part.when == .always) k.due = 0;~
 start/start.zig~k.kill_at = null;\n                    signal(r.pid, .KILL);~k.kill_at = null;
-start/start.zig~        for (all) |*k| if (k.running) |r| {\n            signal(r.pid, .KILL);~        for (all) |*k| if (k.running) |_| {
+start/start.zig~    spawn.signalGroup(pid, sig);\n~    _ = &spawn.signalGroup;\n
 start/start.zig~if (at == null and k.part.when == .asked) fd = k.listener orelse -1;~fd = k.listener orelse -1;
 start/start.zig~if (clean and k.part.when == .asked and !(if (k.listener) |l| ready(l) else false)) {~if (clean and k.part.when == .asked) {
 tray/host.zig~if (was.same(&f)) return f.deinit();~
