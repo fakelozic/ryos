@@ -27,6 +27,8 @@ busy at that moment. This guide covers the native app, version 0.0.1.
 - **Control** in the inspector lets you suspend or resume a process and adjust its priority.
   **End task** requests a normal shutdown. **Force stop** in the context menu stops
   the task immediately and can lose unsaved work. Both actions ask for confirmation.
+- In the memory list, open **Compressed memory** or **Linux and drivers** to see what is
+  in them, such as files in `/tmp`, which stay in memory until the PC restarts.
 - **Hardware** shows CPU threads, memory use, GPU engines, disk health and capacity,
   and network connections. **Resource pressure** shows how often work had to wait
   for CPU time, memory or disk access.

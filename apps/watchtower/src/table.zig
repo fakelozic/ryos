@@ -75,7 +75,7 @@ pub fn view(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32, edge: f32, tool
 }
 
 fn tools(ui: *Ui, app: *App, pal: *const Pal, W: f32, edge: f32, mid: f32) void {
-    const st = style(.medium, 12.5);
+    const st = style(.medium, 13);
     const names = [_][]const u8{ "Apps", "Processes", "Tree" };
     var wide: [3]f32 = undefined;
     var all: f32 = 6 + 4;
@@ -115,7 +115,7 @@ fn tools(ui: *Ui, app: *App, pal: *const Pal, W: f32, edge: f32, mid: f32) void 
 
     if (app.sort_by) |by| {
         const say = "Reset sort";
-        const w = @ceil(look.wide(ui, style(.text, 12), say)) + 15 + 5 + 16;
+        const w = @ceil(look.wide(ui, style(.text, 13), say)) + 15 + 5 + 16;
         if (right - w > taken) {
             const r: Rect = .{ .x = right - w, .y = mid - 15, .w = w, .h = 30 };
             const h = look.press(ui, pal, say, r, 6);
@@ -124,16 +124,16 @@ fn tools(ui: *Ui, app: *App, pal: *const Pal, W: f32, edge: f32, mid: f32) void 
                 ui.refresh();
             }
             look.symbol(ui, .reset, r.x + 8, mid, 15, pal.hot);
-            _ = put(ui, style(.text, 12), say, r.x + 28, mid, .left, null, if (h.over) pal.ink else pal.txt);
+            _ = put(ui, style(.text, 13), say, r.x + 28, mid, .left, null, if (h.over) pal.ink else pal.txt);
             right = r.x - 10;
         }
         // Sorted by something that doesn't show.
         if (!shown(app, W).contains(by)) {
             const t = by.title();
-            const tw = look.wide(ui, style(.text, 12), t) + 19;
+            const tw = look.wide(ui, style(.text, 13), t) + 19;
             if (right - tw > taken) {
                 look.element(ui, "sorted by");
-                _ = put(ui, style(.text, 12), t, right - tw, mid, .left, null, pal.sub);
+                _ = put(ui, style(.text, 13), t, right - tw, mid, .left, null, pal.sub);
                 look.symbol(ui, if (app.rising) .up else .arrow, right - 14, mid, 14, pal.sub);
             }
         }
@@ -143,7 +143,7 @@ fn tools(ui: *Ui, app: *App, pal: *const Pal, W: f32, edge: f32, mid: f32) void 
 /// Hides the graph or shows it, from `left` on; in words where they fit before `right`. Gives back
 /// where the next one may start.
 fn graphButton(ui: *Ui, app: *App, pal: *const Pal, left: f32, right: f32, mid: f32) f32 {
-    const st = style(.medium, 12.5);
+    const st = style(.medium, 13);
     const shows = app.settings.graph;
     const say = if (shows) "Hide graph" else "Show graph";
     const full = 7 + 16 + 6 + @ceil(@max(look.wide(ui, st, "Hide graph"), look.wide(ui, st, "Show graph"))) + 9;
@@ -163,7 +163,7 @@ fn graphButton(ui: *Ui, app: *App, pal: *const Pal, left: f32, right: f32, mid: 
 /// The search field of the page, `hint` in it while it is empty. Gives back its left edge.
 pub fn search(ui: *Ui, app: *App, pal: *const Pal, W: f32, hint: []const u8, left: f32, right: f32, mid: f32) f32 {
     const r: Rect = .{ .x = left, .y = mid - 16, .w = right - left, .h = 32 };
-    const st = style(.text, 12.5);
+    const st = style(.text, 13);
     const f = app.field();
     const from = r.x + 9 + 16 + 7;
     const key = W > 650 and !app.typing and f.text().len == 0;
@@ -200,7 +200,7 @@ pub fn search(ui: *Ui, app: *App, pal: *const Pal, W: f32, hint: []const u8, lef
     if (app.typing) look.box(ui, .{ .x = look.onPixel(ui.info.scale, from + caret_x - slid), .y = mid - 8, .w = @max(1, look.thin(ui)), .h = 16 }, .{ .fill = pal.cool });
     if (key) {
         look.box(ui, .{ .x = r.right() - 9 - 15, .y = mid - 9, .w = 15, .h = 18 }, .{ .radius = 4, .border = .{ .width = 1, .color = pal.track } });
-        _ = put(ui, style(.text, 11), "/", r.right() - 9 - 7.5, mid, .middle, null, pal.dim);
+        _ = put(ui, style(.text, 12.5), "/", r.right() - 9 - 7.5, mid, .middle, null, pal.dim);
     } else if (clear) {
         const x: Rect = .{ .x = r.right() - 27, .y = mid - 11, .w = 22, .h = 22 };
         const p = look.press(ui, pal, "Clear search", x, 5);
@@ -248,7 +248,7 @@ fn header(ui: *Ui, app: *App, pal: *const Pal, places: []const Place, r: Rect, e
     look.hair(ui, 0, r.bottom(), r.w, pal.hair);
     ui.list.pushClip(.{ .x = r.x, .y = r.y, .w = r.w, .h = r.h + 1 }) catch |e| ui.fail(e);
     defer ui.list.popClip() catch |e| ui.fail(e);
-    const st = style(.medium, 12);
+    const st = style(.medium, 13);
     const mid = r.y + r.h / 2;
     var x = -app.across;
     for (places, 0..) |p, i| {
@@ -433,7 +433,7 @@ const Rows = struct {
             var b: [48]u8 = undefined;
             const v = t.eyes.cell(it, p.c, t.now, app.twelve, &b);
             const meta = p.c.metric() == null and app.sort_by != p.c;
-            const st = style(.text, if (meta) 12 else 13);
+            const st = style(.text, 13);
             const room = p.w - 14;
             const vw = put(ui, st, app.hold(v), right, mid, .right, room, if (app.sort_by == p.c) pal.ink else if (meta) pal.sub else pal.txt);
             if (p.c == t.metric) {
@@ -579,7 +579,7 @@ fn name(ui: *Ui, app: *App, pal: *const Pal, row: app_mod.Row, x0: f32, mid: f32
     }
     var b: [16]u8 = undefined;
     const count = if (row.under > 0) std.fmt.bufPrint(&b, "{d}", .{row.under}) catch "" else "";
-    const small = style(.text, 11);
+    const small = style(.text, 12.5);
     const paused = it.state == .stopped and app.pin == null;
     const after = (if (count.len > 0) look.wide(ui, small, count) + 9 else 0) + @as(f32, if (paused) 20 else 0);
     x += put(ui, style(if (child) .text else .medium, 13), it.name, x, mid, .left, right - x - after, if (child) pal.txt else pal.ink) + 9;
@@ -588,7 +588,7 @@ fn name(ui: *Ui, app: *App, pal: *const Pal, row: app_mod.Row, x0: f32, mid: f32
     if (count.len > 0 and there) x += put(ui, small, app.hold(count), x, mid, .left, null, pal.dim) + 9;
     if (paused and there) look.symbol(ui, .pause, x, mid, 12, pal.sub);
     // What it does, where there is room to say.
-    if ((it.app != null or it.bare) and it.words.len > 0 and x + look.wide(ui, style(.text, 12), it.words) < right) _ = put(ui, style(.text, 12), it.words, x + if (paused) @as(f32, 20) else 0, mid, .left, null, pal.dim);
+    if ((it.app != null or it.bare) and it.words.len > 0 and x + look.wide(ui, style(.text, 13), it.words) < right) _ = put(ui, style(.text, 13), it.words, x + if (paused) @as(f32, 20) else 0, mid, .left, null, pal.dim);
 }
 
 /// A bar of dots, 41 wide.
@@ -632,7 +632,7 @@ pub fn icon(ui: *Ui, app: *App, pal: *const Pal, it: *const Item, x: f32, mid: f
 
 /// The way to what only shows with a password. Gives back its left edge.
 fn lock(ui: *Ui, app: *App, pal: *const Pal, right: f32, mid: f32) f32 {
-    const st = style(.text, 12);
+    const st = style(.text, 13);
     const say = switch (app.rights) {
         .on, .missing => return right,
         .asking => {
@@ -659,7 +659,7 @@ fn foot(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32, edge: f32) void {
     const mid = y + foot_height / 2 + 0.5;
     look.element(ui, "foot");
     look.hair(ui, 0, y, W, pal.hair);
-    const st = style(.text, 12);
+    const st = style(.text, 13);
     const i = app.item() orelse {
         const room = lock(ui, app, pal, W - edge, mid) - 16 - edge;
         look.element(ui, "foot words");
@@ -685,7 +685,7 @@ fn foot(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32, edge: f32) void {
     look.symbol(ui, .close, c.x + 7.5, mid, 16, if (close.over) pal.ink else pal.sub);
     if (i.bare) {
         look.element(ui, "picked");
-        const nw = put(ui, style(.strong, 12), i.name, edge, mid, .left, null, pal.ink);
+        const nw = put(ui, style(.strong, 13), i.name, edge, mid, .left, null, pal.ink);
         _ = put(ui, st, app.fmt("  ·  {s}", .{i.words}), edge + nw, mid, .left, c.x - 16 - edge - nw, pal.sub);
         if (close.hit) {
             app.pick(null);
@@ -706,7 +706,7 @@ fn foot(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32, edge: f32) void {
     if (close.hit) app.pick(null);
     if (hit or close.hit) ui.refresh();
     look.element(ui, "picked");
-    const nw = put(ui, style(.strong, 12), i.name, edge, mid, .left, (x - edge) * 0.6, pal.ink);
+    const nw = put(ui, style(.strong, 13), i.name, edge, mid, .left, (x - edge) * 0.6, pal.ink);
     const more = if (i.app == null and i.parts > 1) app.fmt("  ·  {d} processes  ·  {s}", .{ i.parts, i.state.words() }) else app.fmt("  ·  PID {d}  ·  {s}", .{ i.pid, i.state.words() });
     _ = put(ui, st, more, edge + nw, mid, .left, x - edge - nw, pal.sub);
 }

@@ -342,6 +342,16 @@ pub fn space(path: []const u8) ?struct { all: f32, free: f32, used: f32 } {
     };
 }
 
+/// GB of files that lie in memory and on no disk, where `path` is such a place.
+pub fn inMemory(path: []const u8) f32 {
+    const p = sys.Path.from(path) catch return 0;
+    var s: Statfs = undefined;
+    _ = sys.check(linux.syscall2(.statfs, @intFromPtr(p.z()), @intFromPtr(&s))) catch return 0;
+    const tmpfs = 0x01021994;
+    if (s.kind != tmpfs) return 0;
+    return @floatCast(@as(f64, @floatFromInt(s.blocks -| s.bfree)) * @as(f64, @floatFromInt(s.bsize)) / gib);
+}
+
 const testing = std.testing;
 
 test "names as people know them" {

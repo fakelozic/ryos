@@ -60,7 +60,7 @@ pub fn view(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
 
 /// The way back to "Activity".
 fn back(b: *page.Body, mid: f32) void {
-    const st = style(.medium, 12.5);
+    const st = style(.medium, 13);
     const w = @ceil(look.wide(b.ui, st, "Activity")) + 12 + 14 + 7 + 12;
     const r: Rect = .{ .x = b.right - w, .y = mid - 16, .w = w, .h = 32 };
     const t = b.touch("to activity", 0, r);
@@ -135,7 +135,7 @@ const Page = struct {
         p.b.rule();
         const mid = b.y + 17;
         b.title(name, "");
-        const st = style(.medium, 12.5);
+        const st = style(.medium, 13);
         const say = "Resource pressure";
         const w = @ceil(look.wide(b.ui, st, say)) + 4 + 14 + 16;
         const r: Rect = .{ .x = b.right - w + 8, .y = mid - 13, .w = w, .h = 26 };
@@ -217,7 +217,7 @@ const Page = struct {
             if (y >= b.clip.bottom() or y + high <= b.clip.y) continue;
             look.elementN(b.ui, "core", i);
             look.box(b.ui, .{ .x = x, .y = y, .w = w, .h = high }, .{ .radius = 7, .fill = b.pal.flat });
-            _ = put(b.ui, style(.text, 12), p.app.fmt("CPU {d}", .{i}), x + 10, y + 19, .left, null, b.pal.sub);
+            _ = put(b.ui, style(.text, 13), p.app.fmt("CPU {d}", .{i}), x + 10, y + 19, .left, null, b.pal.sub);
             const v = m.core(i, p.t);
             _ = put(b.ui, style(.strong, 13), if (std.math.isNan(v)) "—" else p.app.fmt("{d:.0}%", .{v}), x + w - 10, y + 19, .right, null, b.pal.ink);
 
@@ -270,7 +270,7 @@ const Page = struct {
         };
         b.line("Apps", p.amount(.mem, apps));
         // The desktop, the services, and what is nobody's.
-        for (all) |i| if (i.sys and p.app.there(i)) b.line(i.name, p.amount(.mem, l.part(i, .mem)));
+        for (all) |i| if (i.sys and i.of == 0 and p.app.there(i)) b.line(i.name, p.amount(.mem, l.part(i, .mem)));
         b.line("Available", p.amount(.mem, free));
         b.line("Memory stalls · 10 s", p.plain("{d:.2}%", p.fact(.stall_mem)));
         p.lower("Virtual memory");

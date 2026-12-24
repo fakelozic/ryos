@@ -41,10 +41,10 @@ pub const Pal = struct {
             .warm = warm,
             .bg = .hex(0xf1f3f8),
             .ink = .hex(0x151720),
-            .txt = .hex(0x353945),
-            .sub = .hex(0x5d6476),
-            .dim = .hex(0x666f81),
-            .hair = .hex(0xd9dde6),
+            .txt = .hex(0x232631),
+            .sub = .hex(0x474d5e),
+            .dim = .hex(0x575e70),
+            .hair = .hex(0xcbd0dc),
             .flat = .hex(0xe5e8f0),
             .elev = .hex(0xffffff),
             .pop = .hex(0xfcfdff),
@@ -54,16 +54,16 @@ pub const Pal = struct {
             .cool = .hex(0x364ddc),
             .bad = .hex(0xb82236),
             .good = .hex(0x007859),
-            .track = .hex(0xd0d6e2),
+            .track = .hex(0xbfc6d5),
         } else .{
             .light = false,
             .warm = warm,
             .bg = .hex(0x101116),
             .ink = .hex(0xf4f5fb),
-            .txt = .hex(0xc9cbd7),
-            .sub = .hex(0xa1a5b6),
-            .dim = .hex(0x858a9e),
-            .hair = .hex(0x272931),
+            .txt = .hex(0xe3e5ee),
+            .sub = .hex(0xbcc0cf),
+            .dim = .hex(0xa3a8ba),
+            .hair = .hex(0x343743),
             .flat = .hex(0x1a1c24),
             .elev = .hex(0x20222c),
             .pop = .hex(0x1a1c25),
@@ -73,7 +73,7 @@ pub const Pal = struct {
             .cool = .hex(0x8697ff),
             .bad = .hex(0xff8888),
             .good = .hex(0x62d5ac),
-            .track = .hex(0x323541),
+            .track = .hex(0x434757),
         };
         if (warm == .orange) {
             p.hot = if (light) .hex(0xd0440f) else .hex(0xff8045);
@@ -186,7 +186,7 @@ pub fn press(ui: *Ui, pal: *const Pal, name: []const u8, r: Rect, radius: f32) P
 
 /// A framed button as wide as its words, its right edge at `x`. Gives back its left edge.
 pub fn button(ui: *Ui, pal: *const Pal, id: []const u8, name: []const u8, x: f32, mid: f32, high: f32, ink: Color, hit: *bool) f32 {
-    const s = style(.medium, 12.5);
+    const s = style(.medium, 13);
     const w = @ceil(wide(ui, s, name)) + 24;
     const r: Rect = .{ .x = x - w, .y = mid - high / 2, .w = w, .h = high };
     const h = ui.handle(id, r);
@@ -205,7 +205,7 @@ pub fn buttonFace(ui: *Ui, pal: *const Pal, r: Rect, name: []const u8, ink: Colo
         .held => pal.track,
         .off => pal.flat.withAlpha(0),
     }, .border = .{ .width = 1, .color = if (over) pal.track else pal.hair } });
-    _ = put(ui, style(.medium, 12.5), name, r.x + r.w / 2, r.y + r.h / 2, .middle, null, if (how == .off) pal.dim.withAlpha(0.6) else if (over and ink.eql(pal.txt)) pal.ink else ink);
+    _ = put(ui, style(.medium, 13), name, r.x + r.w / 2, r.y + r.h / 2, .middle, null, if (how == .off) pal.dim.withAlpha(0.6) else if (over and ink.eql(pal.txt)) pal.ink else ink);
 }
 
 /// The edge of what lies over the window: one pixel at every scale, lit from above.

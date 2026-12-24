@@ -160,6 +160,8 @@ pub const Item = struct {
     desktop: bool = false,
     /// Only memory, with no process in it (`read.Kind.bare`).
     bare: bool = false,
+    /// It is only a part of that one, by its id; 0 for all others.
+    of: u64 = 0,
     /// It is another user's: some of it can't be read.
     foreign: bool = false,
     wrapper: bool = false,
@@ -318,13 +320,13 @@ pub const Model = struct {
         const places = try m.gpa.alloc(Place, s.apps.len);
         defer m.gpa.free(places);
         for (s.apps, places) |a, *place| {
-            const i = m.ids.get(a.id) orelse try m.add(&m.apps, .{ .id = a.id, .name = a.name, .icon = a.icon, .sys = a.kind != .app, .desktop = a.kind == .desktop, .bare = a.kind.bare() });
+            const i = m.ids.get(a.id) orelse try m.add(&m.apps, .{ .id = a.id, .name = a.name, .icon = a.icon, .sys = a.kind != .app, .desktop = a.kind == .desktop, .bare = a.kind.bare(), .of = a.of });
             i.parts = a.parts;
             i.state = if (i.bare) .sleeping else .stopped;
             i.extra = .{};
             i.v = a.v;
             i.seen = m.now;
-            place.* = .{ .app = i, .k = .{ .name = a.name, .words = a.kind.words(), .group = i.now.group, .started = std.math.maxInt(i64) } };
+            place.* = .{ .app = i, .k = .{ .name = a.name, .words = if (a.words.len > 0) a.words else a.kind.words(), .group = i.now.group, .started = std.math.maxInt(i64) } };
         }
         for (s.procs) |p| {
             const place = &places[p.app];

@@ -73,7 +73,7 @@ fn strip(ui: *Ui, app: *App, pal: *const Pal, W: f32, edge: f32) void {
     var b: [32]u8 = undefined;
     var right = W - edge + 8;
     if (app.pin) |t| {
-        const st = style(.medium, 12.5);
+        const st = style(.medium, 13);
         const say = if (W < 760) "Go live" else app.fmt("{s}  ·  Go live", .{words.second(app.model.wall(t), app.twelve, &b)});
         const w = @ceil(look.wide(ui, st, say)) + 8 + 13 + 7 + 8;
         const r: Rect = .{ .x = right - 8 - w, .y = mid - 14, .w = w, .h = 28 };
@@ -131,7 +131,7 @@ fn heading(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, W: f32
 
     // Live or not, and how much is shown.
     const range = app.range.words();
-    const small = style(.medium, 12.5);
+    const small = style(.medium, 13);
     const rw = @ceil(look.wide(ui, small, range)) + 14 + 5 + 12;
     const r: Rect = .{ .x = W - edge - rw + 6, .y = top + 21, .w = rw, .h = 30 };
     const p = look.press(ui, pal, "range", r, 6);
@@ -162,8 +162,8 @@ fn heading(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, W: f32
     look.element(ui, "mean");
     var x = edge;
     var b: [32]u8 = undefined;
-    const st = style(.text, 12.5);
-    const st2 = style(.strong, 12.5);
+    const st = style(.text, 13);
+    const st2 = style(.strong, 13);
     if (app.pin) |t| x += put(ui, st2, app.hold(words.second(app.model.wall(t), app.twelve, &b)), x, top + 62, .left, null, pal.hot) + 16;
     x += put(ui, st, "Average", x, top + 62, .left, null, pal.sub) + 7;
     x += put(ui, st2, app.hold(words.amount(app.metric, s.mean, &b)), x, top + 62, .left, null, pal.ink) + 10;
@@ -279,8 +279,8 @@ fn picture(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, r: Rec
 
 /// The heights and the times.
 fn marks(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, pic: *const glow.Picture, r: Rect, edge: f32) void {
-    const quiet: draw.Color = if (pal.light) .hex(0x697085) else .hex(0x969bad);
-    const small = style(.text, 11.5);
+    const quiet: draw.Color = if (pal.light) .hex(0x4f5567) else .hex(0xb4b8c8);
+    const small = style(.text, 12.5);
     const right = r.w - edge;
     var b: [32]u8 = undefined;
     look.element(ui, "marks");
@@ -318,12 +318,12 @@ fn marks(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, pic: *co
 
 fn legend(ui: *Ui, app: *App, pal: *const Pal, W: f32, edge: f32, mid: f32) void {
     look.element(ui, "legend");
-    const st = style(.text, 12.5);
-    const strong = style(.strong, 12.5);
+    const st = style(.text, 13);
+    const strong = style(.strong, 13);
     var b: [32]u8 = undefined;
     var right = W - edge;
     if (W > 650) {
-        const small = style(.text, 11.5);
+        const small = style(.text, 12.5);
         const say = if (app.pin == null) "Click graph to inspect" else "Pinned · arrow keys step";
         right -= put(ui, small, say, right, mid, .right, null, pal.sub) + 5 + 14;
         look.symbol(ui, if (app.pin == null) .inspect else .pin, right, mid, 14, pal.sub);
@@ -399,8 +399,8 @@ fn facts(ui: *Ui, app: *App, pal: *const Pal, W: f32, edge: f32, mid: f32) void 
         n += 1;
     };
     look.element(ui, "facts");
-    const st = style(.text, 12.5);
-    const strong = style(.medium, 12.5);
+    const st = style(.text, 13);
+    const strong = style(.medium, 13);
     const gap = std.math.clamp(W * 0.023, 11, 30);
 
     // How often something had to wait, and more about it.
@@ -461,7 +461,7 @@ fn tip(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, r: Rect, s
     var n: usize = 0;
     for (if (app.mode == .apps) m.apps.items else m.procs.items) |i| {
         const v = l.part(i, p);
-        if (!model_mod.Model.wasThere(i, t) or !(v > 0)) continue;
+        if (!model_mod.Model.wasThere(i, t) or i.of != 0 or !(v > 0)) continue;
         var j = n;
         while (j > 0 and l.part(best[j - 1].?, p) < v) : (j -= 1) if (j < best.len) {
             best[j] = best[j - 1];
@@ -486,14 +486,14 @@ fn tip(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, r: Rect, s
     var b: [48]u8 = undefined;
     var b2: [48]u8 = undefined;
     const back = m.now - t;
-    _ = put(ui, style(.text, 11.5), app.fmt("{s}  ·  {s}{s}", .{ words.second(m.wall(t), app.twelve, &b), if (back == 0) "Latest" else words.back(back, &b2), if (back == 0) "" else " ago" }), x + 14, y + 20, .left, w - 28, pal.sub);
+    _ = put(ui, style(.text, 12.5), app.fmt("{s}  ·  {s}{s}", .{ words.second(m.wall(t), app.twelve, &b), if (back == 0) "Latest" else words.back(back, &b2), if (back == 0) "" else " ago" }), x + 14, y + 20, .left, w - 28, pal.sub);
     var mid = y + 28 + 16;
     for (0..n + 1) |i| {
         const it = if (i == 0) null else best[i - 1];
         const v = if (i == 0) m.total(app.metric, t) else l.part(it.?, p);
         look.circle(ui, x + 18, mid, 4, if (i == 0) pal.cool else if (it == who) pal.hot else pal.track);
-        const vw = put(ui, style(.strong, 12), app.hold(words.amount(app.metric, v, &b)), x + w - 14, mid, .right, null, pal.ink);
-        _ = put(ui, style(.text, 12), if (it) |q| q.name else "Total", x + 31, mid, .left, w - 31 - 14 - vw - 10, pal.txt);
+        const vw = put(ui, style(.strong, 13), app.hold(words.amount(app.metric, v, &b)), x + w - 14, mid, .right, null, pal.ink);
+        _ = put(ui, style(.text, 13), if (it) |q| q.name else "Total", x + 31, mid, .left, w - 31 - 14 - vw - 10, pal.txt);
         mid += 23;
     }
 }

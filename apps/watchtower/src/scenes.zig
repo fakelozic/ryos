@@ -126,7 +126,14 @@ fn sample(out: *read.Sample, mood: Mood, n: u64, without: ?u32) !void {
         var v: read.Values = @splat(0);
         v[1] = gb;
         sum[1] += gb;
-        try apps.append(a, .{ .id = 1 << 63 | @as(u64, 100 + i), .name = name, .icon = "", .kind = kind, .v = v, .parts = 0 });
+        const id = 1 << 63 | @as(u64, 100 + i);
+        try apps.append(a, .{ .id = id, .name = name, .icon = "", .kind = kind, .v = v, .parts = 0 });
+        const names = if (i == 0) [_][]const u8{ "Files in /tmp", "Web browser", "Desktop" } else [_][]const u8{ "Kernel", "Files in use", "Drivers and others" };
+        const words = if (i == 0) [_][]const u8{ "Kept in memory until the PC restarts", "Its squeezed part", "Its squeezed part" } else [_][]const u8{ "Linux’s own", "Programs and files that must stay in memory", "Mostly the graphics card’s" };
+        for (names, words, [_]f32{ 0.5, 0.3, 0.2 }, 0..) |n2, w2, part, k| {
+            v[1] = gb * part;
+            try apps.append(a, .{ .id = 1 << 63 | @as(u64, 200 + 10 * i + k), .name = n2, .icon = "", .kind = kind, .v = v, .parts = 0, .of = id, .words = w2 });
+        }
     }
     if (mood == .served) for (made_services, 0..) |m, i| if (m[2] == .running) {
         // Of two processes the older one counts, though its number is higher.
@@ -665,6 +672,7 @@ fn graphHiddenPinned(p: *Play) !void {
 }
 fn memoryNobodys(p: *Play) !void {
     try memory(p);
+    try p.fold("Compressed memory");
     try p.pick("Compressed memory");
     away(p);
 }
@@ -1485,7 +1493,13 @@ test "memory that is no app's is told of by itself, and only there" {
     try memoryNobodys(&r.p);
     try testing.expectEqualStrings("Compressed memory", r.picked());
     var sum: f32 = 0;
-    for (r.app.rows.items) |x| sum += r.app.eyes().part(x.item, .mem);
+    var parts: usize = 0;
+    for (r.app.rows.items) |x| if (x.depth == 0) {
+        sum += r.app.eyes().part(x.item, .mem);
+    } else {
+        parts += 1;
+    };
+    try testing.expectEqual(@as(usize, 3), parts);
     try testing.expectApproxEqAbs(r.app.model.total(.mem, r.app.at()), sum, 0.01);
     // There is nothing in it to look at, or to end.
     r.app.key(.enter);
@@ -1493,6 +1507,13 @@ test "memory that is no app's is told of by itself, and only there" {
     try testing.expectEqual(@as(?app_mod.Dialog, null), r.app.dialog);
     r.app.pick(null);
     try testing.expectEqualStrings("Web browser", r.app.who().?.name);
+    // One in it that is picked is let go for the whole when that is folded; the search looks in too.
+    try r.p.pick("Files in /tmp");
+    try r.p.fold("Compressed memory");
+    try testing.expectEqualStrings("Compressed memory", r.picked());
+    try r.p.type_("tmp");
+    try testing.expectEqual(@as(usize, 2), r.app.rows.items.len);
+    r.app.clearQuery();
     r.app.setMode(.processes);
     try testing.expectError(error.NoSuchRow, r.p.row("Compressed memory"));
 }
@@ -2521,7 +2542,7 @@ test "startup: what runs, its memory, and the last boot" {
     defer r.deinit();
     // Of those that are on: Music, Notes and the Web browser run.
     var sum: f32 = 0;
-    for (r.app.model.apps.items) |i| for ([_][]const u8{ "Music", "Notes", "Web browser" }) |n| if (std.mem.eql(u8, i.name, n)) {
+    for (r.app.model.apps.items) |i| for ([_][]const u8{ "Music", "Notes", "Web browser" }) |n| if (i.of == 0 and std.mem.eql(u8, i.name, n)) {
         sum += i.v[1];
     };
     try testing.expect(sum > 2);

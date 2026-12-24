@@ -103,7 +103,7 @@ fn head(ui: *Ui, app: *App, pal: *const Pal, it: *const Item, r: Rect, x: f32, c
         }
         if (p.over) if (app.model.byId(id)) |a| {
             // Where it leads, in place of nothing: the tabs' row has room at its end.
-            _ = put(ui, style(.text, 12), app.fmt("Back to {s}", .{a.name}), r.right() - 22, r.y + 86.5, .right, 120, pal.sub);
+            _ = put(ui, style(.text, 13), app.fmt("Back to {s}", .{a.name}), r.right() - 22, r.y + 86.5, .right, 120, pal.sub);
         };
         at += 31;
     }
@@ -111,7 +111,7 @@ fn head(ui: *Ui, app: *App, pal: *const Pal, it: *const Item, r: Rect, x: f32, c
     table.icon(ui, app, pal, it, at, mid, 33);
     _ = put(ui, .{ .face = look.Face.title.id(), .size = 18, .spacing = -0.5 }, it.name, at + 42, mid - 1, .left, close - at - 52, pal.ink);
 
-    const st = style(.medium, 12.5);
+    const st = style(.medium, 13);
     const tabs = std.enums.values(app_mod.Tab);
     var wide: [tabs.len]f32 = undefined;
     var all: f32 = 6 + 2 * (tabs.len - 1);
@@ -231,7 +231,7 @@ const Body = struct {
         b.y += 8;
         if (b.shows(20)) {
             b.element();
-            _ = put(b.ui, style(.text, 12), "Command line", b.x, b.y + 8, .left, null, b.pal.sub);
+            _ = put(b.ui, style(.text, 13), "Command line", b.x, b.y + 8, .left, null, b.pal.sub);
         }
         b.y += 23;
         const known = if (b.d) |d| d.cmd.len > 0 else false;
@@ -328,7 +328,7 @@ const Body = struct {
         b.plate(t, r);
         const end = b.right - @as(f32, if (leads) 22 else 0);
         _ = put(b.ui, style(.text, 13), name, b.x + 18, mid, .left, b.right - b.x - 180, if (t.over) b.pal.ink else b.pal.txt);
-        _ = put(b.ui, style(.text, 12), b.app.fmt("{d}", .{id}), end - 62, mid, .right, null, b.pal.sub);
+        _ = put(b.ui, style(.text, 13), b.app.fmt("{d}", .{id}), end - 62, mid, .right, null, b.pal.sub);
         _ = put(b.ui, style(.medium, 13), b.app.hold(words.amount(.cpu, cpu, &n)), end, mid, .right, null, b.pal.ink);
         if (leads) look.symbol(b.ui, .right, b.right - 13, mid, 13, if (t.over) b.pal.ink else b.pal.sub);
     }
@@ -371,7 +371,7 @@ const Body = struct {
                 from += 42;
             }
             var end = b.right;
-            if (f.times > 1) end -= put(b.ui, style(.text, 12), app.fmt("× {d}", .{f.times}), end, mid, .right, null, b.pal.sub) + 12;
+            if (f.times > 1) end -= put(b.ui, style(.text, 13), app.fmt("× {d}", .{f.times}), end, mid, .right, null, b.pal.sub) + 12;
             _ = put(b.ui, mono, b.tail(f.path, end - from), from, mid, .left, end - from, if (t.over) b.pal.ink else b.pal.txt);
         }
         if (d.more_files > 0) {
@@ -554,13 +554,13 @@ const Body = struct {
         b.element();
         const lit = t.over or app.inspect.choosing;
         look.box(b.ui, r, .{ .radius = 7, .fill = if (lit) pal.elev else pal.flat, .border = .{ .width = 1, .color = if (lit) pal.track else pal.hair } });
-        _ = put(b.ui, style(.medium, 12.5), levelWords(app, nice), r.x + 14, mid, .left, r.w - 44, if (on) (if (lit) pal.ink else pal.txt) else pal.dim);
+        _ = put(b.ui, style(.medium, 13), levelWords(app, nice), r.x + 14, mid, .left, r.w - 44, if (on) (if (lit) pal.ink else pal.txt) else pal.dim);
         look.symbol(b.ui, .down, r.right() - 24, mid, 14, if (lit) pal.ink else pal.sub);
 
         b.y = mid + 24;
         if (free) {
             if (b.d) |d| if (d.lowest > levels[0].nice) {
-                _ = put(b.ui, style(.text, 12), "You can lower it, but only an admin can raise it again.", b.right, b.y + 9, .right, null, pal.sub);
+                _ = put(b.ui, style(.text, 13), "You can lower it, but only an admin can raise it again.", b.right, b.y + 9, .right, null, pal.sub);
             };
         }
         if (!free) kept(b, refused);
@@ -577,7 +577,7 @@ const Body = struct {
         if (free) kept(b, refused);
         if (!holdable) {
             b.y += 12;
-            _ = put(b.ui, style(.text, 12), "Watchtower can’t suspend itself.", b.right, b.y + 9, .right, null, pal.sub);
+            _ = put(b.ui, style(.text, 13), "Watchtower can’t suspend itself.", b.right, b.y + 9, .right, null, pal.sub);
             b.y += 18;
         }
     }
@@ -594,7 +594,7 @@ const Body = struct {
             if (hit) b.act = does;
             return left;
         }
-        const s = style(.medium, 12.5);
+        const s = style(.medium, 13);
         const w = @ceil(look.wide(b.ui, s, name)) + 24;
         b.element();
         look.box(b.ui, .{ .x = x - w, .y = mid - 16, .w = w, .h = 32 }, .{ .radius = 7, .border = .{ .width = 1, .color = b.pal.hair } });
@@ -650,7 +650,7 @@ fn choices(ui: *Ui, app: *App, pal: *const Pal, b: *const Body, sheet: Rect) voi
             look.elementN(ui, "inspect level", i);
             if (over) look.box(ui, lr, .{ .radius = 6, .fill = if (h.held) pal.track.withAlpha(0.55) else pal.fade });
         } else look.elementN(ui, "inspect level", i);
-        _ = put(ui, style(.medium, 12.5), levelWords(app, l.nice), lr.x + 9, lr.y + 16, .left, lr.w - 34, if (!can) pal.dim.withAlpha(0.6) else if (over) pal.ink else pal.txt);
+        _ = put(ui, style(.medium, 13), levelWords(app, l.nice), lr.x + 9, lr.y + 16, .left, lr.w - 34, if (!can) pal.dim.withAlpha(0.6) else if (over) pal.ink else pal.txt);
         if (on) look.symbol(ui, .check, lr.right() - 8 - 14, lr.y + 16, 14, pal.ink);
     }
 }

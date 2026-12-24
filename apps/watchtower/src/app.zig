@@ -505,11 +505,15 @@ pub const App = struct {
         }
         var apps: std.ArrayList(*Item) = .empty;
         // The desktop is always there, but may have nothing running.
-        for (app.model.apps.items) |i| if (app.there(i) and (if (i.bare) o.by == .mem and o.look.part(i, .mem) > 0 else i.parts > 0 or app.pin != null)) try apps.append(a, i);
+        for (app.model.apps.items) |i| if (app.there(i) and i.of == 0 and (if (i.bare) o.by == .mem and o.look.part(i, .mem) > 0 else i.parts > 0 or app.pin != null)) try apps.append(a, i);
         std.mem.sort(*Item, apps.items, o, Order.before);
         if (app.mode == .apps) {
             for (apps.items) |i| {
                 const mine = f.matches(o.look, i);
+                if (i.bare) {
+                    try app.partsOf(a, i, mine, &f, o);
+                    continue;
+                }
                 var under: u32 = 0;
                 var hits: u32 = 0;
                 for (procs.items) |p| if (p.app == i) {
@@ -532,6 +536,21 @@ pub const App = struct {
             if (by.get(p.parent)) |q| if (q.app == i and q != p) continue;
             try app.branch(a, p, &under, &f, o.look);
         };
+    }
+
+    /// The row of memory that is no app's, and what is in it.
+    fn partsOf(app: *App, a: std.mem.Allocator, i: *Item, mine: bool, f: *const columns.Filter, o: Order) error{OutOfMemory}!void {
+        var in: std.ArrayList(*Item) = .empty;
+        var hits: usize = 0;
+        for (app.model.apps.items) |p| if (p.of == i.id and app.there(p) and o.look.part(p, .mem) > 0) {
+            try in.append(a, p);
+            hits += @intFromBool(f.matches(o.look, p));
+        };
+        if (!mine and hits == 0) return;
+        std.mem.sort(*Item, in.items, o, Order.before);
+        const open = in.items.len > 0 and (app.open.contains(i.id) or !mine);
+        try app.rows.append(app.gpa, .{ .item = i, .under = @intCast(in.items.len), .open = open });
+        if (open) for (in.items) |p| if (mine or f.matches(o.look, p)) try app.rows.append(app.gpa, .{ .item = p, .depth = 1 });
     }
 
     /// Whom each process started, in the order of the list: looking through all of them for each one
@@ -710,7 +729,7 @@ pub const App = struct {
     }
 
     fn inside(app: *const App, p: *const Item, of: *const Item) bool {
-        if (app.mode == .apps) return p.app == of;
+        if (app.mode == .apps) return p.app == of or p.of == of.id;
         var q = p;
         for (0..64) |_| {
             if (q.app != of.app or q == of) return false;

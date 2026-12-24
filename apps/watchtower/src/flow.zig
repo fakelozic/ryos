@@ -10,7 +10,7 @@ const Rect = zui.draw.Rect;
 const put = look.put;
 const style = look.style;
 
-pub const mono: zui.text.Style = .{ .face = look.Face.mono.id(), .size = 12 };
+pub const mono: zui.text.Style = .{ .face = look.Face.mono.id(), .size = 13 };
 
 /// Whether any of the next `h` is in sight.
 pub fn shows(b: anytype, h: f32) bool {
@@ -38,7 +38,7 @@ pub fn plate(b: anytype, t: Touch, r: Rect) void {
 
 /// A button at the right end, as far as it is in sight.
 pub fn key(b: anytype, id: []const u8, w: []const u8, mid: f32) struct { hit: bool, left: f32 } {
-    const st = style(.medium, 12.5);
+    const st = style(.medium, 13);
     const wide = @ceil(look.wide(b.ui, st, w)) + 22;
     const r: Rect = .{ .x = b.right - wide, .y = mid - 14, .w = wide, .h = 28 };
     const t = touch(b, id, 0, r);
@@ -58,7 +58,7 @@ pub fn specs(b: anytype, list: []const [2][]const u8) void {
         if (shows(b, 60)) {
             if (col == 0) element(b);
             const x = b.x + each * @as(f32, @floatFromInt(col));
-            _ = put(b.ui, style(.text, 12), s[0], x, b.y + 17, .left, each - 22, b.pal.sub);
+            _ = put(b.ui, style(.text, 13), s[0], x, b.y + 17, .left, each - 22, b.pal.sub);
             _ = put(b.ui, style(.medium, 14), s[1], x, b.y + 40, .left, each - 22, b.pal.ink);
         }
         if (col == 2 or i + 1 == list.len) b.y += 60;
@@ -69,13 +69,13 @@ pub fn title(b: anytype, w: []const u8, aside: []const u8) void {
     if (shows(b, 32)) {
         element(b);
         const tw = put(b.ui, style(.strong, 13.5), w, b.x, b.y + 17, .left, null, b.pal.ink);
-        _ = put(b.ui, style(.text, 12), aside, b.right, b.y + 17, .right, b.right - b.x - tw - 16, b.pal.sub);
+        _ = put(b.ui, style(.text, 13), aside, b.right, b.y + 17, .right, b.right - b.x - tw - 16, b.pal.sub);
     }
     b.y += 32;
 }
 
 pub fn say(b: anytype, w: []const u8) void {
-    const st = style(.text, 12);
+    const st = style(.text, 13);
     var lines: [4][]const u8 = undefined;
     const n = zui.text.layout.wrap(b.ui.fonts, st, w, b.right - b.x, &lines);
     for (lines[0..n]) |l| {
@@ -208,7 +208,7 @@ pub fn locked(b: anytype, words: []const u8) bool {
         },
         .asking => if (shows(b, 34)) {
             element(b);
-            end -= put(b.ui, style(.text, 12.5), "Waiting for your password …", b.right, mid, .right, null, b.pal.sub) + 12;
+            end -= put(b.ui, style(.text, 13), "Waiting for your password …", b.right, mid, .right, null, b.pal.sub) + 12;
         },
         .on, .missing => {},
     }
@@ -222,7 +222,7 @@ pub fn note(b: anytype, symbol: look.Symbol, words: []const u8, end: f32) void {
     if (shows(b, 34)) {
         element(b);
         look.symbol(b.ui, symbol, b.x, mid, 15, b.pal.sub);
-        _ = put(b.ui, style(.text, 12.5), words, b.x + 23, mid, .left, end - b.x - 23, b.pal.txt);
+        _ = put(b.ui, style(.text, 13), words, b.x + 23, mid, .left, end - b.x - 23, b.pal.txt);
     }
     b.y += 38;
 }

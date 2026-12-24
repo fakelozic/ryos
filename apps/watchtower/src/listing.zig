@@ -27,7 +27,7 @@ pub const Listing = struct {
     /// Goes on where `b` is, down to `bottom`. `end` closes it.
     pub fn begin(b: *page.Body, W: f32, bottom: f32, titles: [4][]const u8) Listing {
         const w = b.right - b.x;
-        const st = style(.medium, 11.5);
+        const st = style(.medium, 12.5);
         const mid = b.y + 15;
         const ends: [3]f32 = .{ b.x + w * 0.59 - 9, b.x + w * 0.81 - 9, b.right - 6 };
         b.element();

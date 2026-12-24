@@ -299,7 +299,7 @@ pub fn view(ui: *zui.Ui, app: *App, pal: *const look.Pal, W: f32, H: f32) void {
         var br: zui.draw.Rect = undefined;
         var button: flow.Touch = .{};
         if (words) |w| {
-            const wide = @ceil(look.wide(ui, style(.medium, 12.5), w)) + 24;
+            const wide = @ceil(look.wide(ui, style(.medium, 13), w)) + 24;
             br = .{ .x = t.ends[2] - wide, .y = mid - 16, .w = wide, .h = 32 };
             if (!rests) button = flow.touch(&t.rows, "service button", id, br);
         }
@@ -308,7 +308,7 @@ pub fn view(ui: *zui.Ui, app: *App, pal: *const look.Pal, W: f32, H: f32) void {
         t.ground(r, "service", id, on.over or button.over);
         if (s.words.len > 0) {
             _ = put(ui, style(.medium, 13), s.name, t.left, r.y + 17, .left, t.room, pal.ink);
-            _ = put(ui, style(.text, 12), s.words, t.left, r.y + 35, .left, t.room, pal.sub);
+            _ = put(ui, style(.text, 13), s.words, t.left, r.y + 35, .left, t.room, pal.sub);
         } else _ = put(ui, style(.medium, 13), s.name, t.left, mid, .left, t.room, pal.ink);
         _ = put(ui, style(.text, 13), if (row.pid == 0) "—" else app.fmt("{d}", .{row.pid}), t.ends[0], mid, .right, null, pal.txt);
         const says = stateOf(app, s, row.pid);

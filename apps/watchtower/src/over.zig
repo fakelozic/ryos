@@ -29,7 +29,7 @@ pub fn view(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
     if (app.menu != null) menu(ui, app, pal, W, H);
     if (app.dialog != null) dialog(ui, app, pal, W, H);
     if (app.note.len > 0) {
-        const st = style(.text, 12.5);
+        const st = style(.text, 13);
         const w = @min(W - 24, @ceil(look.wide(ui, st, app.note)) + 28);
         const r: Rect = .{ .x = @round((W - w) / 2), .y = H - table.foot_height - 50, .w = w, .h = 36 };
         look.element(ui, "note");
@@ -156,7 +156,7 @@ fn menu(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
     look.sheet(ui, pal, r, 10);
     ui.list.pushClip(.{ .x = r.x, .y = r.y + 1, .w = r.w, .h = r.h - 2 }) catch |e| ui.fail(e);
     defer ui.list.popClip() catch |e| ui.fail(e);
-    const st = style(.medium, 12.5);
+    const st = style(.medium, 13);
     var top = r.y + 5 - app.menu_scroll;
     var done: ?Do = null;
     for (l.items, 0..) |line, n| {
@@ -164,7 +164,7 @@ fn menu(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
         defer top += h;
         if (top + h < r.y or top > r.bottom()) continue;
         switch (line) {
-            .head => |w| _ = put(ui, style(.text, 11.5), w, r.x + 15, top + 15, .left, wide - 30, pal.sub),
+            .head => |w| _ = put(ui, style(.text, 12.5), w, r.x + 15, top + 15, .left, wide - 30, pal.sub),
             .rule => look.hair(ui, r.x + 10, top + 5, wide - 20, pal.hair),
             .act => |a| {
                 const lr: Rect = .{ .x = r.x + 5, .y = top + 0.5, .w = wide - 10, .h = 32 };
@@ -337,8 +337,8 @@ fn unlock(ui: *Ui, app: *App, pal: *const Pal, r: Rect) void {
 const Pressure = @import("facts.zig").Pressure;
 
 fn pressure(ui: *Ui, app: *App, pal: *const Pal, x: f32, right: f32, top: f32) void {
-    const st = style(.text, 12.5);
-    const strong = style(.medium, 12.5);
+    const st = style(.text, 13);
+    const strong = style(.medium, 13);
     const w = right - x;
     var y = top + look.wrapped(ui, st, "How often did work have to wait? A busy processor can still have very little waiting.", x, top, w, 19, 2, pal.sub) * 19 + 4;
     const col = [_]f32{ x + w * 0.56, x + w * 0.78, right };
@@ -350,7 +350,7 @@ fn pressure(ui: *Ui, app: *App, pal: *const Pal, x: f32, right: f32, top: f32) v
         look.hair(ui, x, y, w, pal.hair);
         y += 24;
         _ = put(ui, style(.strong, 13), if (part == 0) "Something waited" else "Everything waited", x, y, .left, null, pal.ink);
-        for (col, names) |cx, n| _ = put(ui, style(.text, 11.5), n, cx, y, .right, null, pal.sub);
+        for (col, names) |cx, n| _ = put(ui, style(.text, 12.5), n, cx, y, .right, null, pal.sub);
         y += 27;
         for (some[part..], 0..) |k, i| {
             var b: [24]u8 = undefined;
@@ -374,7 +374,7 @@ fn pressure(ui: *Ui, app: *App, pal: *const Pal, x: f32, right: f32, top: f32) v
         y += 2;
     }
     look.hair(ui, x, y - 4, w, pal.hair);
-    _ = look.wrapped(ui, style(.text, 12), "Choose one to see it in the graph.", x, y + 18, w, 18, 1, pal.sub);
+    _ = look.wrapped(ui, style(.text, 13), "Choose one to see it in the graph.", x, y + 18, w, 18, 1, pal.sub);
 }
 
 const Draw = struct { ui: *Ui, pal: *const Pal, x: f32, right: f32, y: f32 };
@@ -410,13 +410,13 @@ fn users(app: *App, to: ?Draw) usize {
         look.hair(d.ui, d.x, y, d.right - d.x, d.pal.hair);
         const mid = y + 29;
         _ = put(d.ui, style(.strong, 13), u.name, d.x, mid - 9, .left, 200, d.pal.ink);
-        _ = put(d.ui, style(.text, 12), app.fmt("{s}  ·  CPU {s}  ·  Memory {s}", .{ words.many(u.procs, "process", &b[0]), words.amount(.cpu, u.cpu, &b[1]), words.amount(.mem, u.mem, &b[2]) }), d.x, mid + 10, .left, d.right - d.x - 130, d.pal.sub);
+        _ = put(d.ui, style(.text, 13), app.fmt("{s}  ·  CPU {s}  ·  Memory {s}", .{ words.many(u.procs, "process", &b[0]), words.amount(.cpu, u.cpu, &b[1]), words.amount(.mem, u.mem, &b[2]) }), d.x, mid + 10, .left, d.right - d.x - 130, d.pal.sub);
         const w: f32 = 118;
         const r: Rect = .{ .x = d.right - w, .y = mid - 16, .w = w, .h = 32 };
         const h = look.handleN(d.ui, "user", i, r);
         const over = h.hovered or h.held;
         look.box(d.ui, r, .{ .radius = 7, .fill = if (over) d.pal.elev else d.pal.flat, .border = .{ .width = 1, .color = if (over) d.pal.track else d.pal.hair } });
-        _ = put(d.ui, style(.medium, 12.5), "Show processes", r.x + w / 2, mid, .middle, null, if (over) d.pal.ink else d.pal.txt);
+        _ = put(d.ui, style(.medium, 13), "Show processes", r.x + w / 2, mid, .middle, null, if (over) d.pal.ink else d.pal.txt);
         if (look.clicked(d.ui, h, r)) {
             app.dialog = null;
             app.goTo(.activity);
@@ -469,9 +469,9 @@ fn help(ui: *Ui, app: *App, pal: *const Pal, x: f32, right: f32, top: f32) void 
     look.box(ui, .{ .x = x, .y = y, .w = right - x, .h = 24 * terms.len + 14 }, .{ .radius = 7, .fill = pal.fade });
     y += 19;
     for (terms) |t| {
-        _ = put(ui, style(.medium, 12.5), t[0], x + 12, y, .left, null, pal.ink);
-        _ = put(ui, style(.text, 12.5), t[1], x + 130, y, .left, right - x - 142, pal.sub);
+        _ = put(ui, style(.medium, 13), t[0], x + 12, y, .left, null, pal.ink);
+        _ = put(ui, style(.text, 13), t[1], x + 130, y, .left, right - x - 142, pal.sub);
         y += 24;
     }
-    _ = put(ui, style(.text, 12), "Also gpu, disk, read, write, down, up, threads, swap, files, pid, cmd.", x, y + 12, .left, right - x, pal.sub);
+    _ = put(ui, style(.text, 13), "Also gpu, disk, read, write, down, up, threads, swap, files, pid, cmd.", x, y + 12, .left, right - x, pal.sub);
 }

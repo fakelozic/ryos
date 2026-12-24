@@ -48,7 +48,8 @@ pub const Kind = enum {
     }
 };
 
-pub const App = struct { id: u64, name: []const u8, icon: []const u8, kind: Kind, v: Values, parts: u32 };
+/// `of`: only a part of that one's memory (`Kind.bare`), said in `words`; 0 for all others.
+pub const App = struct { id: u64, name: []const u8, icon: []const u8, kind: Kind, v: Values, parts: u32, of: u64 = 0, words: []const u8 = "" };
 
 pub const Proc = struct {
     id: u64,
@@ -137,6 +138,8 @@ pub const Options = struct {
     proc: []const u8 = "/proc",
     sys: []const u8 = "/sys",
     udev: []const u8 = "/run/udev",
+    /// Where files may lie in memory.
+    in_memory: []const []const u8 = &.{ "/tmp", "/dev/shm" },
     home: []const u8 = "/",
     folders: names.Folders,
     gpu: bool = true,
@@ -168,6 +171,12 @@ pub const Sampler = struct {
     machine: Machine = .{},
     /// GB that zswap takes; what zram takes its own files say.
     squeezed_gb: f32 = 0,
+    /// GB the kernel has for itself, and GB of files that can't be let go.
+    kernel_gb: f32 = 0,
+    files_gb: f32 = 0,
+    /// GB of files that lie in memory, and GB of all shared memory that isn't squeezed: files too.
+    temporary: f32 = 0,
+    shared_gb: f32 = 0,
     sockets: net.Sockets,
     /// Reads other users' processes, once the person has given their password.
     keeper: Keeper,
@@ -226,6 +235,8 @@ pub const Sampler = struct {
         moving: bool = false,
         mem: f32 = 0,
         rss: f32 = nan,
+        /// GB of it that Linux moved out or made smaller.
+        swap: f32 = 0,
         born: u64,
         round: u64,
     };
@@ -327,6 +338,10 @@ pub const Sampler = struct {
             out.fact(.mem).* = gbOf(all -| field(t, "MemAvailable:"));
             out.fact(.swap).* = gbOf(field(t, "SwapTotal:") -| field(t, "SwapFree:"));
             s.squeezed_gb = gbOf(field(t, "Zswap:"));
+            s.kernel_gb = gbOf(field(t, "SUnreclaim:") +| field(t, "KernelStack:") +| field(t, "PageTables:") +| field(t, "VmallocUsed:") +| field(t, "Percpu:"));
+            const could = field(t, "MemFree:") +| field(t, "Buffers:") +| (field(t, "Cached:") -| field(t, "Shmem:")) +| field(t, "SReclaimable:");
+            s.shared_gb = gbOf(field(t, "Shmem:"));
+            s.files_gb = gbOf(could -| field(t, "MemAvailable:"));
         }
         if (try s.whole("{s}/diskstats", .{s.options.proc})) |t| {
             const n = try s.diskTotal(t);
@@ -702,6 +717,10 @@ pub const Sampler = struct {
         // One that did nothing needs its memory and files looked at only now and then: most don't. One can
         // write a lot in less processor time than Linux counts, so not one that did just now.
         const idle = st.ticks == p.ticks and !new and !p.moving and (s.round + pid) % 5 != 0;
+        // It changes slowly.
+        if (new or (s.round + pid) % 5 == 0) if (slurp(buf, "{s}/{d}/status", .{ proc, pid })) |t| {
+            p.swap = gbOf(field(t, "VmSwap:"));
+        };
         p.ticks = st.ticks;
         v[@backingInt(Part.threads)] = @floatFromInt(st.threads);
         var extra: Extra = .{};
@@ -931,6 +950,17 @@ pub const Sampler = struct {
             // The services' memory is what theirs add up to: what is left is no service's.
             if (p.app == background) services += zero(p.v[m.mem]);
         }
+        const swapped = try a.alloc(f32, list.len);
+        @memset(swapped, 0);
+        // Asked of the processes: a unit's own number has the files it left in /tmp in it.
+        var seen = s.procs.valueIterator();
+        while (seen.next()) |p| if (p.round == s.round) {
+            swapped[if (s.units.get(p.unit)) |u| u.app else background] += p.swap;
+        };
+        if (s.round % 5 == 1) {
+            s.temporary = 0;
+            for (s.options.in_memory) |p| s.temporary += facts.inMemory(p);
+        }
         var gone: std.ArrayList([]const u8) = .empty;
         var it = s.units.iterator();
         while (it.next()) |e| {
@@ -988,6 +1018,7 @@ pub const Sampler = struct {
         back.v[m.mem] = @min(services, left_over);
         list[squeezed].v[m.mem] = @min(s.squeezedGb(), left_over - back.v[m.mem]);
         list[linux_own].v[m.mem] = left_over - back.v[m.mem] - list[squeezed].v[m.mem];
+        const kids = try s.within(a, list, swapped, zero(out.fact(.swap).*));
         // Apps that are closed have nothing to say.
         var n: u32 = 0;
         const place = try a.alloc(u32, list.len);
@@ -1002,7 +1033,49 @@ pub const Sampler = struct {
             n += 1;
         }
         for (out.procs) |*p| p.app = place[p.app];
-        out.apps = list[0..n];
+        out.apps = try std.mem.concat(a, App, &.{ list[0..n], kids });
+    }
+
+    /// What is in the memory that is no app's: whose it was before Linux made it smaller, and what
+    /// Linux has it for. Each adds up to the whole.
+    fn within(s: *const Sampler, a: std.mem.Allocator, list: []const App, swapped: []const f32, all: f32) error{OutOfMemory}![]App {
+        var kids: std.ArrayList(App) = .empty;
+        const mem = @backingInt(Part.mem);
+        // Not worth a row.
+        const least = 0.005;
+        const small = &list[squeezed];
+        var left = small.v[mem];
+        if (left > 0 and all > 0) {
+            // Linux says how much it was before; what it takes now, only of all together.
+            const now = left / all;
+            for (list, swapped) |*l, was| {
+                const v = @min(left, was * now);
+                if (v < least) continue;
+                left -= v;
+                try kids.append(a, part(small, l.id, try a.dupe(u8, l.name), "Its squeezed part", v));
+            }
+            const files = @min(left, @max(0, s.temporary - s.shared_gb) * now);
+            if (files >= least) {
+                left -= files;
+                try kids.append(a, part(small, 1, "Files in /tmp", "Kept in memory until the PC restarts", files));
+            }
+            if (kids.items.len > 0 and left >= least) try kids.append(a, part(small, 2, "Others", "Small ones, and what has closed", left));
+        }
+        const linux_ = &list[linux_own];
+        left = linux_.v[mem];
+        const kernel = @min(left, s.kernel_gb);
+        const files = @min(left - kernel, s.files_gb);
+        if (kernel >= least) {
+            for ([_][]const u8{ "Kernel", "Files in use", "Drivers and others" }, [_][]const u8{ "Linux’s own", "Programs and files that must stay in memory", "Mostly the graphics card’s" }, [_]f32{ kernel, files, left - kernel - files }, 3..) |name, words, v, i| {
+                if (v >= least) try kids.append(a, part(linux_, i, name, words, v));
+            }
+        }
+        return kids.items;
+    }
+    fn part(of: *const App, id: u64, name: []const u8, words: []const u8, gb: f32) App {
+        var v: Values = @splat(0);
+        v[@backingInt(Part.mem)] = gb;
+        return .{ .id = app_bit | std.hash.Wyhash.hash(of.id, std.mem.asBytes(&id)), .name = name, .icon = "", .kind = of.kind, .v = v, .parts = 0, .of = of.id, .words = words };
     }
 
     /// GB that the memory which Linux made smaller still takes.
@@ -1309,13 +1382,15 @@ test "apps from their units, the rest as background work, and what a second used
     try f.put("applications/org.example.Notes.desktop", "[Desktop Entry]\nName=Notes\nIcon=notes\n");
     try f.put("applications/notes-beta.desktop", "[Desktop Entry]\nName=Notes (Beta)\nIcon=notes\nNoDisplay=true\n");
     try f.put("applications/helper.desktop", "[Desktop Entry]\nName=Helper\nNoDisplay=true\n");
-    try f.put("proc/meminfo", "MemTotal:       16777216 kB\nMemFree: 1 kB\nMemAvailable:   10485760 kB\nZswap: 262144 kB\n");
+    try f.put("proc/meminfo", "MemTotal:       16777216 kB\nMemFree: 1048576 kB\nMemAvailable:   10485760 kB\nBuffers: 0 kB\nCached: 9961472 kB\nSwapCached: 5 kB\nShmem: 0 kB\nSUnreclaim: 524288 kB\nZswap: 262144 kB\nSwapTotal: 8388608 kB\nSwapFree: 5242880 kB\n");
+    // A third of its size now: of the 1.5 GB of Notes a half is left.
     // Before, after, and all it takes.
     try f.put("sys/block/zram0/mm_stat", " 3221225472 536870912 805306368 0 805306368 0 0 0 0\n");
     try f.put("proc/net/dev", "Inter-|\n face |\n  lo: 99999999 0 0 0 0 0 0 0 99999999 0\neth0: 1000000 0 0 0 0 0 0 0 0 0\n");
     try f.whole(0, 0);
     try f.proc(10, "notes", 1, 0, 100, notes);
     try f.proc(11, "a) S (b", 10, 0, 100, notes);
+    try f.put("proc/11/status", "Uid:\t0\t0\t0\t0\nVmSwap:\t 1572864 kB\n");
     try f.proc(12, "notes-beta", 1, 0, 100, beta);
     try f.proc(13, "helper", 1, 0, 100, helper);
     try f.proc(14, "plasmashell", 1, 0, 100, shell);
@@ -1325,7 +1400,7 @@ test "apps from their units, the rest as background work, and what a second used
     const folder = try sys.Path.join(&.{ f.root.slice(), "applications" });
     const proc = try sys.Path.join(&.{ f.root.slice(), "proc" });
     const sys_ = try sys.Path.join(&.{ f.root.slice(), "sys" });
-    var s: Sampler = try .init(testing.allocator, .{ .proc = proc.slice(), .sys = sys_.slice(), .folders = .{ .dirs = &.{folder.slice()} }, .gpu = false, .net = false, .hold = false, .udev = "/nowhere" });
+    var s: Sampler = try .init(testing.allocator, .{ .proc = proc.slice(), .sys = sys_.slice(), .folders = .{ .dirs = &.{folder.slice()} }, .gpu = false, .net = false, .hold = false, .udev = "/nowhere", .in_memory = &.{} });
     defer s.deinit();
     var out: Sample = .{ .arena = .init(testing.allocator) };
     defer out.arena.deinit();
@@ -1345,7 +1420,8 @@ test "apps from their units, the rest as background work, and what a second used
     try testing.expectApproxEqAbs(@as(f32, 10.24), out.facts[3], 0.01);
     try testing.expectApproxEqAbs(@as(f32, 1.5), out.facts[4], 0.01);
     try testing.expectApproxEqAbs(@as(f32, 1), out.fact(.down).*, 0.01);
-    try testing.expectEqual(@as(usize, 5), out.apps.len);
+    // Two are parts of the memory made smaller, three of Linux's.
+    try testing.expectEqual(@as(usize, 5 + 2 + 3), out.apps.len);
     const back = out.apps[1];
     const app = out.apps[4];
     try testing.expectEqualStrings("Desktop", out.apps[0].name);
@@ -1362,8 +1438,21 @@ test "apps from their units, the rest as background work, and what a second used
     try testing.expectEqualStrings("Compressed memory", out.apps[2].name);
     try testing.expectApproxEqAbs(@as(f32, 1), out.apps[2].v[1], 0.001);
     var all: f32 = 0;
-    for (out.apps) |x| all += x.v[1];
+    for (out.apps) |x| if (x.of == 0) {
+        all += x.v[1];
+        if (!x.kind.bare()) continue;
+        var parts: f32 = 0;
+        for (out.apps) |y| if (y.of == x.id) {
+            parts += y.v[1];
+        };
+        try testing.expectApproxEqAbs(x.v[1], parts, 0.001);
+    };
     try testing.expectApproxEqAbs(out.facts[1], all, 0.001);
+    try testing.expectEqualStrings("Notes", out.apps[5].name);
+    try testing.expectApproxEqAbs(@as(f32, 0.5), out.apps[5].v[1], 0.001);
+    try testing.expectEqualStrings("Kernel", out.apps[7].name);
+    try testing.expectApproxEqAbs(@as(f32, 0.5), out.apps[7].v[1], 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 0.5), out.apps[8].v[1], 0.001);
     for (out.procs) |p| {
         if (p.pid == 10) try testing.expectApproxEqAbs(@as(f32, 5), p.v[0], 0.01);
         if (p.pid == 11) try testing.expectEqualStrings("a) S (b", p.name);
@@ -1400,7 +1489,7 @@ const Pc = struct {
         try f.unit(notes, 1_000_000, 1 << 30, 0);
         for (&p.paths, [_][]const u8{ "applications", "proc", "sys" }) |*o, n| o.* = try .join(&.{ f.root.slice(), n });
         p.folders = .{p.paths[0].slice()};
-        p.s = try .init(testing.allocator, .{ .proc = p.paths[1].slice(), .sys = p.paths[2].slice(), .folders = .{ .dirs = &p.folders }, .gpu = false, .net = false, .hold = false, .udev = "/nowhere" });
+        p.s = try .init(testing.allocator, .{ .proc = p.paths[1].slice(), .sys = p.paths[2].slice(), .folders = .{ .dirs = &p.folders }, .gpu = false, .net = false, .hold = false, .udev = "/nowhere", .in_memory = &.{} });
         p.s.me = 0; // as "Uid:" says when there is no such file
     }
     fn end(p: *Pc) void {
