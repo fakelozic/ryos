@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>Notes</title>
+  <defs>
+    <linearGradient id="a" gradientUnits="userSpaceOnUse" x1="0" y1="4" x2="0" y2="60"><stop offset="0" stop-color="#d2f7ac"/><stop offset="0.018" stop-color="#d2f7ac"/><stop offset="0.019" stop-color="#9cdc78"/><stop offset="0.5" stop-color="#4fae62"/><stop offset="0.964" stop-color="#21805a"/><stop offset="0.966" stop-color="#0f5743"/><stop offset="1" stop-color="#0f5743"/></linearGradient>
+    <linearGradient id="b" gradientUnits="userSpaceOnUse" x1="7" y1="0" x2="17" y2="0"><stop offset="0" stop-color="#125a43"/><stop offset="1" stop-color="#258257"/></linearGradient>
+    <linearGradient id="c" gradientUnits="userSpaceOnUse" x1="0" y1="4" x2="0" y2="16"><stop offset="0" stop-color="#ff8a52"/><stop offset="1" stop-color="#ee4b36"/></linearGradient>
+  </defs>
+  <path fill="url(#a)" d="M15.5 4H48.5C54.102 4 57 6.899 57 12.5V51.5C57 57.102 54.102 60 48.5 60H15.5C9.899 60 7 57.102 7 51.5V12.5C7 6.899 9.899 4 15.5 4Z"/>
+  <path fill="url(#b)" d="M17 4V58H15.5Q7 58 7 49.5V12.5Q7 4 15.5 4Z"/>
+  <path fill="#0f5743" opacity="0.4" d="M17 4H18V58H17Z"/>
+  <path fill="#c9ba94" d="M24 8H49C50.977 8 52 9.023 52 11V50C52 51.977 50.977 53 49 53H24C22.023 53 21 51.977 21 50V11C21 9.023 22.023 8 24 8Z"/>
+  <path fill="#fffaf0" d="M24 8H49C50.977 8 52 9.023 52 11V49C52 50.977 50.977 52 49 52H24C22.023 52 21 50.977 21 49V11C21 9.023 22.023 8 24 8Z"/>
+  <path fill="#ea6a20" d="M27 12H29V22H27Z"/>
+  <path fill="#ea6a20" d="M25 14H35V16H25Z"/>
+  <path fill="#ea6a20" d="M31 12H33V22H31Z"/>
+  <path fill="#ea6a20" d="M25 18H35V20H25Z"/>
+  <path fill="#35443f" d="M38 16H47C47.659 16 48 16.341 48 17V17C48 17.659 47.659 18 47 18H38C37.341 18 37 17.659 37 17V17C37 16.341 37.341 16 38 16Z"/>
+  <path fill="#8fa396" d="M26 26H47C47.659 26 48 26.341 48 27V27C48 27.659 47.659 28 47 28H26C25.341 28 25 27.659 25 27V27C25 26.341 25.341 26 26 26Z"/>
+  <path fill="#8fa396" d="M26 31H43C43.659 31 44 31.341 44 32V32C44 32.659 43.659 33 43 33H26C25.341 33 25 32.659 25 32V32C25 31.341 25.341 31 26 31Z"/>
+  <path fill="#8fa396" d="M26 36H45C45.659 36 46 36.341 46 37V37C46 37.659 45.659 38 45 38H26C25.341 38 25 37.659 25 37V37C25 36.341 25.341 36 26 36Z"/>
+  <path fill="#8fa396" d="M26 41H47C47.659 41 48 41.341 48 42V42C48 42.659 47.659 43 47 43H26C25.341 43 25 42.659 25 42V42C25 41.341 25.341 41 26 41Z"/>
+  <path fill="#8fa396" d="M26 46H33C33.659 46 34 46.341 34 47V47C34 47.659 33.659 48 33 48H26C25.341 48 25 47.659 25 47V47C25 46.341 25.341 46 26 46Z"/>
+  <path fill="#ffa726" d="M36.5 44H39.5C39.83 44 40 44.17 40 44.5V49.5C40 49.83 39.83 50 39.5 50H36.5C36.17 50 36 49.83 36 49.5V44.5C36 44.17 36.17 44 36.5 44Z"/>
+  <path fill="url(#c)" d="M43 4H49V16L46 13L43 16Z"/>
+</svg>

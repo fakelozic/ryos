@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <title>Search</title>
+  <defs>
+    <linearGradient id="a" gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="30"><stop offset="0" stop-color="#17174a"/><stop offset="0.5" stop-color="#363db8"/><stop offset="1" stop-color="#7a62f6"/></linearGradient>
+    <linearGradient id="b" gradientUnits="userSpaceOnUse" x1="0" y1="20" x2="0" y2="30"><stop offset="0" stop-color="#4a68f8"/><stop offset="1" stop-color="#1b2390"/></linearGradient>
+    <linearGradient id="c" gradientUnits="userSpaceOnUse" x1="0" y1="7" x2="0" y2="21"><stop offset="0" stop-color="#ffe88f"/><stop offset="0.4" stop-color="#ffad47"/><stop offset="1" stop-color="#f9552c"/></linearGradient>
+    <linearGradient id="d" gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="30"><stop offset="0" stop-color="#ffffff"/></linearGradient>
+  </defs>
+  <path fill="url(#a)" d="M9 2H23C27.613 2 30 4.387 30 9V23C30 27.613 27.613 30 23 30H9C4.387 30 2 27.613 2 23V9C2 4.387 4.387 2 9 2Z"/>
+  <path fill="url(#b)" d="M2 25Q9 20 17 23T30 22V23Q30 30 23 30H9Q2 30 2 23Z"/>
+  <path fill="none" stroke="#141036" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" opacity="0.45" d="M19.600 19.600L24 24"/>
+  <circle cx="14" cy="14" r="7" fill="url(#c)"/>
+  <circle cx="14" cy="14" r="7" fill="none" stroke="#f4f6ff" stroke-width="2"/>
+  <path fill="none" stroke="#f4f6ff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" d="M19.600 19.600L24 24"/>
+  <path fill="none" stroke="#fff" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.85" d="M10.500 13Q11 10.800 13 10.400"/>
+  <path fill="url(#d)" fill-rule="evenodd" fill-opacity="0.18" d="M9 2H23C27.613 2 30 4.387 30 9V23C30 27.613 27.613 30 23 30H9C4.387 30 2 27.613 2 23V9C2 4.387 4.387 2 9 2ZM9 3H23C26.954 3 29 5.046 29 9V23C29 26.954 26.954 29 23 29H9C5.046 29 3 26.954 3 23V9C3 5.046 5.046 3 9 3Z"/>
+</svg>

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="-1 -1 24 24">
+  <title>Search</title>
+  <defs>
+    <linearGradient id="a" gradientUnits="userSpaceOnUse" x1="0" y1="1" x2="0" y2="21"><stop offset="0" stop-color="#1a1a52"/><stop offset="0.5" stop-color="#363db8"/><stop offset="1" stop-color="#6a5af0"/></linearGradient>
+    <linearGradient id="b" gradientUnits="userSpaceOnUse" x1="0" y1="5" x2="0" y2="15"><stop offset="0" stop-color="#ffe88f"/><stop offset="0.4" stop-color="#ffad47"/><stop offset="1" stop-color="#f9552c"/></linearGradient>
+    <linearGradient id="c" gradientUnits="userSpaceOnUse" x1="0" y1="1" x2="0" y2="21"><stop offset="0" stop-color="#ffffff"/></linearGradient>
+  </defs>
+  <path fill="url(#a)" d="M6 1H16C19.295 1 21 2.705 21 6V16C21 19.295 19.295 21 16 21H6C2.705 21 1 19.295 1 16V6C1 2.705 2.705 1 6 1Z"/>
+  <circle cx="10" cy="10" r="5" fill="url(#b)"/>
+  <circle cx="10" cy="10" r="5" fill="none" stroke="#f4f6ff" stroke-width="2"/>
+  <path fill="none" stroke="#f4f6ff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" d="M14.200 14.200L17 17"/>
+  <path fill="url(#c)" fill-rule="evenodd" fill-opacity="0.12" d="M6 1H16C19.295 1 21 2.705 21 6V16C21 19.295 19.295 21 16 21H6C2.705 21 1 19.295 1 16V6C1 2.705 2.705 1 6 1ZM6 2H16C18.636 2 20 3.364 20 6V16C20 18.636 18.636 20 16 20H6C3.364 20 2 18.636 2 16V6C2 3.364 3.364 2 6 2Z"/>
+</svg>

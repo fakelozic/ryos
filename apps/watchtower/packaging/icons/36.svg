@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
+  <title>Watchtower</title>
+  <defs>
+    <linearGradient id="a" gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="34"><stop offset="0" stop-color="#16163f"/><stop offset="0.5" stop-color="#444ada"/><stop offset="0.9" stop-color="#ad74ff"/></linearGradient>
+    <linearGradient id="b" gradientUnits="userSpaceOnUse" x1="0" y1="4.781" x2="0" y2="30.094"><stop offset="0" stop-color="#fff49f"/><stop offset="0.122" stop-color="#ffb349"/><stop offset="0.567" stop-color="#ff6225"/><stop offset="1" stop-color="#ec2856"/></linearGradient>
+    <linearGradient id="c" gradientUnits="userSpaceOnUse" x1="0" y1="19.688" x2="0" y2="34"><stop offset="0" stop-color="#617fff"/><stop offset="0.491" stop-color="#2a41e6"/><stop offset="1" stop-color="#161d75"/></linearGradient>
+    <linearGradient id="d" gradientUnits="userSpaceOnUse" x1="0" y1="12" x2="0" y2="16"><stop offset="0" stop-color="#fffbe1"/><stop offset="1" stop-color="#ffbc44"/></linearGradient>
+    <linearGradient id="e" gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="34"><stop offset="0" stop-color="#ffffff"/></linearGradient>
+  </defs>
+  <path fill="url(#a)" d="M10 2H26C31.272 2 34 4.728 34 10V26C34 31.272 31.272 34 26 34H10C4.728 34 2 31.272 2 26V10C2 4.728 4.728 2 10 2Z"/>
+  <circle cx="18" cy="17" r="12.656" fill="url(#b)"/>
+  <path fill="#37349c" d="M2 19.406L5.906 17.156L12.938 23.062L18 24.75L23.906 21.938L32.062 16.312L34 17.719V26C34 31.272 31.272 34 26 34H10C4.728 34 2 31.272 2 26Z"/>
+  <path fill="url(#c)" d="M2 20.812L5.906 19.688L17.156 27L26.156 23.625L34 19.688V26C34 31.272 31.272 34 26 34H10C4.728 34 2 31.272 2 26Z"/>
+  <path fill="#101333" d="M17 5H19V9H17Z"/>
+  <path fill="#101333" d="M17 7H19L27 11V12H9V11Z"/>
+  <path fill="#101333" d="M11 12H25V16H11Z"/>
+  <path fill="#101333" d="M9 16H27V17L25 19H11L9 17Z"/>
+  <path fill="#101333" d="M12 19H14L12 29H10ZM24 19H22L24 29H26Z"/>
+  <path fill="none" stroke="#101333" stroke-width="1.266" stroke-linecap="round" stroke-linejoin="round" d="M13 19L23 26.438M23 19L13 26.438"/>
+  <path fill="url(#d)" d="M12 12H15V16H12Z"/>
+  <path fill="url(#d)" d="M16 12H20V16H16Z"/>
+  <path fill="url(#d)" d="M21 12H24V16H21Z"/>
+  <path fill="#101333" d="M2 24H6V27H10V26H15V30H20V26H25V24H29V21H34V26C34 31.272 31.272 34 26 34H10C4.728 34 2 31.272 2 26Z"/>
+  <path fill="#729aff" d="M2 24H6V25H2Z"/>
+  <path fill="#729aff" d="M5 24H6V28H5Z"/>
+  <path fill="#729aff" d="M6 27H10V28H6Z"/>
+  <path fill="#e6f5ff" d="M10 26H11V28H10Z"/>
+  <path fill="#e6f5ff" d="M10 26H15V27H10Z"/>
+  <path fill="#e6f5ff" d="M14 26H15V31H14Z"/>
+  <path fill="#e6f5ff" d="M15 30H20V31H15Z"/>
+  <path fill="#e6f5ff" d="M20 26H21V31H20Z"/>
+  <path fill="#e6f5ff" d="M20 26H25V27H20Z"/>
+  <path fill="#e6f5ff" d="M25 24H26V27H25Z"/>
+  <path fill="#e6f5ff" d="M25 24H29V25H25Z"/>
+  <path fill="#e6f5ff" d="M29 21H30V25H29Z"/>
+  <path fill="#e6f5ff" d="M29 21H34V22H29Z"/>
+  <circle cx="32" cy="21.5" r="1.5" fill="#ff943e"/>
+  <path fill="#c2d7ff" d="M7 7H8V8H7Z"/>
+  <path fill="#c2d7ff" d="M7 7H8V8H7Z"/>
+  <path fill="#c2d7ff" d="M28 6H29V7H28Z"/>
+  <path fill="url(#e)" fill-rule="evenodd" fill-opacity="0.18" d="M10 2H26C31.272 2 34 4.728 34 10V26C34 31.272 31.272 34 26 34H10C4.728 34 2 31.272 2 26V10C2 4.728 4.728 2 10 2ZM10 3H26C30.613 3 33 5.387 33 10V26C33 30.613 30.613 33 26 33H10C5.387 33 3 30.613 3 26V10C3 5.387 5.387 3 10 3Z"/>
+</svg>

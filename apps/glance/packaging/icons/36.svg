@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
+  <title>Pictures</title>
+  <defs>
+    <linearGradient id="a" gradientUnits="userSpaceOnUse" x1="0" y1="3" x2="0" y2="29"><stop offset="0" stop-color="#d6cfff"/><stop offset="0.038" stop-color="#d6cfff"/><stop offset="0.04" stop-color="#b9aeff"/><stop offset="1" stop-color="#5752c8"/></linearGradient>
+    <linearGradient id="b" gradientUnits="userSpaceOnUse" x1="0" y1="5" x2="0" y2="33"><stop offset="0" stop-color="#ffffff"/><stop offset="0.964" stop-color="#f4ecf3"/><stop offset="0.966" stop-color="#a997bf"/><stop offset="1" stop-color="#a997bf"/></linearGradient>
+    <linearGradient id="c" gradientUnits="userSpaceOnUse" x1="0" y1="7" x2="0" y2="30"><stop offset="0" stop-color="#a34bce"/><stop offset="0.34" stop-color="#fc648c"/><stop offset="0.67" stop-color="#ffad6b"/><stop offset="1" stop-color="#ffe68c"/></linearGradient>
+    <linearGradient id="d" gradientUnits="userSpaceOnUse" x1="0" y1="13.9" x2="0" y2="30"><stop offset="0" stop-color="#6253ce"/><stop offset="1" stop-color="#302176"/></linearGradient>
+    <linearGradient id="e" gradientUnits="userSpaceOnUse" x1="0" y1="20.8" x2="0" y2="30"><stop offset="0" stop-color="#5a43b8"/><stop offset="1" stop-color="#211e61"/></linearGradient>
+  </defs>
+  <g transform="rotate(8 19.406 16.312)">
+  <path fill="url(#a)" d="M11.219 3H28.781C31.561 3 33 4.439 33 7.219V24.781C33 27.561 31.561 29 28.781 29H11.219C8.439 29 7 27.561 7 24.781V7.219C7 4.439 8.439 3 11.219 3Z"/>
+  </g>
+  <path fill="url(#b)" d="M6.938 5H26.062C28.657 5 30 6.343 30 8.938V29.062C30 31.657 28.657 33 26.062 33H6.938C4.343 33 3 31.657 3 29.062V8.938C3 6.343 4.343 5 6.938 5Z"/>
+  <path fill="#5a4680" fill-rule="evenodd" fill-opacity="0.2" d="M6.938 5H26.062C28.657 5 30 6.343 30 8.938V29.062C30 31.657 28.657 33 26.062 33H6.938C4.343 33 3 31.657 3 29.062V8.938C3 6.343 4.343 5 6.938 5ZM6.938 6H26.062C27.998 6 29 7.002 29 8.938V29.062C29 30.998 27.998 32 26.062 32H6.938C5.002 32 4 30.998 4 29.062V8.938C4 7.002 5.002 6 6.938 6Z"/>
+  <path fill="url(#c)" d="M7.25 7H25.75C27.233 7 28 7.767 28 9.25V27.75C28 29.233 27.233 30 25.75 30H7.25C5.767 30 5 29.233 5 27.75V9.25C5 7.767 5.767 7 7.25 7Z"/>
+  <circle cx="21.1" cy="14.36" r="4.641" fill="#fff3b8"/>
+  <path fill="#b65bba" d="M5 21.26L7.99 18.04L12.13 22.18L16.5 19.88L18.34 21.03L22.94 17.12L24.55 18.27L28 15.28V27.75Q28 30 25.75 30H7.25Q5 30 5 27.75Z"/>
+  <path fill="url(#d)" d="M5 24.94L13.05 14.82Q13.51 14.13 14.2 14.82L18.11 20.11L19.72 20.8L28 29.54V27.75Q28 30 25.75 30H7.25Q5 30 5 27.75Z"/>
+  <path fill="#c26fd8" d="M13.625 14.475L18.11 20.11L19.72 20.8L25.01 27.24L17.65 22.41L14.66 19.19Z"/>
+  <path fill="#fff1e0" d="M9.6 18.96L13.05 14.82Q13.51 14.13 14.2 14.82L17.65 19.65L14.89 18.27L14.2 19.19L13.05 17.12L11.44 18.73Z"/>
+  <path fill="url(#e)" d="M5 22.41L8.91 23.79L13.05 26.09L16.04 26.78L20.87 25.17L24.78 22.41L28 21.49V27.75Q28 30 25.75 30H7.25Q5 30 5 27.75Z"/>
+</svg>

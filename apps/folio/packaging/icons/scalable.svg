@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40">
+  <title>Notes</title>
+  <defs>
+    <linearGradient id="a" gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="38"><stop offset="0" stop-color="#d2f7ac"/><stop offset="0.028" stop-color="#d2f7ac"/><stop offset="0.029" stop-color="#9cdc78"/><stop offset="0.5" stop-color="#4fae62"/><stop offset="0.944" stop-color="#21805a"/><stop offset="0.946" stop-color="#0f5743"/><stop offset="1" stop-color="#0f5743"/></linearGradient>
+    <linearGradient id="b" gradientUnits="userSpaceOnUse" x1="4" y1="0" x2="10" y2="0"><stop offset="0" stop-color="#125a43"/><stop offset="1" stop-color="#258257"/></linearGradient>
+    <linearGradient id="c" gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="10"><stop offset="0" stop-color="#ff8a52"/><stop offset="1" stop-color="#ee4b36"/></linearGradient>
+  </defs>
+  <path fill="url(#a)" d="M9.312 2H30.688C34.188 2 36 3.812 36 7.312V32.688C36 36.188 34.188 38 30.688 38H9.312C5.812 38 4 36.188 4 32.688V7.312C4 3.812 5.812 2 9.312 2Z"/>
+  <path fill="url(#b)" d="M10 2V36H9.312Q4 36 4 30.688V7.312Q4 2 9.312 2Z"/>
+  <path fill="#0f5743" opacity="0.4" d="M10 2H11V36H10Z"/>
+  <path fill="#c9ba94" d="M13.875 5H31.125C32.361 5 33 5.639 33 6.875V31.125C33 32.361 32.361 33 31.125 33H13.875C12.639 33 12 32.361 12 31.125V6.875C12 5.639 12.639 5 13.875 5Z"/>
+  <path fill="#fffaf0" d="M13.875 5H31.125C32.361 5 33 5.639 33 6.875V30.125C33 31.361 32.361 32 31.125 32H13.875C12.639 32 12 31.361 12 30.125V6.875C12 5.639 12.639 5 13.875 5Z"/>
+  <path fill="#ea6a20" d="M15 8h1v1h-1zM18 8h1v1h-1zM14 9h6v1h-6zM15 10h1v1h-1zM18 10h1v1h-1zM15 11h1v1h-1zM18 11h1v1h-1zM14 12h6v1h-6zM15 13h1v1h-1zM18 13h1v1h-1z"/>
+  <path fill="#8fa396" d="M15 16H30C30.659 16 31 16.341 31 17V17C31 17.659 30.659 18 30 18H15C14.341 18 14 17.659 14 17V17C14 16.341 14.341 16 15 16Z"/>
+  <path fill="#8fa396" d="M15 20H27C27.659 20 28 20.341 28 21V21C28 21.659 27.659 22 27 22H15C14.341 22 14 21.659 14 21V21C14 20.341 14.341 20 15 20Z"/>
+  <path fill="#8fa396" d="M15 24H29C29.659 24 30 24.341 30 25V25C30 25.659 29.659 26 29 26H15C14.341 26 14 25.659 14 25V25C14 24.341 14.341 24 15 24Z"/>
+  <path fill="#8fa396" d="M15 28H20C20.659 28 21 28.341 21 29V29C21 29.659 20.659 30 20 30H15C14.341 30 14 29.659 14 29V29C14 28.341 14.341 28 15 28Z"/>
+  <path fill="#ffa726" d="M23.5 27H24.5C24.829 27 25 27.171 25 27.5V30.5C25 30.829 24.829 31 24.5 31H23.5C23.171 31 23 30.829 23 30.5V27.5C23 27.171 23.171 27 23.5 27Z"/>
+  <path fill="url(#c)" d="M27 2H31V10L29 8L27 10Z"/>
+</svg>

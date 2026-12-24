@@ -13,9 +13,8 @@ icons=$data/icons/hicolor
 icon=$icons/scalable/apps/watchtower.svg
 recorder=watchtower-recorder.service  # the app writes it: src/keeping.zig
 services=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
-small_sizes="16 22 24"  # these get a simpler drawing: the panel, menus and title bars
 
-small_icon() { echo "$icons/$1x$1/apps/watchtower.svg"; }
+sized_icon() { echo "$icons/$1x$1/apps/watchtower.svg"; }
 
 refresh() {
   # An existing GTK cache hides new icons until it is rebuilt.
@@ -45,7 +44,7 @@ case ${1-} in
     systemctl --user daemon-reload || true
   fi
   rm -f "$bin" "$entry" "$icon"
-  for size in $small_sizes 32; do rm -f "$(small_icon "$size")"; done
+  for size in 16 22 24 32 36 48 64 96 128 256; do rm -f "$(sized_icon "$size")"; done
   refresh
   echo "Removed watchtower. Its kept icons in ~/.cache/watchtower are left."
   exit 0 ;;
@@ -80,9 +79,9 @@ put() {
   mv -f "$3.new" "$3"
 }
 put 755 "$built" "$bin"
-put 644 packaging/watchtower.svg "$icon"
-rm -f "$(small_icon 32)"  # the first version had one
-for size in $small_sizes; do put 644 packaging/watchtower-small.svg "$(small_icon "$size")"; done
+put 644 packaging/icons/scalable.svg "$icon"
+for size in 16 22 24 32 36 48 64; do put 644 "packaging/icons/$size.svg" "$(sized_icon "$size")"; done  # each on its own pixels
+for size in 96 128 256; do put 644 packaging/watchtower.svg "$(sized_icon "$size")"; done
 put 644 "$stage/watchtower.desktop" "$entry"
 refresh
 if command -v systemctl > /dev/null && systemctl --user --quiet is-active "$recorder"; then

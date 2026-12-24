@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <title>Calculator</title>
+  <defs>
+    <linearGradient id="a" gradientUnits="userSpaceOnUse" x1="0" y1="1" x2="0" y2="15"><stop offset="0" stop-color="#cbfff3"/><stop offset="0.071" stop-color="#cbfff3"/><stop offset="0.073" stop-color="#7eeede"/><stop offset="0.5" stop-color="#41cfc7"/><stop offset="0.929" stop-color="#1ba3b0"/><stop offset="0.93" stop-color="#086579"/><stop offset="1" stop-color="#086579"/></linearGradient>
+  </defs>
+  <path fill="url(#a)" d="M4.5 1H11.5C13.148 1 14 1.853 14 3.5V12.5C14 14.148 13.148 15 11.5 15H4.5C2.853 15 2 14.148 2 12.5V3.5C2 1.853 2.853 1 4.5 1Z"/>
+  <path fill="#10293b" d="M4 2H12C12.659 2 13 2.341 13 3V5C13 5.659 12.659 6 12 6H4C3.341 6 3 5.659 3 5V3C3 2.341 3.341 2 4 2Z"/>
+  <path fill="#a6ffdf" d="M8 3H12V5H8Z"/>
+  <path fill="#fffdf2" d="M3.6 7H5.4C5.795 7 6 7.205 6 7.6V9.4C6 9.795 5.795 10 5.4 10H3.6C3.205 10 3 9.795 3 9.4V7.6C3 7.205 3.205 7 3.6 7Z"/>
+  <path fill="#fffdf2" d="M3.6 11H5.4C5.795 11 6 11.205 6 11.6V13.4C6 13.795 5.795 14 5.4 14H3.6C3.205 14 3 13.795 3 13.4V11.6C3 11.205 3.205 11 3.6 11Z"/>
+  <path fill="#fffdf2" d="M7.6 7H9.4C9.795 7 10 7.205 10 7.6V9.4C10 9.795 9.795 10 9.4 10H7.6C7.205 10 7 9.795 7 9.4V7.6C7 7.205 7.205 7 7.6 7Z"/>
+  <path fill="#fffdf2" d="M7.6 11H9.4C9.795 11 10 11.205 10 11.6V13.4C10 13.795 9.795 14 9.4 14H7.6C7.205 14 7 13.795 7 13.4V11.6C7 11.205 7.205 11 7.6 11Z"/>
+  <path fill="#ff7a45" d="M11.6 7H12.4C12.795 7 13 7.205 13 7.6V13.4C13 13.795 12.795 14 12.4 14H11.6C11.205 14 11 13.795 11 13.4V7.6C11 7.205 11.205 7 11.6 7Z"/>
+</svg>

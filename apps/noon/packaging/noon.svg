@@ -18,7 +18,7 @@
   <g stroke="#7a2415" stroke-opacity=".55" stroke-linecap="round" stroke-width="3.6">
     <path d="M64 22.5v5M100.5 59h-5M27.5 59h5"/>
   </g>
-  <path d="M64 59V33M64 59 82.5 69.5" fill="none" stroke="#1a1236" stroke-linecap="round" stroke-width="7"/>
+  <path d="M64 33V59H84" fill="none" stroke="#1a1236" stroke-linecap="round" stroke-width="7"/>
   <circle cx="64" cy="59" r="5.6" fill="#1a1236"/>
   <path fill="url(#day)" d="M5 104H23V96H43V88H85V96H105V104H123C123 109 122.5 112 121 115Q119 119 115 121C111 123 107 123 99 123H29C21 123 17 123 13 121Q9 119 7 115C5.5 112 5 109 5 104Z"/>
   <path d="M5.5 104H23V96H43V88H85V96H105V104H122.5" fill="none" stroke="#e6f0ff" stroke-linejoin="round" stroke-width="3.6"/>

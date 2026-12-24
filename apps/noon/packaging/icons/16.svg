@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <title>Clock</title>
+  <defs>
+    <linearGradient id="a" gradientUnits="userSpaceOnUse" x1="0" y1="1" x2="0" y2="15"><stop offset="0" stop-color="#1c1c56"/><stop offset="0.5" stop-color="#363db8"/><stop offset="1" stop-color="#5a55e6"/></linearGradient>
+    <linearGradient id="b" gradientUnits="userSpaceOnUse" x1="0" y1="3" x2="0" y2="13"><stop offset="0" stop-color="#ffe88f"/><stop offset="0.4" stop-color="#ffad47"/><stop offset="1" stop-color="#f9552c"/></linearGradient>
+    <linearGradient id="c" gradientUnits="userSpaceOnUse" x1="0" y1="1" x2="0" y2="15"><stop offset="0" stop-color="#ffffff"/></linearGradient>
+  </defs>
+  <path fill="url(#a)" d="M4.5 1H11.5C13.806 1 15 2.193 15 4.5V11.5C15 13.806 13.806 15 11.5 15H4.5C2.193 15 1 13.806 1 11.5V4.5C1 2.193 2.193 1 4.5 1Z"/>
+  <circle cx="8" cy="8" r="5" fill="url(#b)"/>
+  <path fill="#1a1236" d="M7 4H9V7H11V9H7Z"/>
+  <path fill="url(#c)" fill-rule="evenodd" fill-opacity="0.12" d="M4.5 1H11.5C13.806 1 15 2.193 15 4.5V11.5C15 13.806 13.806 15 11.5 15H4.5C2.193 15 1 13.806 1 11.5V4.5C1 2.193 2.193 1 4.5 1ZM4.5 2H11.5C13.148 2 14 2.853 14 4.5V11.5C14 13.148 13.148 14 11.5 14H4.5C2.853 14 2 13.148 2 11.5V4.5C2 2.853 2.853 2 4.5 2Z"/>
+</svg>

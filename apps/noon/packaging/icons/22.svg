@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22">
+  <title>Clock</title>
+  <defs>
+    <linearGradient id="a" gradientUnits="userSpaceOnUse" x1="0" y1="1" x2="0" y2="21"><stop offset="0" stop-color="#1a1a52"/><stop offset="0.5" stop-color="#363db8"/><stop offset="1" stop-color="#6a5af0"/></linearGradient>
+    <linearGradient id="b" gradientUnits="userSpaceOnUse" x1="0" y1="3" x2="0" y2="19"><stop offset="0" stop-color="#ffe88f"/><stop offset="0.4" stop-color="#ffad47"/><stop offset="1" stop-color="#f9552c"/></linearGradient>
+    <linearGradient id="c" gradientUnits="userSpaceOnUse" x1="0" y1="1" x2="0" y2="21"><stop offset="0" stop-color="#ffffff"/></linearGradient>
+  </defs>
+  <path fill="url(#a)" d="M6 1H16C19.295 1 21 2.705 21 6V16C21 19.295 19.295 21 16 21H6C2.705 21 1 19.295 1 16V6C1 2.705 2.705 1 6 1Z"/>
+  <circle cx="11" cy="11" r="8" fill="url(#b)"/>
+  <path fill="#1a1236" d="M10 6Q10 5 11 5Q12 5 12 6V10H15Q16 10 16 11Q16 12 15 12H11Q10 12 10 11Z"/>
+  <path fill="url(#c)" fill-rule="evenodd" fill-opacity="0.12" d="M6 1H16C19.295 1 21 2.705 21 6V16C21 19.295 19.295 21 16 21H6C2.705 21 1 19.295 1 16V6C1 2.705 2.705 1 6 1ZM6 2H16C18.636 2 20 3.364 20 6V16C20 18.636 18.636 20 16 20H6C3.364 20 2 18.636 2 16V6C2 3.364 3.364 2 6 2Z"/>
+</svg>

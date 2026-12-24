@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <title>Clock</title>
+  <defs>
+    <linearGradient id="a" gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="30"><stop offset="0" stop-color="#17174a"/><stop offset="0.5" stop-color="#363db8"/><stop offset="1" stop-color="#7a62f6"/></linearGradient>
+    <linearGradient id="b" gradientUnits="userSpaceOnUse" x1="0" y1="4" x2="0" y2="26"><stop offset="0" stop-color="#ffe88f"/><stop offset="0.4" stop-color="#ffad47"/><stop offset="1" stop-color="#f9552c"/></linearGradient>
+    <linearGradient id="c" gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="30"><stop offset="0" stop-color="#ffffff"/></linearGradient>
+  </defs>
+  <path fill="url(#a)" d="M9 2H23C27.613 2 30 4.387 30 9V23C30 27.613 27.613 30 23 30H9C4.387 30 2 27.613 2 23V9C2 4.387 4.387 2 9 2Z"/>
+  <circle cx="16" cy="15" r="11" fill="url(#b)"/>
+  <path fill="#1a1236" d="M15 8Q15 7 16 7Q17 7 17 8V14H21Q22 14 22 15Q22 16 21 16H16Q15 16 15 15Z"/>
+  <path fill="#2a41e6" d="M2 26H8V24H24V26H30Q29 30 23 30H9Q3 30 2 26Z"/>
+  <path fill="#dfeaff" d="M2 25H7V23H25V25H30V26H24V24H8V26H2Z"/>
+  <path fill="url(#c)" fill-rule="evenodd" fill-opacity="0.18" d="M9 2H23C27.613 2 30 4.387 30 9V23C30 27.613 27.613 30 23 30H9C4.387 30 2 27.613 2 23V9C2 4.387 4.387 2 9 2ZM9 3H23C26.954 3 29 5.046 29 9V23C29 26.954 26.954 29 23 29H9C5.046 29 3 26.954 3 23V9C3 5.046 5.046 3 9 3Z"/>
+</svg>
