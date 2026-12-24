@@ -1,4 +1,4 @@
-//! Glass and haze: compared with the same sums done slowly, and what happens when something below moves.
+//! Glass: compared with the same sums done slowly, and what happens when something below moves.
 
 const std = @import("std");
 const zui = @import("zui");
@@ -551,62 +551,6 @@ fn wait(d: *Desk, millis: u64) void {
     }
 }
 
-test "around a pop-up the rest steps back, and comes again" {
-    var r: Scene = undefined;
-    try r.init(120);
-    defer r.deinit();
-    const d = &r.d;
-    const card = d.server.screen.card.?;
-    d.dress();
-    d.server.scene.with_wall = false;
-    d.server.changed();
-    d.rest();
-    const before = try r.screen();
-    defer testing.allocator.free(before);
-    var bar: Plate = try .show(&r.a, d, r.shell, .{ .size = .{ 0, 20 }, .on = A.left | A.right | A.bottom, .zone = 20 });
-    var q: Plate = try .ask(&r.a, r.shell, .{ .size = .{ 60, 60 }, .on = A.left | A.top, .margin = .{ 60, 0, 0, 200 }, .color = 0xff00ff00 });
-    const g: Pane = try .init(&r.a, q.surface);
-    try g.shape(&r.a, .of(0, 0, 60, 60), 8);
-    try g.glass(&r.a, 8, 1, 1, 0);
-    try F.set_haze(&r.a.conn, g.id, fixed(12), fixed(60), 0x80000010);
-    try q.draw(&r.a, d);
-    wait(d, 40);
-    const half = d.at(150, 100);
-    d.rest();
-    wait(d, 400);
-    const full = d.at(150, 100);
-    try testing.expect(half != full and full != before[100 * wide + 150]);
-    // Far away nothing changed, and the panel lies over it.
-    for ([_][2]usize{ .{ 5, 5 }, .{ 20, 250 }, .{ 470, 290 } }) |at| try testing.expectEqual(before[at[1] * wide + at[0]], d.at(at[0], at[1]));
-    try testing.expectEqual(@as(u32, 0xff0000ff), d.at(210, 320));
-    try testing.expectEqual(@as(u32, 0xff00ff00), d.at(230, 90));
-    // Only the two results are kept.
-    try testing.expectEqual(@as(usize, 2), card.shots);
-    d.now += 2 * std.time.ns_per_s;
-    wait(d, 20);
-    try testing.expectEqual(@as(usize, 0), card.kit.pots.items.len);
-    try d.checkRedraw();
-    d.server.changed();
-    d.turn();
-    try testing.expect(d.server.screen.painter.damage.empty());
-    // Something below changes. More than once: the first picture after a check is drawn whole.
-    for ([_]u32{ 0, 0x00ff00ff, 0x00ffffff }) |color| {
-        r.k.paper.fill(.of(0, 0, 130, 120), color);
-        try t.present(&r.k.app, r.k.win.surface, &r.k.paper);
-        try r.k.app.sync(d);
-    }
-    try testing.expect(d.at(150, 100) != full);
-    try d.checkRedraw();
-    try q.close(&r.a, d);
-    wait(d, 40);
-    try testing.expect(card.shots > 0);
-    wait(d, 600);
-    try testing.expectEqual(@as(usize, 0), card.shots);
-    try testing.expectEqual(@as(u32, 0xffffffff), d.at(150, 100));
-    try bar.close(&r.a, d);
-    try d.checkRedraw();
-}
-
 test "without a card there is no glass, and the app is told" {
     var d: Desk = try .init(testing.allocator, 100, 80, 120);
     defer d.deinit();
@@ -618,7 +562,6 @@ test "without a card there is no glass, and the app is told" {
     const g: Pane = try .init(&a, w.surface);
     try g.shape(&a, .of(0, 0, 100, 80), 0);
     try g.glass(&a, 20, 1, 1, 1);
-    try F.set_haze(&a.conn, g.id, fixed(12), fixed(60), 0x80000010);
     try w.show(&a, &d, &paper);
     try testing.expectEqual(@as(?bool, false), a.can_frost);
     try testing.expectEqual(@as(u32, 0xff0c0c4c), d.at(50, 40));

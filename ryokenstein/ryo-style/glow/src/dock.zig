@@ -288,7 +288,7 @@ pub fn view(ui: *Ui, app: *App) void {
 
     kit.element(ui, "ground");
     const solid = app.slideIn(ui, &d.solid, if (app.barGlass()) 0 else 1, 1.3);
-    ui.list.box(ground, .{ .radius = round, .exponent = look.exponent, .fill = p.bar.withAlpha(p.bar_tint + (1 - p.bar_tint) * solid) }, .{ .dy = 10, .blur = 30, .color = p.shade }) catch |e| ui.fail(e);
+    ui.list.box(ground, .{ .radius = round, .exponent = look.exponent, .fill = p.bar.withAlpha(p.bar_tint + (1 - p.bar_tint) * solid) }, .{ .dy = look.near.down, .blur = look.near.blur, .color = p.shade }) catch |e| ui.fail(e);
     const line = kit.thin(ui);
     kit.box(ui, .{ .x = ground.x - line, .y = ground.y - line, .w = ground.w + 2 * line, .h = ground.h + 2 * line }, .{ .radius = round + line, .exponent = look.exponent, .border = .{ .width = line, .color = p.hair } });
 

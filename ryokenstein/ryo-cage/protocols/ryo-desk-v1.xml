@@ -52,15 +52,6 @@
       <arg name="brightness" type="fixed" summary="1: as it is"/>
       <arg name="source" type="uint" enum="source"/>
     </request>
-    <request name="set_haze">
-      <description summary="the rest of the screen steps back">
-        Only for layers. All windows get out of focus around the glass, most right beside it, and a
-        colour is laid over them. A blur of 0: no haze.
-      </description>
-      <arg name="blur" type="fixed"/>
-      <arg name="reach" type="fixed" summary="how far around the glass"/>
-      <arg name="color" type="uint" summary="0xAARRGGBB, right beside the glass"/>
-    </request>
     <request name="set_bounds" since="2">
       <description summary="how dark and how bright the glass may get">
         A white window behind dark glass is a bright patch in it, however far it is blurred. What comes

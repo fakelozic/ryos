@@ -50,7 +50,7 @@ pub fn view(ui: *Ui, app: *App) void {
     const r: Rect = .{ .x = look.margin, .y = look.margin, .w = all[0] - 2 * look.margin, .h = all[1] - 2 * look.margin };
     const p = &app.pal;
     const s = &app.shots;
-    kit.groundOf(ui, app, r, 30, 10, p.pop);
+    kit.groundOf(ui, app, r, look.near, p.pop);
     const q = sizes(ui.fonts);
     const mid = r.y + r.h / 2;
     var x = r.x + pad;

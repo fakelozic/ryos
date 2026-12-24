@@ -294,7 +294,7 @@ fn drawPassword(ui: *Ui, app: *App, r: Rect, s: *const Password, q: *const Quest
     const p = &app.pal;
     kit.element(ui, "password");
     const bad = q.bad;
-    kit.box(ui, r, .{ .radius = look.inner, .exponent = look.exponent, .fill = p.flat, .border = .{ .width = if (bad) 2 else 1, .color = if (bad) p.hot else p.ink.withAlpha(0.28) } });
+    kit.box(ui, r, .{ .radius = look.inner, .exponent = look.exponent, .fill = p.flat, .border = .{ .width = if (bad) 2 else 1, .color = if (bad) p.hot else p.ink.withAlpha(if (p.light) 0.46 else 0.36) } });
     const text = s.secret.buf[0..s.secret.len];
     const mid = r.y + r.h / 2;
     const in: Rect = .{ .x = r.x + 12, .y = r.y + 2, .w = r.w - 12 - if (text.len > 0) @as(f32, 40) else 12, .h = r.h - 4 };

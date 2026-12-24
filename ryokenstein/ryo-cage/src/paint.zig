@@ -186,6 +186,27 @@ pub const List = struct {
         try list.items.append(list.gpa, e);
     }
 
+    /// Adds `e` once more, `fit` times as large: what is at `from` lies at `to`. Cut to `clip`.
+    pub fn addSmall(list: *List, e: *const Element, from: [2]f32, to: [2]f32, fit: f32, clip: Clip) Allocator.Error!void {
+        const r = [4]f32{ @floatFromInt(e.look.rect.x0), @floatFromInt(e.look.rect.y0), @floatFromInt(e.look.rect.width()), @floatFromInt(e.look.rect.height()) };
+        const at = [4]f32{ to[0] + (r[0] - from[0]) * fit, to[1] + (r[1] - from[1]) * fit, r[2] * fit, r[3] * fit };
+        const far = 1 << 24;
+        for (at) |v| if (!(@abs(v) < far)) return;
+        var new = e.*;
+        new.key = e.key | 1 << 63;
+        new.exact = false;
+        new.look.pose = at;
+        new.look.clip = clip;
+        new.look.rect = (Rect{
+            .x0 = @intFromFloat(@floor(@max(at[0], clip.x0))),
+            .y0 = @intFromFloat(@floor(@max(at[1], clip.y0))),
+            .x1 = @intFromFloat(@ceil(@min(at[0] + at[2], clip.x1))),
+            .y1 = @intFromFloat(@ceil(@min(at[1] + at[3], clip.y1))),
+        });
+        if (new.look.rect.empty()) return;
+        try list.items.append(list.gpa, new);
+    }
+
     pub fn add(list: *List, s: *Surface, x: i32, y: i32, units: [2]i32) Allocator.Error!void {
         const pic = &s.picture.?;
         const rect: Rect = .of(toPixels(x, list.scale), toPixels(y, list.scale), toPixels(units[0], list.scale), toPixels(units[1], list.scale));
@@ -433,12 +454,14 @@ pub const Painter = struct {
         // Only the card makes shots.
         const pic = e.from.picture;
         const clip = e.look.clip;
+        // Much smaller, one look per pixel would leave out lines and most of every letter.
+        const fine: u32 = if (e.look.pose == null) 1 else @intFromFloat(std.math.clamp(@round(@max(@abs(map.xx) + @abs(map.xy), @abs(map.yx) + @abs(map.yy))), 1, 8));
         var y = r.y0;
         while (y < r.y1) : (y += 1) {
             for (t.row(r, y), 0..) |*d, i| {
                 const px = @as(f64, @floatFromInt(r.x0 + @as(i32, @intCast(i)))) + 0.5;
                 const py = @as(f64, @floatFromInt(y)) + 0.5;
-                var s = sample(pic.pixels, pic.width, map.toPicture(px, py), map.low, map.high);
+                var s = if (fine > 1) map.average(pic.pixels, pic.width, px, py, fine) else sample(pic.pixels, pic.width, map.toPicture(px, py), map.low, map.high);
                 if (pic.solid) s |= 0xff000000;
                 var much = if (clip) |*c| c.cover(@floatCast(px), @floatCast(py)) else 1;
                 much *= e.look.opacity;
@@ -571,6 +594,19 @@ pub const Map = struct {
 
     pub fn toPicture(m: *const Map, x: f64, y: f64) [2]f64 {
         return .{ m.xx * x + m.xy * y + m.x0, m.yx * x + m.yy * y + m.y0 };
+    }
+
+    /// The mean colour of the pixel of the screen whose middle is at (x, y), out of `n` × `n` looks.
+    fn average(m: *const Map, pixels: []const u32, width: usize, x: f64, y: f64, n: u32) u32 {
+        const many: f64 = @floatFromInt(n);
+        var sum: [4]u32 = @splat(0);
+        for (0..n) |j| for (0..n) |i| {
+            const c = sample(pixels, width, m.toPicture(x - 0.5 + (@as(f64, @floatFromInt(i)) + 0.5) / many, y - 0.5 + (@as(f64, @floatFromInt(j)) + 0.5) / many), m.low, m.high);
+            for (&sum, [_]u5{ 0, 8, 16, 24 }) |*to, shift| to.* += c >> shift & 0xff;
+        };
+        var out: u32 = 0;
+        for (sum, [_]u5{ 0, 8, 16, 24 }) |v, shift| out |= (v + n * n / 2) / (n * n) << shift;
+        return out;
     }
 
     fn toScreen(m: *const Map, x: f64, y: f64) [2]f64 {

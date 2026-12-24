@@ -53,7 +53,7 @@ pub const Tint = struct {
             .page = .hex(0xfbfcff),
             .thin = .rgba(236, 240, 251, 0.8),
             .thick = .rgba(251, 252, 255, 0.88),
-            .film = .{ .blur = 84, .saturation = 1.8, .brightness = 1.05, .least = 0.3 },
+            .film = .{ .blur = 84, .saturation = 1.8, .brightness = 1.05, .least = 0.55 },
             .rim = over(0xffffff, 0xa6),
             .shade = .rgba(30, 41, 99, 0.018),
         } else .{
@@ -67,7 +67,7 @@ pub const Tint = struct {
             .page = .hex(0x111318),
             .thin = .rgba(26, 29, 42, 0.5),
             .thick = .rgba(17, 19, 27, 0.74),
-            .film = .{ .blur = 84, .saturation = 1.9, .brightness = 0.72, .most = 0.6 },
+            .film = .{ .blur = 84, .saturation = 1.9, .brightness = 0.72, .most = 0.38 },
             .rim = over(0xffffff, 0x12),
             .shade = .rgba(2, 3, 12, 0.07),
         };
@@ -109,11 +109,7 @@ test "all words of a page can be read" {
             for ([_]Color{ t.key, p.txt, p.sub }) |c| try std.testing.expect(contrast(c, ground) > 5.5);
             for ([_]Color{ t.link, p.dim }) |c| try std.testing.expect(contrast(c, ground) >= 4.5);
         }
-        // Glass over the worst wallpaper: a black one under the light design, a white one under the dark one.
-        const worst = (if (light) t.film.least else t.film.most) * t.film.brightness;
-        for ([_]Color{ t.thin, t.thick }) |tint| {
-            const seen = (Color{ .r = worst, .g = worst, .b = worst, .a = 1 }).mix(tint.withAlpha(1), tint.a);
-            try std.testing.expect(contrast(t.key, seen) > 7 and contrast(p.sub, seen) > 4);
-        }
+        // Glass over the hardest wallpaper.
+        for ([_]Color{ t.thin, t.thick }) |tint| try std.testing.expect(t.film.hardest(t.key, &.{tint}) > 7 and t.film.hardest(p.sub, &.{tint}) >= 4.5);
     };
 }

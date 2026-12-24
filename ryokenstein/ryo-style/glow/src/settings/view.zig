@@ -979,8 +979,8 @@ fn menu(v: *View) void {
     // Nothing under it can be pressed through its edges.
     _ = v.ui.handle("menu", r);
     kit.element(v.ui, "menu");
-    v.ui.list.box(r, .{ .radius = look.round, .exponent = look.exponent, .fill = v.p.pop }, .{ .dy = 8, .blur = 28, .color = v.p.shade }) catch |e| v.ui.fail(e);
-    v.box(r, look.round, .transparent, v.p.hair);
+    v.ui.list.box(r, .{ .radius = look.round, .exponent = look.exponent, .fill = v.p.pop }, .{ .dy = look.near.down, .blur = look.near.blur, .color = v.p.shade }) catch |e| v.ui.fail(e);
+    v.box(r, look.round, .transparent, v.p.edge);
     if (m.fresh) {
         // What is chosen is in sight at once.
         m.scroll.to = std.math.clamp(menu_row * (@as(f32, @floatFromInt(m.at)) + 0.5) - high / 2 + 4, 0, @max(0, whole - high));
@@ -1016,7 +1016,7 @@ fn snack(v: *View) void {
     const words = s.snack.words.slice();
     const w = @min(v.wide(faces.body, words), (v.w - v.rail) * 0.9 - 32);
     const r: Rect = .{ .x = v.rail + (v.w - v.rail - w - 32) / 2, .y = v.h - 16 - 37, .w = w + 32, .h = 37 };
-    v.ui.list.box(r, .{ .radius = 6, .exponent = look.exponent, .fill = v.t.key }, .{ .dy = 5, .blur = 25, .color = Color.black.withAlpha(0.2) }) catch |e| v.ui.fail(e);
+    v.ui.list.box(r, .{ .radius = 6, .exponent = look.exponent, .fill = v.t.key }, .{ .dy = look.near.down, .blur = look.near.blur, .color = Color.black.withAlpha(0.2) }) catch |e| v.ui.fail(e);
     _ = v.put(faces.body, words, r.x + 16, r.y + 18.5, .left, w + 1, v.t.content);
 }
 
@@ -1055,7 +1055,7 @@ fn dialog(v: *View) void {
     if (d.secret) question.withPassword(&q, &d.ask, s.app.time, &b);
     const high = question.height(v.ui.fonts, &q);
     const r: Rect = .{ .x = @round((v.w - question.wide) / 2), .y = @round((v.h - high) / 2 - v.h * 0.04), .w = question.wide, .h = high };
-    kit.groundOf(v.ui, v.app, r, 50, 18, v.p.pop);
+    kit.groundOf(v.ui, v.app, r, look.far, v.p.pop);
     const said = question.view(v.ui, v.app, r, &q, &d.ask.moves);
     const by_no = s.stop(no, said.no) == .press;
     const by_yes = s.stop(yes, said.yes) == .press;

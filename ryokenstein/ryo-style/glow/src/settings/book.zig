@@ -173,8 +173,8 @@ fn said(v: *View) void {
     // Nothing under it can be pressed through it.
     _ = v.ui.handle("snack", r);
     kit.element(v.ui, "snack");
-    v.ui.list.box(r, .{ .radius = look.round, .exponent = look.exponent, .fill = v.p.pop }, .{ .dy = 12, .blur = 36, .color = v.p.shade }) catch |e| v.ui.fail(e);
-    v.box(r, look.round, .transparent, v.p.hair);
+    v.ui.list.box(r, .{ .radius = look.round, .exponent = look.exponent, .fill = v.p.pop }, .{ .dy = look.near.down, .blur = look.near.blur, .color = v.p.shade }) catch |e| v.ui.fail(e);
+    v.box(r, look.round, .transparent, v.p.edge);
     _ = v.put(faces.search, words, r.x + 16, r.y + 24, .left, room + 1, v.p.txt);
     if (can and v.buttonOn(undo, r.right() - 8 - v.buttonWidth("Undo", false), r.y + 24, 32, "Undo", null, true, true)) v.does(.{ .set = .{ .id = undo, .v = .press } });
 }

@@ -1252,7 +1252,6 @@ fn equip(a: *App, d: *Desk, window: Win, picture: *const Paper) !void {
         const g = try more.ryo_frost_manager_v1.get_frost(c, glasses, on);
         try more.ryo_frost_v1.set_shape(c, g, 0, 0, 30, 20, .fromFloat(5), .fromFloat(2.4));
         try more.ryo_frost_v1.set_glass(c, g, .fromFloat(8), .fromFloat(2), .fromFloat(0.6), from);
-        if (from == 0) try more.ryo_frost_v1.set_haze(c, g, .fromFloat(6), .fromFloat(20), 0x80000010);
         try p.wl_surface.commit(c, on);
     }
     try a.sync(d);

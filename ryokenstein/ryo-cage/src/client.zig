@@ -1524,11 +1524,6 @@ pub const Client = struct {
                     else => return bad(r, c),
                 },
             },
-            op(I, "set_haze") => {
-                const blur = number(r, 0, 100) orelse return bad(r, c);
-                const reach = number(r, 1, max_side) orelse return bad(r, c);
-                next.haze = if (blur > 0) .{ .blur = blur, .reach = reach, .color = r.uint(2) } else null;
-            },
             else => {},
         }
         s.pending.frost = next.*;

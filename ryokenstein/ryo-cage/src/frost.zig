@@ -1,8 +1,5 @@
-//! Glass and haze: what lies below a surface, softened by the card.
-//!
-//! *Glass* lies under one surface, cut to its shape: a panel, a menu, the ground of a window. *Haze*
-//! lies between all windows and an open pop-up: around the pop-up the rest of the screen gets out of
-//! focus. How strong, and where, an app says (`ryo_frost_v1`); no number of the design is in here.
+//! Glass: what lies below a surface, softened by the card. It lies under one surface, cut to its shape: a panel, a menu,
+//! the ground of a window. How strong, and where, an app says (`ryo_frost_v1`); no number of the design is in here.
 //!
 //! A blur that reaches far is worked out small: what lies below is drawn once as it is, the card
 //! halves that until the blur is only a few pixels wide, softens it in two passes, and draws it
@@ -27,15 +24,6 @@ pub const Frost = struct {
     radius: f32 = 0,
     exponent: f32 = 2,
     glass: Glass = .{},
-    haze: ?Haze = null,
-
-    pub const Haze = struct {
-        blur: f32,
-        /// So far around the glass.
-        reach: f32,
-        /// 0xAARRGGBB, not multiplied.
-        color: u32,
-    };
 };
 
 pub const Glass = struct {
@@ -96,8 +84,6 @@ const Program = struct {
     level: i32 = 0,
     treat: i32 = 0,
     bounds: i32 = 0,
-    place: i32 = 0,
-    tint: i32 = 0,
     maps: [1]i32 = @splat(0),
 };
 
@@ -105,7 +91,6 @@ const Program = struct {
 pub const Kit = struct {
     gauss: Program = .{},
     glass: Program = .{},
-    haze: Program = .{},
     pots: std.ArrayList(*Pot) = .empty,
     /// How often glass was made, for measuring.
     poured: u64 = 0,
@@ -114,11 +99,10 @@ pub const Kit = struct {
         errdefer k.end(card);
         k.gauss = try find(card, gauss_fragment);
         k.glass = try find(card, glass_fragment);
-        k.haze = try find(card, haze_fragment);
     }
 
     pub fn end(k: *Kit, card: *Card) void {
-        for ([_]*Program{ &k.gauss, &k.glass, &k.haze }) |p| {
+        for ([_]*Program{ &k.gauss, &k.glass }) |p| {
             if (p.id != 0) card.f.glDeleteProgram(p.id);
             p.* = .{};
         }
@@ -129,7 +113,7 @@ pub const Kit = struct {
     fn find(card: *Card, fragment: [*:0]const u8) Error!Program {
         const f = &card.f;
         var p: Program = .{ .id = try card.link(fragment) };
-        inline for (.{ "to_clip", "from", "size", "step", "sigma", "level", "treat", "bounds", "place", "tint" }) |name| @field(p, name) = f.glGetUniformLocation(p.id, name);
+        inline for (.{ "to_clip", "from", "size", "step", "sigma", "level", "treat", "bounds" }) |name| @field(p, name) = f.glGetUniformLocation(p.id, name);
         f.glUseProgram(p.id);
         for ([_][*:0]const u8{"map0"}, &p.maps) |name, *to| to.* = f.glGetUniformLocation(p.id, name);
         for ([_][*:0]const u8{"picture"}, 0..) |name, i| {
@@ -287,36 +271,6 @@ pub const Kit = struct {
         _ = f.glGetError();
     }
 
-    /// Haze, in pixels: around this rectangle, so strong right beside it, and nothing so far away.
-    pub const Fog = struct { place: [4]f32, reach: f32, blur: f32, color: u32 };
-
-    /// Draws the whole screen with haze. Every pixel has a blur of its own, first sideways, then down: it
-    /// gets sharp little by little, and nothing sharp shows through something soft.
-    pub fn fog(k: *Kit, card: *Card, g: Ground, into: *Shot, how: *const Fog) Error!void {
-        const f = &card.f;
-        const p = &k.haze;
-        const half = try k.borrow(card, into.width, into.height, 0);
-        defer k.giveBack(card, half);
-        f.glDisable(gl.blend);
-        const r = how.place;
-        for ([_]u32{ half.framebuffer, into.framebuffer }, [_]*Pot{ g.pot, half }, 0..) |to, from, i| {
-            k.aim(card, p, to, into.width, into.height, .{ 0, 0 });
-            f.glBindTexture(gl.texture_2d, from.texture);
-            map(card, p.maps[0], .{ 0, 0 }, .{ @floatFromInt(from.width), @floatFromInt(from.height) });
-            f.glUniform2f(p.step, if (i == 0) 1 / @as(f32, @floatFromInt(from.width)) else 0, if (i == 1) 1 / @as(f32, @floatFromInt(from.height)) else 0);
-            f.glUniform1f(p.sigma, how.blur);
-            f.glUniform1f(p.level, @max(1, how.reach));
-            f.glUniform4f(p.place, r[0] + r[2] / 2, r[1] + r[3] / 2, r[2] / 2, r[3] / 2);
-            f.glUniform4f(p.tint, channel(how.color, 16), channel(how.color, 8), channel(how.color, 0), if (i == 0) -1 else channel(how.color, 24));
-            f.glDrawArrays(gl.triangles, 0, 6);
-        }
-        _ = f.glGetError();
-    }
-
-    fn channel(color: u32, shift: u5) f32 {
-        return @as(f32, @floatFromInt(color >> shift & 0xff)) / 255;
-    }
-
     /// From a place on the screen to one in a picture.
     fn map(card: *Card, to: i32, at: [2]i32, span: [2]f32) void {
         card.f.glUniform4f(to, 1 / span[0], 1 / span[1], -@as(f32, @floatFromInt(at[0])) / span[0], -@as(f32, @floatFromInt(at[1])) / span[1]);
@@ -403,42 +357,6 @@ const glass_fragment = grain ++
     \\  c *= treat.y;
     \\  // An app lays its colour over glass, and a third or half of the grain is left: that must still be a step.
     \\  color = grained(c, p, 2.5);
-    \\}
-;
-
-// `place` is the middle and half the size of the pop-up, `level` how far the haze reaches. The first of
-// the two passes has a tint below 0. Its colour comes with the second.
-const haze_fragment = grain ++
-    \\uniform sampler2D picture;
-    \\uniform vec4 map0;
-    \\uniform vec4 place;
-    \\uniform vec4 tint;
-    \\uniform vec2 step;
-    \\uniform float sigma;
-    \\uniform float level;
-    \\void main() {
-    \\  vec2 p = gl_FragCoord.xy + from;
-    \\  vec2 at = p * map0.xy + map0.zw;
-    \\  float t = min(length(max(abs(p - place.xy) - place.zw, 0.0)) / level, 1.0);
-    \\  float much = 1.0 - t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
-    \\  float s = sigma * much;
-    \\  vec3 c = textureLod(picture, at, 0.0).rgb;
-    \\  if (s > 0.3) {
-    \\    float all_of = 1.0;
-    \\    int most = int(ceil(s * 3.0));
-    \\    for (int i = 1; i <= most; i += 2) {
-    \\      float a = float(i);
-    \\      float b = a + 1.0;
-    \\      float wa = exp(-a * a / (2.0 * s * s));
-    \\      float wb = exp(-b * b / (2.0 * s * s));
-    \\      vec2 by = step * (a * wa + b * wb) / (wa + wb);
-    \\      c += (textureLod(picture, at + by, 0.0).rgb + textureLod(picture, at - by, 0.0).rgb) * (wa + wb);
-    \\      all_of += 2.0 * (wa + wb);
-    \\    }
-    \\    c /= all_of;
-    \\  }
-    \\  if (tint.a < 0.0 || much == 0.0) color = vec4(c, 1.0);
-    \\  else color = grained(mix(c, tint.rgb, tint.a * much), p, 1.0);
     \\}
 ;
 

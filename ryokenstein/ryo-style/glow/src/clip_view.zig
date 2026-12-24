@@ -104,7 +104,10 @@ fn row(ui: *Ui, app: *App, i: *Item, k: usize, r: Rect) bool {
     const bye = kit.pressN(ui, "remove", i.number, kit.seen(app, cross));
     const over = h.over or bye.over or bye.down;
     kit.elementN(ui, "copied", i.number);
-    if (c.pick == k) kit.plate(ui, r, p.on) else if (over) kit.plate(ui, r, p.over);
+    if (c.pick == k) {
+        kit.plate(ui, r, p.on);
+        kit.chosen(ui, app, r);
+    } else if (over) kit.plate(ui, r, p.over);
     const mid = r.y + r.h / 2;
     var x = r.x + in;
     if (shot(i)) {

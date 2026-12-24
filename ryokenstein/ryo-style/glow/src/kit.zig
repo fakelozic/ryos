@@ -220,8 +220,9 @@ pub fn toggle(ui: *Ui, app: *App, name: []const u8, x: f32, mid: f32, track: *Tr
     const p = press(ui, name, seen(app, r));
     const t = app.slide(ui, track, if (on) 1 else 0);
     element(ui, name);
-    box(ui, r, .{ .radius = 10.5, .exponent = draw.circle_exponent, .fill = app.pal.track.mix(app.pal.hot, t) });
-    circle(ui, x + 10.5 + 15 * t, mid, 7.5, .white);
+    const is = app.pal.switched(t);
+    box(ui, r, .{ .radius = 10.5, .exponent = draw.circle_exponent, .fill = is[0] });
+    circle(ui, x + 10.5 + 15 * t, mid, 7.5, is[1]);
     return p.hit;
 }
 
@@ -377,15 +378,15 @@ fn nearest(place: []const [2]f32, at: f32) usize {
 
 /// What lies under all that opens: its ground, edge and shadow. With glass the window program softens
 /// what is behind it, and only a tint lies over that.
-pub fn ground(ui: *Ui, app: *App, r: Rect, soft: f32, down: f32) void {
-    groundOf(ui, app, r, soft, down, if (app.glass()) app.pal.glass else app.pal.pop);
+pub fn ground(ui: *Ui, app: *App, r: Rect, lift: look.Lift) void {
+    groundOf(ui, app, r, lift, if (app.glass()) app.pal.glass else app.pal.pop);
 }
-pub fn groundOf(ui: *Ui, app: *App, r: Rect, soft: f32, down: f32, fill: Color) void {
+pub fn groundOf(ui: *Ui, app: *App, r: Rect, lift: look.Lift, fill: Color) void {
     const p = &app.pal;
     element(ui, "ground");
-    ui.list.box(r, .{ .radius = look.round, .exponent = look.exponent, .fill = fill }, .{ .dy = down, .blur = soft, .color = p.shade }) catch |e| ui.fail(e);
+    ui.list.box(r, .{ .radius = look.round, .exponent = look.exponent, .fill = fill }, .{ .dy = lift.down, .blur = lift.blur, .color = p.shade }) catch |e| ui.fail(e);
     const t = thin(ui);
-    box(ui, .{ .x = r.x - t, .y = r.y - t, .w = r.w + 2 * t, .h = r.h + 2 * t }, .{ .radius = look.round + t, .exponent = look.exponent, .border = .{ .width = t, .color = p.hair } });
+    box(ui, .{ .x = r.x - t, .y = r.y - t, .w = r.w + 2 * t, .h = r.h + 2 * t }, .{ .radius = look.round + t, .exponent = look.exponent, .border = .{ .width = t, .color = p.edge } });
 }
 
 /// What opens may be taller than the screen: then its inside moves with the wheel.

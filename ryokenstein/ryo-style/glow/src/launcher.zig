@@ -344,7 +344,7 @@ pub fn view(ui: *Ui, app: *App, r: Rect) void {
             const from_top = l.offer_top;
             const away = kit.onPixel(ui, (high + 12) * (1 - offer));
             const box: Rect = .{ .x = r.x + 4, .y = if (from_top) list.y - away else list.bottom() - high + away, .w = r.w - 8, .h = high };
-            ui.list.box(box, .{ .radius = look.inner, .exponent = look.exponent, .fill = p.pop, .border = .{ .width = 1, .color = p.hair } }, .{ .dy = 4, .blur = 30, .color = p.shade }) catch |e| ui.fail(e);
+            ui.list.box(box, .{ .radius = look.inner, .exponent = look.exponent, .fill = p.pop, .border = .{ .width = 1, .color = p.edge } }, .{ .dy = look.near.down, .blur = look.near.blur, .color = p.shade }) catch |e| ui.fail(e);
             changed = shelf(ui, app, .{ .x = inner.x, .y = box.y, .w = inner.w, .h = high }, list, 1);
         }
     } else {
@@ -367,7 +367,10 @@ pub fn view(ui: *Ui, app: *App, r: Rect) void {
         const q: Rect = .{ .x = r.x + 8, .y = r.bottom() - foot - 6 - 36, .w = r.w - 16, .h = 36 };
         const h = kit.press(ui, "every", q);
         kit.element(ui, "every");
-        if (l.pick == l.count(app)) kit.plate(ui, q, p.on) else if (h.over) kit.plate(ui, q, p.over);
+        if (l.pick == l.count(app)) {
+            kit.plate(ui, q, p.on);
+            kit.chosen(ui, app, q);
+        } else if (h.over) kit.plate(ui, q, p.over);
         const mid = q.y + 18;
         kit.sign(ui, app, if (l.every) .before else .after, q.x + 8 + 8, mid, p.sub);
         const w = put(ui, style(.medium, 14), if (l.every) "Favourites" else "All apps", q.x + 8 + 16 + 8, mid, .left, null, p.txt);
@@ -472,6 +475,7 @@ fn one(ui: *Ui, app: *App, from: app_mod.Held.From, id: []const u8, k: usize, ho
         },
         .row => {
             const mid = r.y + r.h / 2;
+            if (mine_now) kit.chosen(ui, app, r);
             kit.icon(ui, app, known.icon, known.name, r.x + 12 + 12, mid, 24, fade);
             _ = put(ui, style(.text, 14), known.name, r.x + 49, mid, .left, r.w - 58, (if (cols > 1) p.txt else p.ink).withAlpha(fade));
         },
@@ -509,8 +513,8 @@ fn footer(ui: *Ui, app: *App, whole: Rect) void {
     const all = kit.press(ui, "beside", .{ .x = r.x, .y = whole.y, .w = r.w, .h = whole.h - foot });
     _ = kit.press(ui, "power menu", m);
     kit.element(ui, "ways");
-    ui.list.box(m, .{ .radius = look.round, .exponent = look.exponent, .fill = p.pop }, .{ .dy = 14, .blur = 44, .color = p.shade }) catch |e| ui.fail(e);
-    kit.box(ui, m, .{ .radius = look.round, .exponent = look.exponent, .border = .{ .width = 1, .color = p.hair } });
+    ui.list.box(m, .{ .radius = look.round, .exponent = look.exponent, .fill = p.pop }, .{ .dy = look.near.down, .blur = look.near.blur, .color = p.shade }) catch |e| ui.fail(e);
+    kit.box(ui, m, .{ .radius = look.round, .exponent = look.exponent, .border = .{ .width = 1, .color = p.edge } });
     var y = m.y + 4;
     for (ways, 0..) |w, i| {
         if (w.line) {
@@ -521,7 +525,10 @@ fn footer(ui: *Ui, app: *App, whole: Rect) void {
         y += 36 + 2;
         const h = kit.pressN(ui, "way", i, q);
         kit.elementN(ui, "way", i);
-        if (l.way == i) kit.plate(ui, q, p.on) else if (h.over) kit.plate(ui, q, p.over);
+        if (l.way == i) {
+            kit.plate(ui, q, p.on);
+            kit.chosen(ui, app, q);
+        } else if (h.over) kit.plate(ui, q, p.over);
         kit.sign(ui, app, w.sign, q.x + 12 + 10, q.y + 18, p.ink);
         _ = put(ui, style(.text, 15), w.words, q.x + 12 + 20 + 11, q.y + 18, .left, null, p.ink);
         if (h.hit) return app.power(w.way);

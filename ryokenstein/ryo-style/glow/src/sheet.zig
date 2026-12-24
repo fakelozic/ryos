@@ -50,7 +50,7 @@ pub const Sheet = struct {
         const low = kind == .dock or app.low();
         const inside = [4]i32{ m, m, @as(i32, @intCast(place.size[0])) - 2 * m, @as(i32, @intCast(place.size[1])) - 2 * m };
         try s.layer.init(display, .{
-            // Beside the panel, so that the haze around it leaves the panel sharp. Over a film it has to be higher.
+            // Over a film it has to be higher.
             .layer = if (band or !covered and kind != .capture) .top else .overlay,
             .namespace = switch (kind) {
                 .bar => "panel",
@@ -164,10 +164,7 @@ pub const Sheet = struct {
         if (std.meta.eql(want, s.glass)) return;
         s.glass = want;
         const q = want.shape;
-        if (!want.on) {
-            try F.set_shape(conn, s.frost, 0, 0, 0, 0, .fromFloat(0), .fromFloat(2));
-            return F.set_haze(conn, s.frost, .fromFloat(0), .fromFloat(0), 0);
-        }
+        if (!want.on) return F.set_shape(conn, s.frost, 0, 0, 0, 0, .fromFloat(0), .fromFloat(2));
         const film = if (s.kind == .bar or s.kind == .dock) look.barFilm(app.pal.light) else app.pal.film;
         try F.set_shape(conn, s.frost, q[0], q[1], q[2], q[3], .fromFloat(switch (s.kind) {
             .bar => 0,
@@ -176,9 +173,6 @@ pub const Sheet = struct {
         }), .fromFloat(look.exponent));
         try F.set_glass(conn, s.frost, .fromFloat(film.blur), .fromFloat(film.saturation), .fromFloat(film.brightness), 0);
         try F.set_bounds(conn, s.frost, .fromFloat(film.least), .fromFloat(film.most));
-        // What must be answered has the whole screen step back; what is only waited for has nothing do so.
-        const asks = s.kind == .ask and !app.waits() and (app.ask == null or app.ask.?.what != .wifi);
-        if (s.kind == .pop or s.kind == .ask and !app.waits()) try F.set_haze(conn, s.frost, .fromFloat(look.haze_blur), .fromFloat(if (asks) look.haze_far else look.haze_reach), straight(app.pal.haze));
     }
 
     /// Builds and draws it, if anything in it is different and the screen has time for it.
@@ -221,11 +215,4 @@ fn whole(r: zui.draw.Rect) [4]i32 {
     const x: i32 = @intFromFloat(@round(r.x));
     const y: i32 = @intFromFloat(@round(r.y));
     return .{ x, y, @as(i32, @intFromFloat(@round(r.right()))) - x, @as(i32, @intFromFloat(@round(r.bottom()))) - y };
-}
-
-/// 0xAARRGGBB, the colour not multiplied.
-fn straight(c: zui.draw.Color) u32 {
-    var out: u32 = 0;
-    for ([_]f32{ c.a, c.r, c.g, c.b }) |v| out = out << 8 | @as(u32, @intFromFloat(@round(v * 255)));
-    return out;
 }

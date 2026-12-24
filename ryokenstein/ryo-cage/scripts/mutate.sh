@@ -71,13 +71,9 @@ scene.zig~u.seen.holds(list, all)) return true;~u.seen.holds(list, area)) return
 scene.zig~            base.items.items.len = s.desktop;~
 scene.zig~        for (&s.panes) |*u| if (!u.used) u.deinit(s.gpa);~
 scene.zig~        try u.fresh.add(s.gpa, .of(0, 0, area.width(), area.height()));~
-scene.zig~        try h.fresh.add(s.gpa, bounds);~
-scene.zig~        if (h.place.resting(s.now)) h.giveBack(card);~
 scene.zig~if (v.screen.card) |card| card.kit.sweep(card, true);~
-scene.zig~        if (seen == 0 and !h.on) return h.drop(s.gpa, card);~        if (seen == 0) return;
 scene.zig~        if (w.dress.under) |*u| u.fresh.clear();~
 scene.zig~        for (&s.panes) |*u| u.fresh.clear();~
-scene.zig~        s.haze.fresh.clear();~
 scene.zig~            try s.lookBelow(v, menu, list);~
 paint.zig~if (!onScreen(e, r).intersect(area).empty()) return false;~_ = r;
 paint.zig~if (!onScreen(e, r).intersect(area).empty()) return false;~if (r.x0 < 99999) return false;
@@ -158,6 +154,10 @@ paint.zig~if (highest != null and was < highest.?)~if (false)
 paint.zig~while (gone.next()) |i| try t.spoil(t.old.items[i.*].look.rect);~_ = gone.next();
 paint.zig~.fy = -1, .y = w }~.fy = -1, .y = w + 1 }
 paint.zig~- 1, @as(f64, @floatFromInt(r.y0)) - 1~+ 2, @as(f64, @floatFromInt(r.y0)) + 2
+scene.zig~return s.addSmall(windows, list);~return;
+paint.zig~        new.key = e.key | 1 << 63;~
+paint.zig~        new.look.clip = clip;~
+paint.zig~to[0] + (r[0] - from[0]) * fit~to[0] + r[0] * fit
 surface.zig~if (!b.destroyed) s.client~if (true) s.client
 surface.zig~pic.deinit(gpa);\n        try s.read~if (b.width == 0) pic.deinit(gpa);\n        try s.read
 surface.zig~if (all) {~if (all and s.scale == 9) {

@@ -105,7 +105,7 @@ pub fn view(ui: *zui.Ui, app: *App, kind: Kind) void {
     var r: Rect = .{ .x = look.margin, .y = look.margin, .w = all[0] - 2 * look.margin, .h = all[1] - 2 * look.margin };
     if (kind == .pop and app.open == .bell) r = notify_view.listRect(ui, app, r);
     if (kind == .pop and app.open == .launcher) r = @import("launcher.zig").cardOf(ui, app, r);
-    kit.ground(ui, app, r, if (kind == .menu or kind == .quick) 30 else 44, if (kind == .menu or kind == .quick) 10 else 14);
+    kit.ground(ui, app, r, if (kind == .menu or kind == .quick) look.near else look.far);
     switch (kind) {
         .menu => menu.view(ui, app, r),
         .ask => question.panel(ui, app, r),

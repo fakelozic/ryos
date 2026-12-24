@@ -183,8 +183,9 @@ pub const View = struct {
         if (!w.ready) w.track.jump(if (on) 1 else 0) catch {};
         w.ready = true;
         const t = v.app.slide(v.ui, &w.track, if (on) 1 else 0);
-        kit.box(v.ui, r, .{ .radius = 10.5, .exponent = draw.circle_exponent, .fill = v.c(v.p.track.mix(v.p.hot, t)) });
-        kit.circle(v.ui, r.x + 10.5 + 15 * t, mid, 7.5, v.c(.white));
+        const is = v.p.switched(t);
+        kit.box(v.ui, r, .{ .radius = 10.5, .exponent = draw.circle_exponent, .fill = v.c(is[0]) });
+        kit.circle(v.ui, r.x + 10.5 + 15 * t, mid, 7.5, v.c(is[1]));
         v.ring(id, r, 10.5);
     }
 

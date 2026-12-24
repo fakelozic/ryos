@@ -186,7 +186,7 @@ pub const Card = struct {
     /// The one for most pictures, and the one that also cuts and fades.
     plain: Program = .{},
     fine: Program = .{},
-    /// For glass and haze.
+    /// For glass.
     kit: Kit = .{},
     /// The one in use.
     program: ?*const Program = null,

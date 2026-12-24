@@ -558,9 +558,11 @@ test "the windows to choose from appear after a moment, and can be clicked" {
         const face = s.cards.picture(2).moved(s.cards.panel.x0, s.cards.panel.y0);
         const x: usize = @intCast(face.x0 + @divFloor(face.width(), 2));
         const y: usize = @intCast(face.y0 + @divFloor(face.height(), 2));
-        if (with_card) try testing.expectEqual(@as(u32, 0xff00ff00), d.at(x, y));
+        try testing.expectEqual(@as(u32, 0xff00ff00), d.at(x, y));
         // All of the window and nothing of its shadow.
-        if (with_card) try testing.expectEqual(@as(u32, 0xff00ff00), d.at(@intCast(face.x0 + 4), y));
+        try testing.expectEqual(@as(u32, 0xff00ff00), d.at(@intCast(face.x0 + 4), y));
+        // Its corners are round.
+        try testing.expect(d.at(@intCast(face.x0), @intCast(face.y0)) != 0xff00ff00);
         // A new title is seen at once, and the same one again is no news.
         {
             const k = &all[0];
@@ -572,7 +574,7 @@ test "the windows to choose from appear after a moment, and can be clicked" {
             }
         }
         // Whoever draws anew is seen anew.
-        if (with_card) {
+        {
             const third = d.server.focus.walking.?.windows[2];
             const k = for (&all) |*k| {
                 if (windowOf(k) == third) break k;
@@ -582,6 +584,11 @@ test "the windows to choose from appear after a moment, and can be clicked" {
             _ = wait(&d, 14);
             try testing.expectEqual(@as(u32, 0xff00ffff), d.at(x, y));
         }
+        // It is there twice now, large and small. Where it was is drawn anew when it goes elsewhere.
+        for (&all) |*k| windowOf(k).y += 250;
+        d.server.changed();
+        _ = wait(&d, 1000);
+        try d.checkRedraw();
         const want = d.server.focus.walking.?.windows[2];
         go(&d, @floatFromInt(x), @floatFromInt(y));
         wt.down(&d, left);

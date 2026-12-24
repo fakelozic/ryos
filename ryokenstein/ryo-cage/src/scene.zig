@@ -107,41 +107,6 @@ const Under = struct {
     }
 };
 
-/// The windows out of focus around a pop-up.
-const Haze = struct {
-    /// The glass it is around, in units.
-    place: Glide = .{},
-    seen: Track = .{},
-    on: bool = false,
-    how: frost.Frost.Haze = .{ .blur = 0, .reach = 0, .color = 0 },
-    level: layer_mod.Level = .top,
-    shot: ?Shot = null,
-    below: paint.Memory = .{},
-    fresh: Region = .{},
-    /// What `shot` was made with.
-    made: ?frost.Kit.Fog = null,
-    /// Kept while it moves: then only the last step is done again.
-    ground: ?frost.Ground = null,
-
-    fn giveBack(h: *Haze, card: *Card) void {
-        if (h.ground) |g| card.kit.giveBack(card, g.pot);
-        h.forget();
-    }
-
-    /// The pots are gone already.
-    fn forget(h: *Haze) void {
-        h.ground = null;
-    }
-
-    fn drop(h: *Haze, gpa: Allocator, card: ?*Card) void {
-        if (card) |c| h.giveBack(c);
-        if (h.shot) |*shot| shot.deinit();
-        h.below.deinit(gpa);
-        h.fresh.deinit(gpa);
-        h.* = .{};
-    }
-};
-
 /// What a window wears and how it moves. Belongs to the window.
 pub const Dress = struct {
     /// The first of its numbers for `paint.List`; 0 for none yet.
@@ -324,12 +289,11 @@ pub const Scene = struct {
 
     /// The desktop picture through glass, for all windows that want the same.
     panes: [4]Under = @splat(.{}),
-    haze: Haze = .{},
     /// So many things at the bottom of the list are the desktop picture.
     desktop: usize = 0,
 
     const Face = struct { window: *Window, shot: Shot, key: u64 };
-    const Key = enum(u8) { wall = 1, wall_too, zone, zone_edge, chooser, mark, mark_edge, haze, count };
+    const Key = enum(u8) { wall = 1, wall_too, zone, zone_edge, chooser, mark, mark_edge, count };
 
     /// An app gets so long to draw its new size before its old picture is given up.
     const patience = std.time.ns_per_s;
@@ -356,7 +320,6 @@ pub const Scene = struct {
     /// Lets go of every shot that isn't a window's own.
     fn still(s: *Scene) void {
         for (&s.panes) |*u| u.deinit(s.gpa);
-        s.haze.drop(s.gpa, null);
         for (s.ghosts.items) |*g| g.shot.deinit();
         s.ghosts.clearRetainingCapacity();
         s.dropFaces();
@@ -370,14 +333,12 @@ pub const Scene = struct {
 
     /// The card started again: all its pictures are gone.
     pub fn crashed(s: *Scene, v: *Server) void {
-        s.haze.forget();
         s.still();
         for ([_][]const *Window{ v.windows.items, v.layers.items }) |list| for (list) |w| dropDress(s.gpa, w);
     }
 
     /// The screen has another size or scale: all that was drawn for the old one goes.
     pub fn resized(s: *Scene, v: *Server) void {
-        s.haze.drop(s.gpa, v.screen.card);
         s.crashed(v);
         if (v.screen.card) |card| card.kit.sweep(card, true);
         s.part.scale = v.screen.scale;
@@ -633,10 +594,7 @@ pub const Scene = struct {
         for (0..windows.len + 1) |i| {
             for (s.ghosts.items) |*g| if (g.layer == null and (g.level == i or (i == windows.len and g.level > i))) try s.addGhost(v, g, list);
             if (i == zone_at) try s.addZone(v, list);
-            if (i == top_at) {
-                try s.addHaze(v, .top, list);
-                try s.addLayers(v, .top, list);
-            }
+            if (i == top_at) try s.addLayers(v, .top, list);
             if (i == windows.len) break;
             const w = windows[i];
             if (!v.visible(w)) {
@@ -649,7 +607,6 @@ pub const Scene = struct {
             try s.addMenus(v, w, list);
         }
         for (v.loose.items) |w| if (w.shown) try w.collectOwn(list);
-        try s.addHaze(v, .overlay, list);
         try s.addLayers(v, .overlay, list);
         for (&s.panes) |*u| if (!u.used) u.deinit(s.gpa);
         try s.addChooser(v, list);
@@ -709,7 +666,7 @@ pub const Scene = struct {
         };
     }
 
-    // ── glass and haze ───────────────────────────────────────────────────────────────────────
+    // ── glass ───────────────────────────────────────────────────────────────────────────────
 
     /// Where a window's glass is, in pixels.
     fn glassAt(w: *const Window, r: Rect, scale: u32) Rect {
@@ -814,80 +771,6 @@ pub const Scene = struct {
         }
     }
 
-    /// The layer that wants haze: the highest, and of those the newest.
-    fn hazing(v: *const Server) ?*Window {
-        var i = v.layers.items.len;
-        while (i > 0) {
-            i -= 1;
-            const w = v.layers.items[i];
-            if (w.shown and w.surface.frost.haze != null and !w.surface.frost.shape.empty()) return w;
-        }
-        return null;
-    }
-
-    /// Everything so far out of focus, if a pop-up of this level wants that.
-    fn addHaze(s: *Scene, v: *Server, level: layer_mod.Level, list: *paint.List) Error!void {
-        const card = v.screen.card orelse return;
-        const h = &s.haze;
-        const per = @as(f32, @floatFromInt(list.scale)) / 120;
-        if (hazing(v)) |w| {
-            h.level = w.layer.state.level;
-            if (h.level != level) return;
-            h.how = w.surface.frost.haze.?;
-            const at = w.origin();
-            const to = floats(w.surface.frost.shape.moved(at[0], at[1]));
-            // From one pop-up to the next it goes over.
-            if (!h.on and done(h.seen, s.now) and h.seen.value(s.now) == 0) h.place.jump(to) else h.place.go(to, spring(170), s.now);
-            h.on = true;
-        } else {
-            if (h.level != level) return;
-            h.on = false;
-        }
-        h.seen.spring = spring(210);
-        h.seen.to(if (h.on) 1 else 0, s.now) catch {};
-        if (!s.style.motion.on) {
-            h.seen.finish();
-            for (&h.place.parts) |*t| t.finish();
-        }
-        const seen = std.math.clamp(h.seen.value(s.now), 0, 1);
-        if (!done(h.seen, s.now) or !h.place.resting(s.now)) s.moving = true;
-        if (seen == 0 and !h.on) return h.drop(s.gpa, card);
-        s.drawHaze(v, card, list, per) catch |err| {
-            if (err != error.Refused) return err;
-            // It does without.
-            return h.drop(s.gpa, card);
-        };
-        try list.addShot(&h.shot.?, .{ .key = s.key(v, .haze), .rect = v.screen.painter.bounds(), .opacity = seen, .solid = true, .fresh = &h.fresh });
-    }
-
-    fn drawHaze(s: *Scene, v: *Server, card: *Card, list: *const paint.List, per: f32) Error!void {
-        const h = &s.haze;
-        const kit = &card.kit;
-        const bounds = v.screen.painter.bounds();
-        const r = h.place.at(s.now);
-        const how: frost.Kit.Fog = .{ .place = .{ r[0] * per, r[1] * per, r[2] * per, r[3] * per }, .reach = h.how.reach * per, .blur = h.how.blur * per, .color = h.how.color };
-        const same = h.shot != null and h.shot.?.usable() and h.below.holds(list, bounds);
-        if (same and std.meta.eql(h.made, how)) return;
-        if (!same) h.giveBack(card);
-        errdefer h.giveBack(card);
-        if (h.shot) |*shot| if (!shot.usable()) {
-            shot.deinit();
-            h.shot = null;
-        };
-        if (h.shot == null) h.shot = try card.makeShot(@intCast(bounds.width()), @intCast(bounds.height()), false);
-        if (h.ground == null) {
-            h.below.area = .{};
-            h.ground = try kit.ground(card, list, bounds, bounds, v.screen.painter.background, 0);
-            try h.below.note(s.gpa, list, bounds);
-        }
-        h.made = null;
-        try kit.fog(card, h.ground.?, &h.shot.?, &how);
-        h.made = how;
-        try h.fresh.add(s.gpa, bounds);
-        // At its place it needs only the result.
-        if (h.place.resting(s.now)) h.giveBack(card);
-    }
-
     /// Shots whose windows never drew another picture, and ghosts that are gone.
     fn tidy(s: *Scene) void {
         var i: usize = 0;
@@ -912,7 +795,6 @@ pub const Scene = struct {
         for (v.windows.items) |w| if (w.dress.bar) |*plate| plate.fresh.clear();
         for ([_][]const *Window{ v.windows.items, v.layers.items }) |list| for (list) |w| glassDrawn(w);
         for (&s.panes) |*u| u.fresh.clear();
-        s.haze.fresh.clear();
         if (v.screen.card) |card| if (card.kit.idle()) {
             s.spare_at = @min(s.spare_at orelse s.now + patience, s.now + patience);
         };
@@ -1337,8 +1219,28 @@ pub const Scene = struct {
         try s.addFaces(v, windows, list);
     }
 
+    /// Without a card the windows' own pictures are made small right where they lie.
+    fn addSmall(s: *Scene, windows: []const *Window, list: *paint.List) Error!void {
+        const per = @as(f32, @floatFromInt(list.scale)) / 120;
+        var own: paint.List = .{ .gpa = s.gpa, .scale = list.scale };
+        defer own.items.deinit(s.gpa);
+        for (windows, 0..) |w, i| {
+            own.items.clearRetainingCapacity();
+            try w.collectOwn(&own);
+            const from = floats(w.place());
+            const box = floats(s.cards.picture(i).moved(s.cards.panel.x0, s.cards.panel.y0));
+            const fit = @min(box[2] / from[2], box[3] / from[3]);
+            if (!(fit > 0)) continue;
+            const size = [2]f32{ from[2] * fit * per, from[3] * fit * per };
+            const x = @round(box[0] * per + (box[2] * per - size[0]) / 2);
+            const y = @round(box[1] * per + (box[3] * per - size[1]) / 2);
+            const clip: paint.Clip = .{ .x0 = x, .y0 = y, .x1 = x + size[0], .y1 = y + size[1], .radius = @max(2, s.style.corner.radius - trim.Cards.edge) * per, .exponent = s.style.corner.exponent };
+            for (own.items.items) |*e| try list.addSmall(e, .{ from[0] * per, from[1] * per }, .{ x, y }, fit, clip);
+        }
+    }
+
     fn addFaces(s: *Scene, v: *Server, windows: []const *Window, list: *paint.List) Error!void {
-        const gpu = v.screen.card orelse return;
+        const gpu = v.screen.card orelse return s.addSmall(windows, list);
         for (windows) |w| {
             const have: ?*Face = for (s.faces.items) |*f| {
                 if (f.window == w) break f;

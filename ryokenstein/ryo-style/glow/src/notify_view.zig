@@ -311,7 +311,7 @@ pub fn deck(ui: *Ui, app: *App, i: u8) void {
     if (gone) return ui.refresh();
     const newest = s.find(d.ids[d.len - 1]).?;
     const r = front.offset(0, (if (bottom) @as(f32, 10) else -10) * fresh);
-    kit.ground(ui, app, r, 26, 8);
+    kit.ground(ui, app, r, look.near);
     d.front = r;
     const shown = @max(q.edges * (1 - open), q.fold * open);
     d.seen = if (bottom) .{ .x = x, .y = far - shown, .w = card_wide, .h = base - far + shown } else .{ .x = x, .y = base, .w = card_wide, .h = far - base + shown };
@@ -323,7 +323,7 @@ fn solid(ui: *Ui, app: *App, r: Rect, alpha: f32, under: usize) void {
     const p = &app.pal;
     const t = kit.thin(ui);
     if (under == 0) kit.element(ui, "older");
-    ui.list.box(r, .{ .radius = look.round, .exponent = look.exponent, .fill = faded(if (under == 0) p.pop else p.sheets[under - 1], alpha) }, if (under > 0) .{ .dy = 8, .blur = 26, .color = faded(p.shade, alpha) } else null) catch |e| ui.fail(e);
+    ui.list.box(r, .{ .radius = look.round, .exponent = look.exponent, .fill = faded(if (under == 0) p.pop else p.sheets[under - 1], alpha) }, if (under > 0) .{ .dy = look.near.down, .blur = look.near.blur, .color = faded(p.shade, alpha) } else null) catch |e| ui.fail(e);
     kit.box(ui, .{ .x = r.x - t, .y = r.y - t, .w = r.w + 2 * t, .h = r.h + 2 * t }, .{ .radius = look.round + t, .exponent = look.exponent, .border = .{ .width = t, .color = faded(if (under == 0) p.hair else p.sheet_edge, alpha) } });
 }
 
