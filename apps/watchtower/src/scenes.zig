@@ -1346,13 +1346,10 @@ const Rig = struct {
     }
 };
 
-/// Every scene plays, and each frame is what a whole redraw would give. In eight parts, which run
-/// side by side, and a last one, alone: zui has one scratch for filled paths, for one thread at a
-/// time, and the pictures of the processor's threads are such.
-fn playAll(part: usize) !void {
-    for (scenes, 0..) |s, i| {
-        const alone = std.mem.startsWith(u8, s.name, "hardware");
-        if (if (alone) part != 8 else i % 8 != part) continue;
+// One after another: zui has one scratch for paths and symbols and one store of corners and shadows, for the
+// thread that draws. Scenes side by side painted into each other's.
+test "every scene plays, and redraws only what changed" {
+    for (scenes) |s| {
         var r: Rig = .{};
         var scene = s;
         scene.seconds = @min(scene.seconds, 12);
@@ -1361,22 +1358,11 @@ fn playAll(part: usize) !void {
             return e;
         };
         defer r.deinit();
-        try r.h.expectFullRedraw();
+        r.h.expectFullRedraw() catch |e| {
+            std.debug.print("scene {s}: {t}\n", .{ s.name, e });
+            return e;
+        };
     }
-}
-test "every scene plays, and redraws only what changed" {
-    var threads: [8]std.Thread = undefined;
-    var bad: [8]?anyerror = @splat(null);
-    for (&threads, &bad, 0..) |*t, *b, i| t.* = try std.Thread.spawn(.{}, struct {
-        fn run(part: usize, out: *?anyerror) void {
-            playAll(part) catch |e| {
-                out.* = e;
-            };
-        }
-    }.run, .{ i, b });
-    for (threads) |t| t.join();
-    for (bad) |b| if (b) |e| return e;
-    try playAll(8);
 }
 
 test "pointing at the picture holds it still, and it goes on after" {
