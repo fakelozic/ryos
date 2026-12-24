@@ -636,7 +636,7 @@ pub fn of(s: *Settings, a: Allocator, page: Page) ![]const Group {
             try m.toggle("Exclude passwords", .clip_secrets, !q.secrets, "Skip items marked as sensitive by the source app.", "secrets");
             m.sub(q.on, null);
             try m.group("");
-            try m.button("Clear history", .clip_clear, "Clear…", try a.print("{d} item{s}", .{ s.copies, if (s.copies == 1) "" else "s" }));
+            try m.button("Clear clipboard and history", .clip_clear, "Clear…", try a.print("{d} item{s}", .{ s.copies, if (s.copies == 1) "" else "s" }));
             m.last().kind.button.ready = s.copies > 0;
             m.last().words = "delete copied";
         },

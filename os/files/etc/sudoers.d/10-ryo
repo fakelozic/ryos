@@ -1,0 +1,3 @@
+# After too many wrong passwords the account is locked for a while. Without this sudo keeps quiet about it, and calls
+# even the right password wrong.
+Defaults !pam_silent

@@ -23,6 +23,9 @@ package_ryo-desktop() {
   )
   optdepends=('bluez: Bluetooth' 'power-profiles-daemon: the power mode' 'upower: how full batteries are')
   cp -r "$startdir/desktop/." "$pkgdir/"
+  # As sudo itself has them; it reads no other.
+  chmod 750 "$pkgdir/etc/sudoers.d"
+  chmod 440 "$pkgdir/etc/sudoers.d/10-ryo"
 }
 
 package_ryo-apps() {

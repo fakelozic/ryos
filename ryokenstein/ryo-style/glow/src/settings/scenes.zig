@@ -309,8 +309,8 @@ const moments = [_]struct { []const u8, *const fn (*Play) anyerror!void }{
         fn f(p: *Play) !void {
             radio(&p.s);
             p.s.go(.wireless);
-            p.s.app.joined("Garden", false, true);
-            p.s.app.internet.joined = .{ .name = .of("Garden"), .good = false };
+            p.s.app.joined("Garden", .{ .fault = .password });
+            p.s.app.internet.joined = .{ .name = .of("Garden"), .wrong = .{ .fault = .password } };
             try p.draw();
             try p.write("secret");
         }
@@ -319,12 +319,12 @@ const moments = [_]struct { []const u8, *const fn (*Play) anyerror!void }{
         fn f(p: *Play) !void {
             radio(&p.s);
             p.s.go(.wireless);
-            p.s.app.joined("Garden", false, true);
-            p.s.app.internet.joined = .{ .name = .of("Garden"), .good = false };
+            p.s.app.joined("Garden", .{ .fault = .password });
+            p.s.app.internet.joined = .{ .name = .of("Garden"), .wrong = .{ .fault = .password } };
             try p.draw();
             try p.write("secret");
             try p.press(.enter, .{});
-            p.s.app.internet.joined = .{ .name = .of("Garden"), .good = false };
+            p.s.app.internet.joined = .{ .name = .of("Garden"), .wrong = .{ .fault = .password } };
             try p.draw();
         }
     }.f },

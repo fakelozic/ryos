@@ -8,36 +8,37 @@ const starts = std.mem.startsWith;
 
 pub const Said = struct { title: []const u8, words: []const u8 = "", yes: []const u8 = "Allow" };
 
-/// By how the name of the action begins; the longer one comes first. What isn't here is said in polkit's own words.
-const known = [_][2][]const u8{
-    .{ "org.freedesktop.timedate1.set-timezone", "Change the time zone?" },
-    .{ "org.freedesktop.timedate1.set-ntp", "Change how the time is set?" },
-    .{ "org.freedesktop.timedate1.set-", "Change the time?" },
-    .{ "org.freedesktop.hostname1.set-", "Change the device name?" },
-    .{ "org.freedesktop.locale1.set-locale", "Change the language?" },
-    .{ "org.freedesktop.locale1.set-keyboard", "Change the keyboard layout?" },
-    .{ "org.freedesktop.login1.reboot", "Restart?" },
-    .{ "org.freedesktop.login1.power-off", "Shut down?" },
-    .{ "org.freedesktop.login1.suspend", "Put it to sleep?" },
-    .{ "org.freedesktop.NetworkManager.settings.modify", "Change network settings?" },
-    .{ "org.freedesktop.NetworkManager.", "Change the network?" },
-    .{ "org.freedesktop.Flatpak.app-install", "Install an app?" },
-    .{ "org.freedesktop.Flatpak.install-bundle", "Install an app?" },
-    .{ "org.freedesktop.Flatpak.runtime-install", "Install what an app needs?" },
-    .{ "org.freedesktop.Flatpak.app-uninstall", "Remove an app?" },
-    .{ "org.freedesktop.Flatpak.app-update", "Update apps?" },
-    .{ "org.freedesktop.Flatpak.runtime-update", "Update apps?" },
-    .{ "org.freedesktop.udisks2.filesystem-mount", "Open a drive?" },
-    .{ "org.freedesktop.udisks2.filesystem-unmount", "Eject a drive?" },
-    .{ "org.freedesktop.udisks2.eject-media", "Eject a drive?" },
-    .{ "org.freedesktop.udisks2.power-off-drive", "Eject a drive?" },
-    .{ "org.freedesktop.udisks2.encrypted-unlock", "Unlock an encrypted drive?" },
-    .{ "org.freedesktop.udisks2.ata-secure-erase", "Erase a drive?" },
-    .{ "org.freedesktop.udisks2.nvme-sanitize", "Erase a drive?" },
-    .{ "org.freedesktop.udisks2.nvme-format-namespace", "Erase a drive?" },
+/// By how the name of the action begins; the longer one comes first. Then the title, and the button: that one still says
+/// what it is about when the title makes room for "Wrong password". What isn't here is said in polkit's own words.
+const known = [_][3][]const u8{
+    .{ "org.freedesktop.timedate1.set-timezone", "Change the time zone?", "Change time zone" },
+    .{ "org.freedesktop.timedate1.set-ntp", "Change how the time is set?", "Change" },
+    .{ "org.freedesktop.timedate1.set-", "Change the time?", "Change time" },
+    .{ "org.freedesktop.hostname1.set-", "Change the device name?", "Change name" },
+    .{ "org.freedesktop.locale1.set-locale", "Change the language?", "Change language" },
+    .{ "org.freedesktop.locale1.set-keyboard", "Change the keyboard layout?", "Change layout" },
+    .{ "org.freedesktop.login1.reboot", "Restart?", "Restart" },
+    .{ "org.freedesktop.login1.power-off", "Shut down?", "Shut down" },
+    .{ "org.freedesktop.login1.suspend", "Put it to sleep?", "Sleep" },
+    .{ "org.freedesktop.NetworkManager.settings.modify", "Change network settings?", "Change network" },
+    .{ "org.freedesktop.NetworkManager.", "Change the network?", "Change network" },
+    .{ "org.freedesktop.Flatpak.app-install", "Install an app?", "Install app" },
+    .{ "org.freedesktop.Flatpak.install-bundle", "Install an app?", "Install app" },
+    .{ "org.freedesktop.Flatpak.runtime-install", "Install what an app needs?", "Install" },
+    .{ "org.freedesktop.Flatpak.app-uninstall", "Remove an app?", "Remove app" },
+    .{ "org.freedesktop.Flatpak.app-update", "Update apps?", "Update apps" },
+    .{ "org.freedesktop.Flatpak.runtime-update", "Update apps?", "Update apps" },
+    .{ "org.freedesktop.udisks2.filesystem-mount", "Open a drive?", "Open drive" },
+    .{ "org.freedesktop.udisks2.filesystem-unmount", "Eject a drive?", "Eject drive" },
+    .{ "org.freedesktop.udisks2.eject-media", "Eject a drive?", "Eject drive" },
+    .{ "org.freedesktop.udisks2.power-off-drive", "Eject a drive?", "Eject drive" },
+    .{ "org.freedesktop.udisks2.encrypted-unlock", "Unlock an encrypted drive?", "Unlock drive" },
+    .{ "org.freedesktop.udisks2.ata-secure-erase", "Erase a drive?", "Erase drive" },
+    .{ "org.freedesktop.udisks2.nvme-sanitize", "Erase a drive?", "Erase drive" },
+    .{ "org.freedesktop.udisks2.nvme-format-namespace", "Erase a drive?", "Erase drive" },
     // Formatting is one of these.
-    .{ "org.freedesktop.udisks2.modify-device", "Change or erase a drive?" },
-    .{ "org.freedesktop.accounts.", "Change a user account?" },
+    .{ "org.freedesktop.udisks2.modify-device", "Change or erase a drive?", "Change drive" },
+    .{ "org.freedesktop.accounts.", "Change a user account?", "Change account" },
 };
 
 /// Programs from here came with the system or a package.
@@ -48,7 +49,7 @@ const long = 46;
 
 /// `line`: how a program was started, if polkit says so. `buf` holds what it gives back.
 pub fn say(buf: []u8, action: []const u8, message: []const u8, line: []const u8) Said {
-    for (known) |k| if (starts(u8, action, k[0])) return .{ .title = k[1] };
+    for (known) |k| if (starts(u8, action, k[0])) return .{ .title = k[1], .yes = k[2] };
     var w: std.Io.Writer = .fixed(buf);
     if (program(message)) |path| {
         const name = path[if (std.mem.findScalarLast(u8, path, '/')) |i| i + 1 else 0..];
@@ -59,9 +60,9 @@ pub fn say(buf: []u8, action: []const u8, message: []const u8, line: []const u8)
         const more = if (line.len > 0 and !eql(u8, line, path) and !eql(u8, line, name)) line else if (!plain) path else "";
         if (name.len > 0 and name.len + 13 <= long) {
             w.print("Run {s} as root?", .{name}) catch return whole(buf, message);
-            return .{ .title = w.buffered(), .words = more, .yes = "Run" };
+            return .{ .title = w.buffered(), .words = more, .yes = "Run as root" };
         }
-        return .{ .title = "Run this as root?", .words = if (line.len > 0) line else path, .yes = "Run" };
+        return .{ .title = "Run this as root?", .words = if (line.len > 0) line else path, .yes = "Run as root" };
     }
     const rest = task(message) orelse return whole(buf, message);
     if (rest.len + 1 > long or rest.len == 0) return whole(buf, message);
@@ -126,8 +127,9 @@ test "a program that would run as root is named, and nothing of it is hidden" {
     try is("Run id as root?", "/usr/bin/../../tmp/id", a, "Authentication is needed to run `/usr/bin/../../tmp/id' as the super user", "");
     try is("Run it's `me` id as root?", "", a, "Authentication is needed to run `/usr/bin/it's `me` id' as the super user", "");
     var b: [300]u8 = undefined;
-    try t.expectEqualStrings("Run", say(&b, a, id, "").yes);
-    try t.expectEqualStrings("Allow", say(&b, "org.freedesktop.login1.reboot", "", "").yes);
+    try t.expectEqualStrings("Run as root", say(&b, a, id, "").yes);
+    try t.expectEqualStrings("Restart", say(&b, "org.freedesktop.login1.reboot", "", "").yes);
+    try t.expectEqualStrings("Allow", say(&b, "org.example", "Authentication is required to do it.", "").yes);
     // For somebody else than root it isn't said to be for root.
     try is("Run `/usr/bin/id' as mia?", "", a, "Authentication is needed to run `/usr/bin/id' as mia", "");
     const name = "a-program-with-a-name-that-is-much-too-long-for-this";

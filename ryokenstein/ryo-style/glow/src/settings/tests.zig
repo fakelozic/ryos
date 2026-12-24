@@ -268,10 +268,10 @@ test "a display is only changed when it is said to stay" {
     s.set(.{ .what = .scale }, .{ .pick = 1 });
     try p.draw();
     try t.expectEqual(125, s.choices().trial.?.scale);
-    try t.expect(std.mem.endsWith(u8, s.dialog.?.words.slice(), "in 15 seconds."));
+    try t.expect(std.mem.endsWith(u8, s.dialog.?.words.slice(), "if you do nothing."));
     p.h.advance(14 * second + ms);
     try p.draw();
-    try t.expect(std.mem.endsWith(u8, s.dialog.?.words.slice(), "in 1 second."));
+    try t.expect(std.mem.endsWith(u8, s.dialog.?.words.slice(), "if you do nothing."));
     p.h.advance(second);
     try p.draw();
     try t.expect(s.dialog == null and s.choices().trial == null and s.choices().displays.len == 0);
@@ -357,6 +357,13 @@ test "the clipboard: every row counts, and all of it is cleared only after a yes
         try p.click(.{ .what = .clip_clear });
         try t.expectEqual(.clear, s.dialog.?.what);
         try t.expectEqual(before, c.cleared);
+        if (k == .enter) {
+            // Nobody chose anything yet: it only comes to Cancel.
+            try p.press(.enter, .{});
+            try t.expect(s.dialog != null and s.focused(.{ .what = .no }) and c.cleared == before);
+            try p.press(.tab, .{});
+            try t.expect(s.focused(.{ .what = .yes }));
+        }
         try p.press(k, .{});
         try t.expect(s.dialog == null);
     }
@@ -381,20 +388,20 @@ test "a shortcut of one's own" {
     try t.expect(s.dialog.?.what == .keys and !s.dialog.?.ready);
     try p.press(.j, .{});
     try t.expect(!s.dialog.?.ready);
-    try t.expectEqualStrings("Include Ctrl, Alt, Shift or Super.", s.dialog.?.words.slice());
+    try t.expectEqualStrings("Add Ctrl, Alt, Shift or Super.", s.dialog.?.words.slice());
     // A large letter alone would never be typed again.
     try p.press(.j, .{ .shift = true });
     try t.expect(!s.dialog.?.ready);
     try p.press(.d, .{ .super = true });
     try t.expect(!s.dialog.?.ready);
     try t.expect(std.mem.find(u8, s.dialog.?.words.slice(), "Used for “") != null);
-    try t.expectEqualStrings("Already in use", s.dialog.?.title.slice());
     try p.press(.enter, .{});
     try t.expect(s.dialog != null);
     // Keys that mean something else everywhere else in here.
     try p.press(.q, .{ .ctrl = true });
     try t.expectEqualStrings("Ctrl + Q", s.dialog.?.words.slice());
-    try t.expectEqualStrings("Use these keys?", s.dialog.?.title.slice());
+    // It always says what the keys are for.
+    try t.expect(std.mem.startsWith(u8, s.dialog.?.title.slice(), "Shortcut for "));
     try t.expect(!s.asks.close);
     try p.press(.page_up, .{ .super = true, .shift = true });
     try t.expectEqualStrings("Super + Shift + Page Up", s.dialog.?.words.slice());
@@ -718,6 +725,44 @@ test "a narrow window: the list closes, and the search box opens over the page" 
     try t.expect(s.scroll.area.x == 252 and rail.words.target == 1);
 }
 
+test "the time zone: a password is asked for only if one would help" {
+    const p = try play();
+    defer done(p);
+    const s = &p.s;
+    s.go(.time);
+    try p.draw();
+    const hear = struct {
+        fn hear(q: *@TypeOf(p.*), said: []const u8) !void {
+            q.s.job.said.clearRetainingCapacity();
+            try q.s.job.said.appendSlice(q.s.app.gpa, said);
+            q.s.ended(false);
+            try q.draw();
+        }
+    }.hear;
+    s.doing = .zone;
+    s.want = .of("Europe/Lisbon");
+    s.zone = s.want;
+    try hear(p, "Failed to set time zone: Invalid time zone");
+    try t.expect(s.dialog == null);
+    try t.expectEqual(.nothing, s.doing);
+    try t.expectEqualStrings("", s.want.slice());
+    // The row says again how it really is.
+    try t.expect(!std.mem.eql(u8, "Europe/Lisbon", s.zone.slice()));
+    try t.expectEqualStrings("Couldn’t change the time zone.", s.snack.words.slice());
+    s.doing = .zone;
+    s.want = .of("Europe/Lisbon");
+    try hear(p, "Failed to set time zone: Interactive authentication required.");
+    const a = &s.dialog.?.ask;
+    try t.expect(a.state == .waits);
+    try hear(p, "Sorry, try again.\nsudo: 1 incorrect password attempt");
+    try t.expect(a.state == .wrong and a.fault == .password and a.tries == 1);
+    // It was right, but the other program failed.
+    try hear(p, "\x06Failed to set time zone: Input/output error");
+    try t.expect(a.fault == .broken and a.tries == 1 and s.doing == .zone);
+    s.answer(false);
+    try t.expect(s.doing == .nothing);
+}
+
 test "the network: a password that is wrong, then right" {
     const p = try play();
     defer done(p);
@@ -728,8 +773,8 @@ test "the network: a password that is wrong, then right" {
     const name = "Garden";
     const i = &s.app.internet;
     i.joining = .of(name);
-    s.app.joined(name, false, true);
-    i.joined = .{ .name = .of(name), .good = false };
+    s.app.joined(name, .{ .fault = .password });
+    i.joined = .{ .name = .of(name), .wrong = .{ .fault = .password } };
     try p.draw();
     try t.expect(s.dialog.?.what == .wifi and !s.dialog.?.ready);
     try p.press(.enter, .{});
@@ -742,17 +787,17 @@ test "the network: a password that is wrong, then right" {
     try p.press(.enter, .{});
     try t.expect(s.dialog != null);
     i.asks = .{};
-    i.joined = .{ .name = .of(name), .good = false };
+    i.joined = .{ .name = .of(name), .wrong = .{ .fault = .password } };
     try p.draw();
     try t.expect(s.dialog.?.ask.state == .wrong and s.dialog.?.ask.all);
     try p.write("right one");
     try p.press(.enter, .{});
-    i.joined = .{ .name = .of(name), .good = true };
+    i.joined = .{ .name = .of(name), .wrong = null };
     try p.draw();
     try t.expect(s.dialog == null);
     // Taken back while it is tried: it ends there.
-    s.app.joined(name, false, true);
-    i.joined = .{ .name = .of(name), .good = false };
+    s.app.joined(name, .{ .fault = .password });
+    i.joined = .{ .name = .of(name), .wrong = .{ .fault = .password } };
     try p.draw();
     try p.write("word");
     try p.press(.enter, .{});
@@ -773,8 +818,8 @@ test "a question that comes while another is open" {
     // The network didn't work out meanwhile: that is said, and the question stays.
     const i = &s.app.internet;
     i.joining = .of("Garden");
-    s.app.joined("Garden", false, true);
-    i.joined = .{ .name = .of("Garden"), .good = false };
+    s.app.joined("Garden", .{ .fault = .password });
+    i.joined = .{ .name = .of("Garden"), .wrong = .{ .fault = .password } };
     try p.draw();
     try t.expect(s.dialog.?.what == .display);
     try t.expectEqualStrings("Couldn’t connect to Garden.", s.snack.words.slice());

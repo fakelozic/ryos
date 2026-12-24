@@ -24,6 +24,7 @@ const tray_mod = @import("tray.zig");
 const Clip = @import("clip.zig").Clip;
 const Shots = @import("shot.zig").Shots;
 const End = @import("end.zig").End;
+const fault_mod = @import("fault.zig");
 const question = @import("question.zig");
 const kit = @import("kit.zig");
 
@@ -89,7 +90,8 @@ pub const Ask = struct {
     line: Name = .{},
     number: u32 = 0,
     whose: Name = .{},
-    /// Why it didn't work, if somebody said.
+    /// Why it didn't work, and more about it if somebody said so.
+    fault: fault_mod.Fault = .password,
     why: Name = .{},
     secret: Secret = .{},
     state: enum { waits, trying, wrong } = .waits,
@@ -151,6 +153,7 @@ pub const Ask = struct {
     }
     /// It wasn't the right one. A network's is kept, for one letter is often all that is wrong; one's own goes.
     pub fn refused(a: *Ask, now: u64) void {
+        a.fault = .password;
         a.state = .wrong;
         a.tries +|= 1;
         if (a.what == .wifi) {
@@ -162,6 +165,17 @@ pub const Ask = struct {
         if (a.tries < 5) return;
         a.tries = 0;
         a.until = now + 10 * std.time.ns_per_s;
+    }
+    /// It didn't work, for this reason. Only a wrong password counts as a try.
+    pub fn failed(a: *Ask, h: fault_mod.Heard, now: u64) void {
+        a.why = .of(h.why);
+        if (h.fault == .password) return a.refused(now);
+        a.fault = h.fault;
+        a.state = .wrong;
+        // A network's may well be right.
+        if (a.what == .wifi) return;
+        a.secret.wipe();
+        a.shown = false;
     }
 };
 
@@ -757,15 +771,14 @@ pub const App = struct {
 
     // ── a network ────────────────────────────────────────────────────────────────────────────
 
-    /// It is joined, or not. `secret`: because of the password.
-    pub fn joined(s: *App, name: []const u8, good: bool, secret: bool) void {
+    /// It is joined: null, or not, and why.
+    pub fn joined(s: *App, name: []const u8, wrong: ?fault_mod.Heard) void {
         s.stir();
         if (s.ask) |a| if (a.what == .wifi and std.mem.eql(u8, a.app.slice(), name)) {
-            if (good) return s.answer(false);
-            a.refused(s.time);
+            a.failed(wrong orelse return s.answer(false), s.time);
             return;
         };
-        if (good or !secret or s.ask != null) return;
+        if ((wrong orelse return).fault != .password or s.ask != null) return;
         s.close();
         const a = s.gpa.create(Ask) catch return;
         a.* = .{ .what = .wifi, .app = .of(name) };

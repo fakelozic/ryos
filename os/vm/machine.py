@@ -1,8 +1,9 @@
 #!/usr/bin/python3
-"""RyOS on Arch, in a virtual machine nobody sees or hears. Everything lands in out/arch.
+"""RyOS on Arch, in a virtual machine nobody sees or hears, except with "window". Everything lands in out/arch.
 
   machine.py install          an empty disk, Arch's own installation system (out/arch/arch.iso), os/install.sh
   machine.py start [gl]       start what was installed; gl: with the graphics card
+  machine.py window           the same in a window, with the graphics card, to use it by hand
   machine.py off              shut down, or pull the plug when it does not
   machine.py sh 'COMMAND'     run something in it as root      (as the person: machine.py me 'COMMAND')
   machine.py put FILE PLACE   copy a file into it
@@ -24,7 +25,7 @@ def sh(*a, **k):
     return subprocess.run(a, check=True, **k)
 
 
-def qemu(*more, gl=False, wait=False):
+def qemu(*more, gl=False, wait=False, window=False):
     # A second one would take the first one's wires away.
     if subprocess.run(["pgrep", "-f", f"file={disk}"], capture_output=True).returncode == 0:
         sys.exit("it runs already")
@@ -38,7 +39,8 @@ def qemu(*more, gl=False, wait=False):
          "-audiodev", "none,id=silent", "-device", "intel-hda", "-device", "hda-duplex,audiodev=silent",
          "-nic", "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22", "-device", "virtio-tablet-pci", "-device", "virtio-rng-pci",
          "-serial", f"file:{serial}", "-qmp", f"unix:{control},server=on,wait=off", "-global", "ICH9-LPC.disable_s3=0", "-vga", "none",
-         *(["-display", "egl-headless,rendernode=" + os.environ.get("CARD", "/dev/dri/renderD128"), "-device", f"virtio-vga-gl,xres={wide},yres={high}"] if gl
+         *(["-display", "gtk,gl=on,show-menubar=off,zoom-to-fit=on", "-name", "RyOS", "-device", f"virtio-vga-gl,xres={wide},yres={high}"] if window
+           else ["-display", "egl-headless,rendernode=" + os.environ.get("CARD", "/dev/dri/renderD128"), "-device", f"virtio-vga-gl,xres={wide},yres={high}"] if gl
            else ["-display", "none", "-device", f"virtio-vga,xres={wide},yres={high}"]), *more]
     p = subprocess.Popen(a, stdin=subprocess.DEVNULL, stdout=open(f"{out}/qemu.txt", "w"), stderr=subprocess.STDOUT, start_new_session=True)
     return p.wait() if wait else p
@@ -151,9 +153,9 @@ def main():
     what, more = sys.argv[1], sys.argv[2:]
     if what == "install":
         install()
-    elif what == "start":
+    elif what in ("start", "window"):
         began = time.time()
-        p = qemu(gl="gl" in more)
+        p = qemu(gl="gl" in more, window=what == "window")
         while subprocess.run(["ssh", *ssh, "-p", "2222", "root@127.0.0.1", "true"], capture_output=True).returncode:
             if p.poll() is not None:
                 sys.exit(open(f"{out}/qemu.txt").read())

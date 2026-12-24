@@ -8,6 +8,7 @@ const prefs = @import("prefs.zig");
 const hands = @import("hands.zig");
 const kit = @import("kit.zig");
 const view_mod = @import("view.zig");
+const fault = @import("fault.zig");
 const app_mod = @import("app.zig");
 const fonts_mod = @import("fonts.zig");
 const memory = @import("memory.zig");
@@ -81,6 +82,9 @@ pub const scenes = [_]Scene{
     .{ .name = "root-wrong", .run = rootWrong },
     .{ .name = "root-none", .choices = .{ .mode = .light }, .run = rootNone },
     .{ .name = "root-long", .run = rootLong },
+    .{ .name = "ask-broken", .run = askBroken },
+    .{ .name = "ask-locked", .run = askLocked },
+    .{ .name = "net-silent", .run = netSilent },
     .{ .name = "ask-off", .run = askOff },
     .{ .name = "ask-off-light", .choices = .{ .mode = .light, .color = .mint }, .run = askOff },
     .{ .name = "ask-busy", .run = askBusy },
@@ -694,7 +698,7 @@ fn netOff(p: *Play) !void {
 fn netAsk(p: *Play) !void {
     try netSeen(p);
     try p.click(try p.whereN(.pop, "spot", kit.hash("Maple")));
-    p.app.joined("Maple", false, true);
+    p.app.joined("Maple", .{ .fault = .password });
     p.app.stir();
     try p.wait(100);
     try p.type_("abc");
@@ -756,6 +760,25 @@ fn wrong(p: *Play) !void {
     p.app.ask.?.refused(p.now);
     p.app.stir();
     try p.wait(600);
+}
+fn askFailed(p: *Play, h: fault.Heard) !void {
+    p.app.ask.?.failed(h, p.now);
+    p.app.stir();
+    try p.wait(700);
+}
+fn askBroken(p: *Play) !void {
+    try ask(p);
+    try askFailed(p, .{});
+}
+fn askLocked(p: *Play) !void {
+    try root(p);
+    try askFailed(p, .{ .fault = .locked, .why = "Try again in 9 minutes." });
+}
+fn netSilent(p: *Play) !void {
+    p.app.joined("Maple", .{ .fault = .password });
+    try p.wait(400);
+    try p.type_("abc");
+    try askFailed(p, .{ .why = "It didn’t answer in time." });
 }
 /// A program wants something of polkit.
 fn wants(p: *Play, app: []const u8, action: []const u8, words: []const u8, line: []const u8, whose: []const u8) !void {
@@ -821,7 +844,7 @@ fn ends(p: *Play) !void {
 }
 fn endFailed(p: *Play) !void {
     try ends(p);
-    p.app.end.failed = .of("Someone else may still be logged in.");
+    p.app.end.failed = .of("It needs root.");
     p.app.stir();
     try p.wait(200);
 }
@@ -1544,6 +1567,58 @@ test "restart: asked first, every window may answer, and nothing is forced" {
     try q.asked(.leave, 0);
 }
 
+test "what went wrong is said as it is, and only a wrong password counts" {
+    var q: Tried = undefined;
+    try q.init(.{});
+    defer q.deinit();
+    const p = &q.p;
+    try ask(p);
+    const a = q.app.ask.?;
+    var b: [600]u8 = undefined;
+    const asks = @import("question.zig");
+    for (0..3) |_| for ([_]struct { fault.Heard, []const u8 }{
+        .{ .{ .fault = .unchecked }, "Couldn’t check the password" },
+        .{ .{ .fault = .denied }, "You can’t use sudo" },
+        .{ .{ .fault = .locked, .why = "Try again in 9 minutes." }, "Account locked" },
+        .{ .{}, "Couldn’t open Editor with a long name" },
+    }) |c| {
+        a.failed(c[0], p.now);
+        try p.frame();
+        const now = asks.now(&q.app, &b).?;
+        try t.expectEqualStrings(c[1], now.wrong.?);
+        try t.expectEqualStrings(c[0].why, now.then);
+        // It still says what it is for.
+        try t.expectEqualStrings("Open with sudo", now.yes.?);
+        try t.expect(!now.bad and a.tries == 0 and a.until == 0 and a.secret.len == 0);
+        try p.type_("x");
+        try t.expect(asks.now(&q.app, &b).?.wrong == null);
+    };
+    q.app.answer(false);
+    // A network that doesn't answer: the password stays as it is.
+    q.app.joined("Maple", .{ .fault = .password });
+    try p.frame();
+    try p.type_("may be right");
+    q.app.joined("Maple", .{ .why = "It didn’t answer in time." });
+    try p.frame();
+    const now = asks.now(&q.app, &b).?;
+    try t.expectEqualStrings("Couldn’t connect", now.wrong.?);
+    try t.expectEqualStrings("It didn’t answer in time.", now.then);
+    try t.expect(!now.bad and now.ready and !q.app.ask.?.all and q.app.ask.?.secret.len == 12);
+    // The program for it can't even start: "Connecting" doesn't stay for ever.
+    const env = q.app.env;
+    const nowhere = [_:null]?[*:0]const u8{"PATH=/nowhere"};
+    q.app.env = .{ .block = &nowhere };
+    q.app.live = true;
+    defer {
+        q.app.env = env;
+        q.app.live = false;
+    }
+    try p.key(.enter);
+    try t.expectEqual(.trying, q.app.ask.?.state);
+    q.app.internet.step(&q.app, q.app.time, false);
+    try t.expect(q.app.ask.?.state == .wrong and q.app.ask.?.fault == .broken);
+}
+
 test "five wrong passwords: it waits, and says how long" {
     var q: Tried = undefined;
     try q.init(.{});
@@ -1869,22 +1944,22 @@ test "the internet: copying, DNS, joining a network" {
     // It wants a password; a wrong one, then the right one.
     s.joining = .{};
     s.asks.join = false;
-    q.app.joined("Maple", false, true);
+    q.app.joined("Maple", .{ .fault = .password });
     try p.frame();
     try t.expect(q.app.open == .none and q.app.ask.?.what == .wifi);
     try p.type_("wrong");
     try p.key(.enter);
     try t.expect(s.asks.join and std.mem.eql(u8, s.secret[0..s.secret_len], "wrong"));
-    q.app.joined("Maple", false, true);
+    q.app.joined("Maple", .{ .fault = .password });
     try p.frame();
     try t.expect(q.app.ask.?.state == .wrong and q.app.ask.?.all);
     try p.type_("right one");
     try p.click(try p.where(.ask, "go"));
-    q.app.joined("Maple", true, false);
+    q.app.joined("Maple", null);
     try p.frame();
     try t.expect(q.app.ask == null);
     // Refused for another reason: no question about a password.
-    q.app.joined("Maple", false, false);
+    q.app.joined("Maple", .{});
     try t.expect(q.app.ask == null);
     // Wi-Fi off, and no cable any more.
     try netSeen(p);

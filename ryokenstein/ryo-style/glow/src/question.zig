@@ -83,11 +83,13 @@ pub const Question = struct {
     title: []const u8,
     words: []const u8 = "",
     apps: Shown = .{},
-    /// `words` are keys to press. Empty: none yet.
-    keys: bool = false,
+    /// `words` are keys that were pressed, or something about keys, which gets as much room.
+    keys: enum { no, said, pressed } = .no,
     /// The head says this instead: what went wrong, and what now.
     wrong: ?[]const u8 = null,
     then: []const u8 = "",
+    /// It is the password that is wrong.
+    bad: bool = false,
     password: ?Password = null,
     /// It is being tried.
     busy: bool = false,
@@ -122,11 +124,11 @@ pub const Said = struct { yes: Rect, no: Rect, hit: enum { nothing, yes, no, eye
 
 const Lines = struct { title: [3][]const u8 = undefined, titles: usize, words: [8][]const u8 = undefined, count: usize, large: bool };
 fn linesOf(fonts: *const zui.text.Fonts, q: *const Question) Lines {
-    var l: Lines = .{ .titles = 0, .count = 0, .large = q.keys or q.words.len > 0 or q.then.len > 0 };
+    var l: Lines = .{ .titles = 0, .count = 0, .large = q.keys != .no or q.words.len > 0 or q.then.len > 0 };
     const room = wide - 2 * side - q.art.width(l.large) - beside;
     l.titles = @min(l.title.len, kit.wrap(fonts, title_face, q.title, room, &l.title));
     if (l.titles > 1) l.large = true;
-    if (!q.keys and q.words.len > 0) l.count = @min(l.words.len, kit.wrap(fonts, words_face, q.words, room, &l.words));
+    if (q.keys == .no and q.words.len > 0) l.count = @min(l.words.len, kit.wrap(fonts, words_face, q.words, room, &l.words));
     // There is room for why it went wrong, an empty line until it says so.
     if (q.then.len > 0 and l.count == 0) {
         l.words[0] = "";
@@ -136,7 +138,7 @@ fn linesOf(fonts: *const zui.text.Fonts, q: *const Question) Lines {
 }
 /// Down to the end of its words.
 fn upper(q: *const Question, l: *const Lines) f32 {
-    const words = if (q.keys) 34 else if (l.count == 0) 0 else near + line * @as(f32, @floatFromInt(l.count));
+    const words = if (q.keys != .no) 34 else if (l.count == 0) 0 else near + line * @as(f32, @floatFromInt(l.count));
     return side + @max(least, title_line * @as(f32, @floatFromInt(l.titles)) + words);
 }
 pub fn height(fonts: *const zui.text.Fonts, q: *const Question) f32 {
@@ -161,8 +163,12 @@ pub fn view(ui: *Ui, app: *App, r: Rect, q: *const Question, m: *Moves) Said {
         _ = put(ui, title_face, words, from, y + title_line / 2, .left, room, p.ink);
         y += title_line;
     }
-    if (q.keys) _ = caps(ui, app, from, y + 10 + 12, q.words) else {
-        y += near;
+    switch (q.keys) {
+        .pressed => _ = caps(ui, app, from, y + 10 + 12, q.words),
+        .said => _ = put(ui, words_face, q.words, from, y + 10 + 10, .left, room, p.sub),
+        .no => y += near,
+    }
+    {
         for (l.words[0..l.count]) |words| {
             _ = put(ui, words_face, words, from, y + line / 2, .left, room, p.sub);
             y += line;
@@ -279,7 +285,7 @@ fn drawWrong(ui: *Ui, app: *App, r: Rect, end: f32, large: bool, q: *const Quest
     const top = mid - @as(f32, if (m.then_len > 0) (title_line + near + line) / 2 else title_line / 2);
     // The padlock snaps shut.
     kit.signAt(ui, app, .padlock, x + q.art.width(large) / 2, mid - 6 * shut, sign_size[@intFromBool(large)] * (1 + 0.2 * shut), ink, ink);
-    _ = put(ui, title_face, m.said[0..m.said_len], from, top + title_line / 2, .left, null, ink);
+    _ = put(ui, title_face, m.said[0..m.said_len], from, top + title_line / 2, .left, r.right() - side - from, ink);
     if (m.then_len > 0) _ = put(ui, words_face, m.then[0..m.then_len], from, top + title_line + near + line / 2, .left, r.right() - side - from, ink);
 }
 
@@ -287,7 +293,7 @@ fn drawWrong(ui: *Ui, app: *App, r: Rect, end: f32, large: bool, q: *const Quest
 fn drawPassword(ui: *Ui, app: *App, r: Rect, s: *const Password, q: *const Question) bool {
     const p = &app.pal;
     kit.element(ui, "password");
-    const bad = q.wrong != null;
+    const bad = q.bad;
     kit.box(ui, r, .{ .radius = look.inner, .exponent = look.exponent, .fill = p.flat, .border = .{ .width = if (bad) 2 else 1, .color = if (bad) p.hot else p.ink.withAlpha(0.28) } });
     const text = s.secret.buf[0..s.secret.len];
     const mid = r.y + r.h / 2;
@@ -335,14 +341,6 @@ fn caps(ui: *Ui, app: *App, from: f32, mid: f32, words: []const u8) f32 {
     const p = &app.pal;
     const face = style(.medium, 13);
     var x = from;
-    // Three that wait to be pressed.
-    if (words.len == 0) {
-        for ([_]f32{ 40, 44, 26 }) |w| {
-            kit.box(ui, .{ .x = x, .y = mid - 12, .w = w, .h = 24 }, .{ .radius = look.inner, .exponent = look.exponent, .border = .{ .width = 1, .color = p.hair } });
-            x += w + 4;
-        }
-        return x - 4 - from;
-    }
     var it = std.mem.splitSequence(u8, words, " + ");
     while (it.next()) |w| {
         const r: Rect = .{ .x = x, .y = mid - 12, .w = @ceil(kit.wide(ui, face, w)) + 16, .h = 24 };
@@ -385,11 +383,11 @@ pub fn now(app: *App, b: *[600]u8) ?Question {
             break :blk .{
                 .art = .{ .app = .{ .icon = if (known) |k| k.icon else "", .name = called } },
                 .title = std.fmt.bufPrint(b, "Open {s} with sudo?", .{called}) catch "Open with sudo?",
-                .yes = "Open",
+                .yes = "Open with sudo",
             };
         },
     };
-    withPassword(&q, a, app.time, b[500..]);
+    withPassword(&q, a, app.time, b[400..]);
     q.on = a.on;
     return q;
 }
@@ -405,11 +403,22 @@ pub fn withPassword(q: *Question, a: *const @import("app.zig").Ask, time: u64, b
     if (a.until != 0) {
         const left = (a.until -| time + std.time.ns_per_s - 1) / std.time.ns_per_s;
         q.wrong = std.fmt.bufPrint(b, "Try again in {d} second{s}", .{ left, if (left == 1) "" else "s" }) catch "Try again soon";
+        q.bad = true;
     } else if (a.state == .wrong) {
-        q.wrong = "Wrong password";
-        if (!wifi) q.then = a.why.slice();
+        q.wrong = switch (a.fault) {
+            .password => "Wrong password",
+            .unchecked => "Couldn’t check the password",
+            .locked => "Account locked",
+            .denied => "You can’t use sudo",
+            .broken => if (wifi) "Couldn’t connect" else switch (q.art) {
+                .app => |x| std.fmt.bufPrint(b, "Couldn’t open {s}", .{x.name}) catch "Couldn’t open it",
+                else => "Couldn’t change it",
+            },
+        };
+        q.then = if (wifi and a.fault == .password) "" else a.why.slice();
+        q.bad = a.fault == .password;
     }
-    q.password = .{ .secret = &a.secret, .hint = if (wifi) "Wi-Fi password" else if (a.whose.len > 0) if (std.mem.eql(u8, a.whose.slice(), "root")) "Root password" else (std.fmt.bufPrint(b[40..], "{s}’s password", .{short(a.whose.slice())}) catch "Password") else "Your password", .shown = a.shown, .all = a.all };
+    q.password = .{ .secret = &a.secret, .hint = if (wifi) "Wi-Fi password" else if (a.whose.len > 0) if (std.mem.eql(u8, a.whose.slice(), "root")) "Root password" else (std.fmt.bufPrint(b[100..], "{s}’s password", .{short(a.whose.slice())}) catch "Password") else "Your password", .shown = a.shown, .all = a.all };
     q.busy = a.state == .trying;
     q.ready = a.can();
 }

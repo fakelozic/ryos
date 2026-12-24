@@ -5,6 +5,7 @@
 const std = @import("std");
 const zui = @import("zui");
 const app_mod = @import("app.zig");
+const fault = @import("fault.zig");
 const who = @import("notify_who.zig");
 const App = app_mod.App;
 const Name = app_mod.Name;
@@ -231,20 +232,24 @@ pub const Agent = struct {
         }
         if (ask.state != .trying) return;
         if (a.talk.fd < 0) {
-            a.talk.start(a.env, a.helper[0], a.helper[1], w.login.slice(), w.cookie) catch a.refuse(ask, "polkit doesn’t answer.");
+            a.talk.start(a.env, a.helper[0], a.helper[1], w.login.slice(), w.cookie) catch a.refuse(ask, .{ .fault = .unchecked });
             return;
         }
         if (!heard) return;
         switch (a.talk.hear(&ask.secret)) {
             .nothing => {},
             .right => a.done(null),
-            .wrong => a.refuse(ask, a.talk.said[0..a.talk.said_len]),
+            .broken => a.refuse(ask, .{ .fault = .unchecked }),
+            .wrong => {
+                var b: [80]u8 = undefined;
+                const said = a.talk.said[0..a.talk.said_len];
+                a.refuse(ask, fault.locked(&b, said) orelse .{ .fault = .password, .why = said[0 .. std.mem.findScalar(u8, said, '\n') orelse said.len] });
+            },
         }
     }
-    fn refuse(a: *Agent, ask: *app_mod.Ask, words: []const u8) void {
-        ask.why = .of(words);
+    fn refuse(a: *Agent, ask: *app_mod.Ask, h: fault.Heard) void {
+        ask.failed(h, a.app.time);
         a.talk.stop();
-        ask.refused(a.app.time);
         a.app.stir();
     }
     /// The first is answered, and the next one may come.
@@ -445,39 +450,45 @@ const Talk = struct {
         k.pid = null;
     }
 
-    const Heard = enum { nothing, right, wrong };
+    /// `broken`: it never came to look at the password.
+    const Heard = enum { nothing, right, wrong, broken };
     /// Something came. The password goes out when it asks, and is gone here.
     fn hear(k: *Talk, secret: *@import("admin.zig").Secret) Heard {
         const n = sys.read(k.fd, k.line[k.len..]) catch 0;
-        if (n == 0) return .wrong;
+        if (n == 0) return .broken;
         k.len += n;
         while (std.mem.findScalar(u8, k.line[0..k.len], '\n')) |i| {
             const l = k.line[0..i];
             // It has little to say: one that never comes to an end isn't it.
             k.lines += 1;
-            if (k.lines == 200) return .wrong;
+            if (k.lines == 200) return .broken;
             defer {
                 std.mem.copyForwards(u8, k.line[0 .. k.len - i - 1], k.line[i + 1 .. k.len]);
                 k.len -= i + 1;
             }
             if (eql(u8, l, "SUCCESS")) return .right;
-            if (eql(u8, l, "FAILURE")) return .wrong;
+            if (eql(u8, l, "FAILURE")) return if (k.sent) .wrong else .broken;
             if (std.mem.startsWith(u8, l, "PAM_PROMPT_")) {
                 // Only one thing can be typed: a second question isn't answered.
-                if (k.sent) return .wrong;
+                if (k.sent) return .broken;
                 k.sent = true;
                 defer secret.wipe();
                 secret.buf[secret.len] = '\n';
-                sys.writeAll(k.fd, secret.buf[0 .. secret.len + 1]) catch return .wrong;
-            } else for ([_][]const u8{ "PAM_ERROR_MSG ", "PAM_TEXT_INFO " }) |p| if (k.said_len == 0 and std.mem.startsWith(u8, l, p)) {
-                k.said_len = clean(&k.said, l[p.len..]);
+                sys.writeAll(k.fd, secret.buf[0 .. secret.len + 1]) catch return .broken;
+            } else for ([_][]const u8{ "PAM_ERROR_MSG ", "PAM_TEXT_INFO " }) |p| if (std.mem.startsWith(u8, l, p)) {
+                // One line for each thing.
+                if (k.said_len > 0 and k.said_len < k.said.len) {
+                    k.said[k.said_len] = '\n';
+                    k.said_len += 1;
+                }
+                k.said_len += clean(k.said[k.said_len..], l[p.len..]);
             };
         }
         // A line without an end isn't one of its.
-        return if (k.len == k.line.len) .wrong else .nothing;
+        return if (k.len == k.line.len) .broken else .nothing;
     }
     /// It writes some letters as "\n" or "\303".
-    fn clean(out: *[256]u8, l: []const u8) usize {
+    fn clean(out: []u8, l: []const u8) usize {
         var n: usize = 0;
         var i: usize = 0;
         while (i < l.len and n < out.len) : (n += 1) {
@@ -572,10 +583,10 @@ test "the helper hears the password, and nothing of it stays" {
     var k: Talk = .{};
     // It may be gone before it was told anything: then it can't even be started.
     if (k.start(env, none.z(), "/bin/true", "mia", "7-abc")) {
-        try t.expectEqual(.wrong, try wait(&k, &secret));
+        try t.expectEqual(.broken, try wait(&k, &secret));
         k.stop();
     } else |_| try t.expect(k.fd < 0 and k.pid == null);
     try k.start(env, none.z(), "/usr/bin/yes", "mia", "7-abc");
-    try t.expectEqual(.wrong, try wait(&k, &secret));
+    try t.expectEqual(.broken, try wait(&k, &secret));
     k.stop();
 }

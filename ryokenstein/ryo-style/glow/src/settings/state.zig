@@ -10,6 +10,7 @@ const app_mod = @import("../app.zig");
 const internet = @import("../internet.zig");
 const Job = @import("../job.zig").Job;
 const Families = @import("families.zig").Families;
+const fault = @import("../fault.zig");
 const pages = @import("pages.zig");
 const search = @import("search.zig");
 const files = @import("files.zig");
@@ -76,7 +77,10 @@ pub const Menu = struct {
     typed_at: u64 = 0,
 };
 
-const new_keys = "Press the new keys";
+/// Another program, in English, with its complaints. And one behind sudo, which makes our mark first (fault.zig).
+const aloud: [*:0]const u8 = "export LC_ALL=C; exec \"$@\" 2>&1";
+const marked: [*:0]const u8 = "printf '\\006'; exec \"$@\"";
+const press_them = "Press the new keys.";
 
 pub const Dialog = struct {
     what: enum { display, forget, keys, reset_keys, wifi, admin, clear },
@@ -793,7 +797,7 @@ pub const Settings = struct {
             .keep => return s.listed(.keep, id.n, v.on),
             .mute => return s.listed(.mute, id.n, !v.on),
             .place => p.place = E.pick(@TypeOf(p.place), v.pick),
-            .forget => return s.open(.{ .what = .forget, .title = .of("Forget window positions?"), .yes = "Forget" }),
+            .forget => return s.open(.{ .what = .forget, .title = .of("Forget all window positions?"), .yes = "Forget all" }),
             .focus => p.focus = E.pick(@TypeOf(p.focus), v.pick),
             .snap => p.snap = v.on,
             .spaces_on => p.spaces.on = v.on,
@@ -801,12 +805,12 @@ pub const Settings = struct {
             .launcher => p.launcher = E.pick(@TypeOf(p.launcher), v.pick),
             .web, .files, .pics, .film, .write, .term => {
                 const use = std.meta.stringToEnum(files.Use, @tagName(id.what)).?;
-                if (!s.defaults.choose(s.app.env, use, v.pick)) s.say("It couldn’t be written down.", .{});
+                if (!s.defaults.choose(s.app.env, use, v.pick)) s.say("Couldn’t save this choice.", .{});
                 return s.stir();
             },
             .starts => {
                 for (s.app.apps.all[0..s.app.apps.shown]) |*a| if (kit.hash(a.id) == id.n) {
-                    if (!s.starts.set(s.app.env, a, v.on)) s.say("It couldn’t be written down.", .{});
+                    if (!s.starts.set(s.app.env, a, v.on)) s.say("Couldn’t save this choice.", .{});
                     return s.stir();
                 };
                 return;
@@ -915,12 +919,12 @@ pub const Settings = struct {
             .clip_pictures => p.clip.pictures = v.on,
             .clip_stay => p.clip.stay = v.on,
             .clip_secrets => p.clip.secrets = !v.on,
-            .clip_clear => return s.open(.{ .what = .clear, .title = .of("Clear clipboard history?"), .yes = "Clear" }),
+            .clip_clear => return s.open(.{ .what = .clear, .title = .of("Clear clipboard and history?"), .yes = "Clear all" }),
             .layout => p.keyboard.layout = s.layoutsNow()[v.pick].name,
             .delay => p.keyboard.delay = rounded(u16, v),
             .repeat => p.keyboard.rate = rounded(u8, v),
-            .keys => return s.open(.{ .what = .keys, .title = .of(new_keys), .yes = "Save", .ready = false, .about = .of(pages.shortcuts[id.n].field) }),
-            .reset_keys => return s.open(.{ .what = .reset_keys, .title = .of("Reset all shortcuts?"), .yes = "Reset" }),
+            .keys => return s.open(.{ .what = .keys, .title = titled("Shortcut for {s}", pages.shortcuts[id.n].title), .words = .of(press_them), .yes = "Save", .ready = false, .about = .of(pages.shortcuts[id.n].field) }),
+            .reset_keys => return s.open(.{ .what = .reset_keys, .title = .of("Restore default shortcuts?"), .yes = "Restore" }),
             .main => p.mouse.main = E.pick(@TypeOf(p.mouse.main), v.pick),
             .speed => p.mouse.speed = rounded(u8, v),
             .constant => p.mouse.constant = v.on,
@@ -1110,8 +1114,8 @@ pub const Settings = struct {
         var arena: std.heap.ArenaAllocator = .init(s.app.gpa);
         defer arena.deinit();
         const a = arena.allocator();
-        const left = (d.until -| s.app.time + second - 1) / second;
-        d.words = .of(a.print("{s} at {s}, {d}%. It goes back by itself in {d} second{s}.", .{ screens.dots(a, .{ m.width, m.height }), screens.hertz(a, m.rate, o.rates(a, .{ m.width, m.height })), now.scale, left, if (left == 1) "" else "s" }) catch return);
+        // How long that takes counts down beside it.
+        d.words = .of(a.print("{s} at {s}, {d}%. It goes back by itself if you do nothing.", .{ screens.dots(a, .{ m.width, m.height }), screens.hertz(a, m.rate, o.rates(a, .{ m.width, m.height })), now.scale }) catch return);
         s.stir();
     }
 
@@ -1158,7 +1162,7 @@ pub const Settings = struct {
                 }
             },
             .forget => if (yes) {
-                if (!s.app.live or files.forgetPlaces(s.app.env)) s.places = 0 else s.say("They couldn’t be forgotten.", .{});
+                if (!s.app.live or files.forgetPlaces(s.app.env)) s.places = 0 else s.say("Couldn’t forget the window positions.", .{});
             },
             .keys => if (yes) {
                 var p = s.choices().*;
@@ -1212,7 +1216,6 @@ pub const Settings = struct {
     pub fn bound(s: *Settings, words: []const u8, wrong: ?[]const u8) void {
         const d = &(s.dialog orelse return);
         d.ready = false;
-        d.title = .of(new_keys);
         defer s.stir();
         if (wrong) |w| {
             d.words = .of(w);
@@ -1222,10 +1225,8 @@ pub const Settings = struct {
         inline for (pages.shortcuts) |q| if (!std.mem.eql(u8, q.field, d.about.slice()) and std.mem.eql(u8, @field(k, q.field), words)) {
             var b: [256]u8 = undefined;
             d.words = .of(std.fmt.bufPrint(&b, "Used for “{s}”.", .{q.title}) catch "");
-            d.title = .of("Already in use");
             return;
         };
-        d.title = .of("Use these keys?");
         d.words = .of(words);
         d.ready = true;
     }
@@ -1248,12 +1249,15 @@ pub const Settings = struct {
         const v = sys.Path.from(s.want.slice()) catch return;
         const zone = s.doing == .zone;
         const good = if (secret.len == 0)
-            s.job.start(s.app.env, if (zone) &.{ "timedatectl", "--no-ask-password", "set-timezone", v.z() } else &.{ "hostnamectl", "--no-ask-password", "set-hostname", "--", v.z() }, "")
+            s.job.start(s.app.env, if (zone) &.{ "sh", "-c", aloud, "sh", "timedatectl", "--no-ask-password", "set-timezone", v.z() } else &.{ "sh", "-c", aloud, "sh", "hostnamectl", "--no-ask-password", "set-hostname", "--", v.z() }, "")
         else
-            s.job.start(s.app.env, if (zone) &.{ "sudo", "-S", "-k", "-p", "", "timedatectl", "set-timezone", v.z() } else &.{ "sudo", "-S", "-k", "-p", "", "hostnamectl", "set-hostname", "--", v.z() }, secret);
-        if (!good) s.ended(false);
+            s.job.start(s.app.env, if (zone) &.{ "sh", "-c", aloud, "sh", "sudo", "-S", "-k", "-p", "", "sh", "-c", marked, "sh", "timedatectl", "set-timezone", v.z() } else &.{ "sh", "-c", aloud, "sh", "sudo", "-S", "-k", "-p", "", "sh", "-c", marked, "sh", "hostnamectl", "set-hostname", "--", v.z() }, secret);
+        if (good) return;
+        // What the last one said is no answer to this.
+        s.job.said.clearRetainingCapacity();
+        s.ended(false);
     }
-    fn ended(s: *Settings, good: bool) void {
+    pub fn ended(s: *Settings, good: bool) void {
         const what = s.doing;
         s.doing = .nothing;
         switch (what) {
@@ -1268,11 +1272,18 @@ pub const Settings = struct {
                     s.pc.ready = false;
                 } else if (s.dialog != null and s.dialog.?.what == .admin) {
                     const d = &s.dialog.?;
-                    d.ask.refused(s.app.time);
+                    var b: [80]u8 = undefined;
+                    d.ask.failed(fault.sudo(&b, s.job.said.items), s.app.time);
                     s.doing = what;
+                } else if (!fault.wantsPassword(s.job.said.items)) {
+                    // No password would help. The row says again how it is.
+                    s.say("Couldn’t change the {s}.", .{if (what == .zone) "time zone" else "device name"});
+                    s.zone = .{};
+                    s.want = .{};
+                    s.pc.ready = false;
                 } else {
                     s.doing = what;
-                    s.askSecret(.admin, .of(if (what == .zone) "Change the time zone?" else "Change the device name?"), "Change", "");
+                    s.askSecret(.admin, .of(if (what == .zone) "Change the time zone?" else "Change the device name?"), if (what == .zone) "Change time zone" else "Change name", "");
                 }
             },
         }
@@ -1298,10 +1309,10 @@ pub const Settings = struct {
             s.app.internet.joined = null;
             const name = j.name.slice();
             const d: ?*Dialog = if (s.dialog) |*d| (if (d.what == .wifi and d.ask.state == .trying) d else null) else null;
-            if (j.good) {
+            if (j.wrong == null) {
                 if (d != null) s.shut();
             } else if (d) |q| {
-                q.ask.refused(s.app.time);
+                q.ask.failed(j.wrong.?, s.app.time);
                 q.ready = q.ask.secret.len > 0;
             } else if (secret and s.dialog == null) {
                 s.askSecret(.wifi, titled("Connect to {s}?", name), "Connect", name);

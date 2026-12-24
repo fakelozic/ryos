@@ -6,6 +6,7 @@ const std = @import("std");
 const zui = @import("zui");
 const app_mod = @import("app.zig");
 const q_ = @import("question.zig");
+const fault = @import("fault.zig");
 const App = app_mod.App;
 const Name = app_mod.Name;
 const Way = app_mod.Way;
@@ -74,6 +75,7 @@ pub const End = struct {
                 e.look_at = app.time + 2 * second;
             } else if (!good and e.way != null) {
                 e.failed = .of(reason(e.job.said.items));
+                if (!@import("builtin").is_test) std.log.warn("{t} failed: {s}", .{ e.way.?, std.mem.trim(u8, e.job.said.items, " \r\n\t") });
                 e.seen = true;
                 app.stir();
             }
@@ -120,7 +122,7 @@ pub const End = struct {
         const words = &[_][*:0]const u8{ "sh", "-c", if (way == .restart) "exec systemctl reboot 2>&1" else "exec systemctl poweroff 2>&1" };
         if (!e.job.start(app.env, words, "")) {
             e.doing = .nothing;
-            e.failed = .of("systemctl is missing.");
+            e.failed = .of("The computer is still on.");
             e.seen = true;
         }
     }
@@ -137,27 +139,8 @@ pub const End = struct {
             .ready = false,
             .on = a.on,
         };
-        // Which apps there are, the newest first; each once.
-        var all: q_.Shown = .{};
-        var ids: [64][]const u8 = undefined;
         var n: usize = 0;
-        const list = app.desk.windows.items;
-        var i = list.len;
-        windows: while (i > 0) {
-            i -= 1;
-            const id = app.ownerOf(&list[i]);
-            for (ids[0..n]) |o| if (std.mem.eql(u8, o, id)) continue :windows;
-            if (n == ids.len) break;
-            ids[n] = id;
-            n += 1;
-            if (all.len == all.list.len) {
-                all.more += 1;
-                continue;
-            }
-            const known = app.apps.find(id);
-            all.list[all.len] = .{ .icon = if (known) |k| k.icon else "", .name = if (known) |k| k.name else id };
-            all.len += 1;
-        }
+        const all = shown(app, &n);
         return .{
             .art = .{ .sign = sign(way) },
             .title = words.ask,
@@ -170,6 +153,31 @@ pub const End = struct {
             .yes = words.do,
             .on = a.on,
         };
+    }
+
+    /// Which apps are open, the newest first; each once, however many windows it has. `n`: so many.
+    fn shown(app: *App, n: *usize) q_.Shown {
+        // Which apps there are, the newest first; each once.
+        var all: q_.Shown = .{};
+        var ids: [64][]const u8 = undefined;
+        const list = app.desk.windows.items;
+        var i = list.len;
+        windows: while (i > 0) {
+            i -= 1;
+            const id = app.ownerOf(&list[i]);
+            for (ids[0..n.*]) |o| if (std.mem.eql(u8, o, id)) continue :windows;
+            if (n.* == ids.len) break;
+            ids[n.*] = id;
+            n.* += 1;
+            if (all.len == all.list.len) {
+                all.more += 1;
+                continue;
+            }
+            const known = app.apps.find(id);
+            all.list[all.len] = .{ .icon = if (known) |k| k.icon else "", .name = if (known) |k| k.name else id };
+            all.len += 1;
+        }
+        return all;
     }
 
     /// While it waits, or when it can't happen.
@@ -190,13 +198,15 @@ pub const End = struct {
         const id = if (w) |q| app.ownerOf(q) else "";
         const known = app.apps.find(id);
         const name = q_.short(if (known) |k| k.name else id);
+        var n: usize = 0;
+        _ = shown(app, &n);
         return .{
             .art = .{ .app = .{ .icon = if (known) |k| k.icon else "", .name = name } },
             .title = std.fmt.bufPrint(b, "{s} is still open", .{name}) catch "Still open",
-            .words = switch (all.len) {
+            .words = switch (n) {
                 0, 1 => "Check for unsaved work.",
                 2 => "Check for unsaved work in both apps.",
-                else => std.fmt.bufPrint(b[300..], "Check for unsaved work in all {d} apps.", .{all.len}) catch "",
+                else => std.fmt.bufPrint(b[300..], "Check for unsaved work in all {d} apps.", .{n}) catch "",
             },
             .yes = words.anyway,
             .ready = e.doing != .go,
@@ -243,13 +253,11 @@ fn told(gpa: std.mem.Allocator, said: []const u8) Name {
     }
     return .{};
 }
-/// The first line of what it said.
+/// Why systemctl couldn't. What it says itself is for the log.
 fn reason(said: []const u8) []const u8 {
-    const all = std.mem.trim(u8, said, " \r\n\t");
-    // What logind says when a password would be needed: it has nobody to ask for one.
-    if (std.mem.find(u8, all, "nteractive authentication required") != null) return "Someone else may still be logged in.";
-    const first = all[0 .. std.mem.findScalar(u8, all, '\n') orelse all.len];
-    return if (first.len == 0) "It gave no reason." else first[0..@min(first.len, 200)];
+    if (fault.wantsPassword(said)) return "It needs root.";
+    if (std.mem.find(u8, said, "nhibit") != null) return "Another program is still working.";
+    return "The computer is still on.";
 }
 
 test "only what holds up a restart counts, and it is said who and why" {
@@ -266,6 +274,8 @@ test "only what holds up a restart counts, and it is said who and why" {
     var b: [900]u8 = undefined;
     const long = try std.fmt.bufPrint(&b, "[{{\"who\":\"{s}€€\",\"what\":\"shutdown\",\"why\":\"{s}\"}}]", .{ @as([]const u8, &@as([89]u8, @splat('w'))), @as([]const u8, &@as([400]u8, @splat('y'))) });
     try t.expect(std.unicode.utf8ValidateSlice(told(t.allocator, long).slice()));
-    try t.expectEqualStrings("Someone else may still be logged in.", reason("Call to Reboot failed: Interactive authentication required."));
-    try t.expectEqualStrings("Access denied", reason("\nAccess denied\nmore\n"));
+    try t.expectEqualStrings("It needs root.", reason("Call to Reboot failed: Interactive authentication required."));
+    try t.expectEqualStrings("Another program is still working.", reason("Operation inhibited by \"pacman\" (PID 7)"));
+    // What it can't tell it doesn't guess.
+    try t.expectEqualStrings("The computer is still on.", reason("\nSomething else\nmore\n"));
 }

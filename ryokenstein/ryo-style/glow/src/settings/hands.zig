@@ -299,7 +299,14 @@ fn asked(s: *Settings, k: *const KeyEvent) Wants {
     }
     if (held or !k.mods.none()) return .nothing;
     switch (k.key) {
-        .enter, .kp_enter => s.answer(!s.focused(.{ .what = .no })),
+        .enter, .kp_enter => {
+            // What would be gone wants its button chosen: at first the keys only come to the other one.
+            const gone = d.what == .clear or d.what == .forget or d.what == .reset_keys;
+            if (gone and s.focus == null) {
+                s.focus = .{ .what = .no };
+                s.ringed = true;
+            } else s.answer(!s.focused(.{ .what = .no }));
+        },
         .space => if (s.focus) |id| {
             s.act = .{ .id = id, .act = .press };
         },
@@ -343,7 +350,7 @@ fn shortcut(s: *Settings, k: *const KeyEvent) void {
     const last = called(k, &name) orelse return;
     var b: [96]u8 = undefined;
     const words = std.fmt.bufPrint(&b, "{s}{s}{s}{s}{s}", .{ if (m.super) "Super + " else "", if (m.ctrl) "Ctrl + " else "", if (m.alt) "Alt + " else "", if (m.shift) "Shift + " else "", last }) catch return;
-    s.bound(words, if (m.none()) "Include Ctrl, Alt, Shift or Super." else if (m.types() and k.text().len > 0) "Include Ctrl, Alt or Super." else null);
+    s.bound(words, if (m.none()) "Add Ctrl, Alt, Shift or Super." else if (m.types() and k.text().len > 0) "Add Ctrl, Alt or Super." else null);
 }
 
 /// The key as XKB calls it, with a space for its underscore. Letters are large, as they are on the keys.

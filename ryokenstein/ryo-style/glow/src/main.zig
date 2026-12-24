@@ -630,6 +630,7 @@ test {
     _ = @import("admin.zig");
     _ = @import("polkit.zig");
     _ = @import("polkit_words.zig");
+    _ = @import("fault.zig");
     _ = @import("polkit_tests.zig");
     _ = @import("scopes.zig");
     _ = @import("scenes.zig");

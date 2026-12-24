@@ -23,7 +23,7 @@ const helper =
     \\read -r word
     \\[ "$word" = "open" ] && [ "$cookie" != "" ] && { echo SUCCESS; exit; }
     \\[ "$word" = "twice" ] && { echo 'PAM_PROMPT_ECHO_OFF Code: '; read -r word && echo SUCCESS; exit; }
-    \\[ "$word" = "locked" ] && echo 'PAM_ERROR_MSG The account is locked.'
+    \\[ "$word" = "locked" ] && { echo 'PAM_ERROR_MSG The account is locked due to 3 failed logins.'; echo 'PAM_ERROR_MSG (9 minutes left to unlock)'; }
     \\echo FAILURE
     \\
 ;
@@ -207,7 +207,8 @@ test "polkit asks for a password, and hears of the right one" {
     try s.p.type_("locked");
     try s.p.key(.enter);
     try s.turn();
-    try t.expectEqualStrings("The account is locked.", ask.why.slice());
+    try t.expect(ask.fault == .locked and ask.tries == 1);
+    try t.expectEqualStrings("Try again in 9 minutes.", ask.why.slice());
     // A second question can't be answered here: nobody gets in by it.
     try s.p.type_("twice");
     try s.p.key(.enter);

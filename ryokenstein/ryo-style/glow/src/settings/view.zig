@@ -1046,13 +1046,13 @@ fn dialog(v: *View) void {
         },
         .title = d.title.slice(),
         .words = d.words.slice(),
-        .keys = d.what == .keys and (d.ready or d.words.len == 0),
+        .keys = if (d.what != .keys) .no else if (d.ready) .pressed else .said,
         .yes = d.yes,
         .no = d.no,
         .ready = d.ready,
         .on = if (!s.ringed) .nothing else if (s.focused(no)) .no else if (s.focused(yes)) .yes else .nothing,
     };
-    var b: [60]u8 = undefined;
+    var b: [200]u8 = undefined;
     if (d.secret) question.withPassword(&q, &d.ask, s.app.time, &b);
     const high = question.height(v.ui.fonts, &q);
     const r: Rect = .{ .x = @round((v.w - question.wide) / 2), .y = @round((v.h - high) / 2 - v.h * 0.04), .w = question.wide, .h = high };

@@ -5,6 +5,7 @@ const std = @import("std");
 const zui = @import("zui");
 const app_mod = @import("app.zig");
 const apps_mod = @import("apps.zig");
+const fault = @import("fault.zig");
 const surface = zui.surface;
 const sys = zui.os.sys;
 const spawn = zui.os.spawn;
@@ -44,6 +45,9 @@ pub const Secret = struct {
 pub const Admin = struct {
     fd: sys.fd_t = -1,
     pid: spawn.pid_t = 0,
+    /// What sudo said until now.
+    said: [1024]u8 = undefined,
+    said_len: usize = 0,
 
     pub fn deinit(a: *Admin) void {
         if (a.fd >= 0) sys.close(a.fd);
@@ -56,18 +60,19 @@ pub const Admin = struct {
             defer ask.secret.wipe();
             const known = app.apps.find(ask.app.slice()) orelse return app.answer(false);
             a.start(app.gpa, app.env, known, &ask.secret) catch {
-                ask.refused(app.time);
+                ask.failed(.{}, app.time);
                 return app.stir();
             };
             slot.* = try loop.add(a.fd, linux.POLL.IN);
             return;
         }
         if (loop.ready(slot.* orelse return) == 0) return;
-        const good = a.opened();
+        const good = a.opened() orelse return;
         app.started(a.pid, ask.app.slice());
         a.stop(loop, slot);
         if (good) return app.answer(false);
-        ask.refused(app.time);
+        var b: [80]u8 = undefined;
+        ask.failed(fault.sudo(&b, a.said[0..a.said_len]), app.time);
         app.stir();
     }
 
@@ -78,10 +83,16 @@ pub const Admin = struct {
         a.fd = -1;
     }
 
-    /// It says one letter once it is in, before the app begins. Without it, sudo refused.
-    fn opened(a: *Admin) bool {
-        var one: [1]u8 = undefined;
-        return (sys.read(a.fd, &one) catch 0) == 1;
+    /// It makes its mark once it is in, before the app begins. If it ends without that, sudo refused. Null: neither yet.
+    fn opened(a: *Admin) ?bool {
+        // What is too much for it is only read.
+        var more: [256]u8 = undefined;
+        const room = a.said[a.said_len..];
+        const n = sys.read(a.fd, if (room.len > 0) room else &more) catch 0;
+        const new = if (room.len > 0) room[0..n] else more[0..n];
+        if (room.len > 0) a.said_len += n;
+        if (std.mem.find(u8, new, fault.mark) != null) return true;
+        return if (n == 0) false else null;
     }
 
     fn start(a: *Admin, gpa: std.mem.Allocator, env: sys.Environ, app: *const apps_mod.App, secret: *Secret) !void {
@@ -92,7 +103,9 @@ pub const Admin = struct {
         const sudo = spawn.onPath(env, "sudo") orelse return error.Broken;
         var argv: std.ArrayList([*:0]const u8) = .empty;
         // It asks each time (-k), and not in words (-p).
-        try argv.appendSlice(s, &.{ "sudo", "-S", "-k", "-p", "", "/bin/sh", "-c", "printf y; exec \"$@\" </dev/null >/dev/null 2>&1", "sh", "/usr/bin/env" });
+        try argv.appendSlice(s, &.{ "sudo", "-S", "-k", "-p", "", "/bin/sh", "-c", "printf '\\006'; exec \"$@\" </dev/null >/dev/null 2>&1", "sh", "/usr/bin/env" });
+        // sudo speaks English for us (fault.zig), the app as before.
+        if (env.get("LC_ALL")) |l| try argv.append(s, try s.printSentinel("LC_ALL={s}", .{l}, 0)) else try argv.appendSlice(s, &.{ "-u", "LC_ALL" });
         // Another person's program finds the screen by its whole path.
         if (env.get("WAYLAND_DISPLAY")) |d| {
             const run = env.folder("XDG_RUNTIME_DIR") orelse "";
@@ -102,7 +115,8 @@ pub const Admin = struct {
         const pair = try sys.socketPair();
         errdefer sys.close(pair[0]);
         defer sys.close(pair[1]);
-        a.pid = try spawn.spawn(sudo.z(), argv.items, .{ .environ = env, .stdin = pair[1], .stdout = pair[1], .own_session = true });
+        a.pid = try spawn.spawn(sudo.z(), argv.items, .{ .environ = env, .stdin = pair[1], .stdout = pair[1], .stderr = pair[1], .set = &.{.{ .name = "LC_ALL", .value = "C" }}, .own_session = true });
+        a.said_len = 0;
         secret.buf[secret.len] = '\n';
         try sys.writeAll(pair[0], secret.buf[0 .. secret.len + 1]);
         _ = linux.shutdown(pair[0], linux.SHUT.WR);
@@ -132,6 +146,10 @@ test "letters come and go whole, and nothing of them stays" {
     s.back();
 }
 
+fn end(a: *Admin) !bool {
+    while (true) if (a.opened()) |good| return good;
+}
+
 test "the right password opens the app, a wrong one doesn't" {
     const dirs = zui.os.private_file.testing_dir;
     const dir = try dirs.make("ryo-admin");
@@ -142,7 +160,10 @@ test "the right password opens the app, a wrong one doesn't" {
         \\#!/bin/sh
         \\[ "$1 $2 $3" = "-S -k -p" ] || exit 9
         \\read -r word
-        \\[ "$word" = "s3cret ü" ] || exit 1
+        \\echo "It speaks first, as sudo does the first time." >&2
+        \\sleep 0.05
+        \\[ "$word" = "s3cret ü" ] || { echo "Sorry, try again." >&2; exit 1; }
+        \\[ "$LC_ALL" = C ] || exit 8
         \\shift 4
         \\exec "$@"
         \\
@@ -157,18 +178,20 @@ test "the right password opens the app, a wrong one doesn't" {
     const env: sys.Environ = .{ .block = &block };
     const out = try sys.Path.join(&.{ dir.slice(), "out" });
     var exec: [900]u8 = undefined;
-    const app: apps_mod.App = .{ .id = "x", .name = "X", .icon = "", .file = "", .in = "", .class = "", .terminal = false, .flatpak = false, .exec = try std.fmt.bufPrint(&exec, "/bin/sh -c \"echo $WAYLAND_DISPLAY > {s}.new; mv {s}.new {s}\"", .{ out.slice(), out.slice(), out.slice() }) };
+    const app: apps_mod.App = .{ .id = "x", .name = "X", .icon = "", .file = "", .in = "", .class = "", .terminal = false, .flatpak = false, .exec = try std.fmt.bufPrint(&exec, "/bin/sh -c \"echo $LC_ALL$WAYLAND_DISPLAY > {s}.new; mv {s}.new {s}\"", .{ out.slice(), out.slice(), out.slice() }) };
     var secret: Secret = .{};
     var a: Admin = .{};
     secret.add("wrong");
     try a.start(t.allocator, env, &app, &secret);
-    try t.expect(!a.opened());
+    try t.expect(!try end(&a));
+    var b: [80]u8 = undefined;
+    try t.expectEqual(.password, fault.sudo(&b, a.said[0..a.said_len]).fault);
     try t.expect(!(try spawn.wait(a.pid)).success());
     a.deinit();
     secret.wipe();
     secret.add("s3cret ü");
     try a.start(t.allocator, env, &app, &secret);
-    try t.expect(a.opened());
+    try t.expect(try end(&a));
     a.deinit();
     try t.expect((try spawn.wait(a.pid)).success());
     const said = try zui.os.private_file.readAlloc(t.allocator, out.z(), 1000, null);

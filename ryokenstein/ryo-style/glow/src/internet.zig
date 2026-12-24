@@ -8,6 +8,7 @@ const kit = @import("kit.zig");
 const look = @import("look.zig");
 const light = @import("light.zig");
 const net_mod = @import("net.zig");
+const fault = @import("fault.zig");
 const Job = @import("job.zig").Job;
 const App = @import("app.zig").App;
 const Name = @import("app.zig").Name;
@@ -81,7 +82,7 @@ pub const Internet = struct {
     count: usize = 0,
     joining: Name = .{},
     /// How the last try to join one ended, for whoever wants to know (settings/state.zig).
-    joined: ?struct { name: Name, good: bool } = null,
+    joined: ?struct { name: Name, wrong: ?fault.Heard } = null,
 
     asks: struct { look: bool = false, scan: bool = false, dns: ?Dns = null, radio: ?bool = null, join: bool = false } = .{},
     doing: enum { look, dns, radio, join } = .look,
@@ -168,11 +169,11 @@ pub const Internet = struct {
             s.asks.look = true;
             s.asks.scan = true;
         }
-        if (!s.job.runs()) s.next(app);
+        if (!s.job.runs()) s.next(app, now, open);
         s.try_(app, now);
     }
 
-    fn next(s: *Internet, app: *App) void {
+    fn next(s: *Internet, app: *App, now: u64, open: bool) void {
         const a = &s.asks;
         const link = sys.Path.from(s.net.link.name.slice()) catch return;
         if (a.radio) |on| {
@@ -189,7 +190,12 @@ pub const Internet = struct {
             // A password never goes where other programs could read it.
             s.secret[@min(s.secret_len, s.secret.len - 1)] = '\n';
             const with = s.secret_len > 0;
-            _ = s.begin(app, .join, &.{ "sh", "-c", join_one, "sh", name.z(), if (with) "--ask" else "--terse" }, if (with) s.secret[0..@min(s.secret_len + 1, s.secret.len)] else "");
+            const begun = s.begin(app, .join, &.{ "sh", "-c", join_one, "sh", name.z(), if (with) "--ask" else "--terse" }, if (with) s.secret[0..@min(s.secret_len + 1, s.secret.len)] else "");
+            // Nobody waits for one that never began.
+            if (!begun and app.live) {
+                s.ended(app, false, now, open);
+                app.stir();
+            }
         } else if (a.look) {
             a.look = false;
             _ = s.begin(app, .look, &.{ "sh", "-c", look_at_all, "sh", link.z(), if (a.scan) "auto" else "no" }, "");
@@ -214,8 +220,9 @@ pub const Internet = struct {
             .join => {
                 const name = s.joining;
                 s.joining = .{};
-                s.joined = .{ .name = name, .good = good };
-                app.joined(name.slice(), good, std.mem.containsAtLeast(u8, s.job.said.items, 1, "ecret") or std.mem.containsAtLeast(u8, s.job.said.items, 1, "assword"));
+                const wrong: ?fault.Heard = if (good) null else fault.network(s.job.said.items);
+                s.joined = .{ .name = name, .wrong = wrong };
+                app.joined(name.slice(), wrong);
             },
             .dns => if (open) s.ping.open((s.dns orelse Dns.auto).answers()),
             .radio => {},
