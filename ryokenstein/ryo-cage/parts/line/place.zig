@@ -21,6 +21,8 @@ pub fn listen(env: sys.Environ, name: []const u8) Error!sys.fd_t {
         const fd = std.fmt.parseInt(sys.fd_t, n, 10) catch return error.Failed;
         // Not for programs we start.
         _ = try sys.check(linux.fcntl(fd, linux.F.SETFD, linux.FD_CLOEXEC));
+        // Who started us ends us too: the next one starts parts of its own.
+        _ = try sys.check(linux.prctl(@backingInt(linux.PR.SET_PDEATHSIG), @backingInt(linux.SIG.TERM), 0, 0, 0));
         return fd;
     }
     return open(env, name);
