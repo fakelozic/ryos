@@ -202,8 +202,9 @@ test "a part that broke is found again, and its new line begins anew" {
     try t.expect(c.next(now).? == .began);
     p.work();
     try t.expectEqual(9, (try heard(&c)).?);
-    // It spoke, so it is called again soon should it break now, however long it was gone before.
+    // It works for a while, so it is called again soon should it break now, however long it was gone before.
     p.part.deinit();
+    now += second;
     const soon = 50 * std.time.ns_per_ms;
     try t.expect(c.next(now).? == .ended);
     try t.expect(c.deadline().? - now <= soon);
@@ -211,6 +212,19 @@ test "a part that broke is found again, and its new line begins anew" {
     now = c.deadline().?;
     try t.expectEqual(null, c.next(now));
     try t.expect(c.deadline().? - now <= soon);
+    // One that breaks as soon as it spoke is left alone for longer and longer.
+    for (0..4) |_| {
+        now = c.deadline().?;
+        p.part = try .init(t.allocator, p.room.env(), "loud");
+        try t.expect(c.next(now).? == .began);
+        p.work();
+        try t.expectEqual(9, (try heard(&c)).?);
+        p.part.deinit();
+        try t.expect(c.next(now).? == .ended);
+    }
+    try t.expect(c.deadline().? - now >= second);
+    p.part = try .init(t.allocator, p.room.env(), "loud");
+    p.part.deinit();
 }
 
 test "much that is said at once is heard in one turn" {
@@ -245,6 +259,21 @@ test "asked before the part runs, it is heard when it does" {
     defer p.part.deinit();
     p.work();
     try t.expect(p.loud == 53 and p.asks == 1);
+}
+
+test "who asks for two things at once hears both" {
+    var p: Pair = undefined;
+    try p.init();
+    defer p.deinit();
+    var c: Shell = try .init(t.allocator, p.room.env(), "loud");
+    defer c.deinit();
+    try t.expect(c.next(0).? == .began);
+    p.work();
+    _ = try heard(&c);
+    // The answer to the first is still to go out when the second is to be answered.
+    try sys.writeAll(c.wire.?.fd, "ping\nlouder by=1\n");
+    p.work();
+    try t.expectEqual(51, (try heard(&c)).?);
 }
 
 test "every part answers ping, and leaves out what it doesn't know" {
@@ -322,4 +351,98 @@ test "whatever is sent, the part lives" {
     p.work();
     try t.expectEqual(0, p.guests);
     try t.expect(p.asks > 200 and p.part.refused > 100);
+}
+
+test "with no numbers left for files guests are turned away, one after the other, and the part rests" {
+    var p: Pair = undefined;
+    try p.init();
+    defer p.deinit();
+    for (0..3) |_| {
+        var one: line.Wire = .init(t.allocator, try line.place.call(p.room.env(), "loud"));
+        defer one.deinit();
+        const free: u64 = @intCast(try sys.check(linux.fcntl(one.fd, linux.F.DUPFD_CLOEXEC, 0)));
+        sys.close(@intCast(free));
+        var limit: linux.rlimit = undefined;
+        _ = try sys.check(linux.getrlimit(.NOFILE, &limit));
+        _ = try sys.check(linux.setrlimit(.NOFILE, &.{ .cur = free, .max = limit.max }));
+        p.work();
+        const rests = !ready(p.part.fd);
+        _ = try sys.check(linux.setrlimit(.NOFILE, &limit));
+        try t.expect(rests and p.guests == 0 and p.part.spare != null);
+        _ = one.fill();
+        try t.expect(one.closed);
+    }
+    var one: line.Wire = .init(t.allocator, try line.place.call(p.room.env(), "loud"));
+    defer one.deinit();
+    p.work();
+    try t.expectEqual(1, p.guests);
+}
+
+test "a script that asks and says no more is answered" {
+    var p: Pair = undefined;
+    try p.init();
+    defer p.deinit();
+    const fd = try line.place.call(p.room.env(), "loud");
+    var w: line.Wire = .init(t.allocator, fd);
+    defer w.deinit();
+    try sys.writeAll(fd, "ping n=4\nlouder by=2\n");
+    _ = try sys.check(linux.shutdown(fd, linux.SHUT.WR));
+    for (0..3) |_| p.work();
+    try t.expect(p.guests == 0 and !ready(p.part.fd));
+    // One that asked for more than fits is waited for, asleep.
+    const slow = try line.place.call(p.room.env(), "loud");
+    defer sys.close(slow);
+    const pings: [800][5]u8 = @splat("ping\n".*);
+    for (0..10) |_| try sys.writeAll(slow, std.mem.sliceAsBytes(&pings));
+    _ = try sys.check(linux.shutdown(slow, linux.SHUT.WR));
+    for (0..20) |_| p.work();
+    try t.expect(p.guests == 1 and !p.part.guests.items[0].wire.idle() and !p.part.guests.items[0].behind);
+    try t.expect(!ready(p.part.fd));
+    while (!w.closed) _ = w.fill();
+    try t.expectEqual(4, (try line.read(line.Pong, w.next().?)).pong.n);
+    try t.expectEqual(52, (try line.read(Said, w.next().?)).loud.now);
+    try t.expect(try line.read(Said, w.next().?) == .done and w.next() == null);
+}
+
+test "one that asks more than it reads is listened to as fast as it reads" {
+    var p: Pair = undefined;
+    try p.init();
+    defer p.deinit();
+    var w: line.Wire = .init(t.allocator, try line.place.call(p.room.env(), "loud"));
+    defer w.deinit();
+    var asked: usize = 0;
+    var answered: usize = 0;
+    var most: usize = 0;
+    const pings: [800][5]u8 = @splat("ping\n".*);
+    const many = std.mem.sliceAsBytes(&pings);
+    while (asked < 200_000) {
+        // What it asks at once has answers longer than all that may lie unread.
+        while (sys.write(w.fd, many)) |n| asked += n / 5 else |_| {}
+        for (0..20) |_| p.work();
+        try t.expect(p.guests == 1 and !ready(p.part.fd));
+        most = @max(most, p.part.guests.items[0].wire.unread());
+        for (0..10) |_| {
+            _ = w.fill();
+            while (w.next()) |l| if (line.read(line.Pong, l)) |_| {
+                answered += 1;
+            } else |_| {};
+        }
+    }
+    try t.expect(most > 200 << 10 and most < 300 << 10);
+    for (0..100_000) |_| {
+        if (answered == asked) break;
+        p.work();
+        _ = w.fill();
+        while (w.next()) |l| if (line.read(line.Pong, l)) |_| {
+            answered += 1;
+        } else |_| {};
+    }
+    try t.expectEqual(asked, answered);
+    // One that goes while it is behind is gone.
+    while (sys.write(w.fd, many)) |_| {} else |_| {}
+    p.work();
+    try t.expect(p.part.guests.items[0].behind);
+    w.close();
+    p.work();
+    try t.expect(p.guests == 0 and !ready(p.part.fd));
 }

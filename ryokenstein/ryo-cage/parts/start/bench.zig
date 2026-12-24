@@ -51,14 +51,14 @@ fn ask(env: sys.Environ, leave: bool) !u64 {
     const began = sys.monoNs();
     var w: line.Wire = .init(std.heap.c_allocator, try line.place.call(env, "sound"));
     defer w.deinit();
-    w.say(line.Ping{ .ping = .{} });
+    _ = w.say(line.Ping{ .ping = .{} });
     w.flush();
     while (true) {
         while (w.next()) |l| {
             _ = line.read(line.Pong, l) catch continue;
             const took = sys.monoNs() - began;
             if (leave) {
-                w.say(@as(Asked, .leave));
+                _ = w.say(@as(Asked, .leave));
                 w.flush();
                 // Until it is gone.
                 while (!w.closed) {

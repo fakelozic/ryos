@@ -19,6 +19,8 @@ pub const Pong = union(enum) { pong: struct { n: u64, part: []const u8, pid: u32
 
 /// More guests than there are programs that would ask.
 const most_guests = 32;
+/// A guest with so much to read is asked for nothing more until it has.
+const most_behind = 256 << 10;
 /// Reads so often, then whoever serves does something else too.
 const most_at_once = 64;
 
@@ -32,6 +34,8 @@ pub fn Server(comptime Asked: type, comptime Mine: type) type {
         listener: sys.fd_t,
         /// Readable when there is something to do.
         fd: sys.fd_t,
+        /// Kept for the day there are no numbers left for files: with it a guest can still be turned away.
+        spare: ?sys.fd_t,
         guests: std.ArrayList(*Guest) = .empty,
         /// Whose lines are being read.
         now: ?*Guest = null,
@@ -45,11 +49,16 @@ pub fn Server(comptime Asked: type, comptime Mine: type) type {
             wire: Wire,
             /// It doesn't know the newest yet.
             owed: bool = true,
+            /// It has something to read, and no room.
             waits: bool = false,
+            /// It has so much to read that it isn't listened to.
+            behind: bool = false,
+            /// It says no more, and still listens: a script such as `echo ping | socat …`.
+            last: bool = false,
             mine: Mine = .{},
 
             pub fn say(g: *Guest, message: anytype) void {
-                g.wire.say(message);
+                _ = g.wire.say(message);
             }
         };
         pub const Event = union(enum) {
@@ -69,13 +78,17 @@ pub fn Server(comptime Asked: type, comptime Mine: type) type {
             errdefer sys.close(fd);
             var event: linux.epoll_event = .{ .events = linux.EPOLL.IN, .data = .{ .ptr = 0 } };
             _ = try sys.check(linux.epoll_ctl(fd, linux.EPOLL.CTL_ADD, listener, &event));
-            return .{ .gpa = gpa, .name = name, .listener = listener, .fd = fd };
+            return .{ .gpa = gpa, .name = name, .listener = listener, .fd = fd, .spare = another(listener) };
+        }
+        fn another(listener: sys.fd_t) ?sys.fd_t {
+            return @intCast(sys.check(linux.fcntl(listener, linux.F.DUPFD_CLOEXEC, 0)) catch return null);
         }
         pub fn deinit(s: *Self) void {
             s.bury();
             for (s.guests.items) |g| s.free(g);
             s.guests.deinit(s.gpa);
             sys.close(s.fd);
+            if (s.spare) |fd| sys.close(fd);
             sys.close(s.listener);
         }
         fn free(s: *Self, g: *Guest) void {
@@ -92,7 +105,10 @@ pub fn Server(comptime Asked: type, comptime Mine: type) type {
             s.bury();
             while (true) {
                 if (s.now) |g| {
-                    if (g.wire.next()) |line| {
+                    if (!g.wire.closed and g.wire.unread() > most_behind) {
+                        g.behind = true;
+                        s.watch(g);
+                    } else if (g.wire.next()) |line| {
                         if (s.pinged(g, line)) continue;
                         const what = words.read(Asked, line) catch {
                             s.refused += 1;
@@ -114,7 +130,22 @@ pub fn Server(comptime Asked: type, comptime Mine: type) type {
                     continue;
                 }
                 const g: *Guest = @ptrFromInt(event[0].data.ptr);
-                _ = g.wire.fill();
+                const over = event[0].events & (linux.EPOLL.HUP | linux.EPOLL.ERR) != 0;
+                if (event[0].events & linux.EPOLL.OUT != 0) s.send(g);
+                if (g.behind) {
+                    if (over) g.wire.close();
+                    if (!g.wire.closed and g.wire.unread() > most_behind) continue;
+                    // What it had asked before is read first.
+                    g.behind = false;
+                    s.watch(g);
+                } else if (over or event[0].events & linux.EPOLL.IN != 0) {
+                    _ = g.wire.fill();
+                    if (g.wire.closed and !over) {
+                        g.wire.closed = false;
+                        g.last = true;
+                        s.watch(g);
+                    }
+                }
                 s.now = g;
             }
         }
@@ -126,7 +157,14 @@ pub fn Server(comptime Asked: type, comptime Mine: type) type {
             return true;
         }
         fn accept(s: *Self) ?*Guest {
-            const fd: sys.fd_t = @intCast(sys.check(linux.accept4(s.listener, null, null, linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK)) catch return null);
+            const fd = s.let() catch |err| {
+                if (err == error.WouldBlock or err == error.Interrupted) return null;
+                // No number is left for it. It would wait, and wake us again and again.
+                sys.close(s.spare orelse return null);
+                if (s.let()) |fd| sys.close(fd) else |_| {}
+                s.spare = another(s.listener);
+                return null;
+            };
             if (s.guests.items.len == most_guests) {
                 sys.close(fd);
                 return null;
@@ -147,6 +185,9 @@ pub fn Server(comptime Asked: type, comptime Mine: type) type {
             };
             return g;
         }
+        fn let(s: *Self) sys.Error!sys.fd_t {
+            return @intCast(try sys.check(linux.accept4(s.listener, null, null, linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK)));
+        }
         fn gone(s: *Self, g: *Guest) Event {
             _ = s.guests.swapRemove(std.mem.findScalar(*Guest, s.guests.items, g).?);
             _ = linux.epoll_ctl(s.fd, linux.EPOLL.CTL_DEL, g.wire.fd, null);
@@ -160,7 +201,10 @@ pub fn Server(comptime Asked: type, comptime Mine: type) type {
         }
         /// Who is to be told how things are: it has read all that was said before.
         pub fn owed(s: *Self) ?*Guest {
-            for (s.guests.items) |g| if (g.owed and !g.wire.closed and g.wire.idle()) {
+            for (s.guests.items) |g| if (g.owed and !g.wire.closed) {
+                // An answer said just now is no reason to keep it waiting.
+                if (!g.wire.idle()) s.send(g);
+                if (!g.wire.idle()) continue;
                 g.owed = false;
                 return g;
             };
@@ -168,14 +212,24 @@ pub fn Server(comptime Asked: type, comptime Mine: type) type {
         }
         /// All that was said goes out. Before every wait.
         pub fn flush(s: *Self) void {
-            for (s.guests.items) |g| if (!g.wire.idle()) s.send(g);
+            for (s.guests.items) |g| {
+                if (!g.wire.idle()) s.send(g);
+                // It heard all there is to say. The next look finds it gone.
+                if (g.last and g.wire.idle()) g.wire.close();
+            }
         }
         fn send(s: *Self, g: *Guest) void {
             g.wire.flush();
             const waits = !g.wire.closed and !g.wire.idle();
             if (waits == g.waits) return;
             g.waits = waits;
-            var event: linux.epoll_event = .{ .events = @as(u32, linux.EPOLL.IN) | if (waits) @as(u32, linux.EPOLL.OUT) else 0, .data = .{ .ptr = @intFromPtr(g) } };
+            s.watch(g);
+        }
+        /// What it wakes us with. That it is gone always does.
+        fn watch(s: *Self, g: *Guest) void {
+            const hears = @as(u32, linux.EPOLL.IN) * @intFromBool(!g.behind and !g.last);
+            const says = @as(u32, linux.EPOLL.OUT) * @intFromBool(g.waits or g.behind);
+            var event: linux.epoll_event = .{ .events = hears | says, .data = .{ .ptr = @intFromPtr(g) } };
             _ = linux.epoll_ctl(s.fd, linux.EPOLL.CTL_MOD, g.wire.fd, &event);
         }
 

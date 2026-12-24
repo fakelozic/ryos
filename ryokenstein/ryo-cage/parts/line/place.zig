@@ -42,10 +42,20 @@ pub fn open(env: sys.Environ, name: []const u8) Error!sys.fd_t {
     const dir = try folder(env);
     try sys.makePath(dir.slice(), 0o700);
     const address = try sys.unixAddressIn(dir.slice(), name);
+    // One at a time, or two that begin together take each other's away.
+    const lock: sys.fd_t = @intCast(try sys.check(linux.open(dir.z(), .{ .DIRECTORY = true, .CLOEXEC = true }, 0)));
+    defer sys.close(lock);
+    while (sys.check(linux.flock(lock, std.posix.LOCK.EX))) |_| break else |err| if (err != error.Interrupted) return err;
     if (call(env, name)) |fd| {
         sys.close(fd);
         return error.Taken;
-    } else |_| {}
+    } else |err| switch (err) {
+        error.NotFound => {},
+        // More wait at it than it has room for, so there is one.
+        error.WouldBlock => return error.Taken,
+        // Only this says that nobody listens there any more. Others say something about us.
+        else => if (err != error.Failed or sys.last != .CONNREFUSED) return err,
+    }
     const path = try sys.Path.join(&.{ dir.slice(), name });
     try sys.removeIfThere(path.z());
     const fd = try socket();
@@ -111,6 +121,60 @@ test "one listens, and a socket that is left over is replaced" {
     defer sys.close(b);
     sys.close(try call(env, "sound"));
     try t.expectError(error.NoFolder, open(.empty, "sound"));
+}
+
+test "a living part keeps its socket, however busy it is, and also when we have no numbers left for files" {
+    const t = std.testing;
+    var room: Room = undefined;
+    try room.init();
+    defer room.deinit();
+    const env = room.env();
+    const a = try open(env, "sound");
+    defer sys.close(a);
+    // It lets nobody in, until no more can wait.
+    var held: [64]sys.fd_t = undefined;
+    var n: usize = 0;
+    while (call(env, "sound")) |fd| : (n += 1) held[n] = fd else |err| try t.expectEqual(error.WouldBlock, err);
+    try t.expectError(error.Taken, open(env, "sound"));
+    for (held[0..n]) |fd| sys.close(fd);
+    while (sys.check(linux.accept4(a, null, null, linux.SOCK.NONBLOCK))) |fd| sys.close(@intCast(fd)) else |_| {}
+    // Enough for the folder, not for the socket.
+    const free: u64 = @intCast(try sys.check(linux.fcntl(a, linux.F.DUPFD_CLOEXEC, 0)));
+    sys.close(@intCast(free));
+    var limit: linux.rlimit = undefined;
+    _ = try sys.check(linux.getrlimit(.NOFILE, &limit));
+    _ = try sys.check(linux.setrlimit(.NOFILE, &.{ .cur = free + 1, .max = limit.max }));
+    const second = open(env, "sound");
+    _ = try sys.check(linux.setrlimit(.NOFILE, &limit));
+    try t.expectError(error.Failed, second);
+    sys.close(try call(env, "sound"));
+}
+
+test "of two that begin together one has it" {
+    const t = std.testing;
+    var room: Room = undefined;
+    try room.init();
+    defer room.deinit();
+    const Start = struct {
+        fn go(r: *const Room, missing: *std.atomic.Value(u32), fd: *Error!sys.fd_t) void {
+            _ = missing.fetchSub(1, .acq_rel);
+            while (missing.load(.acquire) != 0) std.atomic.spinLoopHint();
+            fd.* = open(r.env(), "sound");
+        }
+    };
+    for (0..200) |_| {
+        var missing: std.atomic.Value(u32) = .init(2);
+        var fds: [2]Error!sys.fd_t = undefined;
+        const other = try std.Thread.spawn(.{}, Start.go, .{ &room, &missing, &fds[0] });
+        Start.go(&room, &missing, &fds[1]);
+        other.join();
+        var have: usize = 0;
+        for (fds) |f| if (f) |fd| {
+            have += 1;
+            sys.close(fd);
+        } else |err| try t.expectEqual(error.Taken, err);
+        try t.expectEqual(1, have);
+    }
 }
 
 test "a part whose starter is gone doesn't begin" {

@@ -15,6 +15,8 @@ const Allocator = std.mem.Allocator;
 const waits = [_]u64{ 50, 200, 1000, 5000, 30_000 };
 /// Reads so often, then the rest of the program has its turn.
 const most_at_once = 64;
+/// A line that lasted so long was a good one, and when it breaks the part is called again soon.
+const good = std.time.ns_per_s;
 
 /// `Said`: what the part may say.
 pub fn Client(comptime Said: type) type {
@@ -29,6 +31,8 @@ pub fn Client(comptime Said: type) type {
         wire: ?Wire = null,
         writing: bool = false,
         due: u64 = 0,
+        /// When the line began.
+        since: u64 = 0,
         fails: usize = 0,
         round: usize = 0,
 
@@ -58,11 +62,7 @@ pub fn Client(comptime Said: type) type {
             while (true) {
                 if (w.next()) |line| {
                     // Said by a newer part, or not to us.
-                    const said = words.read(Said, line) catch continue;
-                    // It works, so the next time it breaks it is called again soon.
-                    c.fails = 0;
-                    c.due = 0;
-                    return .{ .said = said };
+                    return .{ .said = words.read(Said, line) catch continue };
                 }
                 if (w.closed) {
                     c.drop(now);
@@ -93,6 +93,7 @@ pub fn Client(comptime Said: type) type {
             };
             c.wire = .init(c.gpa, fd);
             c.writing = false;
+            c.since = now;
             return true;
         }
         fn drop(c: *Self, now: u64) void {
@@ -101,15 +102,19 @@ pub fn Client(comptime Said: type) type {
             w.deinit();
             c.wire = null;
             c.round = 0;
+            if (now -| c.since >= good) {
+                c.fails = 0;
+                c.due = 0;
+            }
             c.due = @max(c.due, now + waits[0] * std.time.ns_per_ms);
         }
 
-        /// False: nobody is there to hear it.
+        /// False: nobody hears it.
         pub fn ask(c: *Self, asked: anytype) bool {
             const w = &(c.wire orelse return false);
-            w.say(asked);
+            const said = w.say(asked);
             c.flush();
-            return !w.closed;
+            return said and !w.closed;
         }
         fn flush(c: *Self) void {
             const w = &c.wire.?;

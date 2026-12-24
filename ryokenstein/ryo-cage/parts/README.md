@@ -29,7 +29,9 @@ and asks the parts. Another shell can take its place and ask the same parts.
 - A part says how things are in whole, then `done`, and again whenever something changed. Whoever is slow gets the newest and
   never what was in between. So nobody has to be told what they missed, and a part can begin anew at any time.
 - `line.Client` connects by itself, again too. It never waits. A part that is broken costs its own news and nothing else.
-- Words one side doesn't know are left out, so an older shell and a newer part understand each other.
+- Words and names one side doesn't know are left out, so an older shell and a newer part understand each other. A value it
+  doesn't know (a new kind of thing) leaves out that whole message: better not said than misunderstood.
+- Any program can ask: `echo ping | socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/ryo/sound`. No message is longer than 64 KB.
 
 ## Rules for a part
 

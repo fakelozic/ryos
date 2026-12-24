@@ -269,7 +269,7 @@ pub fn joined(gpa: Allocator, lines: []const [:0]const u8) Allocator.Error![]u8 
 /// One ping, and the pong for it. In nanoseconds.
 fn ping(w: *line.Wire, n: u64, within: u64) Error!u64 {
     const began = sys.monoNs();
-    w.say(line.Ping{ .ping = .{ .n = n } });
+    _ = w.say(line.Ping{ .ping = .{ .n = n } });
     w.flush();
     while (true) {
         while (w.next()) |l| {

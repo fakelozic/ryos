@@ -176,8 +176,8 @@ const Rest = struct {
         r.space();
         if (r.at == r.all.len) return null;
         const from = r.at;
-        while (r.at < r.all.len and r.all[r.at] != '=') r.at += 1;
-        if (r.at == r.all.len) return error.Nonsense;
+        while (r.at < r.all.len and r.all[r.at] != '=' and r.all[r.at] != ' ') r.at += 1;
+        if (r.at == r.all.len or r.all[r.at] == ' ') return error.Nonsense;
         const key = r.all[from..r.at];
         r.at += 1;
         if (r.at == r.all.len or r.all[r.at] != '"') return .{ .key = key, .value = r.word() };
@@ -281,7 +281,7 @@ test "nonsense is refused" {
         "device kind=in name=x",               "device kind=up key=1 name=x",         "device kind=in key=-1 name=x",
         "device kind=in key=1 name=\"x",       "device kind=in key=1 name=\"x\\",     "device kind=in key=1 name=\"\\x4\"",
         "device kind=in key=1 name=\"\\q\"",   "device kind=in key=1 name=x volume=", "device kind=in key=1 name=x volume=70000",
-        "device kind=in key=1 name=x muted=1", "device kind",                         "level value=nan",
+        "device kind=in key=1 name=x muted=1", "device kind=in key=1 name=x now muted=yes", "device kind",                         "level value=nan",
         "level value=inf",                     "level value=",                        "level",
     }) |s| {
         var buf: [200]u8 = undefined;
