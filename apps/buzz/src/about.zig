@@ -594,11 +594,12 @@ pub const About = struct {
         _ = v.frame.reset(.retain_capacity);
         v.spots.clearRetainingCapacity();
         if (v.thumbs) |t| t.begin();
+        v.scaled.begin();
         const p: Pen = .{ .v = v, .canvas = canvas, .c = v.look.colors(), .a = v.frame.allocator() };
         canvas.clear(canvas.whole(), p.c.canvas);
         p.all() catch {};
         if (v.thumbs) |t| t.end();
-        v.scaled.end();
+        v.scaled.trim();
         // What is under a pointer that lies still may be another thing now.
         v.point();
     }

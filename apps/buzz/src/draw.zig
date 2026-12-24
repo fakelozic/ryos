@@ -1514,7 +1514,8 @@ pub fn paint(app: *App, canvas: *draw.Canvas) void {
     const p: Pen = .{ .app = app, .canvas = canvas, .c = app.look.colors(), .l = &l };
     app.extras.begin();
     defer app.extras.end();
-    defer app.scaled.end();
+    app.scaled.begin();
+    defer app.scaled.trim();
     canvas.clear(canvas.whole(), p.c.canvas);
     items(p);
     // Let go anywhere in it, for the folder shown.
