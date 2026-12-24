@@ -38,6 +38,9 @@ other apps have.
 ## Your text
 
 - A new note (`+` or `Alt N`) opens at once. It asks for a name only when you save it.
+- `.md` or `.txt`: chosen beside the name when you save a new note (a click, `Tab`, or type it), and the line below
+  shows the file you will get. The next new note is saved like the last one. To have every note begin as `.md`, or
+  every one as `.txt`, choose it under "New notes as…" in the menu.
 - Close the window whenever you like: what isn't saved is in its tab again the next time, new notes too.
   Folio asks only when another program changed the file, or when it can't keep a copy.
 - Closing the tab of a new note saves it in the open folder, named after its first line. The tab of a file with

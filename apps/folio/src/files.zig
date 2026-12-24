@@ -131,6 +131,7 @@ pub fn addTab(a: *App, path: []const u8, bytes: []const u8, identity: ?disk.Iden
     try t.init(a.gpa, a.next_id, &a.shared, base(a, &buf), path, bytes, identity);
     a.next_id +%= 1;
     t.ed.rows = .{ .ctx = a, .move = App.rowMove, .edge = App.rowEdge };
+    if (path.len == 0) t.kind = a.state.settings.ending().as();
     applyLook(a, t);
     relabel(a, t);
     a.tabs.appendAssumeCapacity(t);
@@ -374,12 +375,34 @@ fn resolveWith(a: *App, words: []const u8, ending: []const u8) ![]u8 {
     return resolveName(a, longer);
 }
 
-/// A note's name always ends so that folio shows it.
-fn resolveNote(a: *App, words: []const u8) ![]u8 {
+/// A note's name always ends so that folio shows it: with `ending` when it says nothing itself.
+fn resolveNote(a: *App, words: []const u8, ending: entries.Ending) ![]u8 {
     if (words.len == 0 or words[words.len - 1] == '/' or entries.kindOf(words) != null) return resolveName(a, words);
-    const longer = try std.mem.concat(a.gpa, u8, &.{ words, ".md" });
+    const longer = try std.mem.concat(a.gpa, u8, &.{ words, ending.name() });
     defer a.gpa.free(longer);
     return resolveName(a, longer);
+}
+
+/// Which file Enter makes of the name being typed, or null while it is none.
+pub fn savesAs(a: *App, x: *const App.Ask, buf: []u8) ?[]const u8 {
+    const full = resolveNote(a, x.words(), x.chosen) catch return null;
+    defer a.gpa.free(full);
+    var short: [4100]u8 = undefined;
+    return std.fmt.bufPrint(buf, "Saves as {s}", .{a.shortPath(full, &short)}) catch null;
+}
+
+/// A note got a new name: the next one ends like it, unless the settings say otherwise.
+fn endedAs(a: *App, ending: entries.Ending) void {
+    if (a.state.settings.last_ending == ending) return;
+    a.state.set(.last_ending, ending);
+    endingChanged(a);
+}
+
+/// Texts without a name are shown as what they will be saved as.
+pub fn endingChanged(a: *App) void {
+    for (a.tabs.items) |t| if (t.path.len == 0) {
+        t.kind = a.state.settings.ending().as();
+    };
 }
 
 /// `:e NAME`.
@@ -446,7 +469,7 @@ pub fn nameTrouble(err: anyerror) []const u8 {
 /// A name was given in a dialog. On an error the dialog stays.
 pub fn named(a: *App, what: App.Ask.What, words: []const u8) !void {
     switch (what) {
-        .save_as => try nameIt(a, words, .{}),
+        .save_as => try nameIt(a, words, a.over.ask.chosen, .{}),
         .@"export" => try exportCopy(a, words, .{}),
         .rename => try rename(a, words),
     }
@@ -466,7 +489,7 @@ pub fn newNote(a: *App, words: []const u8) !void {
         return startWriting(a);
     }
     if (!a.finishPaste()) return;
-    const full = try resolveNote(a, words);
+    const full = try resolveNote(a, words, a.state.settings.ending());
     defer a.gpa.free(full);
     if (byPath(a, full)) |t| {
         _ = bring(a, t.id);
@@ -475,6 +498,7 @@ pub fn newNote(a: *App, words: []const u8) !void {
     try makeParent(full);
     const path = try sys.Path.from(full);
     sys.close(try sys.open(path.z(), .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true }, 0o666));
+    endedAs(a, .of(entries.kindOf(full).?));
     refreshAround(a, full);
     if (openAs(a, full, true)) startWriting(a);
 }
@@ -482,12 +506,13 @@ pub fn newNote(a: *App, words: []const u8) !void {
 /// The text in front, which has no name, becomes a file in the open folder, called after its first line.
 /// Never one that is there already. On an error it is as it was.
 fn nameByItself(a: *App) !void {
+    const ending = a.state.settings.ending();
     var first: [name_most + 4]u8 = undefined;
-    const name = nameFrom(&a.tab.doc, &first);
+    const name = nameFrom(&a.tab.doc, ending, &first);
     var buf: [name_most + 16]u8 = undefined;
     for (1..1000) |n| {
-        const words = if (n == 1) std.fmt.bufPrint(&buf, "{s}.md", .{name}) catch unreachable else std.fmt.bufPrint(&buf, "{s} {d}.md", .{ name, n }) catch unreachable;
-        nameIt(a, words, .{}) catch |err| switch (err) {
+        const words = if (n == 1) std.fmt.bufPrint(&buf, "{s}{s}", .{ name, ending.name() }) catch unreachable else std.fmt.bufPrint(&buf, "{s} {d}{s}", .{ name, n, ending.name() }) catch unreachable;
+        nameIt(a, words, ending, .{}) catch |err| switch (err) {
             // A folder can be called so too.
             error.AlreadyExists, error.OpenElsewhere, error.IsDir => continue,
             else => return err,
@@ -501,7 +526,7 @@ const name_most = 60;
 
 /// The first line with something in it, without the signs of a heading, a list or a task, and without what a
 /// file's name can't have.
-fn nameFrom(doc: *core.Document, buf: *[name_most + 4]u8) []const u8 {
+fn nameFrom(doc: *core.Document, ending: entries.Ending, buf: *[name_most + 4]u8) []const u8 {
     for (0..doc.lineCount()) |i| {
         const range = doc.lineRange(i);
         var n: usize = 0;
@@ -525,7 +550,8 @@ fn nameFrom(doc: *core.Document, buf: *[name_most + 4]u8) []const u8 {
         }
         const name = std.mem.trimEnd(u8, zui.text.graphemePrefix(buf[0..n], name_most), " .");
         // "list.md" as a first line: the ending comes by itself.
-        const stem = if (std.ascii.endsWithIgnoreCase(name, ".md")) std.mem.trimEnd(u8, name[0 .. name.len - 3], " .") else name;
+        const end = ending.name();
+        const stem = if (std.ascii.endsWithIgnoreCase(name, end)) std.mem.trimEnd(u8, name[0 .. name.len - end.len], " .") else name;
         if (stem.len > 0) return stem;
     }
     return "Note";
@@ -549,9 +575,9 @@ fn makeParent(full: []const u8) !void {
 }
 
 /// The text in front gets a file. One that is there is only replaced when forced.
-fn nameIt(a: *App, words: []const u8, options: disk.SaveOptions) !void {
+fn nameIt(a: *App, words: []const u8, ending: entries.Ending, options: disk.SaveOptions) !void {
     const t = a.tab;
-    const full = try resolveNote(a, words);
+    const full = try resolveNote(a, words, ending);
     defer a.gpa.free(full);
     if (byPath(a, full)) |other| if (other != t) return error.OpenElsewhere;
     try makeParent(full);
@@ -567,6 +593,7 @@ fn nameIt(a: *App, words: []const u8, options: disk.SaveOptions) !void {
     // Written: from here on it must count as such even if there is no memory for its name.
     t.setPath(base(a, &buf), full) catch return error.OutOfMemory;
     saved(a, t, id, state, true, report);
+    endedAs(a, .of(t.kind));
     relabel(a, t);
     remember(a, t);
     refreshAround(a, full);
@@ -576,7 +603,7 @@ fn nameIt(a: *App, words: []const u8, options: disk.SaveOptions) !void {
 /// Writes the text in front to another file. The tab stays with its own.
 pub fn exportCopy(a: *App, words: []const u8, options: disk.SaveOptions) !void {
     const t = a.tab;
-    const full = try resolveWith(a, words, if (t.path.len == 0) ".md" else std.fs.path.extension(t.name));
+    const full = try resolveWith(a, words, if (t.path.len == 0) a.state.settings.ending().name() else std.fs.path.extension(t.name));
     defer a.gpa.free(full);
     if (byPath(a, full)) |other| {
         if (other == t) return error.AlreadyExists;
@@ -596,7 +623,7 @@ pub fn exportCopy(a: *App, words: []const u8, options: disk.SaveOptions) !void {
 /// Gives the file in front another name or place. Nothing is ever replaced by it.
 pub fn rename(a: *App, words: []const u8) !void {
     const t = a.tab;
-    if (t.path.len == 0) return nameIt(a, words, .{});
+    if (t.path.len == 0) return nameIt(a, words, a.state.settings.ending(), .{});
     const to = try resolveWith(a, words, std.fs.path.extension(t.name));
     defer a.gpa.free(to);
     if (std.mem.eql(u8, to, t.full)) return;
@@ -656,7 +683,7 @@ pub fn saveCommand(a: *App, force: bool, then_quit: bool, to: ?[]const u8) void 
 fn writeTo(a: *App, words: []const u8, force: bool) !void {
     var report: disk.Report = .{};
     const options: disk.SaveOptions = .{ .force = force, .report = &report };
-    (if (a.tab.path.len == 0) nameIt(a, words, options) else exportCopy(a, words, options)) catch |err| {
+    (if (a.tab.path.len == 0) nameIt(a, words, a.state.settings.ending(), options) else exportCopy(a, words, options)) catch |err| {
         // A write in place that failed and couldn't put the old text back: say where it is.
         if (report.backup()) |b|
             a.say(.err, "E667: Write failed, and the old text couldn't be put back. It is in {s}, beside the file", .{b})

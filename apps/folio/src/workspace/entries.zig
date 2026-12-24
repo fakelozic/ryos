@@ -61,6 +61,26 @@ pub fn kindOf(name: []const u8) ?Kind {
     return null;
 }
 
+/// What a new note's name can end with.
+pub const Ending = enum {
+    md,
+    txt,
+
+    pub const names = [_][]const u8{ ".md", ".txt" };
+
+    pub fn name(e: Ending) []const u8 {
+        return names[@backingInt(e)];
+    }
+
+    pub fn of(kind: Kind) Ending {
+        return if (kind == .markdown) .md else .txt;
+    }
+
+    pub fn as(e: Ending) Kind {
+        return if (e == .md) .markdown else .plain;
+    }
+};
+
 /// As people sort names: capitals don't matter, and "note 9" comes before "note 10".
 pub fn before(a: []const u8, b: []const u8) bool {
     var i: usize = 0;

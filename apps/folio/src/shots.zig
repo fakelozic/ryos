@@ -84,6 +84,11 @@ const shots = [_]Shot{
     .{ .name = "kinds-1280x1500", .size = .{ 1280, 1500 }, .setup = kinds },
     .{ .name = "light-1280x1500", .size = .{ 1280, 1500 }, .setup = kindsLight },
     .{ .name = "source-1280x1500", .size = .{ 1280, 1500 }, .setup = kindsSource },
+    .{ .name = "save-1280x800", .size = .{ 1280, 800 }, .setup = saveNew, .folder = true },
+    .{ .name = "save-first-900x620", .size = .{ 900, 620 }, .setup = saveFirst, .folder = true },
+    .{ .name = "save-text-900x620", .size = .{ 900, 620 }, .setup = saveText, .folder = true },
+    .{ .name = "save-long-420x400", .size = .{ 420, 400 }, .setup = saveLong, .folder = true },
+    .{ .name = "new-notes-1280x800", .size = .{ 1280, 800 }, .setup = newNotes, .folder = true },
     .{ .name = "focus-1280x800", .size = .{ 1280, 800 }, .setup = focus, .folder = true },
 };
 
@@ -201,6 +206,35 @@ fn menu(a: *App) !void {
 
 fn themes(a: *App) !void {
     try enter(a, ":colo");
+}
+
+fn saveFirst(a: *App) !void {
+    try enter(a, ":new");
+    a.typed("Milk, tea, a new notebook", 0);
+    a.ask(.save_as, "");
+}
+
+fn saveNew(a: *App) !void {
+    try saveFirst(a);
+    a.typed("hello", 3);
+}
+
+fn saveText(a: *App) !void {
+    try enter(a, ":colo glow");
+    try saveNew(a);
+    try click(a, .{ .item = 1 });
+}
+
+fn saveLong(a: *App) !void {
+    try saveFirst(a);
+    a.typed("journal/2026/december/what we ate on the way to the old water tank", 3);
+    try rest(a, .{ .item = 1 });
+}
+
+fn newNotes(a: *App) !void {
+    try click(a, .menu);
+    try click(a, .{ .item = 9 });
+    try rest(a, .{ .item = 1 });
 }
 
 fn pickTheme(a: *App) !void {

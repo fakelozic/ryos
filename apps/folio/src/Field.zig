@@ -66,6 +66,12 @@ pub fn key(f: *Field, k: core.Input.Key) bool {
     return false;
 }
 
+/// Leaves the first `n` bytes.
+pub fn keep(f: *Field, n: usize) void {
+    f.text.shrinkRetainingCapacity(n);
+    f.caret = @min(f.caret, n);
+}
+
 fn cut(f: *Field, from: usize, to: usize) bool {
     if (from == to) return false;
     f.text.replaceRangeAssumeCapacity(from, to - from, "");

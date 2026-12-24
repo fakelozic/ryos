@@ -133,6 +133,7 @@ pub const Over = union(enum) {
     themes: Picker,
     /// Of `Family`.
     fonts: Picker,
+    new_notes: NewNotes,
     question: Question,
     help: []const [2][]const u8,
     list: List,
@@ -144,6 +145,8 @@ pub const Over = union(enum) {
     };
     /// `initial` is in use and has the line in front, `picked` is shown now.
     pub const Picker = struct { initial: usize, picked: usize };
+    /// `last` is the ending used last.
+    pub const NewNotes = struct { which: Picker, last: []const u8 };
     pub const Question = struct {
         title: []const u8,
         labels: []const []const u8,
@@ -158,6 +161,9 @@ pub const Over = union(enum) {
         /// How far the text is moved to the left; the drawing changes it to keep the caret in view.
         scroll: *f32,
         placeholder: []const u8,
+        /// At the right of the line, one of them `chosen`. Only for a list without `rows`: both are `item`s.
+        choices: []const []const u8 = &.{},
+        chosen: usize = 0,
         rows: []const Line = &.{},
         /// Of `rows`.
         picked: usize = 0,
@@ -165,6 +171,8 @@ pub const Over = union(enum) {
         first: usize = 0,
         /// Under the line, when there is something to say.
         note: []const u8 = "",
+        /// How much of the note's end stands out, in bytes.
+        note_end: usize = 0,
         /// Under the rows.
         foot: []const u8 = "",
     };
@@ -363,6 +371,7 @@ pub fn paint(s: *Shell, list: *draw.List, m: *const Metrics, scene: *const Scene
         .menu => |*menu| try paintMenu(&p, menu),
         .themes => |k| try paintThemes(&p, k),
         .fonts => |k| try paintFonts(&p, k),
+        .new_notes => |*k| try paintNewNotes(&p, k),
         .question => |*q| try paintQuestion(&p, q),
         .help => |rows| try paintHelp(&p, rows),
         .list => |*l| try paintList(&p, l),
@@ -926,6 +935,26 @@ fn paintFonts(p: *const Pen, k: Over.Picker) !void {
     }
 }
 
+fn paintNewNotes(p: *const Pen, k: *const Over.NewNotes) !void {
+    const m = p.m;
+    const em = m.small;
+    const w = @min(240, 0.94 * m.width);
+    const head = lineH(em) + 0.9 * em;
+    const names = [_][]const u8{ "Last used", ".md", ".txt" };
+    const box: Rect = .{ .x = m.width - m.inset - w, .y = menuTop(m), .w = w, .h = head + pickerHeight(em, names.len) };
+    try sheet(p, box, light);
+    _ = try p.put(regular, em, box.x + 5 + 0.9 * em, box.y + 5, head, p.t.muted, "New notes are saved as", null);
+    var rows = box;
+    rows.y += head;
+    for (names, 0..) |name, i| {
+        const row = try pickerRow(p, rows, k.which, i);
+        _ = try p.put(regular, em, row.x, row.r.y, row.r.h, row.color, name, null);
+        if (i > 0) continue;
+        const size = 0.93 * em;
+        _ = try p.put(regular, size, row.r.right() - 0.9 * em - p.width(regular, size, k.last), row.r.y, row.r.h, p.t.muted, k.last, null);
+    }
+}
+
 // ── Dialogs ──
 
 fn shade(p: *const Pen) !void {
@@ -1058,7 +1087,23 @@ fn paintList(p: *const Pen, l: *const Over.List) !void {
         const icon_w = icon_em * em;
         try p.icon(.right, x, y, h, icon_w, t.accent);
         const tx = x + icon_w + 0.5 * em + 0.35 * em;
-        const w = box.right() - pad - 1.1 * em - 0.35 * em - tx;
+        var right = box.right() - pad;
+        if (l.choices.len > 0) {
+            var i = l.choices.len;
+            while (i > 0) {
+                i -= 1;
+                const cw = p.width(regular, em, l.choices[i]) + 1.8 * em;
+                right -= cw;
+                const r: Rect = .{ .x = right, .y = y, .w = cw, .h = h };
+                try element(p.list, .item, i);
+                const on = l.chosen == i;
+                if (on) try p.list.box(.{ .x = r.x + 0.15 * em, .y = y + (h - 1.1 * em) / 2, .w = 2, .h = 1.1 * em }, .{ .radius = 1, .fill = t.accent }, null);
+                _ = try p.put(regular, em, r.x + 0.9 * em, y, h, if (on) t.accent else if (p.hot(.{ .item = @intCast(i) })) t.text else t.muted, l.choices[i], null);
+                try p.s.zone(.{ .item = @intCast(i) }, r);
+            }
+            try element(p.list, .field, 1);
+        }
+        const w = right - (if (l.choices.len > 0) 0.8 * em else 1.45 * em) - tx;
         try p.list.box(.{ .x = box.x + pad, .y = y + h + 0.5 * em, .w = box.w - 2 * pad, .h = 1 }, .{ .fill = t.line }, null);
         const before = p.width(regular, em, l.text[0..l.caret]);
         // The caret stays in view, and the text moves only for that.
@@ -1076,8 +1121,13 @@ fn paintList(p: *const Pen, l: *const Over.List) !void {
     }
     var y = box.y + pad + label_h;
     if (l.note.len > 0) {
-        for (note.buf[0..note.n], 0..) |line, i|
-            _ = try p.put(regular, em, box.x + pad + em, y + em + @as(f32, @floatFromInt(i)) * lineH(em), lineH(em), t.muted, line, Words.width(p.m));
+        for (note.buf[0..note.n], 0..) |line, i| {
+            const x = box.x + pad + em;
+            const ly = y + em + @as(f32, @floatFromInt(i)) * lineH(em);
+            const end = if (i + 1 == note.n and std.mem.endsWith(u8, l.note, line)) @min(l.note_end, line.len) else 0;
+            const w = try p.put(regular, em, x, ly, lineH(em), t.muted, line[0 .. line.len - end], Words.width(p.m));
+            if (end > 0) _ = try p.put(regular, em, x + w, ly, lineH(em), t.accent, line[line.len - end ..], null);
+        }
         y += note_h;
     }
     y += 4;

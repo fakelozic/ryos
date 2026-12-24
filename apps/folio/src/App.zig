@@ -33,6 +33,8 @@ const reading = @import("reading.zig");
 const formatting = @import("formatting.zig");
 const Reader = @import("view/Reader.zig");
 const State = @import("workspace/State.zig");
+const entries = @import("workspace/entries.zig");
+const Ending = entries.Ending;
 const tags = @import("markdown/tags.zig");
 const Tree = @import("workspace/Tree.zig");
 const Watch = @import("workspace/Watch.zig");
@@ -111,8 +113,27 @@ pub const Ask = struct {
     field: Field = .{},
     /// Why the name won't do. From `gpa`.
     problem: []const u8 = "",
+    /// `save_as`: what was chosen beside the name. One typed at its end goes before it.
+    chosen: Ending = .md,
 
     pub const What = enum { save_as, @"export", rename };
+
+    /// The name as it counts.
+    pub fn words(x: *const Ask) []const u8 {
+        return std.mem.trim(u8, x.field.text.items, " ");
+    }
+
+    /// How the note's name ends.
+    pub fn ending(x: *const Ask) Ending {
+        return if (entries.kindOf(x.words())) |kind| .of(kind) else x.chosen;
+    }
+
+    /// Chooses an ending. One that was typed goes: it said something else.
+    fn choose(x: *Ask, e: Ending) void {
+        x.chosen = e;
+        const typed_name = std.mem.trimEnd(u8, x.field.text.items, " ");
+        if (entries.kindOf(typed_name) != null) x.field.keep(std.mem.findScalarLast(u8, typed_name, '.').?);
+    }
 };
 
 /// A list to pick from: what was in use when it opened, and what is shown now.
@@ -124,6 +145,8 @@ pub const Over = union(enum) {
     menu: ?usize,
     themes: Picker,
     fonts: Picker,
+    /// What new notes are saved as: one of `State.Settings.NewNotes`.
+    new_notes: Picker,
     help,
     question: Question,
     ask: Ask,
@@ -355,6 +378,7 @@ pub fn useState(a: *App, env: sys.Environ) void {
         a.shared.vim_keys = a.state.settings.vim;
         for (a.tabs.items) |t| t.ed.vimChanged() catch {};
     }
+    files.endingChanged(a);
     a.watch = .init(a.gpa);
     a.relay();
 }
@@ -514,6 +538,7 @@ pub fn paint(a: *App, list: *draw.List) !void {
     }
     var home_buf: [4100]u8 = undefined;
     var over_buf: [600]u8 = undefined;
+    var name_buf: [4200]u8 = undefined;
     var items: [menu_order.len]Shell.Over.Menu.Item = undefined;
     const address = if (t.reading and a.over == .none) if (a.over_link orelse a.reader.focus) |k| a.reader.linkTo(k) else "" else "";
     const scene: Shell.Scene = .{
@@ -546,15 +571,31 @@ pub fn paint(a: *App, list: *draw.List) !void {
             .menu => |picked| .{ .menu = .{ .items = a.menuItems(&items), .picked = picked } },
             .themes => |p| .{ .themes = .{ .initial = p.initial, .picked = p.picked } },
             .fonts => |p| .{ .fonts = .{ .initial = p.initial, .picked = p.picked } },
+            .new_notes => |p| .{ .new_notes = .{ .which = .{ .initial = p.initial, .picked = p.picked }, .last = a.state.settings.last_ending.name() } },
             .help => .{ .help = &help },
             .question => |q| .{ .question = .{ .title = a.questionText(q, &over_buf), .labels = q.labels(), .picked = @backingInt(q.picked), .careful = if (q.about == .restore) @backingInt(Choice.no) else null } },
-            .ask => |*x| .{ .list = .{
-                .text = x.field.text.items,
-                .caret = x.field.caret,
-                .scroll = &x.field.scroll,
-                .placeholder = askPlaceholder(x.what),
-                .note = if (x.problem.len > 0) x.problem else askNote(x.what),
-            } },
+            .ask => |*x| ask: {
+                var l: Shell.Over.List = .{
+                    .text = x.field.text.items,
+                    .caret = x.field.caret,
+                    .scroll = &x.field.scroll,
+                    .placeholder = askPlaceholder(x.what),
+                    .note = askNote(x.what),
+                };
+                if (x.what == .save_as) {
+                    l.choices = &Ending.names;
+                    l.chosen = @backingInt(x.ending());
+                    if (files.savesAs(a, x, &name_buf)) |it| {
+                        l.note = it;
+                        l.note_end = std.fs.path.extension(it).len;
+                    }
+                }
+                if (x.problem.len > 0) {
+                    l.note = x.problem;
+                    l.note_end = 0;
+                }
+                break :ask .{ .list = l };
+            },
             .browse => |*b| .{ .list = .{
                 .text = b.field.text.items,
                 .caret = b.field.caret,
@@ -945,6 +986,17 @@ fn openFonts(a: *App) void {
     a.openOver(.{ .fonts = .{ .initial = now, .picked = now } });
 }
 
+fn openNewNotes(a: *App) void {
+    const now = @backingInt(a.state.settings.new_notes);
+    a.openOver(.{ .new_notes = .{ .initial = now, .picked = now } });
+}
+
+fn setNewNotes(a: *App, how: State.Settings.NewNotes) void {
+    a.state.set(.new_notes, how);
+    files.endingChanged(a);
+    a.after(false);
+}
+
 fn nextTheme(a: *App, back: bool) void {
     const n = themes.all.len;
     a.setTheme((a.state.settings.theme + @as(usize, if (back) n - 1 else 1)) % n);
@@ -959,7 +1011,7 @@ pub fn askQuestion(a: *App, about: Question.About) void {
 pub fn ask(a: *App, what: Ask.What, words: []const u8) void {
     var field: Field = .{};
     field.set(a.gpa, words) catch return a.noMemory();
-    a.openOver(.{ .ask = .{ .what = what, .field = field } });
+    a.openOver(.{ .ask = .{ .what = what, .field = field, .chosen = a.state.settings.ending() } });
 }
 
 /// A text without a name, to write in at once. It asks for one when it is saved.
@@ -1054,7 +1106,7 @@ fn foundHere(a: *const App) ?core.Document.Range {
 
 fn askPlaceholder(what: Ask.What) []const u8 {
     return switch (what) {
-        .save_as => "Name   e.g. journal/day.md",
+        .save_as => "Name   e.g. journal/day",
         .@"export" => "Where to   e.g. ~/Documents/day.md",
         .rename => "New name",
     };
@@ -1062,7 +1114,7 @@ fn askPlaceholder(what: Ask.What) []const u8 {
 
 fn askNote(what: Ask.What) []const u8 {
     return switch (what) {
-        .save_as => "Enter saves the note under this name.",
+        .save_as => "Give it a name. Tab switches between .md and .txt.",
         .@"export" => "Enter writes a copy there, and this note stays open.",
         .rename => "Enter gives the file this name.",
     };
@@ -1137,6 +1189,11 @@ fn overKey(a: *App, k: *const input.KeyEvent) void {
         } else if (a.stepped(k, in, p.picked, Family.count)) |i| {
             a.preview(i);
         } else if (plain and in.named == .enter) a.pick(p.picked),
+        .new_notes => |*p| if (plain and in.named == .tab) {
+            a.dismiss();
+        } else if (a.stepped(k, in, p.picked, std.enums.values(State.Settings.NewNotes).len)) |i| {
+            a.preview(i);
+        } else if (plain and in.named == .enter) a.pick(p.picked),
         .question => |*q| {
             if (!plain) return;
             if (in.named == .enter) return a.answer(q.picked);
@@ -1161,6 +1218,7 @@ fn overKey(a: *App, k: *const input.KeyEvent) void {
         .ask => |*x| {
             if (plain and in.named == .enter) return a.submit();
             if (ctrl and in.char == 'v') return a.pasteField();
+            if (plain and in.named == .tab and x.what == .save_as) return a.pick(if (x.ending() == .md) 1 else 0);
             if (x.field.key(in)) a.fieldChanged();
             a.changed = true;
         },
@@ -1271,6 +1329,10 @@ fn preview(a: *App, i: usize) void {
             p.picked = i;
             a.view.setFamily(&a.tab.doc, a.tab.ed.cursor, @fromBackingInt(@intCast(i)));
         },
+        .new_notes => |*p| {
+            if (p.picked == i) return;
+            p.picked = i;
+        },
         else => {},
     }
     a.changed = true;
@@ -1304,6 +1366,10 @@ fn pick(a: *App, i: usize) void {
             a.closeOver();
             a.setFont(@fromBackingInt(@intCast(i)));
         },
+        .new_notes => {
+            a.closeOver();
+            a.setNewNotes(@fromBackingInt(@intCast(i)));
+        },
         .question => a.answer(@fromBackingInt(@intCast(@min(i, 2)))),
         .browse => |*b| {
             const got = b.choose(i) catch return a.noMemory();
@@ -1316,7 +1382,11 @@ fn pick(a: *App, i: usize) void {
             if (got == .file) _ = a.openFile(path) else files.changeFolder(a, path);
         },
         .find => a.pickFound(i),
-        .none, .help, .ask => {},
+        .ask => |*x| {
+            x.choose(@fromBackingInt(@intCast(i)));
+            a.fieldChanged();
+        },
+        .none, .help => {},
     }
 }
 
@@ -1339,7 +1409,7 @@ fn submit(a: *App) void {
     if (a.tab.id != about) return a.dismiss();
     const x = &a.over.ask;
     const what = x.what;
-    const words = a.gpa.dupe(u8, std.mem.trim(u8, x.field.text.items, " ")) catch return a.noMemory();
+    const words = a.gpa.dupe(u8, x.words()) catch return a.noMemory();
     defer a.gpa.free(words);
     files.named(a, what, words) catch |err| {
         // It may have opened something else by now.
@@ -1354,7 +1424,7 @@ fn submit(a: *App) void {
 
 // ── The menu ──
 
-const MenuItem = enum { find, open_files, open_folder, @"export", tag, read, focus, numbers, vim, help };
+const MenuItem = enum { find, open_files, open_folder, @"export", tag, read, focus, numbers, vim, new_notes, help };
 const menu_order = std.enums.values(MenuItem);
 
 fn menuItems(a: *const App, out: *[menu_order.len]Shell.Over.Menu.Item) []const Shell.Over.Menu.Item {
@@ -1368,6 +1438,11 @@ fn menuItems(a: *const App, out: *[menu_order.len]Shell.Over.Menu.Item) []const 
         .focus => .{ .name = "Focus", .hint = "Alt Z" },
         .numbers => .{ .name = if (a.state.settings.numbers) "Hide numbers" else "Show numbers" },
         .vim => .{ .name = if (a.shared.vim_keys) "Disable Vim" else "Enable Vim" },
+        .new_notes => .{ .name = "New notes as\u{2026}", .hint = switch (a.state.settings.new_notes) {
+            .last => "Last used",
+            .md => ".md",
+            .txt => ".txt",
+        } },
         .help => .{ .name = "Keys & commands", .hint = "F1" },
     };
     return out;
@@ -1384,6 +1459,7 @@ fn menuDo(a: *App, item: MenuItem) void {
         .focus => a.toggleFocus(),
         .numbers => a.setNumbers(!a.state.settings.numbers),
         .vim => a.toggleVim(),
+        .new_notes => a.openNewNotes(),
         .help => a.openHelp(),
     }
 }
@@ -1594,7 +1670,7 @@ pub fn pointTo(a: *App, x: f32, y: f32) void {
             picked.* = i;
             a.changed = true;
         },
-        .themes, .fonts => a.preview(i),
+        .themes, .fonts, .new_notes => a.preview(i),
         .question => |*q| if (@backingInt(q.picked) != i) {
             q.picked = @fromBackingInt(@intCast(@min(i, 2)));
             a.changed = true;

@@ -13,6 +13,7 @@ const zui = @import("zui");
 const theme = @import("../view/theme.zig");
 const Family = @import("../view/fonts.zig").Family;
 const escape = @import("escape.zig");
+const Ending = @import("entries.zig").Ending;
 
 const sys = zui.os.sys;
 const private_file = zui.os.private_file;
@@ -38,6 +39,20 @@ pub const Settings = struct {
     files: bool = true,
     /// The folder opened last. Owned by the `State`.
     folder: []const u8 = "",
+    new_notes: NewNotes = .last,
+    /// What the note saved last under a new name ends with.
+    last_ending: Ending = .md,
+
+    /// How the name of a new note ends when nobody says it.
+    pub const NewNotes = enum { last, md, txt };
+
+    pub fn ending(s: *const Settings) Ending {
+        return switch (s.new_notes) {
+            .last => s.last_ending,
+            .md => .md,
+            .txt => .txt,
+        };
+    }
 };
 
 /// Where someone was in a file, and what it is shown in.
@@ -147,12 +162,14 @@ fn write(s: *State, comptime field: std.meta.FieldEnum(Settings)) !void {
     defer out.deinit();
     const w = &out.writer;
     const yes = [2][]const u8{ "no", "yes" };
-    try w.print("{s}\ntheme {s}\nvim {s}\nnumbers {s}\nfiles {s}\n", .{
+    try w.print("{s}\ntheme {s}\nvim {s}\nnumbers {s}\nfiles {s}\nnew-notes {s}\nending {s}\n", .{
         settings_magic,
         theme.all[there.theme].id,
         yes[@intFromBool(there.vim)],
         yes[@intFromBool(there.numbers)],
         yes[@intFromBool(there.files)],
+        @tagName(there.new_notes),
+        @tagName(there.last_ending),
     });
     if (there.folder.len > 0) try w.print("folder {f}\n", .{escape.Escaped{ .bytes = there.folder }});
     try s.finish(&out, "settings");
@@ -199,6 +216,10 @@ pub fn parseSettings(gpa: std.mem.Allocator, all: []const u8) error{ OutOfMemory
             s.numbers = !std.mem.eql(u8, value, "no");
         } else if (std.mem.eql(u8, name, "files")) {
             s.files = !std.mem.eql(u8, value, "no");
+        } else if (std.mem.eql(u8, name, "new-notes")) {
+            s.new_notes = std.meta.stringToEnum(Settings.NewNotes, value) orelse .last;
+        } else if (std.mem.eql(u8, name, "ending")) {
+            s.last_ending = std.meta.stringToEnum(Ending, value) orelse .md;
         } else if (std.mem.eql(u8, name, "folder")) {
             const got = try escape.unescape(gpa, value);
             gpa.free(s.folder);
@@ -313,10 +334,13 @@ test "settings come back, and two windows don't undo each other's" {
     a.set(.folder, "/notes/new\nline % é");
     b.set(.vim, false);
     b.set(.numbers, false);
+    a.set(.new_notes, .md);
+    b.set(.last_ending, .txt);
     var c = f.state();
     defer c.deinit();
     try testing.expectEqual(5, c.settings.theme);
     try testing.expect(!c.settings.vim and !c.settings.numbers and c.settings.files);
+    try testing.expect(c.settings.new_notes == .md and c.settings.last_ending == .txt and c.settings.ending() == .md);
     try testing.expectEqualStrings("/notes/new\nline % é", c.settings.folder);
 }
 

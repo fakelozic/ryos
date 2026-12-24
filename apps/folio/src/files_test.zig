@@ -625,6 +625,113 @@ test "a text without a name: saving asks for one, never replaces a file with it,
     try w.expectFile("one/fresh.md", "hello");
 }
 
+/// What the window that asks for a name says, and which ending has the line in front.
+fn expectAsk(w: *World, chosen: usize, note: []const u8) !void {
+    var buf: [4200]u8 = undefined;
+    const x = &w.app.over.ask;
+    try testing.expectEqual(chosen, @backingInt(x.ending()));
+    try testing.expectEqualStrings(note, files_mod.savesAs(&w.app, x, &buf) orelse "");
+}
+
+test "saving a new note: its ending is chosen beside its name, and the next one ends like it" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .folder = "one" });
+    w.alt('n');
+    w.keys("milk\x1b:w\r");
+    try expectAsk(&w, 0, "");
+    w.keys("hello");
+    try expectAsk(&w, 0, "Saves as ~/one/hello.md");
+    // By a click, by Tab, and by typing it. What is typed by accident is only a part of the name.
+    try w.click(.{ .item = 1 });
+    try expectAsk(&w, 1, "Saves as ~/one/hello.txt");
+    w.down(ks.tab, .tab, .{});
+    try expectAsk(&w, 0, "Saves as ~/one/hello.md");
+    w.keys(".tx");
+    try expectAsk(&w, 0, "Saves as ~/one/hello.tx.md");
+    w.keys("t");
+    try expectAsk(&w, 1, "Saves as ~/one/hello.txt");
+    // Chosen after it was typed: the typed one goes, and the caret stays in the name.
+    try w.click(.{ .item = 0 });
+    try expectAsk(&w, 0, "Saves as ~/one/hello.md");
+    try testing.expectEqualStrings("hello", w.app.over.ask.field.text.items);
+    w.down(ks.tab, .tab, .{});
+    w.keys("\r");
+    try w.expectFile("one/hello.txt", "milk");
+    try w.expectFile("one/hello.md", null);
+    try w.expectTabs(">hello.txt");
+    // The next one is a text from the start, and Enter alone saves it so; also in the next folio.
+    w.alt('n');
+    try testing.expect(w.app.tab.kind == .plain);
+    w.keys("# sun\x1b:w\renvironment\r");
+    try w.expectFile("one/environment.txt", "# sun");
+    try w.start(.{ .folder = "one" });
+    w.alt('n');
+    try testing.expect(w.app.tab.kind == .plain);
+    w.keys("rain\x1b:w\r");
+    try expectAsk(&w, 1, "");
+    w.keys("sub/day.markdown");
+    try expectAsk(&w, 0, "Saves as ~/one/sub/day.markdown");
+    w.keys("\r");
+    try w.expectFile("one/sub/day.markdown", "rain");
+    // Saved as Markdown last: so is the next, by whatever way it gets its name.
+    w.keys(":new list\r");
+    try w.expectFile("one/list.md", "");
+    w.keys("\x1b:new other.txt\r\x1b");
+    w.alt('n');
+    w.keys("snow\x1b");
+    try w.click(.{ .tab_close = w.app.tab.id });
+    try w.expectFile("one/snow.txt", "snow");
+}
+
+test "new notes always as .md or .txt: a setting, and the other one can be chosen for a single note" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .folder = "one" });
+    w.alt('n');
+    w.keys("a\x1b:w\ra.txt\r");
+    w.alt('n');
+    try testing.expect(w.app.tab.kind == .plain);
+    // The menu's last line but one; its list has "Last used", ".md" and ".txt".
+    try w.click(.menu);
+    w.down(ks.up, .up, .{});
+    w.down(ks.up, .up, .{});
+    w.keys("\r");
+    try testing.expectEqual(0, w.app.over.new_notes.initial);
+    w.down(ks.down, .down, .{});
+    // Escape changes nothing.
+    w.keys("\x1b");
+    try testing.expect(w.app.over == .none and w.app.state.settings.new_notes == .last);
+    try w.click(.menu);
+    try w.click(.{ .item = 9 });
+    try w.click(.{ .item = 1 });
+    try testing.expect(w.app.over == .none and w.app.state.settings.new_notes == .md);
+    // The text without a name follows at once.
+    try testing.expect(w.app.tab.kind == .markdown);
+    w.keys("b\x1b:w\rhello");
+    try expectAsk(&w, 0, "Saves as ~/one/hello.md");
+    w.keys("\r");
+    // One quick .txt: the one after it is .md again, now and in the next folio.
+    w.alt('n');
+    w.keys("c\x1b:w\rquick");
+    w.down(ks.tab, .tab, .{});
+    w.keys("\r");
+    try w.expectFile("one/quick.txt", "c");
+    try w.start(.{ .folder = "one" });
+    w.alt('n');
+    w.keys("d\x1b:w\r");
+    try expectAsk(&w, 0, "");
+    w.keys("\x1b");
+    // Back to the last one used.
+    try w.click(.menu);
+    try w.click(.{ .item = 9 });
+    w.down(ks.home, .home, .{});
+    w.keys("\r:w\rlast");
+    try expectAsk(&w, 1, "Saves as ~/one/last.txt");
+}
+
 test ":w NAME makes a copy, :rename moves the file with its unsaved text, its font and its copy" {
     var w: World = undefined;
     try w.init(&two);
@@ -1291,6 +1398,25 @@ test "every overlay fits into the smallest window, and what it shows can be clic
             w.keys("\x1b");
             try testing.expect(w.app.over == .none);
         }
+        for ([_]Shell.Target{ .menu, .{ .item = 9 } }) |at| {
+            try w.click(at);
+            try w.frame();
+            const box = w.app.shell.rectOf(.inside) orelse return error.NotOnScreen;
+            try testing.expect(box.x >= 0 and box.right() <= size[0]);
+            if (size[1] >= 400) try testing.expect(box.y >= 0 and box.bottom() <= size[1]);
+        }
+        w.keys("\x1b");
+        // The endings stay beside the name, however long it is.
+        w.alt('n');
+        w.keys("x\x1b:w\r");
+        for (0..30) |_| w.keys("a long name ");
+        try w.frame();
+        const box = w.app.shell.rectOf(.inside) orelse return error.NotOnScreen;
+        const field = w.app.shell.rectOf(.field) orelse return error.NotOnScreen;
+        const md = w.app.shell.rectOf(.{ .item = 0 }) orelse return error.NotOnScreen;
+        const txt = w.app.shell.rectOf(.{ .item = 1 }) orelse return error.NotOnScreen;
+        try testing.expect(field.w > 100 and field.right() <= md.x and md.right() <= txt.x and txt.right() <= box.right());
+        w.keys("\x1b:q!\r");
     }
 }
 
