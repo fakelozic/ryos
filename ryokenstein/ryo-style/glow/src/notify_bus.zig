@@ -295,7 +295,9 @@ pub const Bus = struct {
                 // On another bus the old senders are strangers.
                 if (!eql(u8, s.guid.slice(), s.before.slice())) for (s.app.notes.all.items) |n| {
                     if (n.sender.len > 0 and s.before.len > 0) n.sender = "";
+                    n.back = false;
                 };
+                s.app.notes.comeBack(s.app);
                 s.before = s.guid;
             },
             .process => |number| {

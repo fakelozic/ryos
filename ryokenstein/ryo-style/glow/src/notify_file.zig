@@ -12,8 +12,11 @@ const sys = zui.os.sys;
 const private_file = zui.os.private_file;
 const Allocator = std.mem.Allocator;
 
-/// So long after the first change it is written, with all that changed since.
+/// So long after the first change it is written, with all that changed since: small things, and a new message.
 pub const rest = 20 * std.time.ns_per_s;
+pub const soon = std.time.ns_per_s;
+/// Numbers given out since it was last written are lost with an accident. An app may still know them.
+const numbers_lost = 1000;
 pub const most_heard = 64;
 /// More than the most that is ever written.
 const most_bytes = 4 << 20;
@@ -42,7 +45,14 @@ const Kept = struct {
         unread: bool = false,
         sender: []const u8 = "",
         portal: ?[2][]const u8 = null,
+        actions: []const Act = &.{},
+        reply: ?[2][]const u8 = null,
+        resident: bool = false,
+        critical: bool = false,
+        /// It was at the edge of the screen until somebody does something, and nobody did.
+        waits: bool = false,
     };
+    const Act = struct { key: []const u8 = "", label: []const u8 = "", target: ?[]const u8 = null };
 };
 const Heard = struct { notify: []const []const u8 = &.{} };
 
@@ -84,6 +94,8 @@ fn save(app: *App, bus: []const u8) !void {
         if (n.transient) continue;
         const runs = try a.alloc([2]u16, n.body.runs.len);
         for (runs, n.body.runs) |*r, q| r.* = .{ q.end, @as(u8, @bitCast(q.look)) };
+        var acts: std.ArrayList(Kept.Act) = .empty;
+        for (n.actions) |q| if (q.target != .number) try acts.append(a, .{ .key = q.key, .label = q.label, .target = if (q.target == .words) q.target.words else null });
         const act: ?notify.Action = if (n.default) |d| (if (d.target == .number) null else d) else null;
         try list.append(a, .{
             .id = n.id,
@@ -102,6 +114,11 @@ fn save(app: *App, bus: []const u8) !void {
             .unread = n.unread,
             .sender = n.sender,
             .portal = if (n.portal) |p| .{ p.app, p.id } else null,
+            .actions = acts.items,
+            .reply = if (n.reply) |r| .{ r.hint, r.send } else null,
+            .resident = n.resident,
+            .critical = n.urgency == .critical,
+            .waits = n.waits() and s.deckOf(n.id) != null,
         });
     }
     try write(app.env, app.gpa, "notifications.zon", Kept{ .bus = bus, .next = s.next, .dot = s.dot, .notes = list.items });
@@ -136,7 +153,7 @@ pub fn load(app: *App, a: Allocator) []const u8 {
             return "";
         };
     }
-    s.next = @max(1, k.next);
+    s.next = if (k.next > std.math.maxInt(u32) - numbers_lost) 1 else @max(1, k.next + numbers_lost);
     s.dot = k.dot and s.all.items.len > 0;
     return k.bus;
 }
@@ -180,5 +197,19 @@ fn fill(n: *Note, o: Kept.One, known_bus: bool) !void {
     n.at = o.at;
     n.unread = o.unread;
     if (known_bus) n.sender = try a.dupe(u8, o.sender);
+    if (o.actions.len > notify.most_actions) return error.Bad;
+    const acts = try a.alloc(notify.Action, o.actions.len);
+    for (acts, o.actions) |*q, w| {
+        if (!std.unicode.utf8ValidateSlice(w.label)) return error.Bad;
+        q.* = .{ .key = try a.dupe(u8, w.key), .label = try a.dupe(u8, w.label), .target = if (w.target) |x| .{ .words = try a.dupe(u8, x) } else .none };
+    }
+    n.actions = acts;
+    if (o.reply) |r| {
+        for (r) |w| if (!std.unicode.utf8ValidateSlice(w)) return error.Bad;
+        n.reply = .{ .hint = try a.dupe(u8, r[0]), .send = try a.dupe(u8, r[1]) };
+    }
+    n.resident = o.resident;
+    if (o.critical) n.urgency = .critical;
+    n.back = o.waits;
     if (o.portal) |p| n.portal = .{ .app = try a.dupe(u8, p[0]), .id = try a.dupe(u8, p[1]) };
 }

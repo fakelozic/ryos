@@ -333,6 +333,7 @@ fn one(ui: *Ui, app: *App, i: u8, n: *Note, r: Rect, front: bool, alpha: f32) bo
     const p = &app.pal;
     const s = &app.notes;
     const c = card(app, n, front);
+    const still = s.still(app, i);
     const whole = kit.pressN(ui, "card", n.id, kit.seen(app, r));
     kit.elementN(ui, "card", n.id);
     appIcon(ui, app, n, r.x + 12 + 14, r.y + 9 + 2 + 14, 28, alpha);
@@ -357,7 +358,7 @@ fn one(ui: *Ui, app: *App, i: u8, n: *Note, r: Rect, front: bool, alpha: f32) bo
         y += line;
     }
     if (link) |to| {
-        follow(app, to);
+        if (still) follow(app, to);
         return false;
     }
     if (front) {
@@ -368,8 +369,8 @@ fn one(ui: *Ui, app: *App, i: u8, n: *Note, r: Rect, front: bool, alpha: f32) bo
             const face = style(.medium, 13.5);
             const w = kit.wide(ui, face, a.send) + 22;
             const f: Rect = .{ .x = x, .y = y, .w = wide - w - 4, .h = 30 };
-            if (launcher.typing(ui, app, f, a.hint, &s.decks[i].field, .{ .lens = false, .on = s.typing == i })) s.type_(app, i);
-            if (button(ui, app, "send", 0, a.send, .{ .x = f.right() + 4, .y = y, .w = w, .h = 30 })) {
+            if (launcher.typing(ui, app, f, a.hint, &s.decks[i].field, .{ .lens = false, .on = s.typing == i }) and still) s.type_(app, i);
+            if (button(ui, app, "send", 0, a.send, .{ .x = f.right() + 4, .y = y, .w = w, .h = 30 }) and still) {
                 s.send(app, i);
                 return true;
             }
@@ -381,7 +382,7 @@ fn one(ui: *Ui, app: *App, i: u8, n: *Note, r: Rect, front: bool, alpha: f32) bo
             var bx = x;
             for (n.actions[0..many], 0..) |a, k| {
                 const w = @min(each, kit.wide(ui, style(.medium, 13.5), a.label) + 22);
-                if (button(ui, app, "action", k + 1, a.label, .{ .x = bx, .y = y, .w = w, .h = 30 })) {
+                if (button(ui, app, "action", k + 1, a.label, .{ .x = bx, .y = y, .w = w, .h = 30 }) and still) {
                     s.press(app, n, k);
                     return true;
                 }
@@ -393,12 +394,13 @@ fn one(ui: *Ui, app: *App, i: u8, n: *Note, r: Rect, front: bool, alpha: f32) bo
         kit.element(ui, "bye");
         if (h.over or h.down) kit.plate(ui, cross, p.on);
         kit.sign(ui, app, .close, cross.x + 10, cross.y + 10, if (h.over) p.ink else p.sub);
-        if (h.hit) {
+        if (h.hit and still) {
             s.leave(app, i, .dismissed);
+            s.settle();
             return true;
         }
     }
-    if (!whole.hit) return false;
+    if (!whole.hit or !still) return false;
     s.go(app, n, i);
     return true;
 }

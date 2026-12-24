@@ -244,7 +244,7 @@ test "a message comes, is shown, is clicked at, and its app hears of it" {
     try t.expect(n.all.items.len == 0 and n.shown == 0);
     // The message itself. Its app brings its window; if not, we do.
     const b = try s.send(.{ .hint = "firefox", .actions = &.{ "default", "" } });
-    try s.wait(300);
+    try s.wait(500);
     try s.click(try s.card(b));
     try s.expect(":1.20 ActionInvoked 2 default\n:1.20 NotificationClosed 2 2\n");
     try t.expect(s.app.desk.asked.what != .raise);
@@ -252,7 +252,7 @@ test "a message comes, is shown, is clicked at, and its app hears of it" {
     // That one is in front already.
     try t.expect(s.app.desk.asked.what != .raise);
     const c = try s.send(.{ .hint = "folio", .actions = &.{ "default", "" } });
-    try s.wait(300);
+    try s.wait(500);
     try s.click(try s.card(c));
     try s.wait(700);
     try t.expectEqual(.raise, s.app.desk.asked.what);
@@ -260,13 +260,13 @@ test "a message comes, is shown, is clicked at, and its app hears of it" {
     // Without anything of its own a click only brings the window.
     s.app.desk.asked = .{};
     const d = try s.send(.{ .hint = "folio.desktop" });
-    try s.wait(300);
+    try s.wait(500);
     try s.click(try s.card(d));
     try s.expect(":1.20 NotificationClosed 4 2\n");
     try t.expectEqual(.raise, s.app.desk.asked.what);
     // One that stays after a button.
     const e = try s.send(.{ .resident = true, .actions = &.{ "x", "Next" } });
-    try s.wait(300);
+    try s.wait(500);
     try s.click(try s.p.whereN(kinds[n.deckOf(e).?], "action", 1));
     try s.expect(":1.20 ActionInvoked 5 x\n");
     try t.expect(n.find(e) != null);
@@ -314,7 +314,7 @@ test "an answer from the edge of the screen" {
     const p = &s.p;
     const n = &s.app.notes;
     const a = try s.send(.{ .hint = "slack", .title = "Sam", .actions = &.{ "default", "", "inline-reply", "Reply" } });
-    try s.wait(300);
+    try s.wait(500);
     // It has no keys before somebody wants to write.
     try p.type_("no");
     try t.expectEqual(0, n.deck(n.deckOf(a).?).?.field.text().len);
@@ -333,7 +333,7 @@ test "an answer from the edge of the screen" {
     try t.expect(n.find(a) == null and n.find(b) != null and n.typing == null);
     // Escape leaves the field and nothing else; an empty answer isn't sent.
     const c = try s.send(.{ .hint = "tape", .actions = &.{ "inline-reply", "" } });
-    try s.wait(300);
+    try s.wait(500);
     try s.click(try p.where(kinds[n.deckOf(c).?], "field"));
     try t.expect(n.typing != null);
     try p.key(.enter);
@@ -400,7 +400,7 @@ test "messages of one app lie on a pile that opens under the mouse" {
         try p.frame();
         try t.expect(n.shown == 3 and n.deckOf(a) == null);
         // The cross only takes it off the screen.
-        try p.wait(300);
+        try p.wait(500);
         const c = n.order[0];
         try s.click(try p.where(kinds[c], "bye"));
         try t.expect(n.shown == 2 and n.all.items.len == 7);
@@ -519,7 +519,7 @@ test "messages through the portal" {
         try t.expectEqualStrings(c[1], q.name);
         // Here nothing is a mark.
         try t.expectEqualStrings("a <b>b", q.body.text);
-        try s.wait(300);
+        try s.wait(500);
         try s.click(try s.card(q.id));
         try s.expect(c[2]);
         // It takes back one that wasn't clicked.
@@ -649,7 +649,7 @@ test "a flood, and things that make no sense" {
         try s.p.wait(300);
     }
     try s.click(try s.p.where(.bar, "bell"));
-    try s.wait(300);
+    try s.wait(500);
 }
 
 test "random bytes in a message of the right kind" {
@@ -732,7 +732,7 @@ test "the list is there again after a restart" {
     try t.expectEqualStrings("Two", n.all.items[0].title.text);
     const one = n.all.items[1];
     try t.expect(eql(u8, one.name, "Slack") and one.body.runs.len == 3 and eql(u8, one.body.links[0], "https://x.org") and one.default != null and n.dot);
-    try t.expect(eql(u8, n.heard.items[0], "slack") and n.next == 4);
+    try t.expect(eql(u8, n.heard.items[0], "slack") and n.next == 1004);
     try s.click(try s.p.where(.bar, "bell"));
     try s.wait(200);
     // A file somebody wrote by hand.
@@ -845,4 +845,116 @@ test "apps keep the screen on or the computer awake, until they take it back or 
     // Nobody can ask for ever more.
     for (0..80) |_| _ = try s.call(":1.60", awake.screen_paths[0], awake.screen_name, "Inhibit", "ss", .{ film, film });
     try t.expect(s.bus.awake.all.items.len == 64);
+}
+
+test "what is under the mouse stays there, and a click never means what just came" {
+    for ([_]bool{ false, true }) |same| {
+        const s = try Stage.init(.{});
+        defer s.deinit();
+        const n = &s.app.notes;
+        const a = try s.send(.{ .name = "Mail", .title = "Old", .actions = &.{ "old", "Keep" } });
+        try s.wait(600);
+        const at = try s.p.whereN(kinds[n.deckOf(a).?], "action", 1);
+        try s.p.move(at[0], at[1]);
+        try s.wait(400);
+        const place = try s.p.whereN(kinds[n.deckOf(a).?], "action", 1);
+        s.told.clearRetainingCapacity();
+        const b = try s.send(.{ .from = ":1.21", .name = if (same) "Mail" else "Shop", .title = "New", .actions = &.{ "new", "Delete" } });
+        try s.wait(120);
+        // The new one shows, behind it, also when it is of the same app.
+        try t.expect(n.deckOf(b) != null and n.deckOf(b).? != n.deckOf(a).?);
+        try t.expectEqual(place, try s.p.whereN(kinds[n.deckOf(a).?], "action", 1));
+        try s.click(place);
+        try t.expect(std.mem.startsWith(u8, s.told.items, ":1.20 ActionInvoked 1 old\n"));
+        try t.expect(std.mem.find(u8, s.told.items, "new") == null);
+    }
+    // The mouse was only on its way there: what came to be in this place 100 ms ago doesn't hear the click.
+    const s = try Stage.init(.{});
+    defer s.deinit();
+    const n = &s.app.notes;
+    const a = try s.send(.{ .name = "Mail", .title = "Old", .actions = &.{ "old", "Keep" } });
+    try s.wait(600);
+    const at = try s.p.whereN(kinds[n.deckOf(a).?], "action", 1);
+    s.told.clearRetainingCapacity();
+    const b = try s.send(.{ .name = "Shop", .title = "New", .actions = &.{ "new", "Delete" } });
+    try s.wait(100);
+    try s.click(at);
+    try s.expect("");
+    try t.expect(n.find(a) != null and n.find(b) != null);
+    try s.wait(600);
+    try s.click(try s.p.whereN(kinds[n.deckOf(b).?], "action", 1));
+    try t.expect(std.mem.startsWith(u8, s.told.items, ":1.20 ActionInvoked 2 new\n"));
+}
+
+test "one nearer the edge doesn't go while the mouse is on another, and crosses can be pressed one after the other" {
+    const s = try Stage.init(.{});
+    defer s.deinit();
+    const n = &s.app.notes;
+    const a = try s.send(.{ .name = "Mail", .title = "Old", .actions = &.{ "old", "Keep" }, .expire = 0 });
+    const b = try s.send(.{ .name = "Shop", .title = "New", .expire = 1500 });
+    try s.wait(600);
+    const at = try s.p.whereN(kinds[n.deckOf(a).?], "action", 1);
+    try s.p.move(at[0], at[1]);
+    try s.wait(2500);
+    try t.expect(n.deckOf(b) != null);
+    try t.expectEqual(at, try s.p.whereN(kinds[n.deckOf(a).?], "action", 1));
+    try s.p.move(300, 500);
+    try s.wait(100);
+    try t.expect(n.deckOf(b) == null and n.deckOf(a) != null);
+    const c = try s.send(.{ .name = "Third", .title = "Last", .expire = 0 });
+    try s.wait(600);
+    try s.click(try s.p.where(kinds[n.deckOf(c).?], "bye"));
+    try s.wait(60);
+    try t.expect(n.deckOf(c) == null and n.deckOf(a) != null);
+    try s.click(try s.p.where(kinds[n.deckOf(a).?], "bye"));
+    try t.expect(n.shown == 0);
+}
+
+test "an accident: what waited at the edge of the screen waits there again, with its buttons" {
+    const dirs = zui.os.private_file.testing_dir;
+    const dir = try dirs.make("ryo-notes-again");
+    defer dirs.removeTree(dir.slice()) catch {};
+    var b: [4200]u8 = undefined;
+    const state = try std.fmt.bufPrintSentinel(&b, "XDG_STATE_HOME={s}", .{dir.slice()}, 0);
+    const block = [_:null]?[*:0]const u8{state.ptr};
+    {
+        const s = try Stage.init(.{});
+        defer s.deinit();
+        s.app.env = .{ .block = &block };
+        _ = try s.send(.{ .title = "Battery low", .urgency = 2, .actions = &.{ "default", "", "sleep", "Sleep" } });
+        _ = try s.send(.{ .title = "Seen", .urgency = 2 });
+        _ = try s.send(.{ .name = "Other", .title = "Only news" });
+        s.app.notes.leave(&s.app, s.app.notes.deckOf(3).?, .expired);
+        try s.wait(900);
+        file.step(&s.app, "a", false);
+        try t.expectError(error.NotFound, sys.open(try pathIn(dir, "ryo/notifications.zon"), .{}, 0));
+        try s.wait(200);
+        file.step(&s.app, "a", false);
+        // And here it ends, without a word.
+    }
+    for ([_]bool{ true, false }) |bus_same| {
+        const s = try Stage.init(.{});
+        defer s.deinit();
+        s.app.env = .{ .block = &block };
+        var arena: std.heap.ArenaAllocator = .init(t.allocator);
+        defer arena.deinit();
+        try t.expectEqualStrings("a", file.load(&s.app, arena.allocator()));
+        const n = &s.app.notes;
+        if (!bus_same) for (n.all.items) |q| {
+            q.back = false;
+        };
+        n.comeBack(&s.app);
+        try s.turn();
+        try t.expectEqual(3, n.all.items.len);
+        try t.expectEqual(bus_same, n.deckOf(1) != null);
+        try t.expect(n.deckOf(3) == null);
+        // A number an app still knows is never given to another message.
+        try t.expectEqual(1004, try s.send(.{ .name = "Third", .title = "x" }));
+        if (!bus_same) continue;
+        const one = n.find(1).?;
+        try t.expect(one.actions.len == 1 and eql(u8, one.actions[0].label, "Sleep") and one.urgency == .critical);
+        n.press(&s.app, one, 0);
+        try s.turn();
+        try t.expect(std.mem.find(u8, s.told.items, "ActionInvoked 1 sleep") != null);
+    }
 }

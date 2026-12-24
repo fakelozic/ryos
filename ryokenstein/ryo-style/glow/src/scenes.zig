@@ -1889,7 +1889,7 @@ test "sound: the slider, devices, apps, the wheel" {
     try p.frame();
     try t.expect(p.sheets.get(.quick) == null and s.now.chosen(.out).?.volume == 32);
     // The slider: to the end and past it.
-    const a = try p.whereN(.pop, "volume", 1);
+    const a = try p.whereN(.pop, "volume", 8);
     try p.carry(a, .{ a[0] + 400, a[1] });
     try t.expectEqual(100, s.now.chosen(.out).?.volume);
     try p.release(a[0] - 600, a[1]);
@@ -1902,7 +1902,7 @@ test "sound: the slider, devices, apps, the wheel" {
     try p.click(try p.whereN(.pop, "device", 2));
     try t.expectEqual(null, s.last);
     // An app that is off and gets louder is on.
-    const app = @as(u64, 7) + @backingInt(@import("sound.zig").Kind.app);
+    const app = @as(u64, 7) * 8 + @backingInt(@import("sound.zig").Kind.app);
     try p.click(try p.whereN(.pop, "volume", app));
     try t.expect(!s.now.find(.app, 7).?.muted and s.now.find(.app, 7).?.volume == 50);
     try p.click(try p.whereN(.pop, "mute", app));

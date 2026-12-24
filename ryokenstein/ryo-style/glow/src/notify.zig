@@ -27,6 +27,8 @@ pub const most_decks = 3;
 pub const most_older = 4;
 const most_groups = 128;
 const never = std.math.maxInt(u64);
+/// What came to be under the mouse so short ago wasn't what somebody aimed at.
+const aim = 400 * ms;
 
 /// The picture a message is about is so large.
 pub const picture_size = 36;
@@ -76,12 +78,19 @@ pub const Note = struct {
     /// It is ours: the sign in place of an app's picture, and the file it is about. A click opens that.
     sign: ?@import("signs.zig").Name = null,
     file: [:0]const u8 = "",
+    /// It was waiting at the edge of the screen when we ended by accident (`comeBack`).
+    back: bool = false,
     /// It wants to be in the list only.
     listed: bool = false,
     /// The app wasn't looked at since.
     unread: bool = true,
     /// Where its lines are: title and words, at the edge of the screen and in the list.
     lays: [4]words_mod.Lay = @splat(.{}),
+
+    /// It wants to be seen until somebody did something.
+    pub fn waits(n: *const Note) bool {
+        return n.urgency == .critical or n.expire == 0;
+    }
 
     pub fn make(gpa: Allocator) error{OutOfMemory}!*Note {
         const n = try gpa.create(Note);
@@ -121,6 +130,8 @@ pub const Deck = struct {
     /// How far it is from the edge.
     y: Track = .{},
     set: bool = false,
+    /// When something else came to be in this place (`still`).
+    moved: u64 = 0,
     /// 1: moved aside, on its way in.
     aside: Track = .{ .target = 1, .from = 1 },
     /// 1: the older ones show.
@@ -236,7 +247,10 @@ pub const Notes = struct {
     }
 
     fn save(s: *Notes, now: u64) void {
-        if (s.save_at == null) s.save_at = now + file.rest;
+        s.saveIn(now, file.rest);
+    }
+    fn saveIn(s: *Notes, now: u64, rest: u64) void {
+        s.save_at = @min(s.save_at orelse never, now + rest);
     }
 
     // ── coming ───────────────────────────────────────────────────────────────────────────────
@@ -268,11 +282,13 @@ pub const Notes = struct {
         }
         s.all.insertAssumeCapacity(0, n);
         while (s.all.items.len > most) s.remove(app, s.surplus(), .expired);
-        s.save(app.time);
+        // A new one is soon on the disk: if we end by accident, it is there again. How far a copy is can wait.
+        s.saveIn(app.time, if (again and !n.transient) file.soon else file.rest);
         // What is only for the moment isn't in the list afterwards.
         if (app.open != .bell and again and !n.transient) s.dot = true;
 
         if (was) |i| {
+            if (again) s.shift(app, s.placeOf(i));
             s.time(app, i, n);
             return;
         }
@@ -283,6 +299,21 @@ pub const Notes = struct {
             return;
         }
         s.show(app, n);
+    }
+
+    /// We are there again, on the same bus: what was waiting for somebody waits on.
+    pub fn comeBack(s: *Notes, app: *App) void {
+        // The oldest first, as they came.
+        var i = s.all.items.len;
+        while (i > 0) {
+            i -= 1;
+            const n = s.all.items[i];
+            if (!n.back) continue;
+            n.back = false;
+            if (n.urgency != .critical) n.expire = 0;
+            if (app.open != .bell and !s.hushed(app) and (!app.desk.covered() or n.urgency == .critical)) s.show(app, n);
+        }
+        app.stir();
     }
 
     /// The oldest one of the app that has the most.
@@ -318,8 +349,8 @@ pub const Notes = struct {
         const grouped = app.choices().notify.group;
         const have: ?u8 = if (!grouped) null else for (s.order[0..s.shown]) |i| {
             const d = &s.decks[i];
-            // Somebody is answering there: a new one doesn't push that away.
-            if (std.mem.eql(u8, d.app.slice(), n.app) and d.field.text().len == 0 and s.typing != i) break i;
+            // Somebody is answering there, or about to press something: a new one doesn't push that away.
+            if (std.mem.eql(u8, d.app.slice(), n.app) and d.field.text().len == 0 and s.typing != i and s.over != i) break i;
         } else null;
         if (have) |i| {
             const d = &s.decks[i];
@@ -331,9 +362,13 @@ pub const Notes = struct {
             d.len += 1;
             d.fresh = .{ .target = 1, .from = 1 };
             d.set = true;
+            s.shift(app, s.placeOf(i));
             return s.time(app, i, n);
         }
-        if (s.shown == most_decks) s.leave(app, s.order[s.shown - 1], .expired);
+        if (s.shown == most_decks) {
+            const last = s.order[s.shown - 1];
+            s.leave(app, if (s.over == last) s.order[s.shown - 2] else last, .expired);
+        }
         const i: u8 = for (&s.decks, 0..) |*d, k| {
             if (d.number == 0) break @intCast(k);
         } else return;
@@ -344,10 +379,29 @@ pub const Notes = struct {
         d.field.set(s.gpa, "", 0);
         d.ids[0] = n.id;
         d.len = 1;
-        std.mem.copyBackwards(u8, s.order[1 .. s.shown + 1], s.order[0..s.shown]);
-        s.order[0] = i;
+        // What is under the mouse stays where it is: the new one goes behind it.
+        const at = if (s.over) |o| s.placeOf(o) + 1 else 0;
+        std.mem.copyBackwards(u8, s.order[at + 1 .. s.shown + 1], s.order[at..s.shown]);
+        s.order[at] = i;
         s.shown += 1;
+        s.shift(app, at);
         s.time(app, i, n);
+    }
+
+    fn placeOf(s: *const Notes, i: u8) usize {
+        return std.mem.findScalar(u8, s.order[0..s.shown], i).?;
+    }
+    /// From this place on they are somewhere else now, or another message is in front.
+    fn shift(s: *Notes, app: *const App, from: usize) void {
+        for (s.order[from..s.shown]) |i| s.decks[i].moved = app.time;
+    }
+    /// Whether it was there long enough that a click is meant for it.
+    pub fn still(s: *const Notes, app: *const App, i: u8) bool {
+        return app.time >= s.decks[i].moved + aim;
+    }
+    /// The next one came because somebody closed this one: it can be closed as fast.
+    pub fn settle(s: *Notes) void {
+        for (&s.decks) |*d| d.moved = 0;
     }
 
     /// How long it is there from now on.
@@ -358,7 +412,7 @@ pub const Notes = struct {
     }
     /// One of them wants to be seen until somebody did something.
     fn stays(s: *const Notes, d: *const Deck) bool {
-        for (d.ids[0..d.len]) |id| if (s.find(id)) |n| if (n.urgency == .critical or n.expire == 0) return true;
+        for (d.ids[0..d.len]) |id| if (s.find(id)) |n| if (n.waits()) return true;
         return false;
     }
 
@@ -403,9 +457,10 @@ pub const Notes = struct {
     /// A deck leaves. Its messages stay in the list, but not those that were only for the moment.
     pub fn leave(s: *Notes, app: *App, i: u8, why: Reason) void {
         const d = s.deck(i) orelse return;
-        const k = std.mem.findScalar(u8, s.order[0..s.shown], i).?;
+        const k = s.placeOf(i);
         std.mem.copyForwards(u8, s.order[k .. s.shown - 1], s.order[k + 1 .. s.shown]);
         s.shown -= 1;
+        s.shift(app, k);
         d.number = 0;
         if (s.over == i) s.over = null;
         if (s.typing == i) s.typing = null;
@@ -425,6 +480,12 @@ pub const Notes = struct {
         var k: usize = 0;
         while (k < s.shown) {
             const d = &s.decks[s.order[k]];
+            // One that goes would pull what is under the mouse away. It goes when the mouse does (`point`).
+            const held = if (s.over) |o| k < s.placeOf(o) else false;
+            if (held and d.until <= app.time) {
+                k += 1;
+                continue;
+            }
             if (d.until <= app.time) {
                 s.leave(app, s.order[k], .expired);
                 continue;
@@ -453,7 +514,7 @@ pub const Notes = struct {
             const at = std.mem.findScalar(u32, d.ids[0..d.len], n.id).?;
             std.mem.copyForwards(u32, d.ids[at .. d.len - 1], d.ids[at + 1 .. d.len]);
             d.len -= 1;
-            if (d.len == 0) s.leave(app, k, .expired);
+            if (d.len == 0) s.leave(app, k, .expired) else s.shift(app, s.placeOf(k));
         }
         if (s.all.items.len == 0) s.dot = false;
         s.save(app.time);
