@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <title>Settings</title>
+  <defs>
+    <linearGradient id="a" gradientUnits="userSpaceOnUse" x1="0" y1="1" x2="0" y2="15"><stop offset="0" stop-color="#17174a"/><stop offset="0.5" stop-color="#3239b8"/><stop offset="1" stop-color="#7a62f6"/></linearGradient>
+    <linearGradient id="b" gradientUnits="userSpaceOnUse" x1="0" y1="3" x2="0" y2="8"><stop offset="0" stop-color="#ffe08a"/><stop offset="0.35" stop-color="#ffb04a"/><stop offset="0.7" stop-color="#ff7a2c"/><stop offset="1" stop-color="#f2453f"/></linearGradient>
+    <linearGradient id="c" gradientUnits="userSpaceOnUse" x1="0" y1="8" x2="0" y2="13"><stop offset="0" stop-color="#ffffff"/><stop offset="0.5" stop-color="#f1f3ff"/><stop offset="1" stop-color="#c3cbf6"/></linearGradient>
+    <linearGradient id="d" gradientUnits="userSpaceOnUse" x1="0" y1="1" x2="0" y2="15"><stop offset="0" stop-color="#ffffff"/></linearGradient>
+  </defs>
+  <path fill="url(#a)" d="M4.5 1H11.5C13.806 1 15 2.193 15 4.5V11.5C15 13.806 13.806 15 11.5 15H4.5C2.193 15 1 13.806 1 11.5V4.5C1 2.193 2.193 1 4.5 1Z"/>
+  <path fill="#0e0f33" opacity="0.7" d="M3.5 5H12.5C12.829 5 13 5.17 13 5.5V5.5C13 5.83 12.829 6 12.5 6H3.5C3.171 6 3 5.83 3 5.5V5.5C3 5.17 3.171 5 3.5 5Z"/>
+  <path fill="#f4f6ff" d="M3.5 5H10C10.329 5 10.5 5.17 10.5 5.5V5.5C10.5 5.83 10.329 6 10 6H3.5C3.171 6 3 5.83 3 5.5V5.5C3 5.17 3.171 5 3.5 5Z"/>
+  <circle cx="10.5" cy="5.5" r="2.5" fill="url(#b)"/>
+  <path fill="#0e0f33" opacity="0.7" d="M3.5 10H12.5C12.829 10 13 10.171 13 10.5V10.5C13 10.829 12.829 11 12.5 11H3.5C3.171 11 3 10.829 3 10.5V10.5C3 10.171 3.171 10 3.5 10Z"/>
+  <path fill="#f4f6ff" d="M3.5 10H5C5.33 10 5.5 10.171 5.5 10.5V10.5C5.5 10.829 5.33 11 5 11H3.5C3.171 11 3 10.829 3 10.5V10.5C3 10.171 3.171 10 3.5 10Z"/>
+  <circle cx="5.5" cy="10.5" r="2.5" fill="url(#c)"/>
+  <path fill="url(#d)" fill-rule="evenodd" fill-opacity="0.12" d="M4.5 1H11.5C13.806 1 15 2.193 15 4.5V11.5C15 13.806 13.806 15 11.5 15H4.5C2.193 15 1 13.806 1 11.5V4.5C1 2.193 2.193 1 4.5 1ZM4.5 2H11.5C13.148 2 14 2.853 14 4.5V11.5C14 13.148 13.148 14 11.5 14H4.5C2.853 14 2 13.148 2 11.5V4.5C2 2.853 2.853 2 4.5 2Z"/>
+</svg>

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Settings</title>
+  <defs>
+    <linearGradient id="a" gradientUnits="userSpaceOnUse" x1="0" y1="5" x2="0" y2="123"><stop offset="0" stop-color="#14143a"/><stop offset="0.5" stop-color="#3239b8"/><stop offset="0.898" stop-color="#8a6cff"/></linearGradient>
+    <linearGradient id="b" gradientUnits="userSpaceOnUse" x1="0" y1="90" x2="0" y2="123"><stop offset="0" stop-color="#5f7dff"/><stop offset="0.5" stop-color="#2a41e6"/><stop offset="1" stop-color="#161d75"/></linearGradient>
+    <linearGradient id="c" gradientUnits="userSpaceOnUse" x1="0" y1="26" x2="0" y2="58"><stop offset="0" stop-color="#ffe08a"/><stop offset="0.35" stop-color="#ffb04a"/><stop offset="0.7" stop-color="#ff7a2c"/><stop offset="1" stop-color="#f2453f"/></linearGradient>
+    <linearGradient id="d" gradientUnits="userSpaceOnUse" x1="0" y1="26" x2="0" y2="58"><stop offset="0" stop-color="#fff6c8"/><stop offset="0.6" stop-color="#ff9a40"/><stop offset="1" stop-color="#d93a36"/></linearGradient>
+    <linearGradient id="e" gradientUnits="userSpaceOnUse" x1="0" y1="66" x2="0" y2="98"><stop offset="0" stop-color="#ffffff"/><stop offset="0.5" stop-color="#f1f3ff"/><stop offset="1" stop-color="#c3cbf6"/></linearGradient>
+    <linearGradient id="f" gradientUnits="userSpaceOnUse" x1="0" y1="66" x2="0" y2="98"><stop offset="0" stop-color="#ffffff"/><stop offset="0.6" stop-color="#e6eaff"/><stop offset="1" stop-color="#aab4ea"/></linearGradient>
+  </defs>
+  <path fill="url(#a)" d="M29 5H99C107 5 111 5 115 7Q119 9 121 13C123 17 123 21 123 29V99C123 107 123 111 121 115Q119 119 115 121C111 123 107 123 99 123H29C21 123 17 123 13 121Q9 119 7 115C5 111 5 107 5 99V29C5 21 5 17 7 13Q9 9 13 7C17 5 21 5 29 5Z"/>
+  <path fill="url(#b)" d="M5 101C30 88 54 90 74 98S108 106 123 96V99C123 107 123 111 121 115Q119 119 115 121C111 123 107 123 99 123H29C21 123 17 123 13 121Q9 119 7 115C5 111 5 107 5 99Z"/>
+  <path fill="#0e0f33" opacity="0.62" d="M30 38H98C100.636 38 102 39.364 102 42V42C102 44.636 100.636 46 98 46H30C27.364 46 26 44.636 26 42V42C26 39.364 27.364 38 30 38Z"/>
+  <path fill="#fff" opacity="0.16" d="M79 46H98V48H79Z"/>
+  <path fill="#f4f6ff" d="M30 38H75C77.636 38 79 39.364 79 42V42C79 44.636 77.636 46 75 46H30C27.364 46 26 44.636 26 42V42C26 39.364 27.364 38 30 38Z"/>
+  <circle cx="79" cy="44.6" r="16.5" fill="#0b0c2c" opacity="0.38"/>
+  <circle cx="79" cy="42" r="16" fill="url(#c)"/>
+  <circle cx="79" cy="42" r="15" fill="none" stroke="url(#d)" stroke-width="2"/>
+  <path fill="#0e0f33" opacity="0.62" d="M30 78H98C100.636 78 102 79.364 102 82V82C102 84.636 100.636 86 98 86H30C27.364 86 26 84.636 26 82V82C26 79.364 27.364 78 30 78Z"/>
+  <path fill="#fff" opacity="0.16" d="M49 86H98V88H49Z"/>
+  <path fill="#f4f6ff" d="M30 78H45C47.636 78 49 79.364 49 82V82C49 84.636 47.636 86 45 86H30C27.364 86 26 84.636 26 82V82C26 79.364 27.364 78 30 78Z"/>
+  <circle cx="49" cy="84.6" r="16.5" fill="#0b0c2c" opacity="0.38"/>
+  <circle cx="49" cy="82" r="16" fill="url(#e)"/>
+  <circle cx="49" cy="82" r="15" fill="none" stroke="url(#f)" stroke-width="2"/>
+  <path fill="none" stroke="#fff" stroke-opacity=".22" stroke-width="1.5" d="M29 5H99C107 5 111 5 115 7Q119 9 121 13C123 17 123 21 123 29V99C123 107 123 111 121 115Q119 119 115 121C111 123 107 123 99 123H29C21 123 17 123 13 121Q9 119 7 115C5 111 5 107 5 99V29C5 21 5 17 7 13Q9 9 13 7C17 5 21 5 29 5Z"/>
+</svg>

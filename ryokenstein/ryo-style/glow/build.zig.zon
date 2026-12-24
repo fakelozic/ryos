@@ -1,0 +1,13 @@
+.{
+    .name = .ryo_glow,
+    .version = "0.0.1",
+    .fingerprint = 0x7a7e57e0a0a357fd,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .zui = .{
+            .url = "git+https://github.com/fakelozic/zui#4b1209c924c96377c0166cd0f489def475fb26ee8b076a4d7d8c2cd8aa17666f",
+            .hash = "zui-0.2.0-dev-AKvLmNjhXgC5neBpeOnOyBYmaz8q-r3td5MMSLBhv31g",
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "src" },
+}

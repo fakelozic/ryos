@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+GenericName=Settings
+Comment=Change how this computer looks and works
+Exec=ryo-settings
+Icon=ryo-settings
+Terminal=false
+Categories=Settings;
+Keywords=preferences;display;sound;wallpaper;network;wifi;bluetooth;keyboard;mouse;time;panel;
+StartupWMClass=ryo-settings
+StartupNotify=true
+OnlyShowIn=RyOS;

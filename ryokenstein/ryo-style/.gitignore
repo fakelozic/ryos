@@ -1,0 +1,12 @@
+zig-out/
+.zig-cache/
+zig-pkg/
+out/
+.cache-notify/
+# Only on this PC: designs that were not taken, pictures, notes, and photos by others without a licence yet.
+archive/
+pictures/
+briefs/
+RyOS-features.html
+share/ryo/wallpapers/
+scripts/wallpapers.sh
