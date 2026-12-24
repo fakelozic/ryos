@@ -1,0 +1,35 @@
+// The look of ryo-cage, with every value as it is built in. Copy it to ~/.config/ryo/style.zon and
+// change what you like; what you leave out stays as here. Saving the file is enough to see it.
+.{
+    .look = .night, // or .day
+    .corner = .{
+        .radius = 10,
+        .exponent = 2.378, // 2 is a part of a circle, more is squarer
+    },
+    .bar = .{ .height = 34, .text = 13 },
+    .shadow = .{ .size = 40, .down = 12, .strength = 0.42 }, // strength: 0 to 1
+    .motion = .{ .on = true, .open = 130, .move = 170 }, // thousandths of a second
+    .keys = .{ .follow_mouse = true, .after = 300 }, // the window under the mouse gets the keys
+    .night = .{
+        .paper = 0x101116, // the desktop
+        .bar = 0x1a1c25, // the title bar in use, and the others
+        .bar_idle = 0x15161d,
+        .ink = 0xf4f5fb, // titles
+        .ink_idle = 0x858a9e,
+        .hair = 0xffffff, // the fine line around windows
+        .panel = 0x1a1c25, // behind the windows of Alt+Tab
+        .cool = 0x8697ff, // where a window will go
+        .hot = 0xff8045, // the button that closes
+    },
+    .day = .{
+        .paper = 0xf1f3f8,
+        .bar = 0xffffff,
+        .bar_idle = 0xf4f5fa,
+        .ink = 0x151720,
+        .ink_idle = 0x858a9e,
+        .hair = 0x151720,
+        .panel = 0xffffff,
+        .cool = 0x364ddc,
+        .hot = 0xd0440f,
+    },
+}

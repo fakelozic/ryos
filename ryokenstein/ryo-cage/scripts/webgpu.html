@@ -1,0 +1,38 @@
+<!doctype html><meta charset="utf-8"><title>…</title>
+<style>body{margin:0;background:#0b0d14;color:#e8e8ee;font:18px sans-serif}canvas{width:100vw;height:80vh;display:block}p{margin:1em 2em}</style>
+<canvas id="c"></canvas><p id="p"></p>
+<script type="module">
+const say = t => { document.title = t; p.textContent = t }
+try {
+  const gl = document.createElement('canvas').getContext('webgl2')
+  const x = gl?.getExtension('WEBGL_debug_renderer_info')
+  const web = gl ? 'WebGL2 ' + gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER) : 'no WebGL2'
+  if (!navigator.gpu) throw web + '; no WebGPU here'
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })
+  if (!adapter) throw web + '; WebGPU has no card'
+  const i = adapter.info, device = await adapter.requestDevice()
+  const format = navigator.gpu.getPreferredCanvasFormat()
+  c.width = innerWidth * devicePixelRatio; c.height = innerHeight * .8 * devicePixelRatio
+  const ctx = c.getContext('webgpu'); ctx.configure({ device, format })
+  const module = device.createShaderModule({ code: `
+    @group(0) @binding(0) var<uniform> t: vec4f;
+    struct V { @builtin(position) at: vec4f, @location(0) c: vec3f }
+    @vertex fn v(@builtin(vertex_index) i: u32) -> V {
+      let a = f32(i) * 2.0944 + t.x; var o: V;
+      o.at = vec4f(cos(a) * .7 * t.y, sin(a) * .7, 0, 1); o.c = vec3f(f32(i == 0), .4, f32(i == 2)); return o; }
+    @fragment fn f(i: V) -> @location(0) vec4f { return vec4f(i.c, 1); }` })
+  const pipe = device.createRenderPipeline({ layout: 'auto', vertex: { module }, fragment: { module, targets: [{ format }] } })
+  const buffer = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
+  const group = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer } }] })
+  let n = 0, from = performance.now()
+  const draw = now => {
+    device.queue.writeBuffer(buffer, 0, new Float32Array([now / 1000, c.height / c.width, 0, 0]))
+    const e = device.createCommandEncoder()
+    const r = e.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store', clearValue: [.04, .05, .1, 1] }] })
+    r.setPipeline(pipe); r.setBindGroup(0, group); r.draw(3); r.end(); device.queue.submit([e.finish()])
+    if (++n, now - from > 1000) { say(`WebGPU ${i.vendor} ${i.architecture} ${i.description}, ${Math.round(n * 1000 / (now - from))} a second; ${web}`); n = 0; from = now }
+    requestAnimationFrame(draw)
+  }
+  requestAnimationFrame(draw)
+} catch (e) { say(String(e)) }
+</script>

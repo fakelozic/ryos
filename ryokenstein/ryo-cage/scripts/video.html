@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>Video</title>
+<style>body{margin:0;background:#0f0f0f;color:#eee;font:16px sans-serif}video{display:block;margin:24px auto;width:80%;background:#000}p{margin:1em 10%}</style>
+<!-- A page like a video site: a dark page, a video in it, F for the whole screen. -->
+<video id="v" loop muted autoplay></video><p>F: the whole screen</p><p>Line</p><p>Line</p><p>Line</p><p>Line</p><p>Line</p>
+<script>
+v.src = document.createElement('video').canPlayType('video/mp4; codecs="avc1.42E01E"') ? 'video.mp4' : 'video.webm'
+addEventListener('keydown', e => { if (e.key == 'f') document.fullscreenElement ? document.exitFullscreen() : v.requestFullscreen() })
+</script>

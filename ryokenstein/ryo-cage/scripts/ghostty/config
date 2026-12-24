@@ -1,0 +1,8 @@
+# Ghostty as RyOS's terminal. While it is pulled larger, its letters come one picture after its frame, and the
+# strip between them shows the window's own colour: the same as the terminal's, so it isn't seen.
+background = 0c0d12
+foreground = d8dce6
+gtk-custom-css = ryo.css
+gtk-single-instance = false
+window-padding-x = 10
+window-padding-y = 8

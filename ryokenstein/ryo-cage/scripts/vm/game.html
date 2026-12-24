@@ -1,0 +1,5 @@
+<!doctype html><title>Game</title><style>body{margin:20px;font:22px sans-serif;background:#eef}#c{width:900px;height:400px;background:#223;color:#fff;margin-top:16px}input{font:22px sans-serif;width:600px}</style>
+<input id=i placeholder="type here"><div id=c>click me</div><p id=o>free</p>
+<script>let x=0,y=0,n=0;c.onclick=()=>c.requestPointerLock();
+document.onpointerlockchange=()=>{o.textContent=(document.pointerLockElement?'held':'free')+` ${x} ${y}`};
+document.onmousemove=e=>{if(!document.pointerLockElement)return;x+=e.movementX;y+=e.movementY;n++;o.textContent=`held ${x} ${y}, ${n} moves`}</script>

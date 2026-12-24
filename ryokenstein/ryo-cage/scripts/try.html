@@ -1,0 +1,29 @@
+<!doctype html><meta charset=utf-8><title>Try ryo-cage</title>
+<style>
+body{margin:0;font:18px/1.5 sans-serif;color:#dbe4f5;background:radial-gradient(900px 500px at 15% 0,#1d3a78,transparent),radial-gradient(800px 500px at 100% 20%,#7a3a16,transparent),#0b0f1a;background-attachment:fixed}
+main{max-width:860px;margin:auto;padding:28px}h1{font-size:28px;margin:0 0 4px}section{background:#ffffff10;border-radius:14px;padding:16px 20px;margin:18px 0}
+h2{font-size:18px;margin:0 0 8px}input,textarea{font:inherit;width:96%;padding:8px 12px;border:0;border-radius:8px;background:#0008;color:#fff}
+canvas{display:block;width:100%;height:260px;border-radius:10px;cursor:pointer}p{margin:6px 0}
+</style>
+<main><h1>Things to try</h1><p>Ctrl+Alt+Backspace ends everything at once.</p>
+<section><h2>1. The panel</h2><p>Press Meta: all apps. Type to find one. Right-click an app for more; drag it to the favourites on the panel.</p><p>Click the sound, the internet, the memory and the clock. The wheel over the sound makes it louder.</p><p>Right-click an empty part of the panel: light or dark, colours, clear or solid.</p><p>These are real, not pretend: the sound, the internet's settings, Restart and Shut down.</p></section>
+<section><h2>2. Windows</h2><p>Drag a window by its top to the left or right edge: half. To the top: everything. To a corner: a quarter.</p><p>Hold Alt and press Tab: choose a window. Meta+D: the empty desktop, and back.</p><p>Click the numbers on the panel to change the workspace.</p><p>Neverball, a game, is in the launcher. Helium has WebGPU, for browser games.</p></section>
+<section><h2>3. Type</h2><p>Hold a key: it should repeat. Mark text, copy it, and paste it in another window.</p><input id=i placeholder="Type here"></section>
+<section><h2>4. The graphics card draws this</h2><p>It should turn smoothly. Click it: the arrow goes away and your hand turns it. Escape gives the arrow back.</p><canvas id=c></canvas><p id=o>Click the picture</p></section>
+<section><h2>5. The mouse</h2><p>Same hand movement, same distance, fast or slow.</p></section>
+<section><h2>6. Scroll</h2><p>Keep going down with the wheel.</p><div id=long></div></section></main>
+<script>
+const g=c.getContext('webgl',{antialias:true});let ax=.4,ay=0,n=0,t0=0,held=()=>document.pointerLockElement==c;
+c.onclick=()=>c.requestPointerLock();
+document.onpointerlockchange=()=>{o.textContent=held()?'Held: move the mouse':'Free again'};
+document.onmousemove=e=>{if(held()){ay+=e.movementX*.006;ax+=e.movementY*.006}};
+for(let k=1;k<=60;k++)long.innerHTML+=`<p>Line ${k}: the quick brown fox jumps over the lazy dog.</p>`;
+if(g){const sh=(t,s)=>{const x=g.createShader(t);g.shaderSource(x,s);g.compileShader(x);return x},q=g.createProgram();
+g.attachShader(q,sh(g.VERTEX_SHADER,`attribute vec3 p;uniform vec2 a;uniform float r;varying vec3 v;void main(){v=p;vec3 q=p;q.xz=mat2(cos(a.y),sin(a.y),-sin(a.y),cos(a.y))*q.xz;q.yz=mat2(cos(a.x),sin(a.x),-sin(a.x),cos(a.x))*q.yz;gl_Position=vec4(q.x*r,q.y,q.z*.2,2.6+q.z);}`));
+g.attachShader(q,sh(g.FRAGMENT_SHADER,`precision mediump float;varying vec3 v;void main(){vec3 e=smoothstep(.93,1.,abs(v));float k=max(max(e.x*e.y,e.y*e.z),e.x*e.z);gl_FragColor=vec4(mix(mix(vec3(.12,.3,.75),vec3(.95,.5,.2),v.y*.5+.5),vec3(1),k),1);}`));
+g.linkProgram(q);g.useProgram(q);const d=[];for(let f=0;f<3;f++)for(const s of[-1,1])for(const[u,w]of[[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]]){const p=[0,0,0];p[f]=s;p[(f+1)%3]=u;p[(f+2)%3]=w;d.push(...p)}
+g.bindBuffer(g.ARRAY_BUFFER,g.createBuffer());g.bufferData(g.ARRAY_BUFFER,new Float32Array(d),g.STATIC_DRAW);g.enableVertexAttribArray(0);g.bindAttribLocation(q,0,'p');g.linkProgram(q);g.useProgram(q);g.vertexAttribPointer(0,3,g.FLOAT,false,0,0);g.enable(g.DEPTH_TEST);
+const ua=g.getUniformLocation(q,'a'),ur=g.getUniformLocation(q,'r');
+const draw=t=>{const W=c.clientWidth*devicePixelRatio|0,H=c.clientHeight*devicePixelRatio|0;if(c.width!=W||c.height!=H){c.width=W;c.height=H}g.viewport(0,0,W,H);if(!held())ay+=.012;g.uniform2f(ua,ax,ay);g.uniform1f(ur,H/W);g.clearColor(.03,.05,.1,1);g.clear(g.COLOR_BUFFER_BIT|g.DEPTH_BUFFER_BIT);g.drawArrays(g.TRIANGLES,0,36);
+n++;if(t-t0>1000){if(!held())o.textContent=Math.round(n*1000/(t-t0))+' pictures a second. Click the picture to hold it.';n=0;t0=t}requestAnimationFrame(draw)};requestAnimationFrame(draw)}else o.textContent='No WebGL here';
+</script>

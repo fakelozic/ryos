@@ -1,0 +1,249 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="ryo_desk_v1">
+  <copyright>
+    Part of ryo-cage, the window program of RyOS.
+  </copyright>
+
+  <interface name="ryo_frost_manager_v1" version="2">
+    <description summary="glass that softens what lies behind it">
+      Any app may ask for it. Without a graphics card there is none, and an app draws a solid ground.
+    </description>
+    <enum name="error">
+      <entry name="taken" value="0" summary="the surface has one already"/>
+    </enum>
+    <request name="destroy" type="destructor"/>
+    <request name="get_frost">
+      <arg name="id" type="new_id" interface="ryo_frost_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+    <event name="can">
+      <description summary="whether it is seen">Sent at once, and when it changes.</description>
+      <arg name="on" type="uint"/>
+    </event>
+  </interface>
+
+  <interface name="ryo_frost_v1" version="2">
+    <description summary="the glass of one surface">
+      It lies under the surface's picture. All that is said here counts with the surface's next commit.
+      Lengths are in surface units.
+    </description>
+    <enum name="error">
+      <entry name="bad_value" value="0" summary="a number that makes no sense"/>
+    </enum>
+    <enum name="source">
+      <entry name="below" value="0" summary="all that lies below the surface"/>
+      <entry name="desktop" value="1" summary="only the desktop picture: cheaper, and calmer behind a window"/>
+    </enum>
+    <request name="destroy" type="destructor">
+      <description summary="the glass goes with the surface's next commit"/>
+    </request>
+    <request name="set_shape">
+      <description summary="where the glass is">A width or height of 0: nowhere.</description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="radius" type="fixed"/>
+      <arg name="exponent" type="fixed" summary="of the corners: 2 is a circle's, more is squarer"/>
+    </request>
+    <request name="set_glass">
+      <arg name="blur" type="fixed" summary="how far colours run into each other: the sigma of the curve"/>
+      <arg name="saturation" type="fixed" summary="1: as it is"/>
+      <arg name="brightness" type="fixed" summary="1: as it is"/>
+      <arg name="source" type="uint" enum="source"/>
+    </request>
+    <request name="set_haze">
+      <description summary="the rest of the screen steps back">
+        Only for layers. All windows get out of focus around the glass, most right beside it, and a
+        colour is laid over them. A blur of 0: no haze.
+      </description>
+      <arg name="blur" type="fixed"/>
+      <arg name="reach" type="fixed" summary="how far around the glass"/>
+      <arg name="color" type="uint" summary="0xAARRGGBB, right beside the glass"/>
+    </request>
+    <request name="set_bounds" since="2">
+      <description summary="how dark and how bright the glass may get">
+        A white window behind dark glass is a bright patch in it, however far it is blurred. What comes
+        near a bound is held back softly, before the brightness counts; its colour stays. 0 and 1: as it is.
+      </description>
+      <arg name="least" type="fixed"/>
+      <arg name="most" type="fixed"/>
+    </request>
+  </interface>
+  <interface name="ryo_desk_v1" version="5">
+    <description summary="what a panel needs to know and to do">
+      Offered only to the program ryo-cage starts itself (--panel), over a socket nobody else has.
+
+      It hears of all windows and workspaces at once, then of each change. "done" ends each round.
+    </description>
+    <enum name="error">
+      <entry name="taken" value="0" summary="there is one already"/>
+      <entry name="bad_value" value="1" summary="a number that makes no sense"/>
+    </enum>
+    <enum name="state" bitfield="true">
+      <entry name="active" value="1" summary="it has the keys"/>
+      <entry name="minimized" value="2"/>
+      <entry name="maximized" value="4"/>
+      <entry name="fullscreen" value="8"/>
+      <entry name="dialog" value="16" summary="it belongs to another window"/>
+    </enum>
+    <enum name="press">
+      <entry name="launcher" value="0" summary="the Windows key alone"/>
+      <entry name="search" value="1" summary="Windows key and Space"/>
+      <entry name="clipboard" value="2" summary="Windows key and V, as Settings has it"/>
+      <entry name="news" value="3" summary="Windows key and N"/>
+      <entry name="louder" value="4"/>
+      <entry name="quieter" value="5"/>
+      <entry name="mute" value="6"/>
+      <entry name="mute_mic" value="7"/>
+      <entry name="settings" value="8" summary="Windows key and I"/>
+    </enum>
+    <request name="destroy" type="destructor"/>
+    <request name="set_count">
+      <description summary="how many workspaces there are">Windows on one that goes move to the last.</description>
+      <arg name="count" type="uint" summary="1 to 10"/>
+    </request>
+    <request name="go">
+      <arg name="desk" type="uint" summary="from 0; one that isn't there is ignored"/>
+    </request>
+    <request name="show_desktop">
+      <arg name="on" type="uint"/>
+    </request>
+    <request name="raise">
+      <description summary="bring a window to the front, wherever it is">
+        For this and the next ones: a number that means nothing any more is ignored.
+      </description>
+      <arg name="window" type="uint"/>
+    </request>
+    <request name="minimize">
+      <arg name="window" type="uint"/>
+    </request>
+    <request name="close">
+      <arg name="window" type="uint"/>
+    </request>
+    <request name="move_to">
+      <arg name="window" type="uint"/>
+      <arg name="desk" type="uint"/>
+    </request>
+    <request name="leave">
+      <description summary="end the session">The text screen, or the login, is back.</description>
+    </request>
+    <enum name="how" since="2">
+      <entry name="usual" value="0" summary="Ctrl and V"/>
+      <entry name="terminal" value="1" summary="Ctrl, Shift and V"/>
+    </enum>
+    <request name="paste" since="2">
+      <description summary="put what was copied into the app in use">
+        The window is sent the keys for pasting, once it has the keyboard back. Only if that is soon, and
+        nobody pressed anything else meanwhile, and only if it is the window in use: no other ever gets them.
+      </description>
+      <arg name="window" type="uint"/>
+      <arg name="how" type="uint" enum="how"/>
+    </request>
+    <request name="filling" since="2">
+      <description summary="what comes next only fills an empty clipboard">
+        Said right before `ext_data_control_device_v1.set_selection`. An app may have copied something that
+        the panel hasn't heard of yet: that stays, and the panel's source is cancelled.
+      </description>
+    </request>
+    <enum name="way" since="3">
+      <entry name="none" value="0"/>
+      <entry name="area" value="1"/>
+      <entry name="window" value="2"/>
+      <entry name="screen" value="3"/>
+    </enum>
+    <request name="capture" since="3">
+      <description summary="take a picture of the screen">
+        Everything is frozen, and the person chooses this way. Said again it goes over to another way; "none"
+        ends it. While it is on, only the panel's layer with the namespace "capture" is seen beside the
+        frozen picture and can be pressed. A panel that knows this version is offered the keys for it.
+      </description>
+      <arg name="way" type="uint" enum="way"/>
+    </request>
+    <request name="capture_pointer" since="3">
+      <description summary="whether the mouse pointer is in the picture"/>
+      <arg name="on" type="uint"/>
+    </request>
+    <request name="take" since="3">
+      <description summary="what is chosen is taken">If nothing is, nothing happens.</description>
+    </request>
+    <enum name="awake" bitfield="true" since="4">
+      <entry name="screen" value="1" summary="the monitor stays on, and with it the computer"/>
+      <entry name="computer" value="2" summary="only the computer"/>
+    </enum>
+    <request name="keep_awake" since="4">
+      <description summary="an app wants nothing to go dark or to sleep">
+        For apps that say so over D-Bus. It counts until something else is said. A person who asks for sleep gets it.
+      </description>
+      <arg name="what" type="uint" enum="awake"/>
+    </request>
+    <request name="dock" since="5">
+      <description summary="where the dock stands">
+        At the lower edge of the screen, in units. Said again when it changes, and answered with "dock". It slides away by
+        itself; the window program only says when, and keeps new windows off its place. A width of 0: there is none.
+      </description>
+      <arg name="x" type="int" summary="its left side"/>
+      <arg name="width" type="uint"/>
+      <arg name="height" type="uint" summary="with the gap under it: a window here covers it"/>
+      <arg name="reach" type="uint" summary="the mouse is near it until it is higher than this"/>
+      <arg name="keep" type="uint" summary="new windows stay so far away from the lower edge, if there is room"/>
+    </request>
+    <event name="desks">
+      <arg name="count" type="uint"/>
+      <arg name="current" type="uint"/>
+      <arg name="bare" type="uint" summary="1: the windows are out of the way"/>
+    </event>
+    <event name="window">
+      <description summary="a new window, or one that changed"/>
+      <arg name="window" type="uint" summary="a number that is never used again"/>
+      <arg name="desk" type="uint"/>
+      <arg name="state" type="uint" enum="state"/>
+      <arg name="app" type="string"/>
+      <arg name="title" type="string"/>
+    </event>
+    <event name="gone">
+      <arg name="window" type="uint"/>
+    </event>
+    <event name="done"/>
+    <event name="key">
+      <description summary="a key that is for the desktop was pressed"/>
+      <arg name="press" type="uint" enum="press"/>
+      <arg name="down" type="uint" summary="0: let go. Only those for the volume say that"/>
+    </event>
+    <event name="elsewhere">
+      <description summary="the mouse was pressed on something that isn't yours">
+        Open pop-ups close. What was pressed hears of it too.
+      </description>
+    </event>
+    <event name="capture" since="3">
+      <description summary="how far the picture of the screen is">Sent at first, and with each change.</description>
+      <arg name="way" type="uint" enum="way" summary="none: it isn't on"/>
+      <arg name="ready" type="uint" summary="1: something is chosen"/>
+      <arg name="busy" type="uint" summary="1: something is being pulled"/>
+      <arg name="pointer" type="uint"/>
+    </event>
+    <event name="captured" since="3">
+      <description summary="the picture">
+        A file in memory with rows of pixels without gaps, the first one at the top: blue, green, red and
+        alpha, the colours multiplied by it. Only a window's corners are see-through.
+      </description>
+      <arg name="picture" type="fd"/>
+      <arg name="width" type="uint"/>
+      <arg name="height" type="uint"/>
+      <arg name="way" type="uint" enum="way"/>
+    </event>
+    <event name="woke" since="4">
+      <description summary="the computer slept">The clock has gone on, and the network may be another one.</description>
+    </event>
+    <event name="dock" since="5">
+      <description summary="whether the dock is in the way, or wanted">Sent once it was said where it is, and with each change.</description>
+      <arg name="covered" type="uint" summary="1: a window lies on its place"/>
+      <arg name="near" type="uint" summary="1: the mouse touched the lower edge, and hasn't gone far since"/>
+    </event>
+    <event name="emptied" since="2">
+      <description summary="an app emptied the clipboard itself">
+        Not because it ended: it wants nothing to be there. Said right before the clipboard is told.
+      </description>
+    </event>
+  </interface>
+</protocol>

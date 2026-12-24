@@ -1,0 +1,14 @@
+.{
+    .name = .ryo_cage,
+    .version = "0.0.1",
+    .fingerprint = 0xc6a4a8a4b6d933d6,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        // zui at the commit all its apps use.
+        .zui = .{
+            .url = "git+https://github.com/fakelozic/zui#4b1209c924c96377c0166cd0f489def475fb26ee8b076a4d7d8c2cd8aa17666f",
+            .hash = "zui-0.2.0-dev-AKvLmNjhXgC5neBpeOnOyBYmaz8q-r3td5MMSLBhv31g",
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "protocols", "README.md" },
+}
