@@ -601,6 +601,32 @@ test "an undo goes ahead when the thing was only written to, or is gone" {
     try testing.expect(!again.unsure and again.trouble.count == 1 and again.trouble.err == error.NotFound);
 }
 
+test "a move of two of one name, one from another disk, is undone and done again" {
+    var b: Box = undefined;
+    try b.init("");
+    defer b.deinit();
+    var c: Box = undefined;
+    try c.init(other_disk);
+    defer c.deinit();
+    try b.file("x", "from here");
+    try c.dir("d");
+    try c.file("d/x", "from there");
+    var r = b.do(.{ .move = .{ .from = &.{ try b.at("x"), try c.at("d/x") }, .to = c.path, .clash = .replace } });
+    defer r.deinit();
+    try testing.expectEqual(0, r.trouble.count);
+    const after = try c.picture("");
+    defer gpa.free(after);
+    var u = b.do(.{ .undo = .{ .steps = r.steps, .again = false } });
+    defer u.deinit();
+    try testing.expect(!u.unsure and u.trouble.count == 0);
+    try testing.expect(fs.exists(cwd, try b.at("x")) and fs.exists(cwd, try c.at("d/x")) and !fs.exists(cwd, try c.at("x")));
+    // The first of them is a new file now that it went to the other disk and back.
+    var again = b.do(.{ .undo = .{ .steps = u.steps, .again = true } });
+    defer again.deinit();
+    try testing.expect(!again.unsure and again.trouble.count == 0);
+    try same(after, try c.picture(""));
+}
+
 test "an undo knows a thing that went to another disk and back" {
     var b: Box = undefined;
     try b.init("");

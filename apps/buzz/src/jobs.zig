@@ -194,11 +194,18 @@ const Doing = struct {
                 d.r.asked = u.steps.len;
                 d.r.again = u.again;
                 if (d.stranger(u.steps)) |path| return d.hold(u.steps, path) catch |err| d.r.trouble.add(path, err);
-                var i = u.steps.len;
+                const steps = Step.dupe(d.a, u.steps) catch |err| return d.r.trouble.add("", err);
+                var i = steps.len;
                 while (i > 0) {
                     i -= 1;
-                    const s = &u.steps[i];
-                    if (!d.one(s.place() orelse s.discarded.path, d.back(s))) return;
+                    const s = &steps[i];
+                    const had = d.steps.items.len;
+                    const more = d.one(s.place() orelse s.discarded.path, d.back(s));
+                    // What just went to another disk is a new file there, and that is the one meant
+                    // by the steps still to come and by those done, for when this is undone.
+                    Step.follow(steps[0..i], d.steps.items[had..]);
+                    Step.follow(d.steps.items[0..had], d.steps.items[had..]);
+                    if (!more) return;
                 }
             },
         }
