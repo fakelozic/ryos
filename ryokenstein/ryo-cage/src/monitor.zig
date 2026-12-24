@@ -373,7 +373,9 @@ pub const Monitor = struct {
         const h = m.mode.vdisplay;
         var first: drm.Dumb = try .init(m.fd, w, h, drm.format.xrgb8888);
         errdefer first.deinit(m.fd);
-        m.from = .{ .sheets = .{ .both = .{ .{ .dumb = first }, .{ .dumb = try .init(m.fd, w, h, drm.format.xrgb8888) } } } };
+        // Only when both are there: a refusal in the middle would leave half a pair behind.
+        const second: drm.Dumb = try .init(m.fd, w, h, drm.format.xrgb8888);
+        m.from = .{ .sheets = .{ .both = .{ .{ .dumb = first }, .{ .dumb = second } } } };
     }
 
     /// Lets go of everything. The screen goes back to whoever comes next.
@@ -479,7 +481,8 @@ pub const Monitor = struct {
         if (w.value > 1024 or h.value > 1024) return error.Refused;
         var a: drm.Dumb = try .init(m.fd, @intCast(w.value), @intCast(h.value), drm.format.argb8888);
         errdefer a.deinit(m.fd);
-        m.arrows = .{ a, try .init(m.fd, @intCast(w.value), @intCast(h.value), drm.format.argb8888) };
+        const b: drm.Dumb = try .init(m.fd, @intCast(w.value), @intCast(h.value), drm.format.argb8888);
+        m.arrows = .{ a, b };
     }
 
     fn fits(m: *const Monitor, image: *const Image) bool {
@@ -843,4 +846,49 @@ test "the monitor's own size at its fastest, or what was asked for" {
     try std.testing.expectEqual(@as(u32, 240_000), pickMode(&modes, .{ .size = .{ 1920, 1080 } }).?.mhz());
     try std.testing.expectEqual(@as(u32, 60_000), pickMode(&modes, .{ .size = .{ 1920, 1080 }, .mhz = 59_940 }).?.mhz());
     try std.testing.expect(pickMode(&modes, .{ .size = .{ 800, 600 } }) == null);
+}
+
+/// A kernel that gives so many pictures and no more, to see what is left after a refusal.
+const Few = struct {
+    threadlocal var left: usize = 0;
+    threadlocal var held: isize = 0;
+
+    fn answer(req: u32, arg: *anyopaque) drm.Error!void {
+        switch (req) {
+            drm.request.create_dumb => {
+                if (left == 0) return error.OutOfMemory;
+                left -= 1;
+                held += 1;
+                const q: *drm.CreateDumb = @ptrCast(@alignCast(arg));
+                q.handle = 1;
+                q.pitch = q.width * 4;
+                q.size = @as(u64, q.pitch) * q.height;
+            },
+            drm.request.destroy_dumb => held -= 1,
+            else => {},
+        }
+    }
+};
+
+test "after a refusal in the middle there is no half pair of pictures or arrows" {
+    const t = std.testing;
+    const fd: sys.fd_t = @intCast(std.os.linux.memfd_create("few", 0));
+    defer sys.close(fd);
+    _ = std.os.linux.ftruncate(fd, 1 << 23);
+    drm.pretend = &Few.answer;
+    defer drm.pretend = null;
+    var mode = std.mem.zeroes(drm.Mode);
+    mode.hdisplay = 64;
+    mode.vdisplay = 64;
+    for (0..2) |given| {
+        var m: Monitor = .{ .gpa = t.allocator, .fd = fd, .connector = 1, .crtc = 1, .mode = mode, .mode_blob = 0, .connector_crtc = 0, .range = null, .crtc_mode = 0, .crtc_active = 0, .picture = .{ .id = 1 }, .layer = null };
+        Few.held = 0;
+        Few.left = given;
+        try t.expectError(error.OutOfMemory, m.useProcessor());
+        try t.expect(m.from == .nobody);
+        Few.left = given;
+        try t.expectError(error.OutOfMemory, m.makeArrows());
+        try t.expect(m.arrows == null);
+        try t.expectEqual(0, Few.held);
+    }
 }

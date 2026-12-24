@@ -649,7 +649,8 @@ pub const Card = struct {
     pub fn take(card: *Card, t: *Texture, b: *const Planes) Error!void {
         const f = &card.f;
         if (t.generation != card.generation) {
-            t.* = .{ .image = try card.imageOf(b) };
+            const image = try card.imageOf(b);
+            t.* = .{ .image = image };
             f.glGenTextures(1, &t.id);
             t.generation = card.generation;
             f.glBindTexture(gl.texture_2d, t.id);

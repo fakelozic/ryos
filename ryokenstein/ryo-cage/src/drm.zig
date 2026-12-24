@@ -137,7 +137,11 @@ pub const Error = error{ Busy, NoAccess, Refused, Gone, OutOfMemory };
 /// The last refusal, for the log.
 pub threadlocal var last: linux.E = .SUCCESS;
 
+/// The kernel of the tests.
+pub threadlocal var pretend: ?*const fn (u32, *anyopaque) Error!void = null;
+
 pub fn call(fd: sys.fd_t, req: u32, arg: anytype) Error!void {
+    if (@import("builtin").is_test) if (pretend) |answer| return answer(req, @ptrCast(@constCast(arg)));
     while (true) {
         const e = linux.errno(linux.ioctl(fd, req, @intFromPtr(arg)));
         switch (e) {

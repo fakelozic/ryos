@@ -164,8 +164,8 @@ pub const Choices = struct {
         var s = style.*;
         if (c.light(hour)) |yes| s.look = if (yes) .day else .night;
         if (c.motion) |millis| {
-            // All that moves keeps its pace to the rest.
-            const moved = @as(u32, s.motion.move) * millis / @max(1, s.motion.open);
+            // All that moves keeps its pace to the rest. To a design that opens nearly at once there is no pace.
+            const moved = if (s.motion.open < 40) s.motion.move else @as(u32, s.motion.move) * millis / s.motion.open;
             s.motion.open = millis;
             s.motion.pop = millis;
             s.motion.move = @intCast(@min(2000, moved));
@@ -297,6 +297,16 @@ test "a wish goes over the design, and what nobody wished for stays the design's
     try t.expectEqual(@as(u24, 0x4fe0a4), c.over(&plain, 0).colors().hot);
     try t.expect(!(Choices{ .motion = 0 }).over(&plain, 0).motion.on);
     try t.expect(!(Choices{ .open = .instant }).over(&plain, 0).motion.appear);
+}
+
+test "a design that opens at once doesn't make every window glide for two seconds" {
+    const c: Choices = .{ .motion = 130 };
+    for ([_][3]u16{ .{ 130, 340, 340 }, .{ 65, 170, 340 }, .{ 40, 100, 325 }, .{ 10, 340, 340 }, .{ 0, 340, 340 } }) |q| {
+        var style: Style = .{};
+        style.motion.open = q[0];
+        style.motion.move = q[1];
+        try t.expectEqual(q[2], c.over(&style, 12).motion.move);
+    }
 }
 
 test "a wallpaper is painted, a photo of ours, or the person's own" {
