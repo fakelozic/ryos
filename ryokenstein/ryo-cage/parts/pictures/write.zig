@@ -146,7 +146,7 @@ pub fn encode(gpa: Allocator, room: Allocator, w: u32, h: u32, rgba: []const u8,
     strips[0].run();
     // One that couldn't begin is done here.
     for (strips[1..count], threads[1..count]) |*s, q| if (q) |thread| thread.join() else s.run();
-    var size: usize = signature.len + 25 + 16 + 12;
+    var size: usize = signature.len + 25 + 13 + 16 + 12;
     var adler: u32 = 1;
     for (strips[0..count]) |*s| {
         if (s.failed) return error.OutOfMemory;
@@ -161,6 +161,8 @@ pub fn encode(gpa: Allocator, room: Allocator, w: u32, h: u32, rgba: []const u8,
     std.mem.writeInt(u32, head[0..4], w, .big);
     std.mem.writeInt(u32, head[4..8], h, .big);
     put(o, "IHDR", &head, chunk("IHDR", &head));
+    // Which colours the numbers mean: those of every usual screen. So it looks the same on another one.
+    put(o, "sRGB", "\x00", chunk("sRGB", "\x00"));
     for (strips[0..count]) |*s| put(o, "IDAT", s.out.written(), s.crc);
     var sum: [4]u8 = undefined;
     std.mem.writeInt(u32, &sum, adler, .big);
@@ -218,6 +220,8 @@ test "what is written is read again, in any size, and by a strict reader too" {
             at += 12 + len;
         }
         try t.expectEqual(bytes.len, at);
+        // It says once which colours it means, before the picture.
+        try t.expectEqual(signature.len + 25 + 4, std.mem.find(u8, bytes, "sRGB\x00").?);
         var in: std.Io.Reader = .fixed(data.items);
         const window = try gpa.alloc(u8, flate.max_window_len);
         defer gpa.free(window);
