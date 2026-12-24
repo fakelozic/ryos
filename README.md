@@ -45,6 +45,7 @@ intact because Buzz imports Glance's image decoder. Scout's build also makes its
 Buzz, Glance, Tally, Noon, Scout and Watchtower use the desktop's fonts, preferring KDE
 settings and falling back to fontconfig. Folio brings its own. Every app has a desktop entry
 and icons in its `packaging/` directory; [icons](icons/README.md) draws and installs them.
+[Ryo](icons/theme/README.md) is the icon theme for the whole desktop.
 Building an app leaves it in `zig-out/bin/`.
 
 ## Licence
