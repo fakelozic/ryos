@@ -171,7 +171,7 @@ fn edge(v: *View) void {
     const t = kit.thin(v.ui);
     const k: f32 = if (v.s.active) 1 else 0.55;
     const all: Rect = .{ .x = 0, .y = 0, .w = v.w, .h = v.h };
-    kit.box(v.ui, all, .{ .radius = 10, .exponent = look.exponent, .border = .{ .width = t, .color = v.t.rim.fade(k) } });
+    kit.box(v.ui, all, .{ .radius = look.window, .exponent = look.exponent, .border = .{ .width = t, .color = v.t.rim.fade(k) } });
 }
 
 /// The title bar was taken by hand: the window goes along, and with two presses it becomes large.
@@ -233,8 +233,8 @@ fn list(v: *View) void {
     const on = s.focused(id) and s.dialog == null;
     const some = s.field.text().len > 0;
     kit.element(v.ui, "search ground");
-    if (on) v.box(.{ .x = field.x - 1, .y = field.y - 1, .w = field.w + 2, .h = field.h + 2 }, 6, .transparent, v.p.cool);
-    v.box(field, 5, if (v.app.glass()) v.t.well else v.t.content.fade(0.72), if (on) v.p.cool else v.t.rule);
+    if (on) v.box(.{ .x = field.x - 1, .y = field.y - 1, .w = field.w + 2, .h = field.h + 2 }, 8, .transparent, v.p.cool);
+    v.box(field, 7, if (v.app.glass()) v.t.well else v.t.content.fade(0.72), if (on) v.p.cool else v.t.rule);
     v.sign(.lens, 29, field.y + 18, v.p.sub);
     v.dim = seen;
     v.typing("search", field, @min(42, field.w - 1), if (some and seen > 0.9) 36 else if (seen > 0) 9 else 0, faces.search, &s.field, "Search settings", on and seen > 0.5);
@@ -580,7 +580,7 @@ fn flash(v: *View, since: u64, r: Rect) void {
         a = 1;
         v.ui.request(.{ .at = since + @as(u64, @intFromFloat(long * second)) });
     }
-    v.box(r, 9, v.t.press.fade(a), null);
+    v.box(r, 12, v.t.press.fade(a), null);
 }
 
 /// How well a network is heard.
@@ -770,7 +770,7 @@ fn modePicture(v: *View, c: Rect, which: usize) void {
     };
     for (panes) |q| {
         const r: Rect = .{ .x = c.x + c.w * q[0][0] / 100, .y = c.y + c.h * q[0][1] / 100, .w = c.w * q[0][2] / 100, .h = c.h * q[0][3] / 100 };
-        v.ui.list.box(r, .{ .radius = 6, .exponent = look.exponent, .fill = .hex(q[1]) }, .{ .dy = 4, .blur = 14, .color = Color.black.withAlpha(0.2) }) catch |e| v.ui.fail(e);
+        v.ui.list.box(r, .{ .radius = 8, .exponent = look.exponent, .fill = .hex(q[1]) }, .{ .dy = 4, .blur = 14, .color = Color.black.withAlpha(0.2) }) catch |e| v.ui.fail(e);
     }
 }
 /// A small desktop with a message in one of its corners.
@@ -792,7 +792,7 @@ fn desktop(v: *View, c: Rect, aside: bool, side: prefs.Side) void {
     kit.box(v.ui, p, .{ .radius = look.inner, .exponent = look.exponent, .fill = v.p.pop });
     kit.unclip(v.ui);
     v.line(p.x, p.y + p.h * 0.18 - 1, p.w);
-    v.box(.{ .x = p.x - 1, .y = p.y - 1, .w = p.w + 2, .h = p.h + 2 }, 5, .transparent, Color.white.withAlpha(0.2));
+    v.box(.{ .x = p.x - 1, .y = p.y - 1, .w = p.w + 2, .h = p.h + 2 }, look.inner + 1, .transparent, Color.white.withAlpha(0.2));
     for ([_]f32{ 0.65, 0.65, 0.38 }, 0..) |part, i| {
         const y = p.y + p.h * 0.18 + p.w * 0.06 + (p.w * 0.06 + p.h * 0.05) * @as(f32, @floatFromInt(i));
         kit.box(v.ui, .{ .x = p.x + p.w * 0.1, .y = y, .w = p.w * part, .h = p.h * 0.05 }, .{ .radius = 2, .fill = v.p.track });
@@ -815,7 +815,7 @@ fn strip(v: *View, c: Rect, side: prefs.Side) void {
     for (0..3) |i| kit.box(v.ui, .{ .x = c.x + 6 + 8 * @as(f32, @floatFromInt(i)), .y = r.y + 4, .w = 4, .h = 3 }, .{ .radius = 1, .fill = p.txt });
     for ([_][2]f32{ .{ 36, 4 }, .{ 28, 4 }, .{ 20, 14 } }) |q| kit.box(v.ui, .{ .x = c.right() - q[0], .y = r.y + 4, .w = q[1], .h = 3 }, .{ .radius = 1.5, .fill = p.txt });
     const d: Rect = .{ .x = kit.onPixel(v.ui, c.x + c.w / 2 - 46), .y = kit.onPixel(v.ui, c.bottom() - 6 - 17), .w = 92, .h = 17 };
-    kit.box(v.ui, d, .{ .radius = 5, .exponent = look.exponent, .fill = fill });
+    kit.box(v.ui, d, .{ .radius = 7, .exponent = look.exponent, .fill = fill });
     for (0..7) |i| kit.box(v.ui, .{ .x = d.x + 6 + 12.17 * @as(f32, @floatFromInt(i)), .y = d.y + 5, .w = 7, .h = 7 }, .{ .radius = 1.5, .fill = p.txt });
 }
 
@@ -853,14 +853,14 @@ fn monitors(v: *View, top: f32) f32 {
         if (all.len > 1) {
             if (v.press(id, r).hit) v.does(.{ .set = .{ .id = id, .v = .{ .pick = i } } });
         } else kit.elementN(v.ui, "monitor", i);
-        painted(v, s.choices().wall.name, r, 6, 1);
-        v.box(.{ .x = r.x - 1, .y = r.y - 1, .w = r.w + 2, .h = r.h + 2 }, 7, .transparent, v.p.dim);
+        painted(v, s.choices().wall.name, r, 8, 1);
+        v.box(.{ .x = r.x - 1, .y = r.y - 1, .w = r.w + 2, .h = r.h + 2 }, 9, .transparent, v.p.dim);
         var b: [24]u8 = undefined;
         const name = if (all.len > 1) std.fmt.bufPrint(&b, "Display {d}", .{i + 1}) catch "" else "Display";
         if (all.len > 1) {
             const on = i == @min(s.screen, all.len - 1);
-            if (on) v.outline(r, 6, 3, v.p.hot);
-            if (s.ringed and s.focused(id)) v.outline(r, 6, if (on) 6 else 3, v.p.cool);
+            if (on) v.outline(r, 8, 3, v.p.hot);
+            if (s.ringed and s.focused(id)) v.outline(r, 8, if (on) 6 else 3, v.p.cool);
             _ = v.put(faces.big, name[8..], r.x + r.w / 2, r.y + r.h / 2 + 1, .middle, null, Color.black.withAlpha(0.45));
             _ = v.put(faces.big, name[8..], r.x + r.w / 2, r.y + r.h / 2, .middle, null, .white);
         }
@@ -945,7 +945,7 @@ fn sample(v: *View, top: f32) f32 {
     const room = q.x - 28 - r.x - 26;
     _ = v.put(faces.brand, "Morning light", r.x + 26, r.y + 50.8, .left, room, v.p.ink);
     _ = v.put(faces.help, "The quick brown fox jumps over the lazy dog.", r.x + 26, r.y + 81.5, .left, room, v.p.sub);
-    v.box(q, 6, v.p.flat, null);
+    v.box(q, 8, v.p.flat, null);
     for (lines, 0..) |l, i| _ = v.put(faces.code, l, q.x + 16, q.y + 24 + 24 * @as(f32, @floatFromInt(i)), .left, w - 31, v.p.ink);
     return r.h;
 }
@@ -1016,7 +1016,7 @@ fn snack(v: *View) void {
     const words = s.snack.words.slice();
     const w = @min(v.wide(faces.body, words), (v.w - v.rail) * 0.9 - 32);
     const r: Rect = .{ .x = v.rail + (v.w - v.rail - w - 32) / 2, .y = v.h - 16 - 37, .w = w + 32, .h = 37 };
-    v.ui.list.box(r, .{ .radius = 6, .exponent = look.exponent, .fill = v.t.key }, .{ .dy = look.near.down, .blur = look.near.blur, .color = Color.black.withAlpha(0.2) }) catch |e| v.ui.fail(e);
+    v.ui.list.box(r, .{ .radius = 8, .exponent = look.exponent, .fill = v.t.key }, .{ .dy = look.near.down, .blur = look.near.blur, .color = Color.black.withAlpha(0.2) }) catch |e| v.ui.fail(e);
     _ = v.put(faces.body, words, r.x + 16, r.y + 18.5, .left, w + 1, v.t.content);
 }
 

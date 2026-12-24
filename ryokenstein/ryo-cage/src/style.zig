@@ -18,9 +18,9 @@ pub const Style = struct {
 
     /// The corners of windows, in units. All of our own round things follow from it.
     pub const Corner = struct {
-        radius: f32 = 10,
-        /// 2 is a part of a circle, more is squarer.
-        exponent: f32 = 2.378,
+        radius: f32 = 13,
+        /// 2 is a part of a circle, more bends earlier and softer. 3.3 is Apple's curve.
+        exponent: f32 = 3.3,
     };
 
     /// What lies below apps that only ask for it to be soft. Their own colours are made for a plain blur, so it is

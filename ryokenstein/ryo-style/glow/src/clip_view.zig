@@ -115,17 +115,17 @@ fn row(ui: *Ui, app: *App, i: *Item, k: usize, r: Rect) bool {
         const w: u32 = @intFromFloat(@round(picture.wide * scale));
         const tall: u32 = @intFromFloat(@round(picture.high * scale));
         const q: Rect = .{ .x = kit.onPixel(ui, x), .y = kit.onPixel(ui, r.y + 8), .w = @as(f32, @floatFromInt(w)) / scale, .h = @as(f32, @floatFromInt(tall)) / scale };
-        kit.box(ui, q, .{ .radius = 3, .exponent = look.exponent, .fill = p.flat });
-        if (c.previewOf(i, w, tall)) |image| ui.list.image(.{ .rect = q, .image = image, .radius = 3, .exponent = look.exponent }) catch |e| ui.fail(e);
-        kit.box(ui, q, .{ .radius = 3, .exponent = look.exponent, .border = .{ .width = kit.thin(ui), .color = p.hair } });
+        kit.box(ui, q, .{ .radius = 4, .exponent = look.exponent, .fill = p.flat });
+        if (c.previewOf(i, w, tall)) |image| ui.list.image(.{ .rect = q, .image = image, .radius = 4, .exponent = look.exponent }) catch |e| ui.fail(e);
+        kit.box(ui, q, .{ .radius = 4, .exponent = look.exponent, .border = .{ .width = kit.thin(ui), .color = p.hair } });
     } else if (i.facts.what == .picture) {
         var b: [48]u8 = undefined;
         _ = put(ui, style(.text, size), std.fmt.bufPrint(&b, "Picture, {d} × {d}", .{ i.facts.px[0], i.facts.px[1] }) catch "Picture", x, mid, .left, roomOf(i), p.ink);
     } else {
         if (i.color) |v| {
             const q: Rect = .{ .x = x, .y = kit.onPixel(ui, mid - swatch / 2), .w = swatch, .h = swatch };
-            kit.box(ui, q, .{ .radius = 3, .exponent = look.exponent, .fill = .hex(v) });
-            kit.box(ui, q, .{ .radius = 3, .exponent = look.exponent, .border = .{ .width = kit.thin(ui), .color = p.hair } });
+            kit.box(ui, q, .{ .radius = 4, .exponent = look.exponent, .fill = .hex(v) });
+            kit.box(ui, q, .{ .radius = 4, .exponent = look.exponent, .border = .{ .width = kit.thin(ui), .color = p.hair } });
             x += swatch + gap;
         }
         const room = roomOf(i);

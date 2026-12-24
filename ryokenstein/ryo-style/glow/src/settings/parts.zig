@@ -268,7 +268,7 @@ pub const View = struct {
                 if (now != i) v.does(.{ .set = .{ .id = id, .v = .{ .pick = i } } });
             }
             const on = now == i;
-            v.box(r, 6, if (on) v.p.flat else if (k.over) v.p.over else .transparent, if (on) v.p.hot else v.t.rule);
+            v.box(r, 8, if (on) v.p.flat else if (k.over) v.p.over else .transparent, if (on) v.p.hot else v.t.rule);
             for (pairs[i], 0..) |q, j| kit.circle(v.ui, r.x + 21 + 8 * @as(f32, @floatFromInt(j)), mid, 7, .hex(q));
             _ = v.put(faces.choice, n, r.x + 44, mid - 0.4, .left, null, if (on or k.over) v.p.ink else v.p.sub);
             if (on) v.ring(id, r, 6);

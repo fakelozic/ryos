@@ -16,7 +16,7 @@ pub const left = 290;
 pub const right = 1041;
 /// The corners of what lies in a page: a row's ground, a button, a picture.
 pub const button = 5;
-pub const card = 7;
+pub const card = 9;
 
 pub const Tint = struct {
     /// What a row is called.

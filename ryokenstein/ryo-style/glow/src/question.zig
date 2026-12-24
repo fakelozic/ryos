@@ -220,7 +220,7 @@ fn drawArt(ui: *Ui, app: *App, q: *const Question, m: *Moves, left: f32, mid: f3
         .app => |a| kit.icon(ui, app, a.icon, a.name, left + q.art.width(large) / 2, mid, app_size[@intFromBool(large)], seen),
         .count => |c| {
             const s: Rect = .{ .x = left, .y = mid - 18, .w = 62, .h = 36 };
-            kit.box(ui, s, .{ .radius = 5, .exponent = look.exponent, .fill = p.flat, .border = .{ .width = 1, .color = p.hair } });
+            kit.box(ui, s, .{ .radius = 7, .exponent = look.exponent, .fill = p.flat, .border = .{ .width = 1, .color = p.hair } });
             // Its edge gets shorter with each second, and rests in between.
             if (!m.ready) m.run.jump(c.part) catch {};
             m.ready = true;
@@ -254,7 +254,7 @@ fn edge(ui: *Ui, r: Rect, part: f32, color: zui.draw.Color) void {
             else => q.h -= off,
         }
         kit.clip(ui, q);
-        kit.box(ui, r, .{ .radius = 5, .exponent = look.exponent, .border = .{ .width = 2, .color = color } });
+        kit.box(ui, r, .{ .radius = 7, .exponent = look.exponent, .border = .{ .width = 2, .color = color } });
         kit.unclip(ui);
     }
 }

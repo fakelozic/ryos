@@ -21,7 +21,7 @@ const ms = std.time.ns_per_ms;
 
 /// Between its edge and the cells, and how round it is.
 const pad = 6;
-pub const round = 14;
+pub const round = 19;
 /// Above and below the icons.
 const air = 12;
 const cell_least = 28;
