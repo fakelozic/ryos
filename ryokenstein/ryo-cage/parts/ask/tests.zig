@@ -110,7 +110,7 @@ test "lines are sent, what is said is printed, and quiet ends it" {
     const lines = try ask.joined(t.allocator, &.{ "ping n=1", "read" });
     defer t.allocator.free(lines);
     const before = sys.monoNs();
-    try ask.talk(ends[0], null, out[1], lines, 200 * ms);
+    try t.expectEqual(.heard, try ask.talk(ends[0], null, out[1], lines, 200 * ms));
     const took = sys.monoNs() - before;
     try t.expect(took >= 200 * ms and took < 2 * sec);
     sys.close(out[1]);
@@ -135,7 +135,7 @@ test "quiet is counted from what was said last" {
         }
     }.say, .{ends[1]});
     defer thread.join();
-    try ask.talk(ends[0], null, out[1], "", 300 * ms);
+    try t.expectEqual(.heard, try ask.talk(ends[0], null, out[1], "", 300 * ms));
     sys.close(out[1]);
     var buf: [100]u8 = undefined;
     try t.expectEqualStrings("more\nmore\nmore\nmore\nmore\nmore\n", try rest(out[0], &buf));
@@ -154,10 +154,33 @@ test "what is typed is sent, the last line too, and the part's end ends it" {
     // No end of line at the end.
     try sys.writeAll(in[1], "one\nbye");
     sys.close(in[1]);
-    try ask.talk(ends[0], in[0], out[1], "", null);
+    _ = try ask.talk(ends[0], in[0], out[1], "", null);
     sys.close(out[1]);
     var buf: [200]u8 = undefined;
     try t.expectEqualStrings("one\nbye", (try rest(out[0], &buf))[0..7]);
+    thread.join();
+}
+
+test "one that needs a while for its first word is waited for, and one that never stops isn't" {
+    const ends = try sys.socketPair();
+    defer sys.close(ends[0]);
+    const out = try sys.open("/dev/null", .{ .ACCMODE = .WRONLY }, 0);
+    defer sys.close(out);
+    const thread = try std.Thread.spawn(.{}, struct {
+        fn say(fd: sys.fd_t) void {
+            defer sys.close(fd);
+            sys.sleepNs(600 * ms);
+            for (0..200) |_| {
+                sys.writeAll(fd, "more\n") catch return;
+                sys.sleepNs(20 * ms);
+            }
+        }
+    }.say, .{ends[1]});
+    const before = sys.monoNs();
+    try t.expectEqual(.heard, try ask.talk(ends[0], null, out, "", 100 * ms));
+    const took = sys.monoNs() - before;
+    try t.expect(took > 2 * sec and took < 3500 * ms);
+    _ = linux.shutdown(ends[0], linux.SHUT.RDWR);
     thread.join();
 }
 
@@ -170,7 +193,7 @@ test "a typed line without an end gets one" {
     defer for (out) |fd| sys.close(fd);
     try sys.writeAll(in[1], "word");
     sys.close(in[1]);
-    try ask.talk(ends[0], in[0], out[1], "", 100 * ms);
+    try t.expectEqual(.silent, try ask.talk(ends[0], in[0], out[1], "", 100 * ms));
     var buf: [20]u8 = undefined;
     const n = try sys.read(ends[1], &buf);
     try t.expectEqualStrings("word\n", buf[0..n]);
@@ -185,7 +208,7 @@ test "a part that doesn't listen doesn't hold it for ever" {
     defer t.allocator.free(much);
     @memset(much, 'x');
     const before = sys.monoNs();
-    try ask.talk(ends[0], null, out[1], much, 100 * ms);
+    try t.expectEqual(.unsent, try ask.talk(ends[0], null, out[1], much, 100 * ms));
     try t.expect(sys.monoNs() - before < 3 * sec);
 }
 

@@ -88,8 +88,9 @@ pub const Start = struct {
         s.* = .{ .env = env, .dir = path, .options = options, .server = try .with(gpa, own, listener), .kept = undefined, .len = parts.len, .news = false, .polls = 0 };
         for (parts, s.kept[0..parts.len]) |part, *k| {
             k.* = .{ .part = part };
-            k.listener = s.open(part.name);
             if (part.when == .always) k.due = 0;
+            k.listener = s.open(k);
+            if (k.listener == null) s.later(k, sys.monoNs());
         }
     }
 
@@ -153,6 +154,13 @@ pub const Start = struct {
             if (k.running != null) continue;
             if (k.due) |at| {
                 if (now < at) continue;
+                if (k.listener == null) {
+                    k.listener = s.open(k) orelse {
+                        s.later(k, now);
+                        continue;
+                    };
+                    k.fails = 0;
+                }
                 k.due = null;
                 k.held = false;
                 s.news = true;
@@ -191,17 +199,22 @@ pub const Start = struct {
         return fds[0].revents != 0;
     }
 
-    fn open(s: *Start, name: []const u8) ?sys.fd_t {
-        return line.place.open(s.env, name) catch |err| {
-            s.log("{s} is left alone: {s}", .{ name, if (err == error.Taken) "somebody else listens there" else sys.describe(err) });
+    /// Null: not now. It is tried again, less and less often.
+    fn open(s: *Start, k: *Kept) ?sys.fd_t {
+        const fd = line.place.open(s.env, k.part.name) catch |err| {
+            if (!k.said) s.log("{s} is left alone for now: {s}", .{ k.part.name, if (err == error.Taken) "somebody else listens there" else sys.describe(err) });
+            k.said = true;
+            k.last = .of("no socket");
             return null;
         };
+        k.said = false;
+        return fd;
     }
 
     fn restart(s: *Start, name: []const u8, now: u64) void {
         for (s.kept[0..s.len]) |*k| {
             if (!std.mem.eql(u8, k.part.name, name)) continue;
-            if (k.listener == null) k.listener = s.open(k.part.name) orelse return;
+            if (k.listener == null) k.listener = s.open(k) orelse return;
             if (k.running) |r| {
                 if (k.again) return;
                 k.again = true;
@@ -246,7 +259,8 @@ pub const Start = struct {
             signal(pid, .KILL);
             _ = spawn.wait(pid) catch {};
         }
-        k.running = .{ .pid = pid, .exit = try spawn.exitFd(pid), .since = now };
+        const exit = try spawn.exitFd(pid);
+        k.running = .{ .pid = pid, .exit = exit, .since = now };
         k.starts +|= 1;
         k.said = false;
     }
@@ -301,9 +315,20 @@ pub const Start = struct {
     fn log(s: *const Start, comptime format: []const u8, args: anytype) void {
         var buf: [400]u8 = undefined;
         const text = std.fmt.bufPrint(&buf, "ryo-start: " ++ format ++ "\n", args) catch return;
+        // A pipe that nobody empties would hold us, and with us every part.
+        var fds = [_]linux.pollfd{.{ .fd = s.options.log, .events = linux.POLL.OUT, .revents = 0 }};
+        sys.poll(&fds, 0) catch return;
+        if (fds[0].revents & linux.POLL.OUT == 0) return;
         sys.writeAll(s.options.log, text) catch {};
     }
 };
+
+/// Started by the compositor, it ends with that, also when that was killed. False: it is gone already.
+pub fn staysWith(env: sys.Environ) bool {
+    const starter = std.fmt.parseInt(linux.pid_t, env.get("RYO_STARTER") orelse return true, 10) catch return true;
+    _ = linux.prctl(@backingInt(linux.PR.SET_PDEATHSIG), @backingInt(linux.SIG.TERM), 0, 0, 0);
+    return linux.getppid() == starter;
+}
 
 /// To it and to all it started.
 fn signal(pid: spawn.pid_t, sig: linux.SIG) void {
@@ -316,6 +341,8 @@ fn signal(pid: spawn.pid_t, sig: linux.SIG) void {
 fn collect(k: *Kept) ?spawn.Exit {
     const r = k.running.?;
     k.running = null;
+    // What it started goes with it. Its number is nobody else's until we have waited for it.
+    spawn.signalGroup(r.pid, .KILL);
     const exit = spawn.wait(r.pid) catch null;
     sys.close(r.exit);
     return exit;

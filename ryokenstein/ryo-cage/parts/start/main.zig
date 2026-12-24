@@ -22,6 +22,7 @@ pub fn main(init: std.process.Init.Minimal) u8 {
         }
     }
     const env: sys.Environ = .of(init.environ);
+    if (!start.staysWith(env)) return 0;
     var buf: [4096]u8 = undefined;
     const dir = env.folder("RYO_PARTS") orelse own: {
         const n = sys.check(std.os.linux.readlink("/proc/self/exe", &buf, buf.len)) catch return fail("can't find its own folder");

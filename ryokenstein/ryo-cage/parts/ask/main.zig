@@ -54,8 +54,12 @@ pub fn main(init: std.process.Init.Minimal) u8 {
 fn talk(env: sys.Environ, name: []const u8, in: ?sys.fd_t, first: []const u8, quiet: ?u64) u8 {
     const fd = line.place.call(env, name) catch |err| return if (err == error.NoFolder) fail("XDG_RUNTIME_DIR isn't set.", .{}) else nobody(name);
     defer sys.close(fd);
-    ask.talk(fd, in, 1, first, quiet) catch |err| return fail("{s}", .{sys.describe(err)});
-    return 0;
+    const how = ask.talk(fd, in, 1, first, quiet) catch |err| return fail("{s}", .{sys.describe(err)});
+    return switch (how) {
+        .heard => 0,
+        .silent => fail("{s} doesn't answer.", .{name}),
+        .unsent => fail("{s} didn't take in all of it.", .{name}),
+    };
 }
 
 fn nobody(name: []const u8) u8 {

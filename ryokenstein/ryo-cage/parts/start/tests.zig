@@ -536,6 +536,118 @@ test "a socket somebody else holds is left alone, and there is only one ryo-star
     try t.expectError(error.NotFound, line.place.call(room.env(), "b"));
 }
 
+test "a socket that can't be had is tried again, and then the part is there" {
+    var room: line.place.Room = undefined;
+    try room.init();
+    defer room.deinit();
+    const theirs = try line.place.open(room.env(), "a");
+    const log = try pipe();
+    defer for (log) |fd| sys.close(fd);
+    var all: start.Start = undefined;
+    try all.init(t.allocator, room.env(), room.dir.slice(), &.{.{ .name = "a" }}, .{ .log = log[1] });
+    defer all.deinit();
+    const k = &all.kept[0];
+    for (0..3) |_| {
+        const at = k.due.?;
+        all.work(at);
+        try t.expect(k.due.? > at and k.listener == null);
+    }
+    try t.expectEqualStrings("no socket", k.last.?.slice());
+    var buf: [1000]u8 = undefined;
+    try t.expectEqual(1, std.mem.count(u8, buf[0..try sys.read(log[0], &buf)], "left alone"));
+    sys.close(theirs);
+    all.work(k.due.?);
+    try t.expect(k.listener != null and k.fails == 0);
+    sys.close(try line.place.call(room.env(), "a"));
+}
+
+test "a log that nobody reads holds nobody" {
+    const log = try sys.check(linux.pipe2(&pipe_fds, .{ .CLOEXEC = true }));
+    _ = log;
+    defer for (pipe_fds) |fd| sys.close(fd);
+    _ = try sys.check(linux.fcntl(pipe_fds[1], linux.F.SETPIPE_SZ, 4096));
+    var room: line.place.Room = undefined;
+    try room.init();
+    defer room.deinit();
+    var all: start.Start = undefined;
+    try all.init(t.allocator, room.env(), room.dir.slice(), &.{.{ .name = "gone", .when = .always }}, .{ .log = pipe_fds[1] });
+    defer all.deinit();
+    // Filled to the last byte: the next word would wait for ever.
+    const all_of_it: [4096]u8 = @splat('x');
+    try sys.writeAll(pipe_fds[1], &all_of_it);
+    all.work(sys.monoNs());
+    try t.expect(all.kept[0].last != null);
+}
+var pipe_fds: [2]sys.fd_t = undefined;
+
+test "it ends with who started it, however that ended, and doesn't begin without" {
+    var line_buf: [40]u8 = undefined;
+    var block: [1:null]?[*:0]const u8 = .{(try std.fmt.bufPrintSentinel(&line_buf, "RYO_STARTER={d}", .{linux.getpid()}, 0)).ptr};
+    // Nobody we were started by.
+    try t.expect(!start.staysWith(.{ .block = &block }));
+    _ = linux.prctl(@backingInt(linux.PR.SET_PDEATHSIG), 0, 0, 0, 0);
+    try t.expect(start.staysWith(.empty));
+    const fds = try pipe();
+    defer sys.close(fds[0]);
+    const starter = try sys.check(linux.fork());
+    if (starter == 0) {
+        block[0] = (std.fmt.bufPrintSentinel(&line_buf, "RYO_STARTER={d}", .{linux.getpid()}, 0) catch linux.exit(1)).ptr;
+        if (linux.fork() == 0) {
+            if (start.staysWith(.{ .block = &block })) sys.writeAll(fds[1], "on") catch {};
+        }
+        sys.sleepNs(20 * sec);
+        linux.exit(0);
+    }
+    sys.close(fds[1]);
+    var buf: [4]u8 = undefined;
+    var wait = [_]linux.pollfd{.{ .fd = fds[0], .events = linux.POLL.IN, .revents = 0 }};
+    try sys.poll(&wait, 5 * sec);
+    try t.expectEqual(2, try sys.read(fds[0], &buf));
+    _ = linux.kill(@intCast(starter), .KILL);
+    // The end of the pipe: nobody has it open any more.
+    try sys.poll(&wait, 5 * sec);
+    try t.expectEqual(0, try sys.read(fds[0], &buf));
+    _ = zui.os.spawn.wait(@intCast(starter)) catch {};
+}
+
+test "what a part started ends with it" {
+    var h: House = undefined;
+    try h.init(&.{.{ .name = "a", .when = .always }}, .{});
+    defer h.deinit();
+    // The one it started doesn't listen to TERM.
+    try h.script("a", "(trap '' TERM; echo >> \"$0\".deaf; exec /usr/bin/sleep 30) &\necho $! > \"$0\".child\nwait");
+    h.turn();
+    try deaf(&h, 1);
+    var buf: [20]u8 = undefined;
+    const p = try h.path("ryo-a.child");
+    const fd = try sys.open(p.z(), .{}, 0);
+    defer sys.close(fd);
+    const child = try std.fmt.parseInt(linux.pid_t, std.mem.trim(u8, buf[0..try sys.read(fd, &buf)], "\n"), 10);
+    try t.expectEqual(.SUCCESS, linux.errno(linux.kill(child, @fromBackingInt(0))));
+    h.down();
+    for (0..200) |_| {
+        // It may be there a moment longer, for pid 1 to take what is left of it.
+        const dead = linux.errno(linux.kill(child, @fromBackingInt(0))) == .SRCH or isZombie(child);
+        if (dead) return;
+        sys.sleepNs(5 * ms);
+    }
+    return error.TestUnexpectedResult;
+}
+fn isZombie(pid: linux.pid_t) bool {
+    var b: [40]u8 = undefined;
+    var text: [300]u8 = undefined;
+    const fd = sys.open(std.fmt.bufPrintSentinel(&b, "/proc/{d}/stat", .{pid}, 0) catch unreachable, .{}, 0) catch return true;
+    defer sys.close(fd);
+    const n = sys.read(fd, &text) catch return true;
+    const at = std.mem.findScalarLast(u8, text[0..n], ')') orelse return false;
+    return text[at + 2] == 'Z';
+}
+fn pipe() ![2]sys.fd_t {
+    var fds: [2]sys.fd_t = undefined;
+    _ = try sys.check(linux.pipe2(&fds, .{ .CLOEXEC = true, .NONBLOCK = true }));
+    return fds;
+}
+
 /// Runs it as `main` does, for a while, and counts how often it went to sleep.
 fn polls(h: *House, long: u64) !u64 {
     const stop = try sys.eventFd();

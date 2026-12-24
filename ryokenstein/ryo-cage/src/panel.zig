@@ -75,6 +75,10 @@ pub const Panel = struct {
                 own[n..][0..2].* = .{ .{ .name = "DISPLAY", .value = x }, no_parent };
                 n += 2;
             }
+        } else {
+            // ryo-start ends with us, however we end: the next one of us starts one of its own.
+            own[n] = .{ .name = "RYO_STARTER", .value = std.fmt.bufPrint(&buf, "{d}", .{std.os.linux.getpid()}) catch unreachable };
+            n += 1;
         }
         const pid = try spawn.spawn(q.path, &.{q.path}, .{
             .environ = q.environ,
@@ -89,7 +93,8 @@ pub const Panel = struct {
             spawn.signalGroup(pid, .KILL);
             _ = spawn.wait(pid) catch {};
         }
-        q.running = .{ .pid = pid, .fd = try spawn.exitFd(pid), .since = now };
+        const fd = try spawn.exitFd(pid);
+        q.running = .{ .pid = pid, .fd = fd, .since = now };
         q.first = false;
     }
 

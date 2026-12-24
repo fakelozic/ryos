@@ -78,6 +78,14 @@ sound/sound.zig~if (g.mine.listens and g.wire.idle())~if (g.wire.idle())
 sound/sound.zig~p.told = m.version;\n                p.server.owe();~p.told = m.version;
 start/start.zig~if (now -| since >= s.options.long * ms) k.fails = 0;~_ = since;
 start/start.zig~k.fails += 1;~
+start/start.zig~            if (k.listener == null) s.later(k, sys.monoNs());\n~
+start/start.zig~    spawn.signalGroup(r.pid, .KILL);\n~
+start/start.zig~linux.getppid() == starter~starter > 0
+start/start.zig~@backingInt(linux.SIG.TERM), 0, 0, 0);\n    return~0, 0, 0, 0);\n    return
+start/start.zig~        if (fds[0].revents & linux.POLL.OUT == 0) return;\n~
+ask/ask.zig~g + most_heard~g + 100 * sec
+ask/ask.zig~else last + patience else null~else last + q else null
+ask/ask.zig~if (sys.monoNs() >= u) return if (pending.len > 0) .unsent else~if (sys.monoNs() >= u) return if (false) .unsent else
 start/start.zig~if (k.again) return;\n~
 start/start.zig~.own_group = true,~
 start/start.zig~if (part.when == .always) k.due = 0;~
@@ -86,7 +94,7 @@ start/start.zig~        for (all) |*k| if (k.running) |r| {\n            signal(
 start/start.zig~if (at == null and k.part.when == .asked) fd = k.listener orelse -1;~fd = k.listener orelse -1;
 start/start.zig~if (clean and k.part.when == .asked and !(if (k.listener) |l| ready(l) else false)) {~if (clean and k.part.when == .asked) {
 tray/host.zig~if (was.same(&f)) return f.deinit();~
-tray/host.zig~if (each >= most_each) return false;~if (p.items.items.len >= words.most) return;
+tray/host.zig~if (each >= most_each) return false;~if (each > 99) return false;
 tray/host.zig~if (p.quiet) |until| next = @min(next orelse until, until) else p.tell();~if (p.quiet) |until| next = @min(next orelse until, until);\n        p.tell();
 tray/host.zig~if (now >= until or p.named and p.all()) {~if (now >= until + 9 * second or p.named and p.all()) {
 tray/host.zig~if (p.open) |o| if (o.item == i.number) p.dropMenu();~

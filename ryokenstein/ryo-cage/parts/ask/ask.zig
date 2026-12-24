@@ -197,39 +197,51 @@ pub fn table(gpa: Allocator, env: sys.Environ, out: *Writer, within: u64) (Error
 
 // ── talking ──────────────────────────────────────────────────────────────────────────────────
 
+/// How a talk went. Every part says how things are as soon as somebody comes, so one that says nothing isn't well.
+pub const Talk = enum { heard, silent, unsent };
+/// So long it may take to say its first word, for it may only now be started, or to take in more of what is sent.
+const patience = 2 * sec;
+/// And so long a part that never stops talking is listened to.
+const most_heard = 2 * sec;
+
 /// What comes from `sock` goes to `out`, as it is; `first`, and what comes from `in`, goes to it. Ends when
-/// the other side is gone, or, with `quiet`, when nothing happened for so long and all is sent.
-pub fn talk(sock: sys.fd_t, in: ?sys.fd_t, out: sys.fd_t, first: []const u8, quiet: ?u64) sys.Error!void {
+/// the other side is gone, or, with `quiet`, when all is sent and nothing was said for so long.
+pub fn talk(sock: sys.fd_t, in: ?sys.fd_t, out: sys.fd_t, first: []const u8, quiet: ?u64) sys.Error!Talk {
     var input = in;
     var typed: [4096]u8 = undefined;
     var heard_buf: [4096]u8 = undefined;
     var pending = first;
     // What was typed ended its line.
     var whole = true;
-    var heard = sys.monoNs();
+    // When something was last heard or sent, and since when all is sent and something was heard.
+    var last = sys.monoNs();
+    var good: ?u64 = null;
+    var any = false;
     while (true) {
+        const until: ?u64 = if (quiet) |q| if (good) |g| @min(last + q, g + most_heard) else last + patience else null;
+        if (until) |u| if (sys.monoNs() >= u) return if (pending.len > 0) .unsent else if (any) .heard else .silent;
         var fds = [_]linux.pollfd{
             .{ .fd = sock, .events = @as(i16, linux.POLL.IN) | if (pending.len > 0) @as(i16, linux.POLL.OUT) else 0, .revents = 0 },
             // No more is read than can be passed on.
             .{ .fd = if (pending.len == 0) input orelse -1 else -1, .events = linux.POLL.IN, .revents = 0 },
         };
-        const left: ?u64 = if (quiet) |q| (heard + q) -| sys.monoNs() else null;
-        try sys.poll(&fds, left);
+        try sys.poll(&fds, if (until) |u| u -| sys.monoNs() else null);
         if (fds[0].revents & (linux.POLL.IN | linux.POLL.HUP | linux.POLL.ERR) != 0) {
             const n = sys.check(linux.recvfrom(sock, &heard_buf, heard_buf.len, linux.MSG.DONTWAIT, null, null)) catch |err| switch (err) {
                 error.WouldBlock, error.Interrupted => null,
-                else => return,
+                else => 0,
             };
             if (n) |got| {
-                if (got == 0) return;
-                sys.writeAll(out, heard_buf[0..got]) catch return;
-                heard = sys.monoNs();
+                if (got == 0) return if (pending.len > 0) .unsent else if (any) .heard else .silent;
+                sys.writeAll(out, heard_buf[0..got]) catch return .heard;
+                last = sys.monoNs();
+                any = true;
             }
         }
         if (fds[0].revents & linux.POLL.OUT != 0) {
             if (sys.check(linux.sendto(sock, pending.ptr, pending.len, linux.MSG.NOSIGNAL | linux.MSG.DONTWAIT, null, 0))) |sent| {
                 pending = pending[sent..];
-                heard = sys.monoNs();
+                last = sys.monoNs();
             } else |err| switch (err) {
                 error.WouldBlock, error.Interrupted => {},
                 // It is gone. What it said before is still read.
@@ -249,7 +261,7 @@ pub fn talk(sock: sys.fd_t, in: ?sys.fd_t, out: sys.fd_t, first: []const u8, qui
                 whole = typed[n - 1] == '\n';
             }
         }
-        if (quiet) |q| if (sys.monoNs() >= heard + q) return;
+        if (pending.len > 0 or !any) good = null else if (good == null) good = sys.monoNs();
     }
 }
 
