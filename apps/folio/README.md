@@ -17,6 +17,7 @@ without its signs. Wayland, one small program, no background process, nothing le
 | `i a o`, `Esc`, `v V` | write, stop, select |
 | `h j k l w b e 0 $ gg G f t % { }` | move, with counts |
 | `d c y` with a motion or `iw aw i" i( ip`, `p`, `u`, `Ctrl R`, `.` | change text, undo, repeat |
+| `g-` `g+` | every state the text was in, one after the other, also what was undone before you wrote something else |
 | `/ ? n N *` | find in the note |
 | `Ctrl P` | find notes, words and `#tags` in the folder |
 | `Alt R` | read and write. Reading: `Tab` and `Enter` for links, `Esc` goes back |

@@ -11,12 +11,14 @@
 //!     start, those after it offsets from its end. An edit changes only the starts it touches;
 //!     nothing is rescanned.
 //!   - Undo keeps each edit's removed and inserted bytes, grouped (`begin`/`commit`). Typing
-//!     inside a group extends one edit instead of adding one per key.
+//!     inside a group extends one edit instead of adding one per key. The groups are a tree
+//!     (`history`): what was undone stays when something else is done, as a branch.
 //!   - Every change is logged by version, so a view can ask which lines changed (`changedSince`).
 //!   - Every fallible step (memory) runs before the text changes: an error leaves the document
 //!     as it was.
 
 const std = @import("std");
+const zui = @import("zui");
 const grapheme = @import("grapheme.zig");
 
 const Document = @This();
@@ -26,7 +28,7 @@ pub const Range = grapheme.Range;
 pub const LineEnding = enum { lf, crlf };
 
 /// One edit as undo keeps it: `removed` was at `start`, `inserted` bytes replaced it.
-const Edit = struct {
+pub const Edit = struct {
     start: usize,
     removed: std.ArrayList(u8) = .empty,
     inserted: std.ArrayList(u8) = .empty,
@@ -36,24 +38,29 @@ const Edit = struct {
         e.inserted.deinit(gpa);
     }
 };
-const Group = struct {
+/// One undo step.
+pub const Group = struct {
     edits: std.ArrayList(Edit) = .empty,
     before: u64,
     after: u64,
     cursor: usize,
     /// `bom` before and after it: undoing brings back what the file had.
     bom: [2]bool,
-    /// The memory it holds, counted when it is committed (it doesn't change after).
-    cost: usize = 0,
 
-    fn measure(g: *const Group) usize {
+    pub fn deinit(g: *Group, gpa: std.mem.Allocator) void {
+        for (g.edits.items) |*e| e.deinit(gpa);
+        g.edits.deinit(gpa);
+    }
+
+    /// The memory it holds. It doesn't change once it is committed.
+    pub fn measure(g: *const Group) usize {
         var n: usize = @sizeOf(Group) + g.edits.capacity * @sizeOf(Edit);
         for (g.edits.items) |*e| n += e.removed.capacity + e.inserted.capacity;
         return n;
     }
 };
 
-/// How much memory undo and redo history may hold before the oldest steps go, as Emacs's
+/// How much memory undo history may hold before the oldest steps go, branches first, as Emacs's
 /// `undo-strong-limit` does (review F1-final 4). A day of writing holds about 1 MB, so it is
 /// for huge pastes and replacements. The newest step always stays, however big.
 pub const history_limit_default: usize = 64 << 20;
@@ -101,11 +108,10 @@ saved_state: ?u64 = 0,
 line_ending: LineEnding = .lf,
 /// The file began with a UTF-8 byte order mark. It isn't part of the text; saving puts it back.
 bom: bool = false,
-undo_stack: std.ArrayList(Group) = .empty,
-redo_stack: std.ArrayList(Group) = .empty,
-/// What the groups in both stacks hold (their `cost`s).
-history_bytes: usize = 0,
-history_limit: usize = history_limit_default,
+/// Every undo step kept, on all branches.
+history: zui.UndoTree(Group) = .{ .limit = history_limit_default },
+/// The time for steps that end now, in seconds since 1970. The app sets it; there is no clock here.
+now: i64 = 0,
 /// Nesting of `begin`/`commit`; edits made while > 0 join `open`.
 depth: u32 = 0,
 open: ?Group = null,
@@ -145,11 +151,8 @@ pub fn init(gpa: std.mem.Allocator, file: []const u8) !Document {
 }
 
 pub fn deinit(d: *Document) void {
-    for (d.undo_stack.items) |*g| freeGroup(d.gpa, g);
-    for (d.redo_stack.items) |*g| freeGroup(d.gpa, g);
-    if (d.open) |*g| freeGroup(d.gpa, g);
-    d.undo_stack.deinit(d.gpa);
-    d.redo_stack.deinit(d.gpa);
+    d.history.deinit(d.gpa);
+    if (d.open) |*g| g.deinit(d.gpa);
     d.gpa.free(d.buf);
     d.gpa.free(d.ls);
     d.* = undefined;
@@ -250,24 +253,7 @@ pub fn commit(d: *Document) !void {
     }
     g.bom[1] = d.bom;
     // `replace` made room for it.
-    g.cost = g.measure();
-    d.undo_stack.appendAssumeCapacity(g);
-    d.history_bytes += g.cost;
-    if (d.history_bytes > d.history_limit) d.forgetOldest();
-}
-
-/// Drops the oldest undo steps until history is down to three quarters of the limit: in a
-/// batch, so a long session over the limit moves the stack once per many steps, not each time.
-fn forgetOldest(d: *Document) void {
-    const goal = d.history_limit / 4 * 3;
-    const groups = d.undo_stack.items;
-    var n: usize = 0;
-    // The redo stack is empty here (a new edit cleared it), so this is all of history.
-    while (n + 1 < groups.len and d.history_bytes > goal) : (n += 1) {
-        d.history_bytes -= groups[n].cost;
-        freeGroup(d.gpa, &groups[n]);
-    }
-    d.undo_stack.replaceRangeAssumeCapacity(0, n, &.{});
+    _ = d.history.add(d.gpa, g, g.measure(), d.now);
 }
 
 /// The memory the edits of the open group take, without their texts.
@@ -284,15 +270,10 @@ pub fn replace(d: *Document, r: Range, with: []const u8) !void {
     if (own) d.begin(r.start);
     defer if (own) d.commit() catch unreachable;
     // Everything that can fail, before anything changes.
-    try d.undo_stack.ensureUnusedCapacity(d.gpa, 1);
+    try d.history.reserve(d.gpa);
     try d.reserve(with.len, std.mem.countScalar(u8, with, '\n'));
     try d.record(r, with);
 
-    for (d.redo_stack.items) |*g| {
-        d.history_bytes -= g.cost;
-        freeGroup(d.gpa, g);
-    }
-    d.redo_stack.clearRetainingCapacity();
     const changes = d.apply(r.start, r.len(), with);
     d.state = d.next_state;
     d.next_state += 1;
@@ -303,10 +284,7 @@ pub fn replace(d: *Document, r: Range, with: []const u8) !void {
 /// Undoes the last group. Returns where the cursor goes, or null when there's nothing to undo.
 pub fn undo(d: *Document) !?usize {
     std.debug.assert(d.depth == 0);
-    const last = d.undo_stack.items.len;
-    if (last == 0) return null;
-    const g = &d.undo_stack.items[last - 1];
-    try d.redo_stack.ensureUnusedCapacity(d.gpa, 1);
+    const g = d.history.undoStep() orelse return null;
     try d.reserveFor(g, .undo);
     var changes: ?Changes = null;
     var i = g.edits.items.len;
@@ -319,32 +297,27 @@ pub fn undo(d: *Document) !?usize {
     d.state = g.before;
     d.bom = g.bom[0];
     d.logChange(changes.?);
-    const cursor = g.cursor;
-    d.redo_stack.appendAssumeCapacity(d.undo_stack.pop().?);
-    return @min(cursor, d.len());
+    d.history.wentBack();
+    return @min(g.cursor, d.len());
 }
 
-/// Redoes the last undone group. Returns where the cursor goes (where its first edit was), or
+/// Redoes the last undone group, on the branch used last. Returns where the cursor goes (where its first edit was), or
 /// null when there's nothing to redo.
 pub fn redo(d: *Document) !?usize {
     std.debug.assert(d.depth == 0);
-    const last = d.redo_stack.items.len;
-    if (last == 0) return null;
-    const g = &d.redo_stack.items[last - 1];
-    try d.undo_stack.ensureUnusedCapacity(d.gpa, 1);
+    const g = d.history.redoStep() orelse return null;
     try d.reserveFor(g, .redo);
     var changes: ?Changes = null;
     for (g.edits.items) |*e| {
         const c = d.apply(e.start, e.removed.items.len, e.inserted.items);
         changes = if (changes) |a| a.then(c) else c;
     }
-    // Where the change began, as Vim has it.
-    const at = g.edits.items[0].start;
     d.state = g.after;
     d.bom = g.bom[1];
     d.logChange(changes.?);
-    d.undo_stack.appendAssumeCapacity(d.redo_stack.pop().?);
-    return @min(at, d.len());
+    d.history.wentOn();
+    // Where the change began, as Vim has it.
+    return @min(g.edits.items[0].start, d.len());
 }
 
 /// The document differs from what is on disk.
@@ -363,16 +336,10 @@ pub fn markLost(d: *Document) void {
 }
 
 /// Opens the last undo step again, so the next edits join it. Its end is `commit`, as after `begin`.
-/// False (and nothing is open) when there is none to go on with: something was undone, or the step
-/// isn't what made this content.
+/// False (and nothing is open) when the newest step isn't what made this content.
 pub fn reopen(d: *Document) bool {
-    if (d.depth > 0 or d.redo_stack.items.len > 0) return false;
-    const n = d.undo_stack.items.len;
-    if (n == 0 or d.undo_stack.items[n - 1].after != d.state) return false;
-    var g = d.undo_stack.pop().?;
-    d.history_bytes -= g.cost;
-    g.cost = 0;
-    d.open = g;
+    if (d.depth > 0) return false;
+    d.open = d.history.takeLast() orelse return false;
     d.depth = 1;
     return true;
 }
@@ -384,24 +351,22 @@ pub fn openIsEmpty(d: *const Document) bool {
 
 /// Where the cursor was before the change `redo` would make again.
 pub fn redoCursor(d: *const Document) ?usize {
-    const n = d.redo_stack.items.len;
-    return if (n == 0) null else d.redo_stack.items[n - 1].cursor;
+    return if (d.history.redoStep()) |g| g.cursor else null;
 }
 
 /// Where the change `redo` would make again begins.
 pub fn redoStart(d: *const Document) ?usize {
-    const n = d.redo_stack.items.len;
-    return if (n == 0) null else d.redo_stack.items[n - 1].edits.items[0].start;
+    return if (d.history.redoStep()) |g| g.edits.items[0].start else null;
 }
 
-/// Undo groups that `undo` can still take back.
+/// There is a group that `undo` can take back.
 pub fn canUndo(d: *const Document) bool {
-    return d.undo_stack.items.len > 0;
+    return d.history.undoStep() != null;
 }
 
-/// Undone groups that `redo` can bring back.
+/// There is a group that `redo` can bring back.
 pub fn canRedo(d: *const Document) bool {
-    return d.redo_stack.items.len > 0;
+    return d.history.redoStep() != null;
 }
 
 /// Which lines changed since `version` (a value of `version` the caller kept). Null when that
@@ -631,11 +596,6 @@ fn moveLineGap(d: *Document, to: usize) void {
 fn logChange(d: *Document, c: Changes) void {
     d.version += 1;
     d.log[d.version % log_len] = c;
-}
-
-fn freeGroup(gpa: std.mem.Allocator, g: *Group) void {
-    for (g.edits.items) |*e| e.deinit(gpa);
-    g.edits.deinit(gpa);
 }
 
 test "skeleton: edit, undo back to clean, redo" {

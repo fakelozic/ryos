@@ -20,7 +20,7 @@ input u
 expect dirty true
 input <C-r>
 expect dirty false
-# A new edit after undo drops the redo, and never looks clean by accident.
+# After an undo and a new edit there is nothing to redo, and it never looks clean by accident.
 input u <Home> x
 expect text "raft\n"
 expect dirty true

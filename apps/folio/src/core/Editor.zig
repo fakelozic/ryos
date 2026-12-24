@@ -600,6 +600,7 @@ fn run(e: *Editor, c: vim.Command) !void {
         .join => try e.join(c),
         .change_case => |to| try e.changeCase(to, c),
         .put => |p| try e.put(p.after, c),
+        .in_time => |t| try e.inTime(if (t.back) -@as(i64, @intCast(n)) else @intCast(n)),
         .undo, .redo => for (0..n) |_| if (!try e.undoOne(c.what == .undo)) break,
         .repeat => try e.again(c.count),
         .visual => |v| {
@@ -1779,8 +1780,7 @@ fn undoOne(e: *Editor, back: bool) !bool {
     const had = if (back) d.canUndo() else d.canRedo();
     if (!had) {
         if (inserting) d.begin(e.cursor);
-        e.forget();
-        e.say(.info, "{s}", .{if (back) "Already at oldest change" else "Already at newest change"});
+        e.atEnd(back);
         return false;
     }
     // Where the cursor was before the change, as a line and a place in it.
@@ -1817,6 +1817,28 @@ fn undoOne(e: *Editor, back: bool) !bool {
         e.moved = true;
     }
     return true;
+}
+
+/// Vim's `g-` and `g+`: to the state made `n` steps later, or earlier below 0, whatever branch it is on.
+fn inTime(e: *Editor, n: i64) !void {
+    const h = &e.doc.history;
+    const way = h.aim(h.inTime(n)).?;
+    // Unlike `u`, these keep the column Up and Down go in (Vim).
+    const col = e.want_col orelse e.column();
+    defer e.want_col = col;
+    // Already there: it says so.
+    if (way.back + way.on == 0) return e.atEnd(n < 0);
+    for (0..way.back) |_| _ = try e.undoOne(true);
+    for (0..way.on) |_| {
+        e.want_col = col;
+        _ = try e.undoOne(false);
+    }
+}
+
+/// There is nothing to undo or to redo.
+fn atEnd(e: *Editor, back: bool) void {
+    e.forget();
+    e.say(.info, "{s}", .{if (back) "Already at oldest change" else "Already at newest change"});
 }
 
 // ── Insert ──
@@ -1942,7 +1964,7 @@ fn finishInsert(e: *Editor) !void {
             // A new line copies the indent of the one before, also when it is a megabyte and goes again.
             if (breaks) work += e.cursor - e.line().start;
             // Past the end of what a file holds, or of what undo may keep, however little each round adds.
-            if (d.len() > max_text or d.openCost() > d.history_limit or work > 8 * max_text) {
+            if (d.len() > max_text or d.openCost() > d.history.limit or work > 8 * max_text) {
                 e.say(.err, "That is too much: it was not repeated as often as asked", .{});
                 break;
             }

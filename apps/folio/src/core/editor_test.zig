@@ -317,6 +317,7 @@ const texts = [_][]const u8{
     "d",       "c",         "y",           "dd", "cc",   "yy", "D",  "C",  "Y",    "x",    "X",   "s",  "S",  "r",   "J",  "~",  "p",    "P",      ".",    "u",
     "i",       "a",         "I",           "A",  "o",    "O",  "v",  "V",  "iw",   "aw",   "ip",  "ap", "i(", "a\"", "i'", "i{", "\"_",  "\"0",    "\"+",  "2",
     "3",       "7",         "99999999999", "z",  "zt",   "Z",  "ZZ", "m",  "q",    "Q",    ">",   "<",  "=",  "!",   ":",  ":w", ":3\r", ":noh\r", "\r",   "ab",
+    "g-",      "g+",        "3g-",
     "é",
     "\u{301}", "\u{1F600}", "\u{200D}",    "\n", "\r\n", " ",  "  ", "\t", "\xff", "\x00", "ihi", ":q", "(",  ")",   "\"",
 };
@@ -330,7 +331,7 @@ fn editorRun(pick: Pick, steps: usize) !void {
     var d: Document = try .init(gpa, start);
     defer d.deinit();
     // A huge count (`99999999999O`) makes one step so big that the ones before it are dropped.
-    d.history_limit = std.math.maxInt(usize);
+    d.history.limit = std.math.maxInt(usize);
     var shared: Shared = .init(gpa);
     defer shared.deinit();
     var e: Editor = .init(gpa, &d, &shared);
@@ -396,7 +397,7 @@ fn editorRun(pick: Pick, steps: usize) !void {
         }
         try checkRules(&e);
         // Many steps with a huge count: nothing is dropped here, so it would fill the memory.
-        if (d.history_bytes > 256 << 20) break;
+        if (d.history.bytes > 256 << 20) break;
         const all = try d.copy(gpa, .{ .start = 0, .end = @min(d.len(), 4000) });
         defer gpa.free(all);
         if (all.len < 4000) try testing.expect(std.unicode.utf8ValidateSlice(all));
@@ -637,7 +638,7 @@ test "a huge count takes no more memory than a file and its undo may, and is one
         try send(&e, .{ .text = c[1] });
         try send(&e, .named(.escape));
         try testing.expect(d.len() <= Editor.max_text + 100);
-        try testing.expect(d.history_bytes < 5 * d.len() + 10_000);
+        try testing.expect(d.history.bytes < 5 * d.len() + 10_000);
         if (std.mem.startsWith(u8, c[1], "2")) try testing.expect(d.lineCount() > 200_000);
         while (try d.undo()) |_| {}
         const all = try d.copy(gpa, .{ .start = 0, .end = d.len() });

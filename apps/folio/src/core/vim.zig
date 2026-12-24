@@ -78,6 +78,8 @@ pub const What = union(enum) {
     put: struct { after: bool },
     undo,
     redo,
+    /// `g-` and `g+`: through every state there was, in the order they were made.
+    in_time: struct { back: bool },
     repeat,
     visual: struct { lines: bool },
     reselect,
@@ -242,6 +244,13 @@ fn read(r: *Reader, visual: bool) Bad!Command {
         'o' => cmd.what = .{ .insert = .below },
         'O' => cmd.what = .{ .insert = .above },
         'u' => cmd.what = .undo,
+        'g' => switch (plain(try r.peek()) orelse 0) {
+            '-', '+' => |c| {
+                r.at += 1;
+                cmd.what = .{ .in_time = .{ .back = c == '-' } };
+            },
+            else => return shared(r, k, cmd, visual),
+        },
         '.' => cmd.what = .repeat,
         else => return shared(r, k, cmd, visual),
     }

@@ -759,6 +759,7 @@ fn noMemory(a: *App) void {
 
 fn give(a: *App, in: core.Input) void {
     if (a.tab.reading) return reading.input(a, in);
+    a.stampSteps();
     var left = in;
     const opened = a.seen_now.opened;
     while (true) {
@@ -836,7 +837,13 @@ fn paste(a: *App, p: Waiting) void {
     }
 }
 
+/// Undo steps that end from here on have this time.
+fn stampSteps(a: *App) void {
+    a.tab.doc.now = Io.Timestamp.now(a.io, .real).toSeconds();
+}
+
 fn putPaste(a: *App, text: []const u8, p: Waiting) void {
+    a.stampSteps();
     switch (p) {
         .editor => |how| a.tab.ed.pasted(text, how) catch |err| a.pasteError(err),
         .field => |opened| if (a.over != .none and a.seen_now.opened == opened) a.overText(text),

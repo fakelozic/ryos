@@ -1,0 +1,33 @@
+# What was undone before something else was typed isn't lost: g- and g+ go through every state in time.
+start "\n"
+input ione <Esc>
+input a "-two" <Esc>
+input u
+input a "-three" <Esc>
+expect text "one-three\n"
+# Undo and redo stay on this branch.
+input u
+expect text "one\n"
+input <C-r>
+expect text "one-three\n"
+# The state made before this one is on the other.
+input g-
+expect text "one-two\n"
+input g-
+expect text "one\n"
+input g-
+expect text "\n"
+expect dirty false
+input g-
+expect message-text "Already at oldest change"
+input 9g+
+expect text "one-three\n"
+input g+
+expect message-text "Already at newest change"
+# Redo goes where one was last.
+input g- u
+expect text "one\n"
+input <C-r>
+expect text "one-two\n"
+input 2g- 3g+
+expect text "one-three\n"

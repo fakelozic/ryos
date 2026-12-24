@@ -81,7 +81,8 @@ fn inFolio(gpa: Allocator, arena: Allocator, c: Case, crlf: bool) !?Result {
             if (e.mode == .insert and std.mem.eql(u8, k, "<C-r>")) return skip(@src());
             if (e.mode.selects() and (k[0] == '*' or k[0] == '#')) return skip(@src());
             // In Vim a deletion of nothing is a step to undo.
-            if (empty_step and (k[0] == 'u' or std.mem.eql(u8, k, "<C-r>"))) return skip(@src());
+            const in_time = e.pending.items.len > 0 and e.pending.items[e.pending.items.len - 1].char == 'g' and (k[0] == '-' or k[0] == '+');
+            if (empty_step and (k[0] == 'u' or in_time or std.mem.eql(u8, k, "<C-r>"))) return skip(@src());
             // Visual I and A: here at the selection's ends.
             if (e.mode.selects() and std.mem.findScalar(u8, "IA", k[0]) != null and (e.pending.items.len == 0 or std.ascii.isDigit(@truncate(e.pending.items[e.pending.items.len - 1].char))) and (k[0] == 'I' or k[0] == 'A')) return skip(@src());
             // Neovim tells a text that was emptied from one that began empty.
@@ -521,7 +522,10 @@ const Generator = struct {
             },
             19 => {
                 try g.count();
-                try g.add(try g.of(&.{ ".", "u", "<C-r>", ".", "u" }));
+                if (g.chance(3)) {
+                    try g.add("g");
+                    try g.add(try g.of(&.{ "-", "+", "-" }));
+                } else try g.add(try g.of(&.{ ".", "u", "<C-r>", ".", "u" }));
             },
             20 => {
                 try g.count();

@@ -1,6 +1,6 @@
 //! Tests for Document: each public function, a model test against a flat byte array, and a
 //! fuzz harness. The model is the obvious implementation: one array, lines found by scanning,
-//! undo as whole snapshots.
+//! undo as a snapshot of every state there was.
 
 const std = @import("std");
 const zui = @import("zui");
@@ -186,7 +186,7 @@ test "typing, backspace and delete inside a group join into one edit" {
     try d.replace(.{ .start = 1, .end = 1 }, "-");
     try d.commit();
     try expectText(&d, "a-cd");
-    try testing.expectEqual(@as(usize, 1), d.undo_stack.items[0].edits.items.len);
+    try testing.expectEqual(@as(usize, 1), d.history.entry(0).step.edits.items.len);
     _ = try d.undo();
     try expectText(&d, "ab\ncd");
     try expectLines(&d, "ab\ncd");
@@ -202,7 +202,7 @@ test "changes within what the last edit put in are part of it" {
     try d.replace(.{ .start = 5, .end = 7 }, "\n  x");
     try d.replace(.{ .start = 5, .end = 5 }, "ab");
     try d.replace(.{ .start = 4, .end = 5 }, "");
-    try testing.expectEqual(@as(usize, 0), d.undo_stack.items.len);
+    try testing.expectEqual(@as(usize, 0), d.history.count());
     try testing.expectEqual(@as(usize, 1), d.open.?.edits.items.len);
     try d.commit();
     try testing.expectEqualStrings("one ab\n  x", d.slice(.{ .start = 0, .end = d.len() }));
@@ -226,7 +226,7 @@ test "Backspace past where typing began, with the gap moved inside by drawing (r
     try d.replace(.{ .start = 1, .end = 8 }, "");
     try d.commit();
     try expectText(&d, "agh");
-    try testing.expectEqualStrings("bcdef", d.undo_stack.items[0].edits.items[0].removed.items);
+    try testing.expectEqualStrings("bcdef", d.history.entry(0).step.edits.items[0].removed.items);
     _ = try d.undo();
     try expectText(&d, "abcdefgh");
     _ = try d.redo();
@@ -328,56 +328,79 @@ fn editsUnderPressure(a: std.mem.Allocator) !void {
 // ── The model ──
 
 const Model = struct {
+    arena: std.heap.ArenaAllocator = .init(gpa),
     text: std.ArrayList(u8) = .empty,
-    undo: std.ArrayList(Snap) = .empty,
-    redo: std.ArrayList(Snap) = .empty,
     state: u64 = 0,
     next_state: u64 = 1,
-    /// Inside a group: whether its one undo snapshot is taken yet.
-    in_group: bool = false,
-    snapped: bool = false,
+    /// Every state an undo step ended in, by its `Id`; the first is the start.
+    all: std.ArrayList(Snap) = .empty,
+    here: usize = 0,
 
-    const Snap = struct { text: []u8, state: u64 };
+    /// `next`: where redo goes; 0 is nowhere.
+    const Snap = struct { text: []const u8, state: u64, parent: usize, next: usize = 0 };
+
+    fn init() !Model {
+        var m: Model = .{};
+        try m.all.append(gpa, .{ .text = "", .state = 0, .parent = 0 });
+        return m;
+    }
 
     fn deinit(m: *Model) void {
-        for (m.undo.items) |s| gpa.free(s.text);
-        for (m.redo.items) |s| gpa.free(s.text);
-        m.undo.deinit(gpa);
-        m.redo.deinit(gpa);
+        m.arena.deinit();
+        m.all.deinit(gpa);
         m.text.deinit(gpa);
     }
 
     fn replace(m: *Model, r: Document.Range, with: []const u8) !void {
         if (r.len() == 0 and with.len == 0) return;
-        if (!m.in_group or !m.snapped) {
-            try m.undo.append(gpa, .{ .text = try gpa.dupe(u8, m.text.items), .state = m.state });
-            m.snapped = true;
-        }
-        for (m.redo.items) |s| gpa.free(s.text);
-        m.redo.clearRetainingCapacity();
         try m.text.replaceRange(gpa, r.start, r.len(), with);
         m.state = m.next_state;
         m.next_state += 1;
     }
 
-    fn swap(m: *Model, from: *std.ArrayList(Snap), to: *std.ArrayList(Snap)) !bool {
-        const s = from.pop() orelse return false;
-        try to.append(gpa, .{ .text = try gpa.dupe(u8, m.text.items), .state = m.state });
+    /// The undo step ends.
+    fn commit(m: *Model) !void {
+        if (m.state == m.all.items[m.here].state) return;
+        const id = m.all.items.len;
+        try m.all.append(gpa, .{ .text = try m.arena.allocator().dupe(u8, m.text.items), .state = m.state, .parent = m.here });
+        m.all.items[m.here].next = id;
+        m.here = id;
+    }
+
+    fn go(m: *Model, to: usize) !void {
+        m.here = to;
+        m.state = m.all.items[to].state;
         m.text.clearRetainingCapacity();
-        try m.text.appendSlice(gpa, s.text);
-        gpa.free(s.text);
-        m.state = s.state;
-        return true;
+        try m.text.appendSlice(gpa, m.all.items[to].text);
+    }
+
+    /// Redo leads to `to` from every state on the way there.
+    fn aim(m: *Model, to: usize) void {
+        var at = to;
+        while (!m.above(at)) : (at = m.all.items[at].parent) m.all.items[m.all.items[at].parent].next = at;
+    }
+
+    /// Undo comes past `id`.
+    fn above(m: *const Model, id: usize) bool {
+        var at = m.here;
+        while (at > id) at = m.all.items[at].parent;
+        return at == id;
     }
 };
+
+/// To any state, as `g-` and `g+` go.
+fn goTo(d: *Document, id: zui.text.undo.Id) !bool {
+    const way = d.history.aim(id) orelse return false;
+    for (0..way.back) |_| try testing.expect(try d.undo() != null);
+    for (0..way.on) |_| try testing.expect(try d.redo() != null);
+    return true;
+}
 
 /// A typing session in one group, as Insert mode makes them: type, backspace, delete forward,
 /// and now and then a jump, so every way `record` joins edits gets used.
 fn session(pick: Pick, d: *Document, model: *Model, pieces: []const []const u8) !void {
     var p = pick.atMost(0, model.text.items.len);
     d.begin(p);
-    model.in_group = true;
-    model.snapped = false;
     const steps = pick.atMost(1, 8);
     for (0..steps) |_| {
         const n = model.text.items.len;
@@ -398,18 +421,19 @@ fn session(pick: Pick, d: *Document, model: *Model, pieces: []const []const u8) 
         p = r.start + with.len;
     }
     try d.commit();
-    model.in_group = false;
+    try model.commit();
 }
 
 /// Random edits, undo and redo on a Document and on the model; after each, the same bytes,
 /// lines, state and boundaries. `pick` decides everything: the fuzzer or a seeded random.
 fn modelRun(pick: Pick, ops: usize, check_every: usize, history_limit: usize) !void {
     const pieces = [_][]const u8{ "a", "bc", "\n", "\r\n", "\r", "é", "\u{301}", "\u{1F600}", "\u{200D}", "日本", "line\nline\n", "\t", "  " };
-    var model: Model = .{};
+    var model: Model = try .init();
     defer model.deinit();
     var d: Document = try .init(gpa, "");
     defer d.deinit();
-    d.history_limit = history_limit;
+    d.history.limit = history_limit;
+    const forgets = history_limit < Document.history_limit_default;
     var versions: [8]struct { v: u64, t: []u8 } = undefined;
     var nv: usize = 0;
     defer for (versions[0..nv]) |x| gpa.free(x.t);
@@ -417,7 +441,7 @@ fn modelRun(pick: Pick, ops: usize, check_every: usize, history_limit: usize) !v
     var with_buf: [512]u8 = undefined;
     for (0..ops) |i| {
         if (pick.stop()) break;
-        const kind = pick.below(10);
+        const kind = pick.below(12);
         const n = model.text.items.len;
         switch (kind) {
             0 => try session(pick, &d, &model, &pieces),
@@ -441,22 +465,38 @@ fn modelRun(pick: Pick, ops: usize, check_every: usize, history_limit: usize) !v
                 try d.replace(r, with_buf[0..wl]);
                 if (grouped) try d.commit();
                 try model.replace(r, with_buf[0..wl]);
+                try model.commit();
             },
             6, 7 => {
+                // Over its limit the document forgets the oldest steps: then it ends sooner.
+                const end = if (forgets) @backingInt(d.history.start) else 0;
                 const got = try d.undo();
-                if (got == null and model.undo.items.len > 0) {
-                    // The document forgot its oldest steps, over its limit: so does the model.
-                    try testing.expect(history_limit < Document.history_limit_default);
-                    for (model.undo.items) |s| gpa.free(s.text);
-                    model.undo.clearRetainingCapacity();
-                }
-                const had = try model.swap(&model.undo, &model.redo);
-                try testing.expectEqual(had, got != null);
+                try testing.expectEqual(model.here != end, got != null);
+                if (got != null) try model.go(model.all.items[model.here].parent);
             },
             8 => {
                 const got = try d.redo();
-                const had = try model.swap(&model.redo, &model.undo);
-                try testing.expectEqual(had, got != null);
+                const next = model.all.items[model.here].next;
+                if (!forgets) try testing.expectEqual(next != 0, got != null);
+                if (got != null) try model.go(next);
+            },
+            9 => {
+                const id = pick.below(model.all.items.len);
+                const got = try goTo(&d, @fromBackingInt(@as(u64, id)));
+                try testing.expect(got or forgets);
+                if (got) {
+                    model.aim(id);
+                    try model.go(id);
+                }
+            },
+            10 => {
+                const by = @as(i64, @intCast(pick.below(9))) - 4;
+                const to = d.history.inTime(by);
+                const id: usize = @intCast(@backingInt(to));
+                if (!forgets) try testing.expectEqual(std.math.clamp(@as(i64, @intCast(model.here)) + by, 0, @as(i64, @intCast(model.all.items.len - 1))), @as(i64, @intCast(id)));
+                try testing.expect(try goTo(&d, to));
+                model.aim(id);
+                try model.go(id);
             },
             else => {
                 // Remember this version, to check changedSince later.
@@ -469,6 +509,7 @@ fn modelRun(pick: Pick, ops: usize, check_every: usize, history_limit: usize) !v
                 nv += 1;
             },
         }
+        try testing.expectEqual(model.here, @as(usize, @intCast(@backingInt(d.history.current()))));
         try testing.expectEqual(model.state, d.state);
         try testing.expectEqual(model.text.items.len, d.len());
         try checkHistory(&d);
@@ -480,10 +521,9 @@ fn modelRun(pick: Pick, ops: usize, check_every: usize, history_limit: usize) !v
 /// History counts what its groups hold, and is under the limit unless one step is all of it.
 fn checkHistory(d: *const Document) !void {
     var sum: usize = 0;
-    for (d.undo_stack.items) |g| sum += g.cost;
-    for (d.redo_stack.items) |g| sum += g.cost;
-    try testing.expectEqual(sum, d.history_bytes);
-    try testing.expect(d.history_bytes <= d.history_limit or d.undo_stack.items.len + d.redo_stack.items.len <= 1);
+    for (0..d.history.count()) |i| sum += d.history.entry(i).step.measure();
+    try testing.expectEqual(sum, d.history.bytes);
+    try testing.expect(d.history.bytes <= d.history.limit or d.history.count() <= 1);
 }
 
 fn checkAll(d: *const Document, t: []const u8, versions: anytype) !void {
@@ -546,10 +586,10 @@ test "model: over a small history limit, the oldest steps go and the rest still 
 test "history over its limit: the oldest steps go in a batch; one step bigger than the limit stays (review F1-final 4)" {
     var d: Document = try .init(gpa, "");
     defer d.deinit();
-    d.history_limit = 4096;
+    d.history.limit = 4096;
     for (0..200) |i| try d.replace(.{ .start = d.len(), .end = d.len() }, if (i % 2 == 0) "word " else "\n");
     try checkHistory(&d);
-    const kept = d.undo_stack.items.len;
+    const kept = d.history.count();
     try testing.expect(kept > 1 and kept < 200);
     // Undo goes back as far as is kept, no further.
     var undone: usize = 0;
@@ -564,14 +604,14 @@ test "history over its limit: the oldest steps go in a batch; one step bigger th
     @memset(big, 'x');
     try d.replace(.{ .start = 0, .end = 0 }, big);
     try checkHistory(&d);
-    try testing.expectEqual(@as(usize, 1), d.undo_stack.items.len);
-    try testing.expect(d.history_bytes > d.history_limit);
+    try testing.expectEqual(@as(usize, 1), d.history.count());
+    try testing.expect(d.history.bytes > d.history.limit);
     _ = try d.undo();
     try testing.expectEqual(@as(usize, 600), d.len());
-    // A new edit drops the redo step's bytes too.
+    // The next edit is a branch beside it, and the paste is what goes.
     try d.replace(.{ .start = 0, .end = 0 }, "a");
     try checkHistory(&d);
-    try testing.expect(d.history_bytes <= d.history_limit);
+    try testing.expect(d.history.bytes <= d.history.limit);
 }
 
 test "model: many short runs from different seeds" {
