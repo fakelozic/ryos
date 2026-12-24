@@ -135,6 +135,11 @@ pub const Past = struct {
         const out = &p.newest;
         out.* = .{ .arena = out.arena, .wall = s.wall, .origin = .recorded, .missed = s.missed };
         for (&out.facts, s.facts) |*to, v| to.* = sane(v);
+        if (s.cores.len > recorder.most_cores) return error.Rubbish;
+        out.cores = try out.arena.allocator().dupe(u8, s.cores);
+        for (out.cores) |*v| if (v.* > 100) {
+            v.* = model.unknown;
+        };
         out.apps = try out.arena.allocator().alloc(read.App, s.apps.len);
         var seen: std.StaticBitSet(recorder.most_names) = .empty;
         for (out.apps, s.apps) |*a, u| {
@@ -170,6 +175,10 @@ pub const Past = struct {
             for (&s.facts, p.newest.facts) |*to, v| if (std.math.isNan(to.*)) {
                 to.* = v;
             };
+            const n = @min(s.cores.len, p.newest.cores.len);
+            for (s.cores[0..n], p.newest.cores[0..n]) |*to, v| if (to.* == model.unknown) {
+                to.* = v;
+            };
             const two_looks = [_]model.Part{ .cpu, .disk, .read, .net, .down };
             for (s.apps) |*a| {
                 // Memory that is no app's has none of that.
@@ -197,6 +206,8 @@ const First = struct {
     sample: read.Sample,
     apps: [2]read.App = undefined,
     procs: [1]read.Proc = undefined,
+    /// One look alone doesn't tell how busy a thread is. One more than was recorded.
+    cores: [4]u8 = @splat(model.unknown),
 
     fn fill(f: *First, notes: u64) void {
         f.* = .{ .sample = .{ .arena = undefined, .wall = 5 } };
@@ -207,6 +218,7 @@ const First = struct {
         f.procs[0] = .{ .id = 12, .pid = 12, .parent = 1, .app = 0, .name = "notes", .cmd = "notes", .user = "sam", .started = 1, .v = @splat(0) };
         f.sample.apps = &f.apps;
         f.sample.procs = &f.procs;
+        f.sample.cores = &f.cores;
         f.sample.facts[@backingInt(model.Fact.mem)] = 7;
     }
 };
@@ -236,6 +248,10 @@ test "the first look stands for the newest second, wherever in it the window ope
             try testing.expectEqual(t.sample.wall - 100 + @as(i64, @intCast(i)), m.wall(i));
             try testing.expectEqual(@as(f32, @floatFromInt(@mod(m.wall(i), 100))), m.fact(.cpu, i));
             try testing.expectEqual(if (i < 100) model.Origin.recorded else .live, m.origin(i));
+            // Each thread too, the one that was off and the one nobody recorded unknown.
+            try testing.expectEqual(m.fact(.cpu, i), m.core(0, i));
+            try testing.expectEqual(50, m.core(1, i));
+            for (2..4) |thread| try testing.expect(std.math.isNan(m.core(thread, i)));
         }
         // One app all along, with its processor from the recorder and its memory of now.
         const notes = m.byId(t.apps[0].id).?;
@@ -280,6 +296,7 @@ test "a recorder that stood still leaves a gap as long as that" {
         const want: model.Origin = if (i <= 10 or i == 15) .recorded else if (i == 35) .live else .none;
         try testing.expectEqual(want, m.origin(i));
         try testing.expectEqual(want != .recorded, std.math.isNan(m.fact(.cpu, i)));
+        try testing.expectEqual(want != .recorded, std.math.isNan(m.core(1, i)));
         var one: [1]f32 = undefined;
         m.trace(m.byId(t.apps[0].id).?, .mem, i, &one);
         try testing.expectEqual(want == .none, std.math.isNan(one[0]));
@@ -345,6 +362,10 @@ test "what is cut off, changed or makes no sense is thrown away or harmless" {
         for (1..got.model.now + 1) |i| {
             const v = got.model.fact(.cpu, i);
             try testing.expect(std.math.isNan(v) or v >= 0);
+            for (0..3) |k| {
+                const c = got.model.core(k, i);
+                try testing.expect(std.math.isNan(c) or c <= 100);
+            }
         }
     }
     try testing.expect(fine > 100);

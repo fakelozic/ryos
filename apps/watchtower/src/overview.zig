@@ -156,7 +156,7 @@ const Page = struct {
         var t = p.tile(.cpu, r);
         t.name("Processor", k.cpu);
         const percent = app.model.coresAt(p.t);
-        if (t.shows and percent.len > 0 and !app.recorded()) {
+        if (t.shows and percent.len > 0) {
             const w = @min(168, t.width() - 96);
             app.easel.put(p.b.ui, "threads", 0, .{ .x = t.right - w, .y = t.y, .w = w, .h = dots.Bars.height }, &dots.Bars{ .percent = percent, .full = p.b.pal.cool, .hot = p.b.pal.hot, .empty = p.b.pal.track });
         }

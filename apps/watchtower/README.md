@@ -35,7 +35,7 @@ until you turn it on.
   what turning it on had set up.
 - It keeps the last hour, in memory only. It never writes what it records to the disk, so
   the hour starts again when you log out or restart, and after an update.
-- Once a second it records the PC's CPU, memory, disk, network, temperature and AMD
+- Once a second it records the PC's CPU and each of its threads, memory, disk, network, temperature and AMD
   graphics, and each app's CPU and memory. It doesn't record single processes, an app's
   disk or network use, or NVIDIA graphics. Where something wasn't recorded, the window
   shows a dash or a gap. The same goes for the time the PC slept.

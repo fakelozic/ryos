@@ -519,6 +519,7 @@ pub const scenes = [_]Scene{
     .{ .name = "past-second-inspect", .past = &.{.{ .seconds = 60 }}, .seconds = 12, .run = inspectPast },
     .{ .name = "past-second-inspect-linux", .dark = false, .past = &.{.{ .seconds = 60 }}, .seconds = 12, .run = inspectPastLinux },
     .{ .name = "past-second-overview", .page = .overview, .past = &.{.{ .seconds = 60 }}, .seconds = 12, .run = overviewPinned },
+    .{ .name = "past-hardware", .past = &.{.{ .seconds = 70 }}, .seconds = 1, .run = hardwareCpu },
     .{ .name = "past-second-hardware", .dark = false, .past = &.{.{ .seconds = 60 }}, .seconds = 12, .run = hardwarePinned },
     .{ .name = "past-second-services", .mood = .served, .past = &.{.{ .seconds = 60 }}, .seconds = 12, .run = servicesPinned },
     .{ .name = "past-overview", .page = .overview, .past = &.{.{ .seconds = 70 }}, .seconds = 1 },

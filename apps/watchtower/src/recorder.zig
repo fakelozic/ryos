@@ -1,6 +1,6 @@
 //! "Keep recording when closed": Watchtower started without a window, by the person's own systemd
 //! (`keeping.zig`). It reads what a window would, once a second, and keeps the last hour of it in
-//! memory: the whole PC, and each app's processor and memory. It never writes a file. A window that
+//! memory: the whole PC, each thread of its processor, and each app's processor and memory. It never writes a file. A window that
 //! opens asks it for all of it (`past.zig`).
 //!
 //! It takes as little as it can: `Log` is made once, and nothing in it grows.
@@ -16,7 +16,7 @@ const linux = std.os.linux;
 /// The word that makes `watchtower` this and not a window.
 pub const word = "--recorder";
 /// One more whenever what is sent is laid out or worked out in another way.
-pub const version = 1;
+pub const version = 2;
 /// Before the version, which a line's end follows.
 pub const greeting = "watchtower recorder ";
 /// Seconds kept.
@@ -52,6 +52,8 @@ pub const Second = struct {
     /// Wall clock, seconds.
     wall: i64,
     facts: [model.Fact.count]f16,
+    /// Percent of each thread of the processor, as `read.Sample.cores`.
+    cores: []const u8,
     apps: []const Use,
 };
 /// Comes first; the seconds follow until the end, the oldest first.
@@ -61,6 +63,8 @@ pub const Head = struct {
     names: []const Named,
 };
 pub const most_names = 256;
+/// More threads than any PC has, and as many as are read.
+pub const most_cores = 1024;
 
 /// The last hour.
 pub const Log = struct {
@@ -73,11 +77,15 @@ pub const Log = struct {
     now: u64 = 0,
 
     const block_size = 4096;
-    /// Enough for an hour with a hundred apps at a time. With more it is less than an hour.
-    const most_blocks = 512;
+    /// Enough for an hour with a hundred apps at a time and 64 threads. With more it is less than an hour.
+    const most_blocks = 640;
     /// So many apps at a time have a place of their own; the last one is for all others.
     const others = most_names - 1;
-    const longest_second = 4 + 8 + 2 * model.Fact.count + 4 + 5 * most_names;
+    comptime {
+        const second = 4 + 8 + 2 * model.Fact.count + 4 + 64 + 4 + 5 * 100;
+        std.debug.assert(hour / (block_size / second) < most_blocks and longest_second <= block_size);
+    }
+    const longest_second = 4 + 8 + 2 * model.Fact.count + 4 + most_cores + 4 + 5 * most_names;
 
     /// Some seconds, one after another. One without bytes is free.
     const Block = struct { first: u64 = 0, last: u64 = 0, len: usize = 0 };
@@ -139,7 +147,7 @@ pub const Log = struct {
             n.seen = l.now;
             list.appendAssumeCapacity(.{ .name = others, .cpu = model.half(m[0]), .mem = model.half(m[1]) });
         }
-        var second: Second = .{ .missed = missed, .wall = s.wall, .facts = undefined, .apps = list.items };
+        var second: Second = .{ .missed = missed, .wall = s.wall, .facts = undefined, .cores = s.cores[0..@min(s.cores.len, most_cores)], .apps = list.items };
         for (&second.facts, s.facts) |*to, v| to.* = model.half(v);
         var buf: [longest_second]u8 = undefined;
         var out: std.ArrayList(u8) = .initBuffer(&buf);
@@ -382,6 +390,8 @@ pub const Tape = struct {
     sample: read.Sample,
     apps: [400]read.App = undefined,
     words: [200][24]u8 = undefined,
+    /// The last thread is off.
+    cores: [3]u8 = .{ 0, 50, model.unknown },
     at: u64 = 1000 * std.time.ns_per_s,
 
     pub fn init() !Tape {
@@ -401,6 +411,8 @@ pub const Tape = struct {
         t.at += (@as(u64, missed) + 1) * std.time.ns_per_s;
         t.sample.apps = t.apps[0..n];
         t.sample.facts[0] = @floatFromInt(@mod(t.sample.wall, 100));
+        t.cores[0] = @intCast(@mod(t.sample.wall, 100));
+        t.sample.cores = &t.cores;
         t.log.add(&t.sample, missed);
     }
     /// What a window gets, the caller's.
@@ -457,16 +469,17 @@ test "the last hour stays and what is older goes, in the same room" {
         for (&t.log.blocks) |*b| used += @intFromBool(b.len > 0);
         if (i < 2 * hour) most = @max(most, used) else try testing.expect(used <= most);
     }
-    // 214 bytes each: 19 in a block.
-    try testing.expect(most <= hour / 19 + 2);
+    // 221 bytes each: 18 in a block.
+    try testing.expect(most <= hour / 18 + 2);
     const told: Told = try .of(&t, a);
     try testing.expectEqual(t.at, told.head.at);
     try testing.expectEqual(names.len, told.head.names.len);
-    try testing.expect(told.seconds.len >= hour and told.seconds.len <= hour + 19);
+    try testing.expect(told.seconds.len >= hour and told.seconds.len <= hour + 18);
     for (told.seconds, 0..) |s, i| {
         try testing.expectEqual(t.sample.wall - @as(i64, @intCast(told.seconds.len - 1 - i)), s.wall);
         try testing.expectEqual(@as(f16, @floatFromInt(@mod(s.wall, 100))), s.facts[0]);
         try testing.expect(std.math.isNan(s.facts[2]));
+        try testing.expectEqualSlices(u8, &.{ @intCast(@mod(s.wall, 100)), 50, model.unknown }, s.cores);
         try testing.expectEqual(0, s.missed);
         try testing.expectEqual(names.len, s.apps.len);
     }
