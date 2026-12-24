@@ -122,6 +122,12 @@ fn sample(out: *read.Sample, mood: Mood, n: u64, without: ?u32) !void {
         try apps.append(a, .{ .id = 1 << 63 | @as(u64, i + 1), .name = m.name, .icon = "", .kind = m.kind, .v = whole, .parts = @intCast(m.parts.len) });
         for (&sum, v) |*o, x| o.* += x;
     }
+    for ([_]read.Kind{ .squeezed, .linux }, [_][]const u8{ "Compressed memory", "Linux and drivers" }, [_]f32{ 1.9, 1.3 }, 0..) |kind, name, gb, i| {
+        var v: read.Values = @splat(0);
+        v[1] = gb;
+        sum[1] += gb;
+        try apps.append(a, .{ .id = 1 << 63 | @as(u64, 100 + i), .name = name, .icon = "", .kind = kind, .v = v, .parts = 0 });
+    }
     if (mood == .served) for (made_services, 0..) |m, i| if (m[2] == .running) {
         // Of two processes the older one counts, though its number is higher.
         for ([_]u32{ 132, 131 }, [_]i64{ 9000, 60 }) |first, age| try procs.append(a, .{ .id = @as(u64, first + i * 9) << 22, .pid = @intCast(first + i * 9), .parent = 1, .app = 1, .name = m[0], .user = if (m[3]) "sam" else "root", .group = try a.print("{s}/{s}.service", .{ if (m[3]) "/user.slice/user-1000.slice/user@1000.service/session.slice" else "/system.slice", m[0] }), .started = clock - age, .v = @splat(0) });
@@ -316,6 +322,12 @@ pub const scenes = [_]Scene{
     .{ .name = "pin", .run = pin },
     .{ .name = "open-picked", .run = openPicked },
     .{ .name = "processes", .dark = false, .run = everyProcess },
+    .{ .name = "no-graph", .run = graphHidden },
+    .{ .name = "no-graph-pinned", .dark = false, .run = graphHiddenPinned },
+    .{ .name = "no-graph-small", .size = view_mod.min_size, .run = graphHiddenPinned },
+    .{ .name = "stuck", .size = .{ 980, 520 }, .run = stuckApp },
+    .{ .name = "stuck-tree", .size = .{ 980, 480 }, .dark = false, .run = stuckTree },
+    .{ .name = "nobodys-memory", .run = memoryNobodys },
     .{ .name = "sorted", .run = sorted },
     .{ .name = "search", .run = search },
     .{ .name = "no-match", .dark = false, .run = noMatch },
@@ -619,6 +631,42 @@ fn openPicked(p: *Play) !void {
     try p.fold("Web browser");
     try p.pick("web-graphics");
     p.h.move(300, try p.row("web-addon"));
+}
+fn graphHidden(p: *Play) !void {
+    p.app.key(.graph);
+    away(p);
+}
+/// Every app open, and scrolled a little past the browser's first ones.
+fn stuckApp(p: *Play) !void {
+    try graphHidden(p);
+    p.app.settings.compact = true;
+    for (made) |m| if (m.parts.len > 1) for (p.app.rows.items) |r| if (std.mem.eql(u8, r.item.name, m.name)) {
+        p.app.fold(r, true);
+        break;
+    };
+    p.h.ui.refresh();
+    try p.frame();
+    try p.frame();
+    const y = try p.row("Web browser");
+    _ = p.app.wheel(p.app.list.x + 50, p.app.list.y + 5, 0, y - p.app.list.y + 45);
+    p.h.move(300, p.app.list.y + 120);
+}
+fn stuckTree(p: *Play) !void {
+    p.app.setMode(.tree);
+    try graphHidden(p);
+    p.h.ui.refresh();
+    try p.frame();
+    const y = try p.row("web-browser");
+    _ = p.app.wheel(p.app.list.x + 50, p.app.list.y + 5, 0, y - p.app.list.y + 55);
+}
+fn graphHiddenPinned(p: *Play) !void {
+    try pin(p);
+    try graphHidden(p);
+}
+fn memoryNobodys(p: *Play) !void {
+    try memory(p);
+    try p.pick("Compressed memory");
+    away(p);
 }
 fn everyProcess(p: *Play) !void {
     try p.click(view_mod.edgeOf(p.width()) + 90, p.tools());
@@ -1366,6 +1414,89 @@ test "a click picks, another lets go; folding away a picked process picks its ap
     try testing.expectError(error.NoSuchRow, r.p.row("web-graphics"));
 }
 
+test "without the graph the list has its place, and it is remembered" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 8 });
+    defer r.deinit();
+    const before = r.app.list.h;
+    // Pointed at, the picture stands still; hidden, nothing does.
+    r.h.move(930, top + 193);
+    try r.p.frame();
+    try testing.expect(r.app.held != null);
+    const paints = r.app.paints;
+    r.app.key(.graph);
+    r.h.ui.refresh();
+    try r.p.frame();
+    try testing.expect(r.app.list.h > before + 380 and r.app.held == null and r.app.settings_changed);
+    for (0..3) |_| try r.p.second();
+    try testing.expectEqual(paints, r.app.paints);
+    // Its own button brings it back, from where it stands now.
+    var at: f32 = view_mod.edgeOf(r.p.width()) + 150;
+    while (!r.app.settings.graph and at < 500) : (at += 20) try r.p.click(at, r.p.tools());
+    try testing.expect(r.app.settings.graph and r.app.list.h == before);
+}
+
+test "an open app is held at the top: it folds from there, and stays under the pointer" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 8, .size = .{ 980, 500 } });
+    defer r.deinit();
+    try stuckApp(&r.p);
+    try r.p.frame();
+    const l = r.app.list;
+    try testing.expectEqual(@as(usize, 1), r.app.stuck_count);
+    const web = r.app.stuck[0].id;
+    try testing.expectEqualStrings("Web browser", r.app.model.byId(web).?.name);
+    // The right button is for the one that is seen there.
+    r.app.rightAt(300, l.y + 10);
+    try testing.expectEqual(@as(?u64, web), r.app.right.?.id);
+    r.app.right = null;
+    const rows = r.app.rows.items.len;
+    try r.p.click(view_mod.edgeOf(980) + 4, l.y + 15);
+    try testing.expectEqual(rows - 7, r.app.rows.items.len);
+    const y = try r.p.row("Web browser");
+    // Where the list is long enough for it.
+    if (r.app.scroll < r.app.scroll_most) try testing.expectApproxEqAbs(l.y + 15.5, y, 1);
+    try testing.expect(y > l.y and y < l.bottom());
+    // One picked with the keys isn't hidden under it.
+    for (r.app.rows.items) |x| if (x.item.id == web) {
+        r.app.fold(x, true);
+        break;
+    };
+    r.app.pick(web);
+    r.app.key(.end);
+    r.h.ui.refresh();
+    try r.p.frame();
+    for (0..r.app.rows.items.len) |_| {
+        r.app.key(.up);
+        r.h.ui.refresh();
+        try r.p.frame();
+        const row = for (r.app.rows.items, 0..) |x, i| {
+            if (x.item.id == r.app.picked) break .{ .x = x, .y = @as(f32, @floatFromInt(i)) * r.app.row_height - r.app.scroll };
+        } else return error.NotShown;
+        try testing.expect(row.y >= @as(f32, @floatFromInt(row.x.depth)) * r.app.row_height - 1);
+    }
+}
+
+test "memory that is no app's is told of by itself, and only there" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .seconds = 8 });
+    defer r.deinit();
+    try testing.expectError(error.NoSuchRow, r.p.row("Compressed memory"));
+    try memoryNobodys(&r.p);
+    try testing.expectEqualStrings("Compressed memory", r.picked());
+    var sum: f32 = 0;
+    for (r.app.rows.items) |x| sum += r.app.eyes().part(x.item, .mem);
+    try testing.expectApproxEqAbs(r.app.model.total(.mem, r.app.at()), sum, 0.01);
+    // There is nothing in it to look at, or to end.
+    r.app.key(.enter);
+    r.app.key(.delete);
+    try testing.expectEqual(@as(?app_mod.Dialog, null), r.app.dialog);
+    r.app.pick(null);
+    try testing.expectEqualStrings("Web browser", r.app.who().?.name);
+    r.app.setMode(.processes);
+    try testing.expectError(error.NoSuchRow, r.p.row("Compressed memory"));
+}
+
 test "the keyboard does all of it, and brings the picked row into sight" {
     var r: Rig = .{};
     try r.start(.{ .name = "t", .seconds = 8, .size = view_mod.min_size });
@@ -1778,13 +1909,14 @@ test "the tree: far down, neither the arrows nor the counts stand in the other c
     away(&r.p);
     r.h.ui.refresh();
     try r.p.frame();
-    // Without them the rest is as it was.
+    // Without them the rest is as it was; nobody is held at the top then.
+    try testing.expect(r.app.stuck_count > 0);
     for (r.app.rows.items) |*row| row.under = 0;
     r.h.ui.refresh();
     try r.p.frame();
     const wide: usize = @intCast(r.h.width);
     const list = r.app.list;
-    for (@intFromFloat(list.y + 1)..@intFromFloat(list.bottom() - 1)) |y| try testing.expectEqualSlices(u32, want[y * wide + wide / 2 .. (y + 1) * wide], r.h.pixels[y * wide + wide / 2 .. (y + 1) * wide]);
+    for (@intFromFloat(list.y + app_mod.most_stuck * 39 + 2)..@intFromFloat(list.bottom() - 1)) |y| try testing.expectEqualSlices(u32, want[y * wide + wide / 2 .. (y + 1) * wide], r.h.pixels[y * wide + wide / 2 .. (y + 1) * wide]);
 }
 
 test "the menus: a press beside one only closes it, and the columns stay to pick more" {

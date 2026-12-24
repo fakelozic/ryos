@@ -262,15 +262,15 @@ const Page = struct {
         b.stripe(used / @max(0.1, k.memory));
         b.y += 6;
         var apps: f32 = 0;
-        var rest: f32 = 0;
         const l = p.app.eyes();
-        for (p.app.model.apps.items) |i| {
+        const all = p.app.model.apps.items;
+        for (all) |i| if (!i.sys and p.app.there(i)) {
             const v = l.part(i, .mem);
-            if (!p.app.there(i) or std.math.isNan(v)) continue;
-            if (i.sys) rest += v else apps += v;
-        }
+            if (!std.math.isNan(v)) apps += v;
+        };
         b.line("Apps", p.amount(.mem, apps));
-        b.line("Desktop and system services", p.amount(.mem, rest));
+        // The desktop, the services, and what is nobody's.
+        for (all) |i| if (i.sys and p.app.there(i)) b.line(i.name, p.amount(.mem, l.part(i, .mem)));
         b.line("Available", p.amount(.mem, free));
         b.line("Memory stalls · 10 s", p.plain("{d:.2}%", p.fact(.stall_mem)));
         p.lower("Virtual memory");

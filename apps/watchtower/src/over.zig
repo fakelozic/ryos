@@ -122,8 +122,8 @@ fn menu(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
                 app.menu = null;
                 return;
             };
-            l.appendAssumeCapacity(.{ .act = .{ .words = app.fmt("Inspect {s}", .{i.name}), .do = .inspect, .symbol = .inspect } });
-            if (app.closable(i)) {
+            if (!i.bare) l.appendAssumeCapacity(.{ .act = .{ .words = app.fmt("Inspect {s}", .{i.name}), .do = .inspect, .symbol = .inspect } });
+            if (i.bare) l.appendAssumeCapacity(.{ .head = "Memory only, not an app" }) else if (app.closable(i)) {
                 l.appendAssumeCapacity(.{ .act = .{ .words = "Process controls", .do = .control, .symbol = .sliders } });
                 l.appendAssumeCapacity(.rule);
                 l.appendAssumeCapacity(.{ .act = .{ .words = "End task", .do = .end, .symbol = .close } });
@@ -238,7 +238,7 @@ fn dialog(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
         .end => 152,
         .pressure => 392,
         .users => 74 + 58 * @as(f32, @floatFromInt(@min(7, users(app, null)))),
-        .help => 598,
+        .help => 627,
         .inspect => inspect.height,
         .unlock => 262,
         .service => |o| if (o.mine) 152 else 171,
@@ -438,6 +438,7 @@ fn help(ui: *Ui, app: *App, pal: *const Pal, x: f32, right: f32, top: f32) void 
         .{ "Search", "/ or Ctrl F" },
         .{ "Processor, memory, graphics, disk, network", "1 to 5" },
         .{ "Pause, or go live", "Space" },
+        .{ "Hide or show the graph", "G" },
         .{ "Step through time", "Left, Right" },
         .{ "Move through the list", "Up, Down" },
         .{ "Fold or unfold the picked row", "Left, Right" },

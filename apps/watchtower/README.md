@@ -12,7 +12,9 @@ busy at that moment. This guide covers the native app, version 0.0.1.
 2. Click the spike. The list shows the recorded sample for that second, including
    processes that have since exited. Use the arrow keys to step through time with
    no row selected. Press Space to return to live data.
-3. Switch between **Apps**, **Processes** and **Tree**. Choose from 22 columns.
+3. Switch between **Apps**, **Processes** and **Tree**. Press **Hide graph** to give the
+   list the whole window. An open app stays at the top of the list while you scroll
+   through its processes, so you can fold it from there. Choose from 22 columns.
    Search by name, command or user, or combine terms such as `mem>1 firefox`.
    Try `cpu>5` or `user:root` to narrow the list.
 4. Double-click a row or press **Enter** to inspect its command line, processes,
@@ -42,6 +44,7 @@ busy at that moment. This guide covers the native app, version 0.0.1.
 | Ctrl+Z, Ctrl+Shift+Z | Undo or redo typing in the search |
 | 1 to 5 | Select CPU, memory, GPU, disk or network |
 | Space | Pause, or go live |
+| G | Hide or show the graph |
 | Left, Right | Step through time; with a row picked, fold or unfold it |
 | Up, Down, Page Up, Page Down, Home, End | Move through the list |
 | Enter | Inspect the selected row. Use Left and Right to change tabs. |

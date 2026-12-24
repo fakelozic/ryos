@@ -152,6 +152,7 @@ pub const Look = struct {
     /// The number in a column; NaN when it isn't known, or is no number.
     pub fn number(l: Look, i: *const Item, c: Column) f32 {
         const nan = std.math.nan(f32);
+        if (i.bare and c != .mem) return nan;
         return switch (c) {
             .pid => @floatFromInt(i.pid),
             .ppid => if (i.app == null) nan else @floatFromInt(i.parent),
@@ -180,7 +181,7 @@ pub const Look = struct {
         return switch (c) {
             .name => i.name,
             .user => i.user,
-            .state => i.state.words(),
+            .state => if (i.bare) "" else i.state.words(),
             .group => shortGroup(i.group),
             .wait => i.extra.wait(),
             .cmd => i.cmd,

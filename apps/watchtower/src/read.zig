@@ -26,7 +26,27 @@ const nan = std.math.nan(f32);
 pub const Machine = facts.Machine;
 pub const Values = model.Values;
 
-pub const Kind = enum { app, desktop, background };
+pub const Kind = enum {
+    app,
+    desktop,
+    background,
+    /// Not apps, only memory that is nobody's: what Linux made smaller to save room, and its own.
+    squeezed,
+    linux,
+
+    /// It has no processes.
+    pub fn bare(k: Kind) bool {
+        return k == .squeezed or k == .linux;
+    }
+    /// What it is, for whoever wonders, or "".
+    pub fn words(k: Kind) []const u8 {
+        return switch (k) {
+            .squeezed => "Made smaller by Linux, while apps don’t use it",
+            .linux => "The kernel, the graphics driver, files in use",
+            else => "",
+        };
+    }
+};
 
 pub const App = struct { id: u64, name: []const u8, icon: []const u8, kind: Kind, v: Values, parts: u32 };
 
@@ -146,6 +166,8 @@ pub const Sampler = struct {
     users: std.AutoHashMapUnmanaged(u32, []const u8) = .empty,
     me: u32,
     machine: Machine = .{},
+    /// GB that zswap takes; what zram takes its own files say.
+    squeezed_gb: f32 = 0,
     sockets: net.Sockets,
     /// Reads other users' processes, once the person has given their password.
     keeper: Keeper,
@@ -216,8 +238,10 @@ pub const Sampler = struct {
 
     const desktop = 0;
     const background = 1;
-    /// Those two are always there.
-    const own = 2;
+    const squeezed = 2;
+    const linux_own = 3;
+    /// Those four are always there.
+    const own = 4;
 
     pub fn init(gpa: std.mem.Allocator, options: Options) error{OutOfMemory}!Sampler {
         var s: Sampler = .{
@@ -233,6 +257,8 @@ pub const Sampler = struct {
         try s.known.appendSlice(gpa, &.{
             .{ .id = app_bit | 1, .name = "Desktop", .icon = "desktop", .kind = .desktop },
             .{ .id = app_bit | 2, .name = "System services", .icon = "background", .kind = .background },
+            .{ .id = app_bit | 3, .name = "Compressed memory", .icon = "", .kind = .squeezed },
+            .{ .id = app_bit | 4, .name = "Linux and drivers", .icon = "", .kind = .linux },
         });
         return s;
     }
@@ -300,6 +326,7 @@ pub const Sampler = struct {
             s.machine.swap = gbOf(field(t, "SwapTotal:"));
             out.fact(.mem).* = gbOf(all -| field(t, "MemAvailable:"));
             out.fact(.swap).* = gbOf(field(t, "SwapTotal:") -| field(t, "SwapFree:"));
+            s.squeezed_gb = gbOf(field(t, "Zswap:"));
         }
         if (try s.whole("{s}/diskstats", .{s.options.proc})) |t| {
             const n = try s.diskTotal(t);
@@ -896,10 +923,13 @@ pub const Sampler = struct {
             const disk = @backingInt(Part.disk);
             const read = @backingInt(Part.read);
         };
+        var services: f32 = 0;
         for (out.procs) |p| {
             list[p.app].parts += 1;
             // What the units don't tell.
             for ([_]Part{ .gpu, .net, .down, .threads }) |k| list[p.app].v[@backingInt(k)] += zero(p.v[@backingInt(k)]);
+            // The services' memory is what theirs add up to: what is left is no service's.
+            if (p.app == background) services += zero(p.v[m.mem]);
         }
         var gone: std.ArrayList([]const u8) = .empty;
         var it = s.units.iterator();
@@ -948,18 +978,23 @@ pub const Sampler = struct {
             for (&l.v) |*v| v.* = @min(v.*, 60000);
             for ([_]Part{ .cpu, .gpu }) |k| l.v[@backingInt(k)] = @min(100, l.v[@backingInt(k)]);
             if (s.machine.memory > 0) l.v[m.mem] = @min(s.machine.memory, l.v[m.mem]);
-            if (l.kind == .background) continue;
+            if (l.kind == .background or l.kind.bare()) continue;
             for (wholes) |w| {
                 const k = @backingInt(w[0]);
                 back.v[k] = @max(0, back.v[k] - l.v[k]);
             }
         }
+        const left_over = back.v[m.mem];
+        back.v[m.mem] = @min(services, left_over);
+        list[squeezed].v[m.mem] = @min(s.squeezedGb(), left_over - back.v[m.mem]);
+        list[linux_own].v[m.mem] = left_over - back.v[m.mem] - list[squeezed].v[m.mem];
         // Apps that are closed have nothing to say.
         var n: u32 = 0;
         const place = try a.alloc(u32, list.len);
         for (list, place) |l, *p| {
             p.* = n;
             if (l.parts == 0 and l.kind == .app) continue;
+            if (l.kind.bare() and l.v[m.mem] == 0) continue;
             list[n] = l;
             // The names here may change with the next look.
             list[n].name = try a.dupe(u8, l.name);
@@ -968,6 +1003,21 @@ pub const Sampler = struct {
         }
         for (out.procs) |*p| p.app = place[p.app];
         out.apps = list[0..n];
+    }
+
+    /// GB that the memory which Linux made smaller still takes.
+    fn squeezedGb(s: *const Sampler) f32 {
+        var gb = s.squeezed_gb;
+        var buf: [256]u8 = undefined;
+        for (s.disks.items) |d| {
+            if (!std.mem.startsWith(u8, d.name, "zram")) continue;
+            var w = std.mem.tokenizeAny(u8, slurp(&buf, "{s}/block/{s}/mm_stat", .{ s.options.sys, d.name }) orelse continue, " \n");
+            // Its size before, and after; then all it takes.
+            _ = w.next();
+            _ = w.next();
+            gb += @floatCast(@as(f64, @floatFromInt(std.fmt.parseInt(u64, w.next() orelse "0", 10) catch 0)) / gib);
+        }
+        return gb;
     }
 
     /// What a unit read and wrote on real disks (memory that Linux squeezes counts as one too).
@@ -1259,7 +1309,9 @@ test "apps from their units, the rest as background work, and what a second used
     try f.put("applications/org.example.Notes.desktop", "[Desktop Entry]\nName=Notes\nIcon=notes\n");
     try f.put("applications/notes-beta.desktop", "[Desktop Entry]\nName=Notes (Beta)\nIcon=notes\nNoDisplay=true\n");
     try f.put("applications/helper.desktop", "[Desktop Entry]\nName=Helper\nNoDisplay=true\n");
-    try f.put("proc/meminfo", "MemTotal:       16777216 kB\nMemFree: 1 kB\nMemAvailable:   12582912 kB\n");
+    try f.put("proc/meminfo", "MemTotal:       16777216 kB\nMemFree: 1 kB\nMemAvailable:   10485760 kB\nZswap: 262144 kB\n");
+    // Before, after, and all it takes.
+    try f.put("sys/block/zram0/mm_stat", " 3221225472 536870912 805306368 0 805306368 0 0 0 0\n");
     try f.put("proc/net/dev", "Inter-|\n face |\n  lo: 99999999 0 0 0 0 0 0 0 99999999 0\neth0: 1000000 0 0 0 0 0 0 0 0 0\n");
     try f.whole(0, 0);
     try f.proc(10, "notes", 1, 0, 100, notes);
@@ -1280,7 +1332,7 @@ test "apps from their units, the rest as background work, and what a second used
     const sec = std.time.ns_per_s;
     try s.take(&out, sec);
     try testing.expect(std.math.isNan(out.facts[0]));
-    try testing.expectEqual(@as(f32, 4), out.facts[1]);
+    try testing.expectEqual(@as(f32, 6), out.facts[1]);
     try testing.expectEqual(@as(f32, 16), out.machine.installed);
 
     // A second later: a quarter of four threads busy, half of that by Notes.
@@ -1293,9 +1345,9 @@ test "apps from their units, the rest as background work, and what a second used
     try testing.expectApproxEqAbs(@as(f32, 10.24), out.facts[3], 0.01);
     try testing.expectApproxEqAbs(@as(f32, 1.5), out.facts[4], 0.01);
     try testing.expectApproxEqAbs(@as(f32, 1), out.fact(.down).*, 0.01);
-    try testing.expectEqual(@as(usize, 3), out.apps.len);
+    try testing.expectEqual(@as(usize, 5), out.apps.len);
     const back = out.apps[1];
-    const app = out.apps[2];
+    const app = out.apps[4];
     try testing.expectEqualStrings("Desktop", out.apps[0].name);
     try testing.expectEqualStrings("System services", back.name);
     // Two units, one app, by its shorter name.
@@ -1305,11 +1357,17 @@ test "apps from their units, the rest as background work, and what a second used
     try testing.expectApproxEqAbs(@as(f32, 2), app.v[1], 0.001);
     try testing.expectApproxEqAbs(@as(f32, 5.12), app.v[3], 0.01);
     try testing.expectApproxEqAbs(out.facts[0], out.apps[0].v[0] + back.v[0] + app.v[0], 0.01);
-    try testing.expectApproxEqAbs(@as(f32, 1), back.v[1], 0.001);
+    // The services have what is theirs; of the rest it is told what it is.
+    try testing.expectApproxEqAbs(@as(f32, 2 * 4.0 / 1024.0), back.v[1], 0.0001);
+    try testing.expectEqualStrings("Compressed memory", out.apps[2].name);
+    try testing.expectApproxEqAbs(@as(f32, 1), out.apps[2].v[1], 0.001);
+    var all: f32 = 0;
+    for (out.apps) |x| all += x.v[1];
+    try testing.expectApproxEqAbs(out.facts[1], all, 0.001);
     for (out.procs) |p| {
         if (p.pid == 10) try testing.expectApproxEqAbs(@as(f32, 5), p.v[0], 0.01);
         if (p.pid == 11) try testing.expectEqualStrings("a) S (b", p.name);
-        try testing.expectEqual(@as(u32, if (p.pid == 14) 0 else if (p.pid == 13 or p.pid == 15) 1 else 2), p.app);
+        try testing.expectEqual(@as(u32, if (p.pid == 14) 0 else if (p.pid == 13 or p.pid == 15) 1 else 4), p.app);
         try testing.expectApproxEqAbs(@as(f32, 4.0 / 1024.0), p.v[1], 0.0001);
         try testing.expectEqual(@as(i64, 1001), p.started);
     }
@@ -1448,10 +1506,10 @@ test "without file handles a second is thrown away, and the apps are there after
         if (spare < 2) try testing.expectError(error.NoFiles, got) else try got;
         try p.f.unit(Pc.notes, 1_000_000 + 10_000 * (spare + 1), 1 << 30, 0);
         try p.look();
-        try testing.expectEqual(@as(usize, 3), p.out.apps.len);
-        try testing.expectEqualStrings("Notes", p.out.apps[2].name);
+        try testing.expectEqual(@as(usize, 4), p.out.apps.len);
+        try testing.expectEqualStrings("Notes", p.out.apps[3].name);
         // Never all it used since it was opened at once.
-        try testing.expect(p.out.apps[2].v[0] < 5);
+        try testing.expect(p.out.apps[3].v[0] < 5);
         try testing.expect(!p.out.procs[0].foreign);
     }
 }
@@ -1468,13 +1526,13 @@ test "apps and groups that come and go leave nothing behind" {
         try p.f.proc(20, "made-up", 1, 0, @intCast(200 + n), group);
         try p.f.unit(group, 1000, 1 << 20, 0);
         try p.look();
-        try testing.expectEqual(@as(usize, 4), p.out.apps.len);
+        try testing.expectEqual(@as(usize, 5), p.out.apps.len);
         const folder = try a.print("{s}/sys/fs/cgroup{s}", .{ p.f.root.slice(), group });
         defer a.free(folder);
         try zui.os.private_file.testing_dir.removeTree(folder);
         most = @max(most, p.s.known.items.len);
     }
-    try testing.expect(most <= 5 and p.s.units.count() <= 2);
+    try testing.expect(most <= Sampler.own + 3 and p.s.units.count() <= 2);
     const marks = @import("tidy.zig").marks;
     try testing.expect(marks(&p.s.units) <= p.s.units.capacity() / 4);
     try testing.expect(marks(&p.s.procs) <= p.s.procs.capacity() / 4 and marks(&p.s.stats) <= p.s.stats.capacity() / 4);

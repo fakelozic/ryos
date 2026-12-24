@@ -168,7 +168,7 @@ const Main = struct {
                         });
                         return;
                     },
-                    else => if (std.mem.eql(u8, k.text(), "/")) .find else if (std.mem.eql(u8, k.text(), "?")) .help else if (k.isKey(.l)) .look else return,
+                    else => if (std.mem.eql(u8, k.text(), "/")) .find else if (std.mem.eql(u8, k.text(), "?")) .help else if (k.isKey(.l)) .look else if (k.isKey(.g)) .graph else return,
                 };
             },
         };

@@ -10,6 +10,8 @@ pub const Settings = struct {
     /// Dark or light whatever the desktop is, or null: as the desktop.
     dark: ?bool = null,
     compact: bool = false,
+    /// The picture on "Activity" shows; without it the list has its place.
+    graph: bool = true,
 
     pub fn parse(t: []const u8) Settings {
         var s: Settings = .{};
@@ -19,12 +21,13 @@ pub const Settings = struct {
             if (std.mem.eql(u8, k, "colour")) s.warm = std.meta.stringToEnum(Warm, v) orelse s.warm;
             if (std.mem.eql(u8, k, "look")) s.dark = if (std.mem.eql(u8, v, "dark")) true else if (std.mem.eql(u8, v, "light")) false else null;
             if (std.mem.eql(u8, k, "rows")) s.compact = std.mem.eql(u8, v, "compact");
+            if (std.mem.eql(u8, k, "graph")) s.graph = !std.mem.eql(u8, v, "hidden");
         }
         return s;
     }
 
     pub fn write(s: Settings, buf: []u8) []const u8 {
-        return std.fmt.bufPrint(buf, "colour={t}\nlook={s}\nrows={s}\n", .{ s.warm, if (s.dark) |d| (if (d) "dark" else "light") else "desktop", if (s.compact) "compact" else "normal" }) catch unreachable;
+        return std.fmt.bufPrint(buf, "colour={t}\nlook={s}\nrows={s}\ngraph={s}\n", .{ s.warm, if (s.dark) |d| (if (d) "dark" else "light") else "desktop", if (s.compact) "compact" else "normal", if (s.graph) "shown" else "hidden" }) catch unreachable;
     }
 };
 
@@ -45,7 +48,7 @@ pub fn save(env: sys.Environ, s: Settings) void {
 
 test "settings survive being written and read, and rubbish is left out" {
     var b: [128]u8 = undefined;
-    const s: Settings = .{ .warm = .pink, .dark = false, .compact = true };
+    const s: Settings = .{ .warm = .pink, .dark = false, .compact = true, .graph = false };
     try std.testing.expectEqual(s, Settings.parse(s.write(&b)));
     try std.testing.expectEqual(Settings{}, Settings.parse((Settings{}).write(&b)));
     try std.testing.expectEqual(Settings{}, Settings.parse("colour=green\nlook\n=\nrows=9"));

@@ -39,6 +39,10 @@ pub fn device(app: *App, m: Metric) []const u8 {
 
 pub fn view(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
     const edge = edgeOf(W);
+    if (!app.settings.graph) {
+        strip(ui, app, pal, W, edge);
+        return table.view(ui, app, pal, W, H, edge, top + strip_height + 28);
+    }
     // A low window keeps room for the list.
     const high = @round(@min(std.math.clamp(W * 0.3, 232, 280), @max(130, H - 640)));
     const chart: Rect = .{ .x = 0, .y = top + 83, .w = W, .h = high };
@@ -58,6 +62,59 @@ pub fn view(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
     if (!low) facts(ui, app, pal, W, edge, y + 149);
     table.view(ui, app, pal, W, H, edge, if (low) y + 158 else y + 197);
     if (hover) |h| tip(ui, app, pal, s, chart, h);
+}
+
+const strip_height = 44;
+
+/// In place of all that while the graph is hidden: the five in one line, and the way back from a
+/// second gone by.
+fn strip(ui: *Ui, app: *App, pal: *const Pal, W: f32, edge: f32) void {
+    const mid = top + strip_height / 2;
+    var b: [32]u8 = undefined;
+    var right = W - edge + 8;
+    if (app.pin) |t| {
+        const st = style(.medium, 12.5);
+        const say = if (W < 760) "Go live" else app.fmt("{s}  ·  Go live", .{words.second(app.model.wall(t), app.twelve, &b)});
+        const w = @ceil(look.wide(ui, st, say)) + 8 + 13 + 7 + 8;
+        const r: Rect = .{ .x = right - 8 - w, .y = mid - 14, .w = w, .h = 28 };
+        const p = look.press(ui, pal, "live", r, 6);
+        if (p.hit) {
+            app.key(.space);
+            ui.refresh();
+        }
+        look.box(ui, r, .{ .radius = 6, .fill = pal.sel });
+        look.symbol(ui, .play, r.x + 8, mid, 13, pal.hot);
+        _ = put(ui, st, say, r.x + 28, mid, .left, null, pal.hot);
+        right = r.x - 4;
+    }
+    const left = edge - 8;
+    const gap = 6;
+    const each = (right - left - 4 * gap) / 5;
+    const pad: f32 = if (each < 110) 7 else 10;
+    const st = style(.medium, 13);
+    const strong: zui.text.Style = .{ .face = look.Face.strong.id(), .size = 13, .tabular = true };
+    for (std.enums.values(Metric), 0..) |m, i| {
+        const r: Rect = .{ .x = left + @as(f32, @floatFromInt(i)) * (each + gap), .y = top + 5, .w = each, .h = strip_height - 10 };
+        const h = ui.handle(@tagName(m), r);
+        if (look.clicked(ui, h, r)) {
+            app.setMetric(m);
+            ui.refresh();
+        }
+        const on = m == app.metric;
+        const over = h.hovered or h.held;
+        look.elementN(ui, "strip", i);
+        if (on or over) look.box(ui, r, .{ .radius = 7, .fill = if (on) pal.sel else pal.fade });
+        if (on) look.box(ui, .{ .x = r.x, .y = mid - 9, .w = 2, .h = 18 }, .{ .radius = 1, .fill = pal.hot });
+        const v = app.hold(words.amount(m, app.model.total(m, app.at()), &b));
+        const name = metrics.metricName(m);
+        const ink = if (on or over) pal.ink else pal.sub;
+        const vw = look.wide(ui, strong, v);
+        look.symbol(ui, metrics.metricSymbol(m), r.x + pad, mid, 16, ink);
+        if (pad + 16 + 7 + look.wide(ui, st, name) + 8 + vw + pad <= each) _ = put(ui, st, name, r.x + pad + 23, mid, .left, null, ink);
+        _ = put(ui, strong, v, r.right() - pad, mid, .right, null, if (on or over) pal.ink else pal.txt);
+    }
+    look.element(ui, "strip end");
+    look.hair(ui, 0, top + strip_height, W, pal.hair);
 }
 
 fn heading(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, W: f32, edge: f32) void {

@@ -98,7 +98,7 @@ fn tools(ui: *Ui, app: *App, pal: *const Pal, W: f32, edge: f32, mid: f32) void 
         _ = put(ui, st, s, x + w / 2, mid, .middle, null, if (on or h.hovered) pal.ink else pal.sub);
         x += w + 2;
     }
-    const taken = edge + all + 10;
+    var taken = edge + all + 10;
 
     // The columns, then the search, from the right.
     const cr: Rect = .{ .x = W - edge - 31, .y = mid - 15.5, .w = 31, .h = 31 };
@@ -111,6 +111,7 @@ fn tools(ui: *Ui, app: *App, pal: *const Pal, W: f32, edge: f32, mid: f32) void 
     look.symbol(ui, .sliders, cr.x + 6.5, mid, 18, if (c.over) pal.ink else pal.sub);
     var right = cr.x - 10;
     right = search(ui, app, pal, W, "Search or filter", @max(taken, right - std.math.clamp(W * 0.26, 165, 260)), right, mid) - 10;
+    taken = graphButton(ui, app, pal, taken, right - if (app.sort_by != null) @as(f32, 112) else 0, mid);
 
     if (app.sort_by) |by| {
         const say = "Reset sort";
@@ -137,6 +138,26 @@ fn tools(ui: *Ui, app: *App, pal: *const Pal, W: f32, edge: f32, mid: f32) void 
             }
         }
     }
+}
+
+/// Hides the graph or shows it, from `left` on; in words where they fit before `right`. Gives back
+/// where the next one may start.
+fn graphButton(ui: *Ui, app: *App, pal: *const Pal, left: f32, right: f32, mid: f32) f32 {
+    const st = style(.medium, 12.5);
+    const shows = app.settings.graph;
+    const say = if (shows) "Hide graph" else "Show graph";
+    const full = 7 + 16 + 6 + @ceil(@max(look.wide(ui, st, "Hide graph"), look.wide(ui, st, "Show graph"))) + 9;
+    const w: f32 = if (left + full <= right) full else 31;
+    const r: Rect = .{ .x = left, .y = mid - 15.5, .w = w, .h = 31 };
+    const p = look.press(ui, pal, "graph", r, 6);
+    if (p.hit) {
+        app.turnGraph();
+        ui.refresh();
+    }
+    const ink = if (p.over) pal.ink else pal.sub;
+    look.symbol(ui, if (shows) .above else .below, r.x + 7, mid, 16, ink);
+    if (w > 31) _ = put(ui, st, say, r.x + 29, mid, .left, null, ink);
+    return r.right() + 8;
 }
 
 /// The search field of the page, `hint` in it while it is empty. Gives back its left edge.
@@ -278,77 +299,120 @@ test "the tree: every level is further to the right, and leaves room for a name"
     for (0..9) |d| try std.testing.expectEqual(@as(f32, @floatFromInt(d)) * 18, inward(@intCast(d), 420));
 }
 
-fn rows(ui: *Ui, app: *App, pal: *const Pal, places: []const Place, area: Rect, edge: f32, long: f32) void {
-    const each: f32 = if (app.settings.compact) 31 else 39;
-    app.row_height = each;
-    app.list = area;
-    app.in_list = if (ui.pointer) |p| area.contains(p.x, p.y) else false;
-    const tall = @as(f32, @floatFromInt(app.rows.items.len)) * each;
-    // The strip that moves it sideways doesn't cover the last one.
-    const more: f32 = if (app.across_most > 0) 12 else 0;
-    app.scroll_most = @max(0, tall + more - area.h);
-    if (app.reveal) {
-        app.reveal = false;
-        for (app.rows.items, 0..) |r, i| if (r.item.id == app.picked) {
-            const y = @as(f32, @floatFromInt(i)) * each;
-            const least = y + each - area.h;
-            app.scroll = std.math.clamp(app.scroll, least, @max(least, y));
-        };
-    }
-    app.scroll = look.onPixel(ui.info.scale, std.math.clamp(app.scroll, 0, app.scroll_most));
+/// One of the rows above, held at the top: `y` from there down.
+const Stuck = struct { row: usize, y: f32 };
 
-    ui.list.pushClip(area) catch |e| ui.fail(e);
-    defer ui.list.popClip() catch |e| ui.fail(e);
-    const eyes = app.eyes();
-    const metric: Column = .of(app.metric);
-    // A bar's length is against the most any row uses, so small numbers still show.
-    var peak: f32 = if (metric == .cpu or metric == .gpu) 25 else 0.1;
-    for (app.rows.items) |r| {
-        const v = eyes.number(r.item, metric);
-        if (!std.math.isNan(v)) peak = @max(peak, v);
+/// Whom the rows at the top are under, though the list is scrolled past them: an open app, or in the
+/// tree up to `out.len` of a process's own line, the outermost first. The last row of what is under
+/// one pushes it out.
+fn stuckOnes(all: []const app_mod.Row, scroll: f32, each: f32, out: []Stuck) []Stuck {
+    for (out, 0..) |*o, n| {
+        const level = @as(f32, @floatFromInt(n)) * each;
+        // The one that would stand there.
+        const here: usize = @intFromFloat((scroll + level) / each);
+        if (here >= all.len) return out[0..n];
+        var i = here;
+        while (all[i].depth > n and i > 0) i -= 1;
+        // It is in its own place, or has nothing under it.
+        if (all[i].depth != n or !all[i].open or all[i].under == 0) return out[0..n];
+        if (@as(f32, @floatFromInt(i)) * each - scroll >= level) return out[0..n];
+        var end = @max(here, i + 1);
+        while (end < all.len and all[end].depth > n) end += 1;
+        o.* = .{ .row = i, .y = @min(level, @as(f32, @floatFromInt(end)) * each - scroll - each) };
     }
-    const who = app.who();
-    const now = app.wall();
-    const names_end = places[0].w - app.across;
-    const names_wide = places[0].w - edge - @max(edge, 9);
-    const from: usize = @intFromFloat(app.scroll / each);
-    const to = @min(app.rows.items.len, from + @as(usize, @intFromFloat(@ceil(area.h / each))) + 1);
-    if (app.right) |p| if (app.dialog == null) for (app.rows.items) |row| if (row.item.id == p.id) {
-        app.right = null;
-        app.pick(row.item.id);
-        app.menu = .{ .row = p.at };
-        ui.refresh();
-        break;
-    };
-    app.seen_top = area.y + @as(f32, @floatFromInt(@min(from, to))) * each - app.scroll;
-    var act: ?struct { row: app_mod.Row, what: Act } = null;
-    for (@min(from, to)..to) |i| {
-        const row = app.rows.items[i];
+    return out;
+}
+
+test "an open app stays at the top while what is in it goes by, and is pushed out by the next" {
+    const it: Item = .{ .id = 1, .name = "" };
+    const R = app_mod.Row;
+    const i = @constCast(&it);
+    // An app with three, one with one process, and one that is folded.
+    const all = [_]R{ .{ .item = i, .under = 3, .open = true }, .{ .item = i, .depth = 1 }, .{ .item = i, .depth = 1 }, .{ .item = i, .depth = 1 }, .{ .item = i }, .{ .item = i, .under = 2 } };
+    var b: [3]Stuck = undefined;
+    const eq = std.testing.expectEqualSlices;
+    try eq(Stuck, &.{}, stuckOnes(&all, 0, 10, &b));
+    try eq(Stuck, &.{.{ .row = 0, .y = 0 }}, stuckOnes(&all, 1, 10, &b));
+    try eq(Stuck, &.{.{ .row = 0, .y = 0 }}, stuckOnes(&all, 30, 10, &b));
+    try eq(Stuck, &.{.{ .row = 0, .y = -4 }}, stuckOnes(&all, 34, 10, &b));
+    try eq(Stuck, &.{}, stuckOnes(&all, 40, 10, &b));
+    try eq(Stuck, &.{}, stuckOnes(&all, 55, 10, &b));
+    try eq(Stuck, &.{}, stuckOnes(&.{}, 0, 10, &b));
+    // The tree: as deep as there is room for.
+    const tree = [_]R{ .{ .item = i, .under = 1, .open = true }, .{ .item = i, .depth = 1, .under = 1, .open = true }, .{ .item = i, .depth = 2, .under = 9, .open = true }, .{ .item = i, .depth = 3 }, .{ .item = i, .depth = 3 }, .{ .item = i, .depth = 3 }, .{ .item = i, .depth = 3 }, .{ .item = i } };
+    try eq(Stuck, &.{ .{ .row = 0, .y = 0 }, .{ .row = 1, .y = 10 }, .{ .row = 2, .y = 20 } }, stuckOnes(&tree, 15, 10, &b));
+    try eq(Stuck, &.{ .{ .row = 0, .y = 0 }, .{ .row = 1, .y = 10 } }, stuckOnes(&tree, 15, 10, b[0..2]));
+    // Whatever the list and wherever it is: never two for one place, and always one that is above it.
+    var random: std.Random.DefaultPrng = .init(7);
+    const r = random.random();
+    var many: [60]R = undefined;
+    for (0..300) |_| {
+        var depth: u16 = 0;
+        for (&many, 0..) |*m, k| {
+            m.* = .{ .item = i, .depth = depth };
+            if (k > 0 and depth > many[k - 1].depth) {
+                many[k - 1].under = 1;
+                many[k - 1].open = true;
+            }
+            depth = r.uintAtMost(u16, depth + 1);
+        }
+        const scroll = r.float(f32) * 590;
+        for (stuckOnes(&many, scroll, 10, &b), 0..) |x, n| {
+            try std.testing.expectEqual(n, many[x.row].depth);
+            try std.testing.expect(many[x.row].open and @as(f32, @floatFromInt(x.row)) * 10 - scroll < x.y + 0.01 and x.y > -10 and x.y <= @as(f32, @floatFromInt(n)) * 10);
+            if (n > 0) try std.testing.expect(x.row > b[n - 1].row);
+        }
+    }
+}
+
+/// What every row of a frame is drawn with, and what was done to one of them.
+const Rows = struct {
+    ui: *Ui,
+    app: *App,
+    pal: *const Pal,
+    places: []const Place,
+    area: Rect,
+    edge: f32,
+    each: f32,
+    eyes: columns.Look,
+    metric: Column,
+    peak: f32,
+    who: ?*Item,
+    now: i64,
+    act: ?struct { row: app_mod.Row, what: Act, stuck: ?Stuck } = null,
+
+    /// Row `row` with its top at `y`; `stuck` when it is held there, over others.
+    fn one(t: *Rows, row: app_mod.Row, y: f32, stuck: ?Stuck) void {
+        const ui = t.ui;
+        const app = t.app;
+        const pal = t.pal;
         const it = row.item;
-        app.seen.append(app.gpa, it.id) catch |e| ui.fail(e);
-        const r: Rect = .{ .x = 0, .y = area.y + @as(f32, @floatFromInt(i)) * each - app.scroll, .w = area.w, .h = each };
-        const mid = r.y + each / 2;
+        const r: Rect = .{ .x = 0, .y = y, .w = t.area.w, .h = t.each };
+        const mid = r.y + t.each / 2;
+        const names_end = t.places[0].w - app.across;
+        const names_wide = t.places[0].w - t.edge - @max(t.edge, 9);
         const h = look.handleN(ui, "row", it.id, r);
         while (ui.dragged(h)) |d| switch (d.phase) {
             .grab => app.typing = false,
             .release => if (r.contains(d.x, d.y)) {
-                const t = ui.time();
-                const double = app.click_id == it.id and t -| app.click_at < 380 * std.time.ns_per_ms;
+                const now = ui.time();
+                const double = app.click_id == it.id and now -| app.click_at < 380 * std.time.ns_per_ms;
                 app.click_id = it.id;
-                app.click_at = t;
-                act = .{ .row = row, .what = if (double) .open else .pick };
+                app.click_at = now;
+                t.act = .{ .row = row, .what = if (double) .open else .pick, .stuck = stuck };
             },
             else => {},
         };
         const deep = if (app.mode == .tree) inward(row.depth, names_wide) else @as(f32, @floatFromInt(row.depth)) * 29;
-        const fx = edge - app.across + deep - 6;
+        const fx = t.edge - app.across + deep - 6;
         const fr: Rect = .{ .x = fx, .y = mid - 12.5, .w = 21, .h = 25 };
         // Far down the tree it would stand in the next column.
         const fh: ?zui.ui.drag.Handle = if (row.under > 0 and fr.right() <= names_end) look.handleN(ui, "fold", it.id, fr) else null;
         if (fh) |f| if (look.clicked(ui, f, fr)) {
-            act = .{ .row = row, .what = .fold };
+            t.act = .{ .row = row, .what = .fold, .stuck = stuck };
         };
         look.elementN(ui, "row", it.id);
+        if (stuck != null) look.box(ui, r, .{ .fill = pal.bg });
         const picked = app.picked == it.id;
         // A little air between the picked row and the one pointed at.
         const plate: Rect = .{ .x = 0, .y = r.y + 1, .w = r.w, .h = r.h - 2 };
@@ -358,39 +422,108 @@ fn rows(ui: *Ui, app: *App, pal: *const Pal, places: []const Place, area: Rect, 
         } else if ((h.hovered or h.held or (fh != null and fh.?.hovered)) and app.menu == null) look.box(ui, plate, .{ .fill = pal.fade });
 
         var x = -app.across;
-        for (places, 0..) |p, k| {
+        for (t.places, 0..) |p, k| {
             defer x += p.w;
-            if (x > area.w or x + p.w < 0) continue;
-            const right = x + p.w - if (k + 1 == places.len) edge else 9;
+            if (x > r.w or x + p.w < 0) continue;
+            const right = x + p.w - if (k + 1 == t.places.len) t.edge else 9;
             if (p.c == .name) {
-                name(ui, app, pal, row, edge + x + deep, mid, right, if (fh) |f| f.hovered else false);
+                name(ui, app, pal, row, t.edge + x + deep, mid, right, if (fh) |f| f.hovered else false);
                 continue;
             }
             var b: [48]u8 = undefined;
-            const v = eyes.cell(it, p.c, now, app.twelve, &b);
+            const v = t.eyes.cell(it, p.c, t.now, app.twelve, &b);
             const meta = p.c.metric() == null and app.sort_by != p.c;
             const st = style(.text, if (meta) 12 else 13);
             const room = p.w - 14;
             const vw = put(ui, st, app.hold(v), right, mid, .right, room, if (app.sort_by == p.c) pal.ink else if (meta) pal.sub else pal.txt);
-            if (p.c == metric) {
-                const value = eyes.number(it, p.c);
+            if (p.c == t.metric) {
+                const value = t.eyes.number(it, p.c);
                 if (!std.math.isNan(value)) meter(ui, pal, right - @max(@as(f32, switch (p.c) {
                     .disk, .net => 60,
                     .mem => 52,
                     else => 46,
-                }), vw) - 5 - 41, mid, value / peak, it == who);
+                }), vw) - 5 - 41, mid, value / t.peak, it == t.who);
             }
         }
     }
-    if (app.rows.items.len == 0 and app.model.now > 0) {
+};
+
+fn rows(ui: *Ui, app: *App, pal: *const Pal, places: []const Place, area: Rect, edge: f32, long: f32) void {
+    const each: f32 = if (app.settings.compact) 31 else 39;
+    app.row_height = each;
+    app.list = area;
+    app.in_list = if (ui.pointer) |p| area.contains(p.x, p.y) else false;
+    const all = app.rows.items;
+    const tall = @as(f32, @floatFromInt(all.len)) * each;
+    // The strip that moves it sideways doesn't cover the last one.
+    const more: f32 = if (app.across_most > 0) 12 else 0;
+    app.scroll_most = @max(0, tall + more - area.h);
+    // Most of the list is for the list.
+    const held_most: usize = @min(app_mod.most_stuck, @as(usize, @intFromFloat(area.h / each / 3)));
+    if (app.reveal) {
+        app.reveal = false;
+        for (all, 0..) |r, i| if (r.item.id == app.picked) {
+            const y = @as(f32, @floatFromInt(i)) * each;
+            const least = y + each - area.h;
+            // Under those that are held above it.
+            app.scroll = std.math.clamp(app.scroll, least, @max(least, y - @as(f32, @floatFromInt(@min(r.depth, held_most))) * each));
+        };
+    }
+    app.scroll = look.onPixel(ui.info.scale, std.math.clamp(app.scroll, 0, app.scroll_most));
+
+    ui.list.pushClip(area) catch |e| ui.fail(e);
+    defer ui.list.popClip() catch |e| ui.fail(e);
+    var t: Rows = .{ .ui = ui, .app = app, .pal = pal, .places = places, .area = area, .edge = edge, .each = each, .eyes = app.eyes(), .metric = .of(app.metric), .peak = 0, .who = app.who(), .now = app.wall() };
+    // A bar's length is against the most any row uses, so small numbers still show.
+    t.peak = if (t.metric == .cpu or t.metric == .gpu) 25 else 0.1;
+    for (all) |r| {
+        const v = t.eyes.number(r.item, t.metric);
+        if (!std.math.isNan(v)) t.peak = @max(t.peak, v);
+    }
+    const from: usize = @intFromFloat(app.scroll / each);
+    const to = @min(all.len, from + @as(usize, @intFromFloat(@ceil(area.h / each))) + 1);
+    if (app.right) |p| if (app.dialog == null) for (all) |row| if (row.item.id == p.id) {
+        app.right = null;
+        app.pick(row.item.id);
+        app.menu = .{ .row = p.at };
+        ui.refresh();
+        break;
+    };
+    var held_buf: [app_mod.most_stuck]Stuck = undefined;
+    const held = stuckOnes(all, app.scroll, each, held_buf[0..held_most]);
+    app.stuck_count = held.len;
+    app.seen_top = area.y + @as(f32, @floatFromInt(@min(from, to))) * each - app.scroll;
+    for (@min(from, to)..to) |i| {
+        app.seen.append(app.gpa, all[i].item.id) catch |e| ui.fail(e);
+        for (held) |s| {
+            if (s.row == i) break;
+        } else t.one(all[i], area.y + @as(f32, @floatFromInt(i)) * each - app.scroll, null);
+    }
+    // The outermost last: it lies over one that is pushed out under it.
+    var n = held.len;
+    while (n > 0) {
+        n -= 1;
+        const s = held[n];
+        app.stuck[n] = .{ .id = all[s.row].item.id, .y = area.y + s.y };
+        if (n + 1 == held.len) {
+            look.element(ui, "stuck");
+            look.hair(ui, 0, area.y + s.y + each, area.w, pal.hair);
+        }
+        t.one(all[s.row], area.y + s.y, s);
+    }
+    if (all.len == 0 and app.model.now > 0) {
         look.element(ui, "nothing");
         const say = if (app.query.text().len > 0) "No matches" else "Nothing here";
         _ = put(ui, style(.text, 13), say, area.w / 2, area.y + 50, .middle, null, pal.sub);
     }
     bars(ui, app, pal, area, tall, long);
-    if (act) |a| {
+    if (t.act) |a| {
         switch (a.what) {
-            .fold => app.fold(a.row, null),
+            .fold => {
+                app.fold(a.row, null);
+                // It stays where it is, under the pointer, and what comes after it moves up.
+                if (a.stuck) |s| app.scroll = @max(0, @as(f32, @floatFromInt(s.row)) * each - s.y);
+            },
             .pick => app.pick(if (app.picked == a.row.item.id) null else a.row.item.id),
             .open => {
                 app.pick(a.row.item.id);
@@ -455,7 +588,7 @@ fn name(ui: *Ui, app: *App, pal: *const Pal, row: app_mod.Row, x0: f32, mid: f32
     if (count.len > 0 and there) x += put(ui, small, app.hold(count), x, mid, .left, null, pal.dim) + 9;
     if (paused and there) look.symbol(ui, .pause, x, mid, 12, pal.sub);
     // What it does, where there is room to say.
-    if (it.app != null and it.words.len > 0 and x + look.wide(ui, style(.text, 12), it.words) < right) _ = put(ui, style(.text, 12), it.words, x + if (paused) @as(f32, 20) else 0, mid, .left, null, pal.dim);
+    if ((it.app != null or it.bare) and it.words.len > 0 and x + look.wide(ui, style(.text, 12), it.words) < right) _ = put(ui, style(.text, 12), it.words, x + if (paused) @as(f32, 20) else 0, mid, .left, null, pal.dim);
 }
 
 /// A bar of dots, 41 wide.
@@ -550,6 +683,16 @@ fn foot(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32, edge: f32) void {
     const c: Rect = .{ .x = W - edge - 31 + 6, .y = mid - 15.5, .w = 31, .h = 31 };
     const close = look.press(ui, pal, "Clear selection", c, 6);
     look.symbol(ui, .close, c.x + 7.5, mid, 16, if (close.over) pal.ink else pal.sub);
+    if (i.bare) {
+        look.element(ui, "picked");
+        const nw = put(ui, style(.strong, 12), i.name, edge, mid, .left, null, pal.ink);
+        _ = put(ui, st, app.fmt("  ·  {s}", .{i.words}), edge + nw, mid, .left, c.x - 16 - edge - nw, pal.sub);
+        if (close.hit) {
+            app.pick(null);
+            ui.refresh();
+        }
+        return;
+    }
     var x = c.x - 7;
     var hit = false;
     if (app.closable(i)) {

@@ -86,7 +86,10 @@ pub const Row = struct {
     open: bool = false,
 };
 
-pub const Key = enum { up, down, left, right, enter, escape, delete, space, find, look, help, up_page, down_page, home, end };
+pub const Key = enum { up, down, left, right, enter, escape, delete, space, find, look, graph, help, up_page, down_page, home, end };
+
+/// So many of those a row is under stay in sight at the top, however far the list is scrolled.
+pub const most_stuck = 3;
 
 /// What the person asked to be ended.
 pub const End = struct { id: u64, force: bool };
@@ -222,6 +225,9 @@ pub const App = struct {
     /// may already be another one, which nobody has seen yet.
     seen: std.ArrayList(u64) = .empty,
     seen_top: f32 = 0,
+    /// Those of them held at the top of the list, over the others: whose, and where.
+    stuck: [most_stuck]struct { id: u64, y: f32 } = undefined,
+    stuck_count: usize = 0,
     /// `Model.dropped` when the rows were made: some may point at one that is forgotten since.
     dropped: u64 = 0,
     /// What is sorted by, when it isn't the metric.
@@ -415,7 +421,8 @@ pub const App = struct {
         }
         var best: ?*Item = null;
         for (app.model.apps.items) |i| {
-            if (i.alive and (best == null or i.calm[k] > best.?.calm[k])) best = i;
+            // Memory that is no app's has nothing to say here.
+            if (i.alive and !i.bare and (best == null or i.calm[k] > best.?.calm[k])) best = i;
         }
         const b = best orelse return;
         if (app.model.byId(app.leader)) |old| if (old.alive and old.app == null and b.calm[k] < old.calm[k] * 1.3 + 0.01) return;
@@ -432,7 +439,7 @@ pub const App = struct {
         const p: model_mod.Part = @fromBackingInt(@backingInt(app.metric));
         for (app.model.apps.items) |i| {
             const v = l.part(i, p);
-            if (app.there(i) and !std.math.isNan(v) and (best == null or v > l.part(best.?, p))) best = i;
+            if (app.there(i) and !i.bare and !std.math.isNan(v) and (best == null or v > l.part(best.?, p))) best = i;
         }
         return best;
     }
@@ -498,7 +505,7 @@ pub const App = struct {
         }
         var apps: std.ArrayList(*Item) = .empty;
         // The desktop is always there, but may have nothing running.
-        for (app.model.apps.items) |i| if (app.there(i) and (i.parts > 0 or app.pin != null)) try apps.append(a, i);
+        for (app.model.apps.items) |i| if (app.there(i) and (if (i.bare) o.by == .mem and o.look.part(i, .mem) > 0 else i.parts > 0 or app.pin != null)) try apps.append(a, i);
         std.mem.sort(*Item, apps.items, o, Order.before);
         if (app.mode == .apps) {
             for (apps.items) |i| {
@@ -645,7 +652,10 @@ pub const App = struct {
         app.typing = false;
         const n = (y - app.seen_top) / app.row_height;
         const hit = app.list.contains(x, y) and n >= 0 and n < @as(f32, @floatFromInt(app.seen.items.len));
-        app.right = .{ .at = .{ x, y }, .id = if (hit) app.seen.items[@intFromFloat(n)] else null };
+        const over = for (app.stuck[0..app.stuck_count]) |s| {
+            if (y >= s.y and y < s.y + app.row_height) break s.id;
+        } else null;
+        app.right = .{ .at = .{ x, y }, .id = if (!hit) null else over orelse app.seen.items[@intFromFloat(n)] };
     }
 
     pub fn pick(app: *App, id: ?u64) void {
@@ -760,6 +770,7 @@ pub const App = struct {
 
     pub fn inspectIt(app: *App, id: u64, tab: Tab) void {
         app.typing = false;
+        if (app.model.byId(id)) |i| if (i.bare) return;
         app.show(.inspect);
         app.inspect.from = null;
         app.inspect.tab = tab;
@@ -1060,6 +1071,15 @@ pub const App = struct {
         }
     }
 
+    /// Hides the picture, and all that belongs to it, or shows it again.
+    pub fn turnGraph(app: *App) void {
+        app.settings.graph = !app.settings.graph;
+        app.settings_changed = true;
+        // Nobody points at it any more.
+        if (!app.settings.graph and app.pin == null) app.held = null;
+        app.reveal = app.picked != null;
+    }
+
     pub fn setWarm(app: *App, w: look.Warm) void {
         app.settings.warm = w;
         app.settings_changed = true;
@@ -1196,6 +1216,7 @@ pub const App = struct {
                 app.typing = true;
             },
             .look => app.turnLook(),
+            .graph => if (app.page == .activity) app.turnGraph(),
             .help => app.show(.help),
         }
     }
