@@ -8,9 +8,9 @@ network. What you see and touch is made here, in Zig:
 
 | Part | State |
 |---|---|
-| The window program: windows, snapping, motion and the look, with good support for NVIDIA cards | Being built and tried out. Not published yet. |
+| [Ryokenstein](ryokenstein/README.md), the desktop: the compositor [ryo-cage](ryokenstein/ryo-cage/README.md) and the shell [ryo-style](ryokenstein/ryo-style/glow/README.md) with panel, dock, launcher, notifications and Settings | Being built and tried out. No lock screen yet. |
+| [os](os/PROGRESS.md), which installs all of it on Arch Linux | Works in a virtual machine. |
 | The [desktop apps](#desktop-apps) in this repository | Usable today, in an existing Wayland session. |
-| Panel, notifications, lock screen, settings | Not started. |
 
 The terminal will be [Ghostty](https://ghostty.org), which is written in Zig too.
 
