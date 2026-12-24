@@ -1,5 +1,5 @@
-//! Messages and background apps, from an app on the bus to what somebody sees and presses, and back. The
-//! bus is a pretend one, and so are the hands.
+//! Messages, from an app on the bus to what somebody sees and presses, and back. The bus is a pretend one, and so
+//! are the hands.
 
 const std = @import("std");
 const zui = @import("zui");
@@ -8,8 +8,6 @@ const kit = @import("kit.zig");
 const notify = @import("notify.zig");
 const file = @import("notify_file.zig");
 const portal = @import("notify_portal.zig");
-const tray_bus = @import("tray_bus.zig");
-const tray_menu = @import("tray_menu.zig");
 const fonts_mod = @import("fonts.zig");
 const prefs = @import("prefs.zig");
 const look = @import("look.zig");
@@ -128,65 +126,10 @@ const Stage = struct {
             sig = sig[1..];
         }
         try s.told.append(g, '\n');
-        if (m.kind == .call) try s.app_(m);
-    }
-    /// What the pretend apps in the background answer.
-    fn app_(s: *Stage, m: *const wire.Message) !void {
-        if (!m.wantsReply()) return;
-        const f = &s.fake;
-        if (eql(u8, m.member, "GetAll")) {
-            if (std.mem.endsWith(u8, m.path, "/dead")) return;
-            var r = m.body();
-            const which = try r.string();
-            if (std.mem.endsWith(u8, m.path, "/old") != std.mem.startsWith(u8, which, "org.freedesktop")) return f.failFrom(m.destination, m, "org.freedesktop.DBus.Error.InvalidArgs", "not that one");
-            var w = f.replyFrom(m.destination, m, "a{sv}");
-            const a = w.beginArray(8);
-            w.entry("Id", "s", @as([]const u8, if (eql(u8, m.destination, ":1.30")) "slack" else "pretend"));
-            w.entry("Title", "s", @as([]const u8, "A pretend app"));
-            w.entry("Status", "s", @as([]const u8, "Active"));
-            w.entry("ItemIsMenu", "b", false);
-            w.entry("Menu", "o", @as([]const u8, "/pretend/menu"));
-            w.beginStruct();
-            w.string("IconPixmap");
-            w.variant("a(iiay)");
-            const list = w.beginArray(8);
-            for ([_]i32{ 16, 24, 48 }) |side| {
-                w.beginStruct();
-                w.int32(side);
-                w.int32(side);
-                const bytes = w.beginArray(1);
-                for (0..@intCast(side * side)) |_| w.raw(&.{ 255, @intCast(side), 20, 30 });
-                w.endArray(bytes);
-            }
-            w.endArray(list);
-            w.endArray(a);
-            return f.send(&w);
+        if (m.wantsReply()) {
+            var w = s.fake.replyFrom(m.destination, m, "");
+            s.fake.send(&w);
         }
-        if (eql(u8, m.member, "GetLayout")) {
-            var w = f.replyFrom(m.destination, m, "u(ia{sv}av)");
-            w.uint32(1);
-            const F = struct {
-                fn one(q: *wire.Writer) void {
-                    tray_menu.put(q, 1, &.{.{ "label", .{ .s = "_Show" } }}, &.{});
-                }
-                fn two(q: *wire.Writer) void {
-                    tray_menu.put(q, 2, &.{ .{ "label", .{ .s = "More" } }, .{ "children-display", .{ .s = "submenu" } } }, &.{three});
-                }
-                fn three(q: *wire.Writer) void {
-                    tray_menu.put(q, 3, &.{.{ "label", .{ .s = "Deep" } }}, &.{});
-                }
-            };
-            tray_menu.put(&w, 0, &.{}, &.{ F.one, F.two });
-            return f.send(&w);
-        }
-        if (eql(u8, m.member, "Activate") and eql(u8, m.destination, ":1.31")) return f.failFrom(m.destination, m, "org.freedesktop.DBus.Error.UnknownMethod", "none");
-        if (eql(u8, m.member, "AboutToShow")) {
-            var w = f.replyFrom(m.destination, m, "b");
-            w.boolean(false);
-            return f.send(&w);
-        }
-        var w = f.replyFrom(m.destination, m, "");
-        f.send(&w);
     }
     fn expect(s: *Stage, words: []const u8) !void {
         try t.expectEqualStrings(words, s.told.items);
@@ -719,8 +662,8 @@ test "random bytes in a message of the right kind" {
     for (0..1500) |i| {
         // A good message with a few bytes changed. The library may refuse it, we may, but nothing breaks.
         var serial: u32 = 0;
-        const which = i % 3;
-        var w = if (which == 0) s.fake.callFrom(":1.20", bus_mod.path, bus_mod.name, "Notify", "susssasa{sv}i", &serial) else if (which == 1) s.fake.callFrom(":1.20", tray_bus.watcher_path, tray_bus.watcher_name, "RegisterStatusNotifierItem", "s", &serial) else s.fake.callFrom(":1.20", portal.path, "org.freedesktop.impl.portal.Notification", "AddNotification", "ssa{sv}", &serial);
+        const which = i % 2;
+        var w = if (which == 0) s.fake.callFrom(":1.20", bus_mod.path, bus_mod.name, "Notify", "susssasa{sv}i", &serial) else s.fake.callFrom(":1.20", portal.path, "org.freedesktop.impl.portal.Notification", "AddNotification", "ssa{sv}", &serial);
         const start = w.len;
         if (which == 0) {
             w.string("Pretend");
@@ -733,18 +676,16 @@ test "random bytes in a message of the right kind" {
             w.string("Open");
             w.endArray(a);
         }
-        if (which == 1) w.string("/some/path") else {
-            if (which == 2) {
-                w.string("slack");
-                w.string("id");
-            }
-            const h = w.beginArray(8);
-            w.entry("urgency", "y", @as(u8, 1));
-            w.entry("title", "s", @as([]const u8, "words"));
-            w.entry("image-path", "s", @as([]const u8, "x"));
-            w.endArray(h);
-            if (which == 0) w.int32(-1);
+        if (which == 1) {
+            w.string("slack");
+            w.string("id");
         }
+        const h = w.beginArray(8);
+        w.entry("urgency", "y", @as(u8, 1));
+        w.entry("title", "s", @as([]const u8, "words"));
+        w.entry("image-path", "s", @as([]const u8, "x"));
+        w.endArray(h);
+        if (which == 0) w.int32(-1);
         for (0..r.uintLessThan(usize, 4)) |_| w.buf[start + r.uintLessThan(usize, w.len - start)] = r.int(u8);
         // The whole of it is checked when it is read; a broken one ends the connection. So only those that
         // are whole are sent.
@@ -759,115 +700,6 @@ test "random bytes in a message of the right kind" {
     s.draws = 1;
     try s.turn();
     s.told.clearRetainingCapacity();
-}
-
-test "background apps: coming, their click, their menu, going" {
-    const s = try Stage.init(.{ .panel = .{ .side = .bottom }, .tray = .{ .keep = &.{"slack"} } });
-    defer s.deinit();
-    const p = &s.p;
-    const tray = &s.app.tray;
-    const watcher = struct {
-        fn register(q: *Stage, from: []const u8, what: []const u8) !void {
-            _ = try q.call(from, tray_bus.watcher_path, tray_bus.watcher_name, "RegisterStatusNotifierItem", "s", .{what});
-        }
-    };
-    var m = try s.call(":1.30", tray_bus.watcher_path, "org.freedesktop.DBus.Properties", "Get", "ss", .{ @as([]const u8, tray_bus.watcher_name), @as([]const u8, "IsStatusNotifierHostRegistered") });
-    var r = m.body();
-    try t.expectEqualStrings("b", try r.variant());
-    try t.expect(try r.boolean());
-    // By its own name, by a path, by a name on the bus; and twice is once.
-    try watcher.register(s, ":1.30", ":1.30");
-    try watcher.register(s, ":1.30", ":1.30");
-    try watcher.register(s, ":1.31", "/pretend/item");
-    s.fake.setOwner("org.kde.StatusNotifierItem-12-1", ":1.32");
-    try watcher.register(s, ":1.99", "org.kde.StatusNotifierItem-12-1");
-    // Only under its other name.
-    try watcher.register(s, ":1.33", "/pretend/old");
-    try t.expectEqual(4, tray.items.items.len);
-    try t.expectEqualStrings("slack", tray.items.items[0].app.slice());
-    try t.expect(tray.items.items[0].facts.?.usual.image != null);
-    try t.expectEqualStrings(":1.32", tray.items.items[2].owner.slice());
-    try t.expect(tray.items.items[3].facts != null);
-    try t.expectEqual(1, tray.count(&s.app, true));
-    try t.expectEqual(3, tray.count(&s.app, false));
-    s.told.clearRetainingCapacity();
-    // Left, middle, and the wheel.
-    const slack = try p.whereN(.bar, "kept", tray.items.items[0].number);
-    const middle: i32 = @intFromFloat(@round(s.app.bar.middleOfTray(&s.app, tray.items.items[0].number)));
-    try s.click(slack);
-    var buf: [200]u8 = undefined;
-    try s.expect(try std.fmt.bufPrint(&buf, ":1.30 Activate {d} 1080\n", .{middle}));
-    @import("hands.zig").middle(&s.app, .bar, slack[0], 10);
-    try s.turn();
-    try s.expect(try std.fmt.bufPrint(&buf, ":1.30 SecondaryActivate {d} 1080\n", .{@as(i32, @intFromFloat(@round(slack[0])))}));
-    try p.wheel(slack[0], slack[1], -1);
-    try s.turn();
-    try s.expect(":1.30 Scroll 120 vertical\n");
-    // Its menu, one row deep and back, then a row.
-    try p.secondary(slack[0], slack[1]);
-    try s.turn();
-    try t.expect(s.app.menu != null and tray.menu != null);
-    s.told.clearRetainingCapacity();
-    try s.click(try p.whereN(.menu, "item", 1));
-    try s.expect(":1.30 Event /pretend/menu 2 opened\n:1.30 AboutToShow /pretend/menu 2\n");
-    try t.expect(tray.menu.?.deep == 1 and s.app.menu != null);
-    try p.key(.escape);
-    try t.expect(tray.menu.?.deep == 0 and s.app.menu != null);
-    try s.click(try p.whereN(.menu, "item", 1));
-    s.told.clearRetainingCapacity();
-    try s.click(try p.whereN(.menu, "item", 1));
-    try s.expect(":1.30 Event /pretend/menu 3 clicked\n:1.30 Event /pretend/menu 0 closed\n");
-    try t.expect(s.app.menu == null and tray.menu == null);
-    // Behind the arrow; one that knows no click opens its menu.
-    try s.click(try p.where(.bar, "more"));
-    try p.wait(100);
-    try s.click(try p.whereN(.pop, "background", tray.items.items[1].number));
-    try t.expect(s.app.menu != null and s.app.menu.?.tray == tray.items.items[1].number);
-    // It ends while its menu is open.
-    try s.leaves(":1.31");
-    try t.expect(s.app.menu == null and tray.menu == null and tray.items.items.len == 3);
-    try s.leaves("org.kde.StatusNotifierItem-12-1");
-    try s.leaves(":1.33");
-    try p.wait(200);
-    try t.expect(tray.items.items.len == 1 and s.app.open == .none);
-    try t.expect(std.meta.isError(p.sheets.get(.bar).?.h.handle("more")));
-    // One that never says anything is never seen, and too many are too many.
-    for (0..60) |i| {
-        var b: [40]u8 = undefined;
-        var c: [20]u8 = undefined;
-        try watcher.register(s, try std.fmt.bufPrint(&c, ":1.{d}", .{100 + i / 12}), try std.fmt.bufPrint(&b, "/pretend/{d}/dead", .{i}));
-    }
-    try t.expect(tray.items.items.len <= 32 and tray.count(&s.app, false) == 0);
-}
-
-test "apps in the background are there again after a restart" {
-    const dirs = zui.os.private_file.testing_dir;
-    const dir = try dirs.make("ryo-items");
-    defer dirs.removeTree(dir.slice()) catch {};
-    var b: [4200]u8 = undefined;
-    const run = try std.fmt.bufPrintSentinel(&b, "XDG_RUNTIME_DIR={s}", .{dir.slice()}, 0);
-    const block = [_:null]?[*:0]const u8{run.ptr};
-    const s = try Stage.init(.{});
-    defer s.deinit();
-    s.app.env = .{ .block = &block };
-    const tray = &s.app.tray;
-    _ = try s.call(":1.30", tray_bus.watcher_path, tray_bus.watcher_name, "RegisterStatusNotifierItem", "s", .{@as([]const u8, ":1.30")});
-    _ = try s.call(":1.31", tray_bus.watcher_path, tray_bus.watcher_name, "RegisterStatusNotifierItem", "s", .{@as([]const u8, "/pretend/item")});
-    const guid = s.bus.guid.slice();
-    try t.expect(guid.len > 0 and tray.items.items.len == 2);
-    file.step(&s.app, guid, false);
-    // As after the bus let go of us: nobody tells us again who is there.
-    s.bus.tray.end(&s.bus);
-    file.step(&s.app, guid, true);
-    try t.expectEqual(0, tray.items.items.len);
-    s.bus.tray.named(&s.bus, .primary_owner);
-    try s.turn();
-    try t.expect(tray.items.items.len == 2 and tray.items.items[1].facts != null);
-    try t.expectEqualStrings(":1.31/pretend/item", try std.fmt.bufPrint(b[4000..], "{s}{s}", .{ tray.items.items[1].owner.slice(), tray.items.items[1].path.slice() }));
-    // On another bus the same names are others.
-    var arena: std.heap.ArenaAllocator = .init(t.allocator);
-    defer arena.deinit();
-    try t.expectEqual(0, file.itemsOn(&s.app, arena.allocator(), "another").len);
 }
 
 test "the list is there again after a restart" {

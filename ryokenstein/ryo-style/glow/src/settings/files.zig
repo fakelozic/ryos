@@ -273,12 +273,19 @@ pub const Starts = struct {
 
 // ── what the others wrote down ───────────────────────────────────────────────────────────────
 
-/// The apps the panel has heard of: with a message, or with a place among the background apps.
+/// The apps that were heard of: by the panel with a message, by the part `tray` in the background.
 pub const Heard = struct { notify: []const []const u8 = &.{}, tray: []const []const u8 = &.{} };
 
 pub fn heard(a: Allocator, env: sys.Environ) Heard {
-    const p = state(env, "heard.zon") orelse return .{};
-    return zon(Heard, a, read(a, p.slice()) orelse return .{}) orelse .{};
+    var all: Heard = .{};
+    if (state(env, "heard.zon")) |p| if (read(a, p.slice())) |text| {
+        all = zon(Heard, a, text) orelse .{};
+    };
+    // Before that was a part of its own, the panel kept them too.
+    if (state(env, "tray.zon")) |p| if (read(a, p.slice())) |text| {
+        if (zon(struct { heard: []const []const u8 = &.{} }, a, text)) |h| all.tray = h.heard;
+    };
+    return all;
 }
 
 /// So many windows have a place that is remembered.
@@ -531,8 +538,11 @@ test "what the panel and the window program wrote down" {
     try t_.expectEqual(2, places(t_.allocator, env));
     try t_.expect(forgetPlaces(env));
     try t_.expectEqual(0, places(t_.allocator, env));
+    try put(dir.slice(), "ryo/tray.zon", ".{ .heard = .{ \"slack\", \"steam\" } }");
+    try t_.expectEqual(2, heard(a, env).tray.len);
     try put(dir.slice(), "ryo/heard.zon", "nonsense");
     try t_.expectEqual(0, heard(a, env).notify.len);
+    try t_.expectEqualStrings("slack", heard(a, env).tray[0]);
 }
 
 test "time zones and keyboards of this PC" {

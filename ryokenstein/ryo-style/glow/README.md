@@ -14,10 +14,10 @@ happens; a ryo-style shows it. This one is called Glow. `ryo-panel` and `ryo-set
 | `look.zig`, `kit.zig`, `signs.zig` | the colours and sizes; buttons, sliders and lists; the small signs |
 | `bar.zig`, `launcher.zig`, `menu.zig`, `hold.zig`, `hands.zig` | the panel; the apps; right-click menus; dragging; the mouse |
 | `question.zig`, `end.zig` | every question, also those of Settings; restart, shut down and log out |
-| `apps.zig`, `icons.zig`, `icon_theme.zig`, `png.zig` | the installed apps, their icons and starting them |
 | `memory.zig`, `stats.zig`, `gpu.zig` | memory, processor and graphics card |
 | `clock.zig` | the clock and the calendar |
 | `sound.zig` | sound and microphone; asks the part [`sound`](../../ryo-cage/parts/README.md) |
+| `tray.zig` | apps in the background, on the panel or behind its arrow, and their menus; asks the part [`tray`](../../ryo-cage/parts/README.md) |
 | `net.zig`, `internet.zig`, `job.zig` | the connection, its speed, DNS and Wi-Fi (through NetworkManager's `nmcli`); running other programs |
 | `admin.zig`, `scopes.zig` | opening an app with sudo; one group per app for systemd |
 | `clip.zig`, `clip_view.zig` | the clipboard history: its list and what may be in it; drawing it |
@@ -25,9 +25,11 @@ happens; a ryo-style shows it. This one is called Glow. `ryo-panel` and `ryo-set
 | `clip_file.zig`, `clip_picture.zig` | the files in `~/.local/state/ryo/clipboard`, for this account only; the small picture of a large one |
 | `notify.zig`, `notify_view.zig` | messages from apps: which are shown, which are kept; drawing them |
 | `shot.zig`, `shot_view.zig` | pictures of the screen: onto the clipboard, into `Pictures/Screenshots`, and the message; the bar on the frozen screen |
-| `shot_png.zig` | writes such a picture as a PNG, with several threads |
 | `fonts.zig`, `outside.zig` | the chosen fonts for our own words; the same choice for programs that aren't ours |
 | `desk.zig`, `prefs.zig` | talks to ryo-cage; the settings in `~/.config/ryo/settings.zon` |
+
+Which apps are installed, how they are started, finding their icons, and writing a picture as a PNG are
+[parts of ryo-cage](../../ryo-cage/parts/README.md): `apps` and `pictures`.
 
 Settings is `settings.zig` (its window and all it hears) and the folder `settings/`:
 
@@ -38,7 +40,7 @@ Settings is `settings.zig` (its window and all it hears) and the folder `setting
 | `view.zig`, `parts.zig`, `pal.zig`, `fonts.zig` | drawing it: the pages, the controls, the colours, the fonts |
 | `hands.zig` | keys and the wheel |
 | `book.zig` | the window with all wallpapers: `ryo-settings walls`, a second one of the same program |
-| `walls.zig`, `pictures.zig` | the wallpapers: painted ones, the photos that come with RyOS, and the person's own |
+| `pictures.zig` | the wallpapers: painted ones (the part `walls`), the photos that come with RyOS, and the person's own |
 | `families.zig` | the fonts there are to choose from |
 | `files.zig` | default apps, what starts at login, time zones, keyboards, what the panel and ryo-cage wrote down |
 | `awake.zig` | apps that keep the screen on or the computer awake and say so over D-Bus (browsers, games, Flatpaks) |

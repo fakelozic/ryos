@@ -101,7 +101,7 @@ One thread, one loop. A turn is: read what the apps ask, do it, draw what change
 | `shortcuts.zig`, `arrange.zig` | which keys are ours; halves, quarters, edges that hold |
 | `scene.zig` | everything on the screen in its order, and how it moves |
 | `trim.zig` | draws title bars, shadows and the Alt+Tab panel |
-| `wallpaper.zig`, `walls.zig`, `png.zig` | the desktop behind it all: our paintings (the same file as in Settings), or a person's own picture |
+| `wallpaper.zig` | the desktop behind it all: our paintings (`parts/walls`, the same as in Settings), or a person's own picture (`parts/pictures`) |
 | `style.zig` | reads the look from its file |
 | `choices.zig`, `wishes.zig`, `file.zig`, `clock.zig` | what a person chose, over the look; both files read again when they change; dark and light by the hour |
 | `places.zig` | where the windows of each app were |
@@ -193,6 +193,7 @@ Which one an app uses: `XDG_SESSION_TYPE=wayland` is set, so those that can do b
     zig build test                                  # all; Mesa's driver draws, with the processor
     zig build test -Doptimize=safe -Dfuzz-rounds=8000 -Dseed=1   # many more random apps
     scripts/mutate.sh                               # breaks the code on purpose; every line must say "caught"
+    scripts/mutate-parts.sh                         # the same for the parts
     scripts/reach.sh                                # which requests the random test reaches
     zig build test -Dcard=/dev/dri/renderD128       # the same with the real card and its own driver; run both, they are strict about different things
     CARD=/dev/dri/renderD128 scripts/mutate.sh =    # the broken lines that only a real card notices

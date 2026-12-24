@@ -7,6 +7,7 @@ const sys = zui.os.sys;
 
 const parts = [_]start.Part{
     .{ .name = "sound" },
+    .{ .name = "tray" },
 };
 
 pub fn main(init: std.process.Init.Minimal) u8 {

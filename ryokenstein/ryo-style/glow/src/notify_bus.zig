@@ -1,5 +1,5 @@
 //! The session bus: here apps leave their messages (`org.freedesktop.Notifications`, and the portal's for
-//! Flatpaks) and show themselves while they are in the background (tray_bus.zig). One connection does all.
+//! Flatpaks). One connection does all.
 //!
 //! Anybody may send anything, as fast as they like. So nothing here waits for anybody; one turn takes a few
 //! thousandths of a second at most; who sends too much is told so; and what is asked twice is answered once.
@@ -13,7 +13,6 @@ const pictures = @import("pictures").named;
 const who = @import("apps").who;
 const portal = @import("notify_portal.zig");
 const looks = @import("looks_portal.zig");
-const tray_bus = @import("tray_bus.zig");
 const awake = @import("awake.zig");
 const Tickets = @import("notify_ticket.zig").Tickets;
 const app_mod = @import("app.zig");
@@ -50,13 +49,12 @@ const most_senders = 48;
 
 pub const Tag = union(enum) {
     /// Whether a name is ours.
-    name: enum { notify, portal, watcher, screen, power },
+    name: enum { notify, portal, screen, power },
     guid,
     /// Which process sent draft number …
     process: u32,
     /// Whether the sender of a job is still there.
     alive: u32,
-    tray: tray_bus.Tag,
 };
 
 /// Somebody who sent something: how much more they may send now, and which app they are.
@@ -119,13 +117,11 @@ pub const Bus = struct {
     looked: ?looks.Look = null,
     /// The window that comes to the front, unless the app does that itself.
     raise: ?struct { app: Name, at: u64, was: u32 } = null,
-    tray: tray_bus.Host = .{},
     awake: awake.Awake = .{},
     server: dbus.Server = undefined,
-    objects: [6]*const dbus.Object = undefined,
+    objects: [5]*const dbus.Object = undefined,
     mine: dbus.Object = undefined,
     ours: dbus.Object = undefined,
-    watcher: dbus.Object = undefined,
     screens: [2]dbus.Object = undefined,
     power: dbus.Object = undefined,
     /// More waits than one turn takes.
@@ -137,10 +133,9 @@ pub const Bus = struct {
         s.* = .{ .gpa = gpa, .env = env };
         s.mine = .{ .path = path, .interfaces = &.{&messages}, .ctx = s };
         s.ours = .{ .path = portal.path, .interfaces = &.{ &portal.interface, &looks.interface, &awake.for_portal }, .ctx = s };
-        s.watcher = .{ .path = tray_bus.watcher_path, .interfaces = &.{&tray_bus.watcher}, .ctx = s };
         for (&s.screens, awake.screen_paths) |*o, at| o.* = .{ .path = at, .interfaces = &.{&awake.screen}, .ctx = s };
         s.power = .{ .path = awake.power_path, .interfaces = &.{&awake.power}, .ctx = s };
-        s.objects = .{ &s.mine, &s.ours, &s.watcher, &s.screens[0], &s.screens[1], &s.power };
+        s.objects = .{ &s.mine, &s.ours, &s.screens[0], &s.screens[1], &s.power };
         s.server = .{ .objects = &s.objects };
     }
 
@@ -149,7 +144,6 @@ pub const Bus = struct {
         for (s.jobs.items) |j| s.free(j);
         s.drafts.deinit(s.gpa);
         s.jobs.deinit(s.gpa);
-        s.tray.deinit(s.gpa);
         s.awake.deinit(s.gpa);
         if (s.works) s.conn.close();
         s.empty();
@@ -203,13 +197,12 @@ pub const Bus = struct {
     pub fn begin(s: *Bus) void {
         const c = &s.conn;
         _ = s.pending.expectFromBus(c.call(bus.bus_name, bus.bus_path, bus.bus_name, "GetId", "", .{}), .guid);
-        // Who leaves is known at once: their icon goes, and their wish for quiet.
+        // Who leaves is known at once: their wish for quiet goes with them.
         _ = bus.addMatch(c, .{ .sender = bus.bus_name, .interface = bus.bus_name, .member = "NameOwnerChanged" });
         _ = s.pending.expectFromBus(bus.requestName(c, name, bus.name_flags.allow_replacement), .{ .name = .notify });
         _ = s.pending.expectFromBus(bus.requestName(c, portal.name, 0), .{ .name = .portal });
         _ = s.pending.expectFromBus(bus.requestName(c, awake.screen_name, 0), .{ .name = .screen });
         _ = s.pending.expectFromBus(bus.requestName(c, awake.power_name, 0), .{ .name = .power });
-        s.tray.begin(s);
     }
 
     fn end(s: *Bus, now: u64) void {
@@ -224,7 +217,6 @@ pub const Bus = struct {
         s.app.notes.hushes.clearRetainingCapacity();
         s.app.notes.out.clearRetainingCapacity();
         s.awake.clear(s.gpa);
-        s.tray.end(s);
         s.empty();
         s.later(now);
     }
@@ -284,9 +276,8 @@ pub const Bus = struct {
             if (c.new.len == 0) {
                 if (c.name.len > 0 and c.name[0] == ':') s.left(c.name);
             }
-            return s.tray.owner(s, &c);
+            return;
         }
-        if (m.kind == .signal) return s.tray.signal(s, m);
         const tag = s.pending.take(m) orelse return;
         s.answered(m, tag);
     }
@@ -295,7 +286,6 @@ pub const Bus = struct {
         const good = m.kind == .reply;
         switch (tag) {
             .name => |n| if (bus.requestNameReply(m)) |r| {
-                if (n == .watcher) return s.tray.named(s, r);
                 if (!r.owned() and n == .notify and !s.quiet_log) std.debug.print("ryo-panel: another program shows the messages of apps; this one waits for its turn\n", .{});
             },
             .guid => if (good and eql(u8, m.signature, "s")) {
@@ -331,7 +321,6 @@ pub const Bus = struct {
                 j.alive = there;
                 return;
             },
-            .tray => |t| s.tray.answered(s, m, t),
         }
     }
 
@@ -342,7 +331,6 @@ pub const Bus = struct {
         };
         s.app.notes.unhush(s.app, null, unique);
         s.awake.left(s, unique);
-        s.tray.left(s, unique);
     }
 
     pub fn nextNumber(s: *Bus) u32 {
@@ -662,7 +650,6 @@ pub const Bus = struct {
         } else {
             next = @min(next orelse r.at, r.at);
         };
-        if (s.tray.due(s)) |at| next = @min(next orelse at, at);
         return next;
     }
 

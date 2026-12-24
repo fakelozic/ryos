@@ -4,7 +4,7 @@ ryo-cage is the machinery of Ryokenstein: the compositor ([`../src`](../src)), a
 that does one job and knows nothing of how the desktop looks. The shell ([ryo-style](../../ryo-style/glow/README.md)) draws,
 and asks the parts. Another shell can take its place and ask the same parts.
 
-    ryo-cage ── starts ──> ryo-start ── starts, when asked for ──> ryo-sound, …
+    ryo-cage ── starts ──> ryo-start ── starts, when asked for ──> ryo-sound, ryo-tray, …
                                                                       ▲
     ryo-panel, ryo-settings, ryo-ask ── lines of text over a socket ──┘
 
@@ -17,7 +17,9 @@ and asks the parts. Another shell can take its place and ask the same parts.
 | [`pictures`](pictures) | Finding, reading and writing pictures, without showing them. | none |
 | [`walls`](walls) | The wallpapers that are ours, painted. | none |
 | [`markup`](markup) | The words apps send: read with their marks, or made plain. | none |
+| [`bus`](bus) | A line to the session bus that comes back when it broke, and says who asks too much. | none |
 | [`sound`](sound) | How loud everything is, through which device, and what is playing. | `ryo-sound` |
+| [`tray`](tray) | Which apps go on in the background, their icons and their menus. | `ryo-tray` |
 
 ## How they fit together
 

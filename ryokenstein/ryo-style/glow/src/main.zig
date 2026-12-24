@@ -21,6 +21,7 @@ const Agent = @import("polkit.zig").Agent;
 const Scopes = @import("scopes.zig").Scopes;
 const net = @import("net.zig");
 const sound = @import("sound");
+const tray = @import("tray");
 const Bus = @import("notify_bus.zig").Bus;
 const Tickets = @import("notify_ticket.zig").Tickets;
 const notify_file = @import("notify_file.zig");
@@ -64,7 +65,8 @@ const Main = struct {
     messages: *Bus,
     tickets: *Tickets,
     slots: struct { store: ?usize = null, apps: ?usize = null, icons: ?usize = null, clipboard: usize = 0, stats: usize = 0, admin: ?usize = null, agent: [2]?usize = .{ null, null }, bus: ?usize = null, net: ?usize = null, ping: ?usize = null, messages: ?usize = null, helpers: ?usize = null, end: ?usize = null } = .{},
-    /// The threads for pictures and for the clipboard, in one place: the loop has only so many. -1: none.
+    /// The threads for pictures and for the clipboard, and the parts, in one place: the loop has only so many.
+    /// -1: none.
     helpers: sys.fd_t = -1,
     pictures: bool = false,
     /// Where the kernel says that the connection changed, or -1.
@@ -261,6 +263,8 @@ const Main = struct {
             if (app.sound.take(now)) app.stir();
             loop.wakeAt(l.deadline());
         }
+        app.tray.take(app);
+        loop.wakeAt(app.tray.deadline());
         m.connected(loop, now);
         if (came(loop, m.slots.store) and app.store.again()) m.chosen();
         if (came(loop, m.slots.apps) and app.apps.stirred()) m.apps_at = now + 300 * std.time.ns_per_ms;
@@ -317,6 +321,7 @@ const Main = struct {
         if (app.version != before) loop.wakeAt(now);
         // What was pressed goes out now.
         if (m.messages.due()) |at| loop.wakeAt(at);
+        loop.wakeAt(app.tray.due(app));
         if (m.messages.works) m.messages.conn.flush() catch {};
         for (std.enums.values(Kind)) |k| if (view_mod.deckOf(k)) |i| if (m.sheets.get(k)) |s| try s.keys(app.notes.typing == i);
         // Its thread begins with the first picture.
@@ -508,6 +513,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var scopes: Scopes = .init(gpa, env);
     defer scopes.deinit();
     var tickets: Tickets = .{ .display = &display, .seat = &seat };
+    var behind: tray.Client = try .init(gpa, env, "tray");
+    defer behind.deinit();
+    app.tray.line = &behind;
+    app.tray.tickets = &tickets;
     var arena: std.heap.ArenaAllocator = .init(gpa);
     const before = notify_file.load(&app, arena.allocator());
     var messages: Bus = undefined;
@@ -568,7 +577,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         app.clip.start(clip_file.folderOf(env), line) catch {};
         if (app.clip.work) |w| try m.hear(w.done.fd);
     }
-    _ = try loop.add(loud.fd, POLL.IN);
+    for ([_]sys.fd_t{ loud.fd, behind.fd }) |fd| try m.hear(fd);
     if (end) |fd| m.slots.end = try loop.add(fd, POLL.IN);
     // Not again when only the panel had to be started anew.
     if (std.mem.eql(u8, env.get("RYO_JUST_BEGAN") orelse "", "1")) _ = @import("apps").begin(gpa, env, &app);
@@ -605,9 +614,8 @@ test {
     _ = @import("clip_view.zig");
     _ = @import("shot.zig");
     _ = @import("shot_view.zig");
-    _ = @import("tray_menu.zig");
     _ = @import("tray.zig");
-    _ = @import("tray_bus.zig");
+    _ = @import("tray_tests.zig");
     _ = @import("awake.zig");
     _ = @import("signs.zig");
     _ = @import("look.zig");

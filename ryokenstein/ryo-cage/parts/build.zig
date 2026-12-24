@@ -20,7 +20,9 @@ const parts = [_]Part{
     .{ .name = "pictures", .program = false },
     .{ .name = "walls", .program = false },
     .{ .name = "markup", .program = false },
+    .{ .name = "bus", .program = false },
     .{ .name = "sound", .uses = &.{"line"} },
+    .{ .name = "tray", .uses = &.{ "line", "bus", "apps", "pictures", "markup" } },
     .{ .name = "start", .uses = &.{"line"} },
     .{ .name = "ask", .uses = &.{ "line", "start" } },
 };

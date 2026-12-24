@@ -133,7 +133,7 @@ pub const Bar = struct {
         const d = Dim.of(app);
         var x = b.kept + d.step / 2 - 1;
         for (app.tray.items.items) |i| if (tray.Tray.kept(app, i)) {
-            if (i.number == number) return x;
+            if (i.is.number == number) return x;
             x += d.step;
         };
         return b.more;
@@ -401,11 +401,11 @@ fn right(ui: *Ui, app: *App, wide: f32) void {
         for (app.tray.items.items) |i| {
             if (!tray.Tray.kept(app, i)) continue;
             const r: Rect = d.sign(at);
-            const h = kit.pressN(ui, "kept", i.number, .{ .x = r.x, .y = 0, .w = d.step, .h = d.high });
-            kit.elementN(ui, "kept", i.number);
+            const h = kit.pressN(ui, "kept", i.is.number, .{ .x = r.x, .y = 0, .w = d.step, .h = d.high });
+            kit.elementN(ui, "kept", i.is.number);
             if (h.over) kit.plate(ui, r, p.over);
             tray.draw(ui, app, i, at + half, mid, d.tray);
-            if (i.facts.?.status == .attention or app.notes.unreadOf(i.app.slice()) > 0) dot(ui, app, at);
+            if (i.is.status == .attention or app.notes.unreadOf(i.is.app) > 0) dot(ui, app, at);
             if (h.hit) {
                 tray.press(app, i, at + half, null);
                 return ui.refresh();

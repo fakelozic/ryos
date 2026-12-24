@@ -17,7 +17,7 @@ const Known = @import("apps").App;
 const Note = @import("notify.zig").Note;
 const words_mod = @import("markup");
 const tray_mod = @import("tray.zig");
-const tray_menu = @import("tray_menu.zig");
+const tray_part = @import("tray");
 const clip_tests = @import("clip_tests.zig");
 const clip_picture = @import("clip_picture.zig");
 const clip_file = @import("clip_file.zig");
@@ -263,7 +263,7 @@ pub const Play = struct {
         _ = p.app.notes.step(p.app);
         _ = p.app.dock.step(p.app);
         _ = p.app.asking();
-        p.app.tray.tidy(p.app);
+        _ = p.app.tray.due(p.app);
         for (0..12) |_| {
             try p.arrange();
             var any = false;
@@ -585,15 +585,17 @@ fn bellNone(p: *Play) !void {
 
 // ── apps in the background ───────────────────────────────────────────────────────────────────
 
-fn item(p: *Play, id: []const u8, picture: []const u8, status: tray_mod.Status, only_menu: bool) !void {
+/// The part tells them all anew: one more, or all but one.
+fn told(p: *Play, more: ?tray_part.Item, less: u32) !void {
     const s = &p.app.tray;
-    const i = try s.gpa.create(tray_mod.Item);
+    for (s.items.items) |i| if (i.is.number != less) try s.hear(p.app, &.{ .item = i.is });
+    if (more) |m| try s.hear(p.app, &.{ .item = m });
+    try s.hear(p.app, &.{ .done = {} });
+}
+fn item(p: *Play, id: []const u8, picture: []const u8, status: tray_mod.Status, only_menu: bool) !void {
     var number: u32 = 1;
-    while (s.find(number) != null) number += 1;
-    i.* = .{ .number = number, .owner = .of(":1.7"), .path = .of("/StatusNotifierItem"), .app = .of(id), .known = p.app.apps.find(id) != null };
-    i.facts = .{ .arena = .init(s.gpa), .id = id, .usual = .{ .name = picture }, .status = status, .menu = "/Menu", .only_menu = only_menu };
-    try s.items.append(s.gpa, i);
-    p.app.stir();
+    while (p.app.tray.find(number) != null) number += 1;
+    try told(p, .{ .number = number, .app = id, .known = p.app.apps.find(id) != null, .title = id, .icon = picture, .status = status, .menu = true, .only_menu = only_menu }, 0);
 }
 fn background(p: *Play) !void {
     var next = p.app.choices().*;
@@ -613,29 +615,25 @@ fn moreSeen(p: *Play) !void {
     try p.move(c[0], c[1]);
     try p.wait(200);
 }
-fn rowsFor(p: *Play) !tray_menu.Rows {
-    var rows: tray_menu.Rows = .{ .arena = .init(p.gpa) };
-    errdefer rows.deinit();
-    rows.list = try rows.arena.allocator().dupe(tray_menu.Row, &.{
+/// Its menu comes.
+fn rowsOf(p: *Play, number: u32) !void {
+    for ([_]tray_mod.Row{
         .{ .id = 1, .parent = 0, .words = "Show Slack" },
         .{ .id = 2, .parent = 0, .words = "Pause notifications", .sub = true },
         .{ .id = 21, .parent = 2, .words = "For 30 minutes" },
         .{ .id = 22, .parent = 2, .words = "Until tomorrow", .mark = .on },
         .{ .id = 23, .parent = 2, .words = "Other", .off = true },
-        .{ .id = 3, .parent = 0, .separator = true },
-        .{ .id = 4, .parent = 0, .words = "Start with the PC", .mark = .on },
+        .{ .id = 4, .parent = 0, .words = "Start with the PC", .mark = .on, .line = true },
         .{ .id = 5, .parent = 0, .words = "Updates", .off = true },
-        .{ .id = 6, .parent = 0, .separator = true },
-        .{ .id = 7, .parent = 0, .words = "Quit" },
-    });
-    return rows;
+        .{ .id = 7, .parent = 0, .words = "Quit", .line = true },
+    }) |r| try p.app.tray.hear(p.app, &.{ .row = r });
+    try p.app.tray.hear(p.app, &.{ .menu = .{ .item = number } });
 }
 fn trayMenu(p: *Play) !void {
     try background(p);
     const c = try p.whereN(.bar, "kept", 1);
     try p.secondary(c[0], c[1]);
-    p.app.tray.show(p.app, 1, try rowsFor(p));
-    p.app.menuOfTray(p.app.tray.find(1).?, c[0], null);
+    try rowsOf(p, 1);
     try p.frame();
     const d = try p.whereN(.menu, "item", 0);
     try p.move(d[0], d[1]);
@@ -2142,9 +2140,9 @@ test "anything in any order" {
                     const some: ?*tray_mod.Item = if (all.items.items.len > 0) all.items.items[r.uintLessThan(usize, all.items.items.len)] else null;
                     if (some == null or r.uintLessThan(u8, 3) == 0) {
                         if (all.items.items.len < 12) try item(p, installed[r.uintLessThan(usize, 4)].id, "firefox", r.enumValue(tray_mod.Status), r.boolean());
-                    } else if (r.uintLessThan(u8, 3) == 0) all.remove(&q.app, some.?) else {
-                        all.show(&q.app, some.?.number, try rowsFor(p));
-                        q.app.menuOfTray(some.?, x, null);
+                    } else if (r.uintLessThan(u8, 3) == 0) try told(p, null, some.?.is.number) else {
+                        tray_mod.menuOf(&q.app, some.?, x, null);
+                        try rowsOf(p, some.?.is.number);
                     }
                     q.app.stir();
                     try p.frame();
@@ -2157,7 +2155,6 @@ test "anything in any order" {
             }
             // The bus has told and asked what was wanted.
             q.app.notes.out.clearRetainingCapacity();
-            q.app.tray.asks.clearRetainingCapacity();
             try t.expect(q.app.notes.shown <= 3 and (q.app.menu == null or q.app.menu.?.tray == 0 or q.app.tray.menu != null));
         }
         try t.expect(q.app.pins().len <= 27);

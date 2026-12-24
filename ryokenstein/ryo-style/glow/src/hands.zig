@@ -29,7 +29,7 @@ pub fn secondary(app: *App, kind: Kind, x: f32, y: f32) void {
         .bar => {
             if (app.bar.trayAt(app, x)) |i| {
                 app.close();
-                return tray.menuOf(app, i, app.bar.middleOfTray(app, i.number), null);
+                return tray.menuOf(app, i, app.bar.middleOfTray(app, i.is.number), null);
             }
             menuOf(app, x, false);
         },
@@ -66,8 +66,10 @@ pub fn point(app: *App, kind: ?Kind, x: f32, y: f32) void {
 pub fn middle(app: *App, kind: Kind, x: f32, y: f32) void {
     if (kind != .bar and (kind != .pop or app.open != .more)) return;
     const i = tray.at(app, kind == .bar, x, y) orelse return;
-    const on = if (kind == .bar) .{ x, null } else .{ app.toScreen(x, y)[0], @as(?f32, app.toScreen(x, y)[1]) };
-    app.tray.ask(.{ .item = i.number, .what = .secondary, .x = on[0], .y = on[1] });
+    if (kind == .bar) tray.middle(app, i, x, null) else {
+        const on = app.toScreen(x, y);
+        tray.middle(app, i, on[0], on[1]);
+    }
     app.close();
 }
 
@@ -82,7 +84,7 @@ pub fn wheel(app: *App, kind: Kind, x: f32, steps: i32, far: f32) void {
             app.bar.turned -= whole;
             if (whole != 0) app.louder(@intFromFloat(std.math.clamp(whole, -100, 100)));
         } else if (tray.at(app, true, x, 0)) |i| {
-            app.tray.ask(.{ .item = i.number, .what = .{ .scroll = if (steps != 0) -steps else @intFromFloat(std.math.clamp(-far * 4, -1200, 1200)) }, .x = x });
+            app.tray.ask(.{ .scroll = .{ .item = i.is.number, .by = if (steps != 0) -steps else @intFromFloat(std.math.clamp(-far * 4, -1200, 1200)) } });
         },
         .pop => switch (app.open) {
             .launcher => {

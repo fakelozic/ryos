@@ -644,7 +644,7 @@ pub const App = struct {
 
     /// The menu of an app in the background. Without `y`: it opens at the panel.
     pub fn menuOfTray(s: *App, i: *const tray_mod.Item, x: f32, y: ?f32) void {
-        s.show(.{ .app = i.app, .x = x, .y = y, .tray = i.number });
+        s.show(.{ .app = .of(i.is.app), .x = x, .y = y, .tray = i.is.number });
     }
 
     pub fn do(s: *App, deed: Deed) void {

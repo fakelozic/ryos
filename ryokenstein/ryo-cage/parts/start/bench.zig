@@ -2,7 +2,7 @@
 //! `zig build start -Doptimize=safe`, then `zig build bench-start -Doptimize=safe`. It measures the program
 //! built into zig-out/bin (or the one named after `--`), in a runtime folder of its own.
 //!
-//! The part it starts is this program itself, linked as ryo-sound: the one name ryo-start has in its list.
+//! The part it starts is this program itself, linked as ryo-sound: a name ryo-start has in its list.
 
 const std = @import("std");
 const zui = @import("zui");

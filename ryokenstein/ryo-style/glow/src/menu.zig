@@ -44,8 +44,8 @@ fn rowOf(app: *const App, m: *const app_mod.Menu, i: usize) ?Row {
         if (i == 0) return .{ .words = o.rows.find(under).?.words, .back = true };
         k -= 1;
     }
-    const q, const line = o.rows.at(under, k) orelse return null;
-    return .{ .words = q.words, .off = q.off, .line = line or (o.deep > 0 and k == 0), .on = q.mark == .on, .more = q.sub, .picture = q.icon, .icon = q.icon_name, .id = q.id };
+    const q = o.rows.at(under, k) orelse return null;
+    return .{ .words = q.words, .off = q.off, .line = q.line or (o.deep > 0 and k == 0), .on = q.mark == .on, .more = q.sub, .picture = app.tray.image(q.points), .icon = q.icon, .id = q.id };
 }
 
 /// Words begin further in where a row has a picture, or a way back.
@@ -127,9 +127,9 @@ pub fn view(ui: *Ui, app: *App, r: Rect) void {
         if (o.deep == o.way.len) return;
         o.way[o.deep] = i.id;
         o.deep += 1;
-        app.tray.ask(.{ .item = o.item, .what = .{ .under = i.id } });
+        app.tray.ask(.{ .under = .{ .item = o.item, .row = i.id } });
     } else {
-        app.tray.ask(.{ .item = o.item, .what = .{ .row = i.id } });
+        app.tray.press(.{ .item = o.item, .what = .{ .row = i.id } });
         app.note("menu", i.words);
         app.close();
     }
