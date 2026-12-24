@@ -1,5 +1,6 @@
-//! The panel program: started with the screen, and again whenever it ends. It gets a socket of its own,
-//! and with it the right to see and move all windows (shell.zig).
+//! The programs of the desktop itself: started with the screen, and again whenever they end. The panel, over a socket
+//! of its own, and with it the right to see and move all windows (shell.zig). And the one that starts the parts
+//! (../parts): it needs no window, and knows of none.
 
 const std = @import("std");
 const zui = @import("zui");
@@ -19,6 +20,8 @@ pub const session: spawn.Var = .{ .name = "XDG_SESSION_TYPE", .value = "wayland"
 const long = 20 * std.time.ns_per_s;
 
 pub const Panel = struct {
+    /// What it is for.
+    is: enum { panel, parts } = .panel,
     path: [*:0]const u8,
     environ: sys.Environ,
     /// Where other programs find us: those it starts need it.
@@ -44,6 +47,7 @@ pub const Panel = struct {
     }
 
     fn start(q: *Panel, server: *Server, now: u64) !void {
+        if (q.is == .parts) return q.launch(now, null);
         const pair = try sys.socketPair();
         {
             errdefer sys.close(pair[1]);
@@ -51,21 +55,31 @@ pub const Panel = struct {
             c.is_panel = true;
         }
         defer sys.close(pair[1]);
+        try q.launch(now, pair[1]);
+    }
+
+    /// `line`: its own to us.
+    fn launch(q: *Panel, now: u64, line: ?sys.fd_t) !void {
         var buf: [16]u8 = undefined;
-        const own = [_]spawn.Var{
-            session,
-            .{ .name = "RYO_JUST_BEGAN", .value = if (q.first) "1" else "0" },
-            .{ .name = "WAYLAND_DISPLAY", .value = q.display },
-            .{ .name = "WAYLAND_SOCKET", .value = std.fmt.bufPrint(&buf, "{d}", .{pair[1]}) catch unreachable },
-        };
+        var own: [6]spawn.Var = undefined;
+        own[0..3].* = .{ session, .{ .name = "RYO_JUST_BEGAN", .value = if (q.first) "1" else "0" }, .{ .name = "WAYLAND_DISPLAY", .value = q.display } };
+        var n: usize = 3;
+        if (line) |fd| {
+            own[n] = .{ .name = "WAYLAND_SOCKET", .value = std.fmt.bufPrint(&buf, "{d}", .{fd}) catch unreachable };
+            n += 1;
+        }
+        if (q.older) |x| {
+            own[n..][0..2].* = .{ .{ .name = "DISPLAY", .value = x }, no_parent };
+            n += 2;
+        }
         const pid = try spawn.spawn(q.path, &.{q.path}, .{
             .environ = q.environ,
             .stdout = 1,
             .stderr = 2,
             .own_group = true,
-            .remove = &.{"DISPLAY"},
-            .set = if (q.older) |x| &(own ++ [_]spawn.Var{ .{ .name = "DISPLAY", .value = x }, no_parent }) else &own,
-            .keep = &.{pair[1]},
+            .remove = &.{ "DISPLAY", "WAYLAND_SOCKET" },
+            .set = own[0..n],
+            .keep = if (line) |fd| &.{fd} else &.{},
         });
         errdefer {
             spawn.signalGroup(pid, .KILL);
@@ -116,6 +130,13 @@ test "a panel that ends is started again, later each time" {
         try t.expect(q.running == null);
         now = q.due.?;
     }
+    // The one for the parts gets no line to the windows.
+    var parts: Panel = .{ .is = .parts, .path = bin, .environ = .empty, .display = "x" };
+    try t.expectEqual(null, parts.work(&server, now));
+    try t.expectEqual(3, server.clients.items.len);
+    var fds = [_]std.os.linux.pollfd{.{ .fd = parts.running.?.fd, .events = std.os.linux.POLL.IN, .revents = 0 }};
+    try sys.poll(&fds, 5 * std.time.ns_per_s);
+    try t.expect(parts.ended(now).?.success());
     q.path = "/nothing/here";
     try t.expect(q.work(&server, now) != null);
     try t.expect(q.due.? > now);

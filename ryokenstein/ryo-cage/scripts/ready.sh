@@ -1,15 +1,20 @@
 #!/bin/sh
-# Builds the window program, the panel and Settings, and puts them where try.sh takes them from.
+# Builds the window program, the parts, the panel and Settings, and puts them where try.sh takes them from.
 set -eu
 cd "$(dirname "$0")/.."
 glow=../ryo-style/glow
 zig build -Doptimize=safe
+(cd parts && zig build -Doptimize=safe)
 (cd "$glow" && zig build -Doptimize=safe)
-mkdir -p out/real
+mkdir -p out/real/parts
 # In a new file each: one that runs can't be written over.
 for f in zig-out/bin/ryo-cage "$glow/zig-out/bin/ryo-panel" "$glow/zig-out/bin/ryo-settings" "$glow"/share/ryo-settings.*; do
   cp --remove-destination "$f" out/real/
 done
+# ryo-start and the parts it starts lie side by side. ryo-ask is for people.
+rm -f out/real/parts/ryo-*
+cp parts/zig-out/bin/ryo-* out/real/parts/
+mv out/real/parts/ryo-ask out/real/
 # The icon of Settings: a drawing of its own for each small size.
 rm -rf out/real/icons
 for f in "$glow"/share/icons/*.svg; do
@@ -21,4 +26,4 @@ install -Dm644 "$glow/share/ryo-settings.svg" out/real/icons/hicolor/scalable/ap
 rm -rf out/real/share
 mkdir -p out/real/share/ryo
 [ ! -d ../ryo-style/share ] || cp -r ../ryo-style/share/. out/real/share/
-ls -l out/real/ryo-*
+ls -l out/real/ryo-* out/real/parts

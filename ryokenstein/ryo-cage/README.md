@@ -110,7 +110,8 @@ One thread, one loop. A turn is: read what the apps ask, do it, draw what change
 | `popup.zig` | where a menu goes |
 | `layer.zig` | panels, launchers and what opens from them: where they go and what room they keep free (wlr-layer-shell) |
 | `frost.zig` | the glass: what is behind a panel, or behind any app that asks for a blur (`ext-background-effect-v1`), blurred |
-| `panel.zig`, `shell.zig` | the panel program: starts it, tells it of windows, workspaces and keys, and its dock whether a window lies there or the mouse is at the edge (`protocols/ryo-desk-v1.xml`), does what it asks |
+| `panel.zig` | starts the panel and [the parts](parts/README.md), and again when they end |
+| `shell.zig` | the panel program: tells it of windows, workspaces and keys, and its dock whether a window lies there or the mouse is at the edge (`protocols/ryo-desk-v1.xml`), does what it asks |
 | `x11_host.zig` | starts Xwayland when the first older app comes, and notices its end |
 | `x11.zig`, `x11_wm.zig` | our line to it, in X11's own language; what older windows are and want, joined with ours |
 | `x11_share.zig` | copy and paste between older apps and all others |

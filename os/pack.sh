@@ -9,7 +9,8 @@ rm -rf "$out"
 mkdir -p "$out"/{desktop,apps}/usr/bin "$out"/{desktop,apps}/usr/share/{applications,icons} "$out"/icons/usr/share/icons
 cp "$here/PKGBUILD" "$out"
 cp -r "$here/files/." "$out/desktop"
-for f in ryo-cage ryo-panel ryo-settings; do install -m755 "$root/out/real/$f" "$out/desktop/usr/bin"; done
+for f in ryo-cage ryo-panel ryo-settings ryo-ask; do install -m755 "$root/out/real/$f" "$out/desktop/usr/bin"; done
+install -Dm755 -t "$out/desktop/usr/lib/ryo/parts" "$root"/out/real/parts/ryo-*
 cp "$root/out/real/ryo-settings.desktop" "$out/desktop/usr/share/applications"
 cp -r "$root/out/real/icons/hicolor" "$out/desktop/usr/share/icons"
 cp -r "$root/out/real/share/ryo" "$out/desktop/usr/share/ryo"

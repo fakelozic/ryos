@@ -168,15 +168,19 @@ fn run(init: std.process.Init) !void {
         running += 1;
     }
     say("open at {s}", .{socket.name()});
-    var panel_path: sys.Path = undefined;
-    var panel: ?Panel = if (o.panel) |name| found: {
-        panel_path = if (std.mem.findScalar(u8, name, '/') != null) try sys.Path.from(name) else spawn.onPath(env, name) orelse {
+    var own_paths: [2]sys.Path = undefined;
+    // What starts the parts, and the panel.
+    var own: [2]?Panel = .{ null, null };
+    for (&own, &own_paths, [_]?[]const u8{ o.parts, o.panel }, 0..) |*q, *path, maybe, i| {
+        const name = maybe orelse continue;
+        path.* = if (std.mem.findScalar(u8, name, '/') != null) try sys.Path.from(name) else spawn.onPath(env, name) orelse {
             say("there is no program {s}", .{name});
             return error.Told;
         };
-        break :found .{ .path = panel_path.z(), .environ = env, .display = socket.name(), .older = display };
-    } else null;
-    defer if (panel) |*q| if (q.running) |r| endApps(&.{.{ .pid = r.pid, .fd = r.fd }});
+        q.* = .{ .is = if (i == 0) .parts else .panel, .path = path.z(), .environ = env, .display = socket.name(), .older = display };
+    }
+    // The panel first: it asks the parts until its end.
+    defer for ([_]usize{ 1, 0 }) |i| if (own[i]) |q| if (q.running) |r| endApps(&.{.{ .pid = r.pid, .fd = r.fd }});
 
     var hands: ?act.Script = if (real == null) if (o.hands) |path| try readHands(gpa, path) else null else null;
     defer if (hands) |*h| h.deinit(gpa);
@@ -197,7 +201,7 @@ fn run(init: std.process.Init) !void {
     if (real) |it| try it.news(&server);
     while (true) {
         const began = sys.monoNs();
-        if (panel) |*q| if (q.work(&server, began)) |err| say("the panel didn't start: {s}", .{@errorName(err)});
+        for (&own) |*maybe| if (maybe.*) |*q| if (q.work(&server, began)) |err| say("the {t} didn't start: {s}", .{ q.is, @errorName(err) });
         server.time = @truncate(began / std.time.ns_per_ms);
         server.scene.now = @max(server.scene.now, seenAt(last_seen, server.screen.period, began));
         if (real) |it| try it.renew(&server);
@@ -248,7 +252,7 @@ fn run(init: std.process.Init) !void {
         if (server.scene.spare_at) |at| wake = @min(wake, at);
         if (wishes.due(now)) |at| wake = @min(wake, at);
         if (wishes.followsClock()) wake = @min(wake, now + @as(u64, clock.now().left) * std.time.ns_per_s);
-        if (panel) |q| if (q.due) |at| {
+        for (own) |maybe| if (maybe) |q| if (q.due) |at| {
             wake = @min(wake, at);
         };
         const wait: ?u64 = if (busy) 0 else if (wake == std.math.maxInt(u64)) null else wake -| now;
@@ -263,8 +267,8 @@ fn run(init: std.process.Init) !void {
         const wall_at = fds.items.len;
         try fds.append(gpa, .{ .fd = server.scene.wall.bell, .events = linux.POLL.IN, .revents = 0 });
         try fds.append(gpa, .{ .fd = server.scene.pen.faces.bell(), .events = linux.POLL.IN, .revents = 0 });
-        const panel_at = fds.items.len;
-        try fds.append(gpa, .{ .fd = if (panel) |q| (if (q.running) |r| r.fd else -1) else -1, .events = linux.POLL.IN, .revents = 0 });
+        const own_at = fds.items.len;
+        for (own) |maybe| try fds.append(gpa, .{ .fd = if (maybe) |q| (if (q.running) |r| r.fd else -1) else -1, .events = linux.POLL.IN, .revents = 0 });
         const older_at = fds.items.len;
         if (older) |*h| try fds.appendSlice(gpa, &h.polls(&server));
         const first_real = fds.items.len;
@@ -343,7 +347,10 @@ fn run(init: std.process.Init) !void {
         if (fds.items[1].revents != 0) while (socket.accept()) |fd| {
             _ = server.connect(fd) catch |err| say("an app couldn't connect: {s}", .{sys.describe(err)});
         };
-        if (fds.items[panel_at].revents != 0) if (panel.?.ended(sys.monoNs())) |exit| say("the panel ended: {f}", .{exit});
+        for (&own, fds.items[own_at..][0..own.len]) |*maybe, fd| if (fd.revents != 0) {
+            const q = &maybe.*.?;
+            if (q.ended(sys.monoNs())) |exit| say("the {t} ended: {f}", .{ q.is, exit });
+        };
         const had = running;
         var i = running;
         while (i > 0) {

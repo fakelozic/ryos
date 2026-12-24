@@ -82,7 +82,7 @@ else
 fi
 # shellcheck disable=SC2086
 # Its own HOME for ryo-cage too: what is chosen in Settings lies there, and stays for the next try.
-HOME="$out/home" XDG_RUNTIME_DIR="$out/run" dbus-run-session --config-file="$out/bus.conf" -- "$out/ryo-cage" $how --after "${1:-240}" --timing "$out/timing.csv" --picture "$out/picture.png" --panel "$out/panel.sh" \
+HOME="$out/home" XDG_RUNTIME_DIR="$out/run" dbus-run-session --config-file="$out/bus.conf" -- "$out/ryo-cage" $how --after "${1:-240}" --timing "$out/timing.csv" --picture "$out/picture.png" --parts "$out/parts/ryo-start" --panel "$out/panel.sh" \
   -- "$me" app firefox -- "$me" app tape 3 -- "$me" app folio 4 -- "$me" app ghostty 5 >"$out/log.txt" 2>&1
 code=$?
 date >>"$out/log.txt"
