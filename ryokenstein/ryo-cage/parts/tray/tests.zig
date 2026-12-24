@@ -59,6 +59,8 @@ const Guest = struct {
                             try g.rows.append(a, own);
                         },
                         .menu => |m| {
+                            // No rows came with it.
+                            if (g.menu != null) g.rows.clearRetainingCapacity();
                             g.menu = m.item;
                             g.menus += 1;
                         },
@@ -319,31 +321,187 @@ test "one that registers all the time is told to stop, and nobody waits for it" 
     try t.expect(try r.boolean());
 }
 
+test "an app takes its menu away, or puts it elsewhere, while it opens and while it is open" {
+    const s = try t.allocator.create(Stage);
+    defer t.allocator.destroy(s);
+    try s.init();
+    defer s.deinit();
+    var g: Guest = try .init(s);
+    defer g.deinit();
+    try s.register(":1.30", ":1.30");
+    try g.hear(s);
+    const open: Asked = .{ .menu = .{ .item = g.items[0].number, .x = 0, .y = 0 } };
+    for ([_]bool{ true, false }) |before_it_came| {
+        s.menu = "/pretend/menu";
+        try s.says(":1.30", "/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewIcon");
+        try s.wait(1000);
+        try g.hear(s);
+        const had = g.menus;
+        if (before_it_came) try t.expect(g.client.ask(open)) else {
+            try g.ask(s, open);
+            try t.expect(g.menus == had + 1 and g.rows.items.len == 3);
+        }
+        s.menu = "";
+        s.told.clearRetainingCapacity();
+        for (0..3) |_| {
+            try s.says(":1.30", "/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewIcon");
+            try s.says(":1.30", "/pretend/menu", "com.canonical.dbusmenu", "LayoutUpdated");
+            try s.wait(1000);
+        }
+        try g.hear(s);
+        // It has no rows any more, so it is closed, and nobody asks for them nowhere.
+        try t.expect(g.menu != null and g.rows.items.len == 0 and s.part.open == null);
+        try t.expect(!g.items[0].menu);
+        try g.ask(s, open);
+        try t.expect(std.mem.endsWith(u8, s.told.items, ":1.30 ContextMenu 0 0\n"));
+    }
+    // To another place: it is asked for there.
+    s.menu = "/pretend/menu";
+    try s.says(":1.30", "/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewIcon");
+    try s.wait(1000);
+    try g.hear(s);
+    try g.ask(s, open);
+    s.menu = "/pretend/other";
+    s.longer = true;
+    s.told.clearRetainingCapacity();
+    try s.says(":1.30", "/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewIcon");
+    try s.wait(1000);
+    try g.hear(s);
+    try t.expect(g.rows.items.len == 4 and std.mem.endsWith(u8, s.told.items, ":1.30 GetLayout /pretend/other 0 -1\n"));
+}
+
+test "an answer that never comes is asked for again" {
+    const s = try t.allocator.create(Stage);
+    defer t.allocator.destroy(s);
+    try s.init();
+    defer s.deinit();
+    var g: Guest = try .init(s);
+    defer g.deinit();
+    try s.register(":1.30", ":1.30");
+    try g.hear(s);
+    const open: Asked = .{ .menu = .{ .item = g.items[0].number, .x = 0, .y = 0 } };
+    s.mute = true;
+    try s.says(":1.30", "/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewTitle");
+    try s.wait(1000);
+    try g.ask(s, open);
+    s.mute = false;
+    s.title = "Awake again";
+    try s.says(":1.30", "/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewTitle");
+    try s.wait(8000);
+    try g.ask(s, open);
+    try t.expect(g.menus == 0 and !eql(u8, g.items[0].title, s.title));
+    try s.wait(3000);
+    try g.hear(s);
+    try t.expectEqualStrings(s.title, g.items[0].title);
+    try g.ask(s, open);
+    try t.expect(g.menus == 1 and g.rows.items.len == 3);
+    // The same for a menu that is open.
+    s.mute = true;
+    try s.says(":1.30", "/pretend/menu", "com.canonical.dbusmenu", "LayoutUpdated");
+    try s.wait(1000);
+    s.mute = false;
+    s.longer = true;
+    try s.says(":1.30", "/pretend/menu", "com.canonical.dbusmenu", "LayoutUpdated");
+    try s.wait(1000);
+    try g.hear(s);
+    try t.expectEqual(3, g.rows.items.len);
+    try s.wait(10_000);
+    try g.hear(s);
+    try t.expectEqual(4, g.rows.items.len);
+    // What was given up isn't waited for.
+    try t.expect(s.part.pending.len() <= 1);
+}
+
+test "nobody answers for another app" {
+    const s = try t.allocator.create(Stage);
+    defer t.allocator.destroy(s);
+    try s.init();
+    defer s.deinit();
+    var g: Guest = try .init(s);
+    defer g.deinit();
+    try s.register(":1.30", ":1.30");
+    try g.hear(s);
+    try t.expectEqual(0, s.part.pending.len());
+    s.mute = true;
+    try s.says(":1.30", "/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewTitle");
+    try s.wait(1000);
+    try s.forge("Type your password here");
+    try g.hear(s);
+    try t.expectEqualStrings(s.title, g.items[0].title);
+    // The app itself is asked once more.
+    s.mute = false;
+    s.title = "The right one";
+    try s.wait(1000);
+    try g.hear(s);
+    try t.expectEqualStrings(s.title, g.items[0].title);
+}
+
+test "one that hasn't said who it is can't be clicked on, and the bus may break" {
+    const s = try t.allocator.create(Stage);
+    defer t.allocator.destroy(s);
+    try s.init();
+    defer s.deinit();
+    var g: Guest = try .init(s);
+    defer g.deinit();
+    try s.register(":1.31", "/pretend/dead");
+    try g.hear(s);
+    const silent = s.part.items.items[0].number;
+    s.told.clearRetainingCapacity();
+    for ([_]Asked{ .{ .menu = .{ .item = silent, .x = 0, .y = 0 } }, .{ .activate = .{ .item = silent, .x = 0, .y = 0, .token = null } }, .{ .scroll = .{ .item = silent, .by = 1 } } }) |q| try g.ask(s, q);
+    try s.expect("");
+    // Those that are there are written down, and asked for again when the bus is back.
+    try s.register(":1.30", ":1.30");
+    // Written, and long enough ago that it would be again.
+    for (0..2) |_| try s.wait(2000);
+    try s.cut();
+    try s.wait(2000);
+    try g.hear(s);
+    try t.expectEqual(1, g.items.len);
+}
+
 test "random bytes in what apps say of themselves" {
     const s = try t.allocator.create(Stage);
     defer t.allocator.destroy(s);
     try s.init();
     defer s.deinit();
-    var random: std.Random.DefaultPrng = .init(t.random_seed);
-    errdefer std.debug.print("seed {d}\n", .{t.random_seed});
     s.side = 20;
     var g: Guest = try .init(s);
     defer g.deinit();
     try s.register(":1.30", ":1.30");
     try g.hear(s);
-    s.spoils = random.random();
-    for (0..300) |i| {
+    var menus: usize = 0;
+    // Each from the beginning: what is spoiled once may stay so for long.
+    for (0..12) |n| {
+        const seed = @as(u64, t.random_seed) + n;
+        errdefer std.debug.print("seed {d}\n", .{seed});
+        var random: std.Random.DefaultPrng = .init(seed);
+        s.spoils = random.random();
+        g.menus = 0;
+        for (0..60) |i| {
+            try s.says(":1.30", "/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewIcon");
+            try s.says(":1.30", "/pretend/menu", "com.canonical.dbusmenu", "LayoutUpdated");
+            try s.wait(100);
+            if (g.items.len > 0) {
+                if (i % 5 == 0) try g.ask(s, .{ .menu = .{ .item = g.items[0].number, .x = 0, .y = 0 } });
+                try g.ask(s, .{ .picture = .{ .id = g.items[0].icon_points } });
+            } else try g.hear(s);
+            s.told.clearRetainingCapacity();
+        }
+        menus += g.menus;
+        // Now it says things right, and all of it is right again.
+        s.spoils = null;
         try s.says(":1.30", "/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewIcon");
-        try s.says(":1.30", "/pretend/menu", "com.canonical.dbusmenu", "LayoutUpdated");
-        try s.wait(100);
-        if (g.items.len > 0) {
-            if (i % 5 == 0) try g.ask(s, .{ .menu = .{ .item = g.items[0].number, .x = 0, .y = 0 } });
-            try g.ask(s, .{ .picture = .{ .id = g.items[0].icon_points } });
-        } else try g.hear(s);
-        s.told.clearRetainingCapacity();
+        try s.wait(1000);
+        try g.hear(s);
+        try t.expectEqual(1, g.items.len);
+        try t.expectEqualStrings(s.title, g.items[0].title);
+        try t.expect(g.items[0].menu and g.items[0].icon_points != 0);
+        try g.ask(s, .{ .closed = .{ .item = g.items[0].number } });
+        try g.ask(s, .{ .menu = .{ .item = g.items[0].number, .x = 0, .y = 0 } });
+        try t.expect(g.rows.items.len == 3 and eql(u8, g.rows.items[0].words, "Show"));
     }
-    // It never gave up.
-    try t.expect(g.items.len == 1 and g.menus > 10 and g.rounds > 3);
+    // Most of them were good enough to be seen.
+    try t.expect(menus > 60);
 }
 
 test "guests hear nothing before those from last time have spoken, but not for ever" {

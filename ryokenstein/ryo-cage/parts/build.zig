@@ -51,7 +51,10 @@ pub fn build(b: *std.Build) void {
         const made = modules[0 .. module - &modules[0]];
         const options: std.Build.Module.CreateOptions = .{ .target = target, .optimize = optimize, .strip = strip, .link_libc = true, .stack_protector = if (release) true else null };
         const main = b.fmt("{s}.zig", .{part.name});
-        module.* = Make.from(b, main, options, zui, part, made);
+        // What others build in keeps its symbols if they keep theirs: Zig 0.17.1 crashes on a program with only some of them.
+        var others = options;
+        others.strip = null;
+        module.* = Make.from(b, main, others, zui, part, made);
         b.modules.put(b.allocator, part.name, module.*) catch @panic("OOM");
 
         const tests = b.addTest(.{ .name = b.fmt("test-{s}", .{part.name}), .root_module = Make.from(b, main, .{ .target = target, .optimize = optimize, .link_libc = true }, zui, part, made), .filters = filters });

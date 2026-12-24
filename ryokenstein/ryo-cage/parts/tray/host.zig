@@ -39,6 +39,8 @@ const turn_most = 4 * ms;
 const most_each = 8;
 /// Between two questions to the same app.
 const pause = 100 * ms;
+/// An answer that hasn't come by then won't: it is asked for again when there is news.
+const patience: u64 = 10 * second;
 /// The list of apps is let go when nobody new has come for this long.
 const apps_rest = 5 * second;
 
@@ -328,6 +330,7 @@ pub const Part = struct {
     fn ask(p: *Part, i: *Item) void {
         i.stale = false;
         i.at = p.now + pause;
+        if (i.asked) p.pending.forget(.{ .facts = i.number });
         const serial = p.link.conn.call(i.owner.slice(), i.path.slice(), bus.properties_interface, "GetAll", "s", .{i.interface()});
         i.asked = p.pending.expect(serial, .{ .facts = i.number });
     }
@@ -371,16 +374,23 @@ pub const Part = struct {
             .facts => |number| {
                 const i = p.find(number) orelse return;
                 i.asked = false;
-                if (!bus.fromBus(m) and !eql(u8, m.sender, i.owner.slice())) return;
+                // Somebody else answers for it: the app itself is asked again.
+                if (!bus.fromBus(m) and !eql(u8, m.sender, i.owner.slice())) {
+                    i.stale = true;
+                    return;
+                }
                 if (good) if (facts_mod.read(p.gpa, m, p.wanted("item_px"))) |new| {
                     var f = new;
                     if (!f.empty()) {
                         i.tries = 0;
+                        var moved = false;
                         if (i.facts) |*was| {
                             if (was.same(&f)) return f.deinit();
+                            moved = !eql(u8, was.menu, f.menu);
                             was.deinit();
                         }
                         i.facts = f;
+                        if (moved) p.menuMoved(i);
                         if (i.seen()) p.server.owe() else p.meet(i);
                         return;
                     }
@@ -397,7 +407,11 @@ pub const Part = struct {
             .layout => |number| if (p.open) |*o| if (o.item == number and o.asked) {
                 o.asked = false;
                 const i = p.find(number) orelse return;
-                if (!good or !eql(u8, m.sender, i.owner.slice())) return;
+                if (!bus.fromBus(m) and !eql(u8, m.sender, i.owner.slice())) {
+                    o.stale = true;
+                    return;
+                }
+                if (!good) return;
                 const rows = menu_mod.read(p.gpa, m, p.wanted("row_px")) catch return;
                 if (o.rows) |*r| r.deinit();
                 o.rows = rows;
@@ -572,7 +586,7 @@ pub const Part = struct {
     fn openMenu(p: *Part, g: *Guest, i: *const Item) void {
         if (p.open) |*o| {
             // It is on its way.
-            if (o.item == i.number and o.by == g and o.asked) return;
+            if (o.item == i.number and o.by == g and o.asked and p.now < o.at + patience) return;
             p.close();
         }
         p.open = .{ .item = i.number, .by = g };
@@ -591,6 +605,17 @@ pub const Part = struct {
         if (o.rows) |*r| r.deinit();
         p.open = null;
     }
+    /// Its menu is somewhere else now, or gone. The open one always has a place: a question to nowhere would cost us the bus.
+    fn menuMoved(p: *Part, i: *const Item) void {
+        const o = if (p.open) |*o| o else return;
+        if (o.item != i.number) return;
+        o.stale = true;
+        if (i.facts.?.menu.len > 0) return;
+        // One without rows is none.
+        o.by.say(words.Said{ .menu = .{ .item = i.number } });
+        p.unhear();
+        p.dropMenu();
+    }
     /// Lets it make its rows, if it does that only now.
     fn about(p: *Part, i: *const Item, id: i32) void {
         if (i.facts.?.menu.len == 0) return;
@@ -601,6 +626,7 @@ pub const Part = struct {
         const o = &p.open.?;
         o.stale = false;
         o.at = p.now + pause;
+        p.pending.forget(.{ .layout = i.number });
         const serial = p.link.conn.call(i.owner.slice(), i.facts.?.menu, menu_interface, "GetLayout", "iias", .{ @as(i32, 0), @as(i32, -1), &[_][]const u8{} });
         o.asked = p.pending.expect(serial, .{ .layout = i.number });
     }
@@ -654,11 +680,13 @@ pub const Part = struct {
         if (!p.link.works) return next;
         // One that comes and goes all the time is written once a second.
         if (p.moved and p.guid.len > 0) if (p.now >= p.moved_at) p.keep() else soon(&next, p.moved_at);
-        for (p.items.items) |i| if (i.stale and !i.asked) {
-            if (p.now >= i.at) p.ask(i) else soon(&next, i.at);
+        for (p.items.items) |i| if (i.stale) {
+            const at = i.at + if (i.asked) patience else 0;
+            if (p.now >= at) p.ask(i) else soon(&next, at);
         };
-        if (p.open) |*o| if (o.stale and !o.asked) {
-            if (p.now >= o.at) p.layout(p.find(o.item).?) else soon(&next, o.at);
+        if (p.open) |*o| if (o.stale) {
+            const at = o.at + if (o.asked) patience else 0;
+            if (p.now >= at) p.layout(p.find(o.item).?) else soon(&next, at);
         };
         return next;
     }

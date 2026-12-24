@@ -76,9 +76,18 @@ tray/host.zig~i.older = !i.older;~
 tray/host.zig~p.apps_until = p.now + apps_rest;~p.apps_until = p.now + 1000 * apps_rest;
 tray/host.zig~if (i.seen()) p.server.owe();\n        p.free(i);~p.free(i);
 tray/host.zig~        // It may be only us who left: then they are asked again.\n        p.moved = false;~
-tray/host.zig~if (!bus.fromBus(m) and !eql(u8, m.sender, i.owner.slice())) return;~
+tray/host.zig~                if (!bus.fromBus(m) and !eql(u8, m.sender, i.owner.slice())) {\n                    i.stale = true;~                if (false) {\n                    i.stale = true;
+tray/host.zig~                    i.stale = true;\n                    return;~                    return;
 tray/facts.zig~w > 1024 or h > 1024 or data.len <~w > 1024 or h > 1024 or 0 >
 tray/menu.zig~if (deep == most_deep or~if (deep == 60 or
 tray/menu.zig~s.seen.items[n].row.line = line and above;~s.seen.items[n].row.line = line or !above;
 tray/kept.zig~bus.len > 0 and std.mem.eql(u8, k.bus, bus)~bus.len > 0
+line/place.zig~if (try maker(fd) != linux.getppid()) return error.LeftAlone;~
+tray/host.zig~if (moved) p.menuMoved(i);~
+tray/host.zig~        if (i.facts.?.menu.len > 0) return;\n        // One~        // One
+tray/host.zig~        o.by.say(words.Said{ .menu = .{ .item = i.number } });\n~
+tray/host.zig~            const at = i.at + if (i.asked) patience else 0;~            if (i.asked) continue;\n            const at = i.at;
+tray/host.zig~            const at = o.at + if (o.asked) patience else 0;~            if (o.asked) return next;\n            const at = o.at;
+tray/host.zig~if (i.asked) p.pending.forget(.{ .facts = i.number });~
+tray/host.zig~ and o.asked and p.now < o.at + patience) return;~ and o.asked) return;
 L

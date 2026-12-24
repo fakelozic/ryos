@@ -35,6 +35,10 @@ pub const Stage = struct {
     /// How large the picture is that they give, beside smaller ones; and what else they say.
     side: i32 = 48,
     title: []const u8 = "A pretend app",
+    /// Where their menus are, or nothing.
+    menu: []const u8 = "/pretend/menu",
+    /// They hear, and don't answer.
+    mute: bool = false,
     /// The menu has one row more.
     longer: bool = false,
     /// Changes a few bytes of all they say of themselves.
@@ -69,6 +73,9 @@ pub const Stage = struct {
     pub fn begins(s: *Stage) !void {
         try s.part.init(gpa, s.env());
         errdefer s.part.deinit();
+        try s.connect();
+    }
+    fn connect(s: *Stage) !void {
         const l = &s.part.link;
         try l.prepare();
         s.fake = .{};
@@ -77,6 +84,25 @@ pub const Stage = struct {
         l.again = null;
         s.part.now = s.now;
         s.part.begin();
+    }
+    /// The line to the bus is cut, and there is another at once.
+    pub fn cut(s: *Stage) !void {
+        s.fake.stop(&s.part.link.conn);
+        s.part.lost();
+        try s.connect();
+        // It answers only after we had a turn.
+        _ = s.part.work(s.now);
+        while (try s.turn()) {}
+    }
+    /// Somebody else answers the oldest question that waits, as if it were that app: a title of theirs.
+    pub fn forge(s: *Stage, title: []const u8) !void {
+        var w: wire.Writer = .{ .buf = &s.fake.scratch };
+        wire.begin(&w, .reply, wire.no_reply, 9999, .{ .reply_serial = s.part.pending.entries[0].serial, .sender = ":1.66", .destination = s.fake.unique_name, .signature = "a{sv}" });
+        const a = w.beginArray(8);
+        w.entry("Title", "s", title);
+        w.endArray(a);
+        s.fake.send(&w);
+        while (try s.turn()) {}
     }
     pub fn stop(s: *Stage) void {
         s.fake.stop(&s.part.link.conn);
@@ -161,24 +187,15 @@ pub const Stage = struct {
         const r = s.spoils orelse return s.fake.send(w);
         wire.finish(w);
         // Beyond the head, which the bus writes itself; and mostly among the words, before the points.
-        const from = w.len - (wire.parse(w.buf[0..w.len]) catch unreachable).body().data.len;
+        const from = (wire.parse(w.buf[0..w.len]) catch unreachable).body_start;
         const far = @min(w.len - from, if (r.boolean()) 300 else w.len);
         for (0..r.uintLessThan(usize, 4)) |_| w.buf[from + r.uintLessThan(usize, far)] = r.int(u8);
         // A real bus lets only whole ones through.
-        if (isWhole(w.buf[0..w.len])) |_| s.fake.send(w) else |_| s.fake.failFrom(m.destination, m, "org.freedesktop.DBus.Error.Failed", "spoiled");
-    }
-    fn isWhole(bytes: []const u8) !void {
-        const m = try wire.parse(bytes);
-        var r = m.body();
-        var sig = m.signature;
-        while (sig.len > 0) {
-            const n = wire.singleLength(sig);
-            try r.skip(sig[0..n]);
-            sig = sig[n..];
-        }
+        if (wire.parse(w.buf[0..w.len])) |_| s.fake.send(w) else |_| s.fake.failFrom(m.destination, m, "org.freedesktop.DBus.Error.Failed", "spoiled");
     }
     fn answers(s: *Stage, m: *const wire.Message) !void {
         const f = &s.fake;
+        if (s.mute) return;
         if (eql(u8, m.member, "GetAll")) {
             if (std.mem.endsWith(u8, m.path, "/dead")) return;
             var r = m.body();
@@ -189,7 +206,7 @@ pub const Stage = struct {
             w.entry("Title", "s", s.title);
             w.entry("Status", "s", @as([]const u8, "Active"));
             w.entry("ItemIsMenu", "b", false);
-            w.entry("Menu", "o", @as([]const u8, "/pretend/menu"));
+            if (s.menu.len > 0) w.entry("Menu", "o", s.menu);
             w.beginStruct();
             w.string("IconPixmap");
             w.variant("a(iiay)");

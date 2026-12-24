@@ -277,7 +277,12 @@ pub const Tray = struct {
         const opens = if (s.wanted) |w| w.item == item else false;
         const there = if (s.menu) |*o| o.item == item else false;
         if (!opens and !there) return own.arena.deinit();
-        if (!opens) return s.show(app, item, own);
+        if (!opens) {
+            if (own.at(0, 0) != null) return s.show(app, item, own);
+            // The app took it away.
+            own.arena.deinit();
+            return s.shut(app, item);
+        }
         const w = s.wanted.?;
         s.wanted = null;
         const i = s.find(item);

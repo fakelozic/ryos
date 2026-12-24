@@ -136,6 +136,21 @@ test "coming, their click, their menu, going" {
     try t.expect(std.meta.isError(p.sheets.get(.bar).?.h.handle("more")));
 }
 
+test "an app takes its open menu away, and nothing empty is left on the screen" {
+    const s = try Stage.init(.{ .tray = .{ .keep = &.{"slack"} } });
+    defer s.deinit();
+    try s.there.register(":1.30", ":1.30");
+    try s.turn();
+    const c = try s.p.whereN(.bar, "kept", s.app.tray.items.items[0].is.number);
+    try s.p.secondary(c[0], c[1]);
+    try s.turn();
+    try t.expect(s.app.menu != null and s.app.tray.menu != null);
+    s.there.menu = "";
+    try s.there.says(":1.30", "/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewIcon");
+    try s.wait(200);
+    try t.expect(s.app.menu == null and s.app.tray.menu == null and s.app.tray.items.items.len == 1);
+}
+
 test "a menu that comes too late doesn't open" {
     const s = try Stage.init(.{ .tray = .{ .keep = &.{"slack"} } });
     defer s.deinit();

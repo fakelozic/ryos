@@ -9,7 +9,7 @@ const linux = std.os.linux;
 /// Whoever starts a part when it is asked for (start/) has opened its socket already, and says its number here.
 pub const given = "RYO_LISTEN";
 
-pub const Error = sys.Error || error{ NameTooLong, NoFolder, Taken };
+pub const Error = sys.Error || error{ NameTooLong, NoFolder, Taken, LeftAlone };
 
 pub fn folder(env: sys.Environ) Error!sys.Path {
     return sys.Path.join(&.{ env.folder("XDG_RUNTIME_DIR") orelse return error.NoFolder, "ryo" });
@@ -23,9 +23,18 @@ pub fn listen(env: sys.Environ, name: []const u8) Error!sys.fd_t {
         _ = try sys.check(linux.fcntl(fd, linux.F.SETFD, linux.FD_CLOEXEC));
         // Who started us ends us too: the next one starts parts of its own.
         _ = try sys.check(linux.prctl(@backingInt(linux.PR.SET_PDEATHSIG), @backingInt(linux.SIG.TERM), 0, 0, 0));
+        // It may have ended before we could say so. The socket knows who made it.
+        if (try maker(fd) != linux.getppid()) return error.LeftAlone;
         return fd;
     }
     return open(env, name);
+}
+
+fn maker(listener: sys.fd_t) sys.Error!linux.pid_t {
+    var who: extern struct { pid: linux.pid_t, uid: linux.uid_t, gid: linux.gid_t } = undefined;
+    var len: linux.socklen_t = @sizeOf(@TypeOf(who));
+    _ = try sys.check(linux.getsockopt(listener, linux.SOL.SOCKET, linux.SO.PEERCRED, @ptrCast(&who), &len));
+    return who.pid;
 }
 
 /// `Taken`: somebody listens there. One that is left over from a program that ended is replaced.
@@ -102,4 +111,18 @@ test "one listens, and a socket that is left over is replaced" {
     defer sys.close(b);
     sys.close(try call(env, "sound"));
     try t.expectError(error.NoFolder, open(.empty, "sound"));
+}
+
+test "a part whose starter is gone doesn't begin" {
+    const t = std.testing;
+    var room: Room = undefined;
+    try room.init();
+    defer room.deinit();
+    // We made this one ourselves, so whoever started us is another. The right way is tested with real programs in start/.
+    const fd = try open(room.env(), "sound");
+    defer sys.close(fd);
+    try t.expectEqual(linux.getpid(), try maker(fd));
+    var buf: [40]u8 = undefined;
+    const block: [2:null]?[*:0]const u8 = .{ room.block[0], (try std.fmt.bufPrintSentinel(&buf, given ++ "={d}", .{fd}, 0)).ptr };
+    try t.expectError(error.LeftAlone, listen(.{ .block = &block }, "sound"));
 }
