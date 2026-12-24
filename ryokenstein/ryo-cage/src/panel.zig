@@ -62,22 +62,26 @@ pub const Panel = struct {
     fn launch(q: *Panel, now: u64, line: ?sys.fd_t) !void {
         var buf: [16]u8 = undefined;
         var own: [6]spawn.Var = undefined;
-        own[0..3].* = .{ session, .{ .name = "RYO_JUST_BEGAN", .value = if (q.first) "1" else "0" }, .{ .name = "WAYLAND_DISPLAY", .value = q.display } };
-        var n: usize = 3;
+        own[0..2].* = .{ session, .{ .name = "RYO_JUST_BEGAN", .value = if (q.first) "1" else "0" } };
+        var n: usize = 2;
+        // The parts aren't told where windows go: libpulse would look for the older apps' server, and so start it.
         if (line) |fd| {
-            own[n] = .{ .name = "WAYLAND_SOCKET", .value = std.fmt.bufPrint(&buf, "{d}", .{fd}) catch unreachable };
-            n += 1;
-        }
-        if (q.older) |x| {
-            own[n..][0..2].* = .{ .{ .name = "DISPLAY", .value = x }, no_parent };
+            own[n..][0..2].* = .{
+                .{ .name = "WAYLAND_DISPLAY", .value = q.display },
+                .{ .name = "WAYLAND_SOCKET", .value = std.fmt.bufPrint(&buf, "{d}", .{fd}) catch unreachable },
+            };
             n += 2;
+            if (q.older) |x| {
+                own[n..][0..2].* = .{ .{ .name = "DISPLAY", .value = x }, no_parent };
+                n += 2;
+            }
         }
         const pid = try spawn.spawn(q.path, &.{q.path}, .{
             .environ = q.environ,
             .stdout = 1,
             .stderr = 2,
             .own_group = true,
-            .remove = &.{ "DISPLAY", "WAYLAND_SOCKET" },
+            .remove = &.{ "DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET" },
             .set = own[0..n],
             .keep = if (line) |fd| &.{fd} else &.{},
         });
@@ -130,13 +134,23 @@ test "a panel that ends is started again, later each time" {
         try t.expect(q.running == null);
         now = q.due.?;
     }
-    // The one for the parts gets no line to the windows.
-    var parts: Panel = .{ .is = .parts, .path = bin, .environ = .empty, .display = "x" };
+    // The one for the parts gets no line to the windows, and doesn't hear of any.
+    const files = zui.os.private_file;
+    const dir = try files.testing_dir.make("ryo-parts");
+    defer files.testing_dir.removeTree(dir.slice()) catch {};
+    const script = try sys.Path.join(&.{ dir.slice(), "start" });
+    try files.replace(script.slice(), "#!/bin/sh\nenv >\"$0.env\"\n");
+    _ = try sys.check(std.os.linux.chmod(script.z(), 0o700));
+    const block = [_:null]?[*:0]const u8{ "DISPLAY=:9", "WAYLAND_DISPLAY=y", "XDG_RUNTIME_DIR=/x" };
+    var parts: Panel = .{ .is = .parts, .path = script.z(), .environ = .{ .block = &block }, .display = "x", .older = ":9" };
     try t.expectEqual(null, parts.work(&server, now));
     try t.expectEqual(3, server.clients.items.len);
     var fds = [_]std.os.linux.pollfd{.{ .fd = parts.running.?.fd, .events = std.os.linux.POLL.IN, .revents = 0 }};
     try sys.poll(&fds, 5 * std.time.ns_per_s);
     try t.expect(parts.ended(now).?.success());
+    const told = try files.readAlloc(t.allocator, (try sys.Path.join(&.{ dir.slice(), "start.env" })).z(), 4096, null);
+    defer t.allocator.free(told);
+    try t.expect(std.mem.find(u8, told, "DISPLAY") == null and std.mem.find(u8, told, "XDG_RUNTIME_DIR=/x") != null);
     q.path = "/nothing/here";
     try t.expect(q.work(&server, now) != null);
     try t.expect(q.due.? > now);
