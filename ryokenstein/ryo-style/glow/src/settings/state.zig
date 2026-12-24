@@ -864,7 +864,7 @@ pub const Settings = struct {
                 var i: usize = 0;
                 for (s.app.sound.now.slice()) |*o| if (o.kind == kind) {
                     if (i == v.pick) {
-                        s.app.sound.wish(.{ .kind = kind, .key = o.key, .what = .choose });
+                        s.app.sound.choose(kind, o.key);
                         return s.stir();
                     }
                     i += 1;

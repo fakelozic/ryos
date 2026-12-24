@@ -1,10 +1,11 @@
-//! The sound server, asked in a thread of its own: PipeWire, in the words of PulseAudio. It is listened
-//! to all the time (that costs nothing while nothing changes); the microphone only while somebody looks.
+//! The sound server: PipeWire, in the words of PulseAudio. What it says becomes `now`, and wishes go to it. It is
+//! listened to all the time (that costs nothing while nothing changes); the microphone only while somebody looks.
 
 const std = @import("std");
 const zui = @import("zui");
-const sound = @import("sound.zig");
-const Name = @import("app.zig").Name;
+const words_mod = @import("words.zig");
+const Name = @import("line").Name;
+const Kind = words_mod.Kind;
 const sys = zui.os.sys;
 const linux = std.os.linux;
 
@@ -152,7 +153,16 @@ const nothing = std.math.maxInt(u32);
 /// What takes over when there is no real device. It is silent.
 const dummy = "auto_null";
 
-const Known = struct { kind: sound.Kind, index: u32, key: u64, name: Name, volume: Volume };
+const Known = struct { kind: Kind, index: u32, key: u64, name: Name, volume: Volume };
+pub const Wish = struct {
+    kind: Kind,
+    /// Null: the device in use.
+    key: ?u64,
+    what: What,
+
+    pub const What = union(enum) { volume: u16, muted: bool, choose };
+};
+
 /// More than anybody has.
 const most_known = 64;
 const Knowns = struct {
@@ -166,96 +176,128 @@ const Knowns = struct {
 };
 
 pub const Pulse = struct {
-    gpa: std.mem.Allocator,
-    line: sound.Line,
-    thread: ?std.Thread = null,
+    /// How things are, and what goes up with each change of it.
+    now: words_mod.State = .{},
+    version: u32 = 0,
+    /// Wishes since the start, and how many of them `now` has in it.
+    sent: u32 = 0,
+    heard: u32 = 0,
+    /// Somebody looks: how loud the microphone is matters now.
+    listening: bool = false,
+    /// It, from 0 to 1, and what goes up with each piece of it.
+    level: f32 = 0,
+    levels: u32 = 0,
 
-    // The thread's own.
-    api: *const Api = undefined,
+    /// Null: this computer has no library for it, and so no sound.
+    api: ?*const Api = null,
+    loop: ?Ptr = null,
     context: Ptr = undefined,
+    began: bool = false,
+    /// It has said how things are, since it was called.
+    told: bool = false,
+    /// When the server is looked for again. Asked less and less often.
+    due: u64 = 0,
+    pause: u64 = 1,
+    /// Waited for as well.
+    also: sys.fd_t = -1,
+
     /// What is there now, and what is being asked about.
     known: Knowns = .{},
     next: Knowns = .{},
-    state: sound.State = .{},
+    state: words_mod.State = .{},
     usual: [2]Name = .{ .{}, .{} },
     left: u8 = 0,
     stirred: bool = false,
-    /// Wishes on their way, and what the count of them was.
+    /// Not sent yet. A newer wish for the same thing takes the older one's place.
+    wishes: [32]Wish = undefined,
+    count: usize = 0,
+    /// Those on their way, and what the count of them was.
     waiting: u32 = 0,
     taken: u32 = 0,
-    heard: u32 = 0,
     ear: ?Ptr = null,
     ear_on: Name = .{},
 
-    /// On the heap: the thread keeps its address.
-    pub fn start(gpa: std.mem.Allocator) !*Pulse {
-        const p = try gpa.create(Pulse);
-        errdefer gpa.destroy(p);
-        p.* = .{ .gpa = gpa, .line = try .init() };
-        errdefer p.line.deinit();
-        p.thread = try std.Thread.spawn(.{ .stack_size = 512 << 10 }, work, .{p});
-        return p;
+    /// It keeps its address from the first `turn` on.
+    pub fn init() Pulse {
+        return .{ .api = lib.get() catch null };
+    }
+    pub fn deinit(p: *Pulse) void {
+        if (p.loop != null) p.hangUp();
     }
 
-    pub fn stop(p: *Pulse) void {
-        @atomicStore(bool, &p.line.quit, true, .release);
-        p.line.go.ring();
-        if (p.thread) |t| t.join();
-        p.line.deinit();
-        p.gpa.destroy(p);
-    }
-
-    fn quits(p: *const Pulse) bool {
-        return @atomicLoad(bool, &p.line.quit, .acquire);
-    }
-
-    fn work(p: *Pulse) void {
-        // Without the library there is no sound.
-        p.api = lib.get() catch return;
-        var pause: u64 = 1;
-        while (!p.quits()) {
-            if (p.session()) pause = 1;
-            p.forget();
-            // The server may come back. Asked less and less often.
-            const until = sys.monoNs() + pause * std.time.ns_per_s;
-            pause = @min(30, pause * 2);
-            while (!p.quits() and sys.monoNs() < until) {
-                var fds = [1]linux.pollfd{.{ .fd = p.line.go.fd, .events = linux.POLL.IN, .revents = 0 }};
-                sys.poll(&fds, until -| sys.monoNs()) catch return;
-                _ = p.line.go.take();
-            }
+    /// Gives back the count it has in it.
+    pub fn wish(p: *Pulse, w: Wish) u32 {
+        p.sent +%= 1;
+        for (p.wishes[0..p.count]) |*o| if (o.kind == w.kind and std.meta.eql(o.key, w.key) and std.meta.activeTag(o.what) == std.meta.activeTag(w.what)) {
+            o.* = w;
+            return p.sent;
+        };
+        if (p.count < p.wishes.len) {
+            p.wishes[p.count] = w;
+            p.count += 1;
         }
+        return p.sent;
     }
 
-    /// From one connection to its end. True: it was one.
-    fn session(p: *Pulse) bool {
-        const a = p.api;
+    /// Does what there is to do, then waits until the server says something, or `also` is readable.
+    pub fn turn(p: *Pulse) void {
+        const a = p.api orelse {
+            p.unheard();
+            return p.rest(null);
+        };
+        if (p.loop == null) {
+            const now = sys.monoNs();
+            if (now < p.due) {
+                p.unheard();
+                return p.rest(p.due);
+            }
+            p.due = now + p.pause * std.time.ns_per_s;
+            p.pause = @min(30, p.pause * 2);
+            if (!p.call()) return;
+        }
+        p.hear();
+        if (p.stirred and p.left == 0 and p.waiting == 0) p.ask();
+        p.listen();
+        const iterated = a.pa_mainloop_iterate(p.loop.?, 1, null) >= 0;
+        const is = if (iterated) a.pa_context_get_state(p.context) else failed;
+        if (is >= failed) {
+            p.hangUp();
+            return p.forget();
+        }
+        if (is != ready or p.began) return;
+        p.began = true;
+        p.pause = 1;
+        a.pa_context_set_subscribe_callback(p.context, onEvent, p);
+        p.did(a.pa_context_subscribe(p.context, events, null, null));
+        p.stirred = true;
+    }
+
+    fn rest(p: *Pulse, until: ?u64) void {
+        var fds = [_]linux.pollfd{.{ .fd = p.also, .events = linux.POLL.IN, .revents = 0 }};
+        sys.poll(&fds, if (until) |u| u -| sys.monoNs() else null) catch {};
+    }
+
+    fn call(p: *Pulse) bool {
+        const a = p.api.?;
         const loop = a.pa_mainloop_new() orelse return false;
-        defer a.pa_mainloop_free(loop);
         a.pa_mainloop_set_poll_func(loop, pollBoth, p);
-        p.context = a.pa_context_new(a.pa_mainloop_get_api(loop), "RyOS") orelse return false;
-        defer a.pa_context_unref(p.context);
-        defer a.pa_context_disconnect(p.context);
-        defer p.deaf();
-        if (a.pa_context_connect(p.context, null, no_autospawn, null) < 0) return false;
-        var began = false;
-        while (!p.quits()) {
-            if (a.pa_mainloop_iterate(loop, 1, null) < 0) return began;
-            const now = a.pa_context_get_state(p.context);
-            if (now >= failed) return began;
-            if (now != ready) continue;
-            if (!began) {
-                began = true;
-                a.pa_context_set_subscribe_callback(p.context, onEvent, p);
-                p.did(a.pa_context_subscribe(p.context, events, null, null));
-                p.stirred = true;
-            }
-            _ = p.line.go.take();
-            p.hear();
-            if (p.stirred and p.left == 0 and p.waiting == 0) p.ask();
-            p.listen();
-        }
-        return began;
+        p.context = a.pa_context_new(a.pa_mainloop_get_api(loop), "RyOS") orelse {
+            a.pa_mainloop_free(loop);
+            return false;
+        };
+        p.loop = loop;
+        p.began = false;
+        if (a.pa_context_connect(p.context, null, no_autospawn, null) >= 0) return true;
+        p.hangUp();
+        return false;
+    }
+    fn hangUp(p: *Pulse) void {
+        const a = p.api.?;
+        p.deaf();
+        a.pa_context_disconnect(p.context);
+        a.pa_context_unref(p.context);
+        a.pa_mainloop_free(p.loop.?);
+        p.loop = null;
     }
 
     /// The server is gone, and all that was there.
@@ -264,26 +306,35 @@ pub const Pulse = struct {
         p.left = 0;
         p.waiting = 0;
         p.stirred = false;
-        p.line.lock.lock();
-        p.line.count = 0;
-        p.heard = p.line.sent;
-        p.line.state = .{ .heard = p.heard };
-        p.line.level = 0;
-        p.line.lock.unlock();
-        p.line.done.ring();
+        p.level = 0;
+        // Soon again, if it was there.
+        if (p.began) p.due = sys.monoNs() + std.time.ns_per_s;
+        p.began = false;
+        p.told = false;
+        const was = p.now.count;
+        p.now = .{};
+        if (was > 0) p.version +%= 1;
+        p.unheard();
+    }
+    /// Nobody grants wishes now: they are over.
+    fn unheard(p: *Pulse) void {
+        p.count = 0;
+        if (p.heard == p.sent) return;
+        p.heard = p.sent;
+        p.version +%= 1;
     }
 
     fn did(p: *Pulse, operation: ?Ptr) void {
-        if (operation) |o| p.api.pa_operation_unref(o);
+        if (operation) |o| p.api.?.pa_operation_unref(o);
     }
 
     // ── asking ───────────────────────────────────────────────────────────────────────────────
 
     fn ask(p: *Pulse) void {
-        const a = p.api;
+        const a = p.api.?;
         p.stirred = false;
         p.next.count = 0;
-        p.state = .{ .heard = p.heard };
+        p.state = .{};
         p.left = 4;
         // In this order: the answers come in it, and the list is made from it.
         for ([_]?Ptr{
@@ -297,10 +348,10 @@ pub const Pulse = struct {
         p.left -|= 1;
         if (p.left > 0) return;
         p.known = p.next;
-        p.line.lock.lock();
-        p.line.state = p.state;
-        p.line.lock.unlock();
-        p.line.done.ring();
+        p.told = true;
+        p.now = p.state;
+        p.heard = p.taken;
+        p.version +%= 1;
     }
 
     fn of(data: ?Ptr) *Pulse {
@@ -310,7 +361,7 @@ pub const Pulse = struct {
         return if (w) |s| std.mem.span(s) else "";
     }
     fn prop(p: *Pulse, list: ?Ptr, name: [*:0]const u8) []const u8 {
-        return span(p.api.pa_proplist_gets(list orelse return "", name));
+        return span(p.api.?.pa_proplist_gets(list orelse return "", name));
     }
 
     fn onEvent(_: Ptr, _: c_int, _: u32, data: ?Ptr) callconv(.c) void {
@@ -327,14 +378,14 @@ pub const Pulse = struct {
     fn onSource(_: Ptr, info: ?*const Device, end: c_int, data: ?Ptr) callconv(.c) void {
         of(data).device(.in, info, end);
     }
-    fn device(p: *Pulse, kind: sound.Kind, info: ?*const Device, end: c_int) void {
+    fn device(p: *Pulse, kind: Kind, info: ?*const Device, end: c_int) void {
         if (end != 0) return p.answered();
         const d = info orelse return;
         const name = span(d.name);
         if (std.mem.eql(u8, name, dummy) or (kind == .in and d.monitor != nothing)) return;
         // What only repeats an output, however it is called.
         if (kind == .in and std.mem.eql(u8, p.prop(d.proplist, "device.class"), "monitor")) return;
-        var words = sound.plain(span(d.description), p.prop(d.proplist, "device.profile.description"));
+        var words = words_mod.plain(span(d.description), p.prop(d.proplist, "device.profile.description"));
         // Built in, there are sockets instead of a name.
         if (std.mem.eql(u8, p.prop(d.proplist, "device.form_factor"), "internal")) if (d.active_port) |port| switch (port.kind) {
             2 => words = "Speakers",
@@ -347,7 +398,7 @@ pub const Pulse = struct {
         };
         const shows: Name = .of(words);
         p.next.add(.{ .kind = kind, .index = d.index, .key = d.index, .name = .of(name), .volume = d.volume });
-        p.state.add(.{ .kind = kind, .key = d.index, .name = shows, .volume = sound.percent(d.volume.loudest()), .muted = d.mute != 0, .chosen = std.mem.eql(u8, name, p.usual[@intFromBool(kind == .in)].slice()) });
+        p.state.add(.{ .kind = kind, .key = d.index, .name = shows, .volume = words_mod.percent(d.volume.loudest()), .muted = d.mute != 0, .chosen = std.mem.eql(u8, name, p.usual[@intFromBool(kind == .in)].slice()) });
     }
     fn onStream(_: Ptr, info: ?*const Stream, end: c_int, data: ?Ptr) callconv(.c) void {
         const p = of(data);
@@ -361,7 +412,7 @@ pub const Pulse = struct {
         } else if (words.len > 0) words else span(s.name);
         const key = std.hash.Wyhash.hash(5, id);
         p.next.add(.{ .kind = .app, .index = s.index, .key = key, .name = .{}, .volume = s.volume });
-        const loud = sound.percent(s.volume.loudest());
+        const loud = words_mod.percent(s.volume.loudest());
         // All that one app plays is one: as loud as the loudest, and off when all of it is.
         if (p.state.find(.app, key)) |o| {
             o.volume = @max(o.volume, loud);
@@ -375,21 +426,19 @@ pub const Pulse = struct {
 
     /// One handful at a time: while it is on its way, newer ones gather.
     fn hear(p: *Pulse) void {
-        if (p.waiting > 0) return;
-        var all: [32]sound.Wish = undefined;
-        p.line.lock.lock();
-        const n = p.line.count;
-        @memcpy(all[0..n], p.line.wishes[0..n]);
-        p.line.count = 0;
-        p.taken = p.line.sent;
-        p.line.lock.unlock();
-        if (n == 0) return;
+        if (p.waiting > 0 or p.left > 0 or p.count == 0 or !p.told) return;
+        const n = p.count;
+        p.count = 0;
+        p.taken = p.sent;
         p.waiting = 1;
-        for (all[0..n]) |*w| for (p.known.all[0..p.known.count]) |*k| if (k.kind == w.kind and k.key == w.key) p.grant(w.what, k);
+        for (p.wishes[0..n]) |*w| {
+            const key = w.key orelse (p.now.chosen(w.kind) orelse continue).key;
+            for (p.known.all[0..p.known.count]) |*k| if (k.kind == w.kind and k.key == key) p.grant(w.what, k);
+        }
         granted(p);
     }
-    fn grant(p: *Pulse, what: sound.Wish.What, k: *Known) void {
-        const a = p.api;
+    fn grant(p: *Pulse, what: Wish.What, k: *Known) void {
+        const a = p.api.?;
         const c = p.context;
         const operation = switch (what) {
             .volume => |v| blk: {
@@ -420,7 +469,6 @@ pub const Pulse = struct {
     fn granted(p: *Pulse) void {
         p.waiting -|= 1;
         if (p.waiting > 0) return;
-        p.heard = p.taken;
         p.stirred = true;
     }
     fn onDone(_: Ptr, _: c_int, data: ?Ptr) callconv(.c) void {
@@ -431,16 +479,14 @@ pub const Pulse = struct {
 
     /// Listens to the microphone in use, or stops.
     fn listen(p: *Pulse) void {
-        p.line.lock.lock();
-        const on = p.line.listen;
-        p.line.lock.unlock();
+        const on = p.listening;
         const name = p.usual[1].slice();
         const there = for (p.known.all[0..p.known.count]) |*k| {
             if (k.kind == .in and std.mem.eql(u8, k.name.slice(), name)) break true;
         } else false;
         if (p.ear != null and (!on or !there or !std.mem.eql(u8, p.ear_on.slice(), name))) p.deaf();
         if (p.ear != null or !on or !there) return;
-        const a = p.api;
+        const a = p.api.?;
         const ear = a.pa_stream_new(p.context, "how loud the microphone is", &.{ .format = float32le, .rate = 25, .channels = 1 }, null) orelse return;
         p.ear = ear;
         p.ear_on = .of(name);
@@ -450,27 +496,27 @@ pub const Pulse = struct {
     }
     fn deaf(p: *Pulse) void {
         const ear = p.ear orelse return;
-        p.api.pa_stream_set_read_callback(ear, null, null);
-        _ = p.api.pa_stream_disconnect(ear);
-        p.api.pa_stream_unref(ear);
+        const a = p.api.?;
+        a.pa_stream_set_read_callback(ear, null, null);
+        _ = a.pa_stream_disconnect(ear);
+        a.pa_stream_unref(ear);
         p.ear = null;
+        p.level = 0;
     }
     fn onRead(ear: Ptr, _: usize, data: ?Ptr) callconv(.c) void {
         const p = of(data);
         var from: ?[*]const f32 = null;
         var bytes: usize = 0;
-        if (p.api.pa_stream_peek(ear, &from, &bytes) < 0 or bytes == 0) return;
+        if (p.api.?.pa_stream_peek(ear, &from, &bytes) < 0 or bytes == 0) return;
         var most: f32 = 0;
         if (from) |s| for (s[0 .. bytes / 4]) |v| {
             most = @max(most, @abs(v));
         };
-        _ = p.api.pa_stream_drop(ear);
+        _ = p.api.?.pa_stream_drop(ear);
         // As ears hear it: half the bar is a tenth as loud.
         const level = std.math.cbrt(@min(1, most));
-        p.line.lock.lock();
-        p.line.level = @max(level, p.line.level - 0.08);
-        p.line.lock.unlock();
-        p.line.done.ring();
+        p.level = @max(level, p.level - 0.08);
+        p.levels +%= 1;
     }
 
     /// The library's own waiting, and ours.
@@ -480,7 +526,7 @@ pub const Pulse = struct {
         const n: usize = @intCast(count);
         if (n >= all.len) return std.c.poll(@ptrCast(fds), @intCast(n), timeout);
         @memcpy(all[0..n], fds[0..n]);
-        all[n] = .{ .fd = p.line.go.fd, .events = linux.POLL.IN, .revents = 0 };
+        all[n] = .{ .fd = p.also, .events = linux.POLL.IN, .revents = 0 };
         const got = std.c.poll(@ptrCast(&all), @intCast(n + 1), timeout);
         for (fds[0..n], all[0..n]) |*to, from| to.revents = from.revents;
         return if (got < 0) got else got - @intFromBool(all[n].revents != 0);

@@ -17,7 +17,7 @@ happens; a ryo-style shows it. This one is called Glow. `ryo-panel` and `ryo-set
 | `apps.zig`, `icons.zig`, `icon_theme.zig`, `png.zig` | the installed apps, their icons and starting them |
 | `memory.zig`, `stats.zig`, `gpu.zig` | memory, processor and graphics card |
 | `clock.zig` | the clock and the calendar |
-| `sound.zig`, `pulse.zig` | sound and microphone; talks to PipeWire through libpulse |
+| `sound.zig` | sound and microphone; asks the part [`sound`](../../ryo-cage/parts/README.md) |
 | `net.zig`, `internet.zig`, `job.zig` | the connection, its speed, DNS and Wi-Fi (through NetworkManager's `nmcli`); running other programs |
 | `admin.zig`, `scopes.zig` | opening an app with sudo; one group per app for systemd |
 | `clip.zig`, `clip_view.zig` | the clipboard history: its list and what may be in it; drawing it |

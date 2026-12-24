@@ -19,8 +19,8 @@ const Stats = @import("stats.zig").Stats;
 const Admin = @import("admin.zig").Admin;
 const Agent = @import("polkit.zig").Agent;
 const Scopes = @import("scopes.zig").Scopes;
-const Pulse = @import("pulse.zig").Pulse;
 const net = @import("net.zig");
+const sound = @import("sound");
 const Bus = @import("notify_bus.zig").Bus;
 const Tickets = @import("notify_ticket.zig").Tickets;
 const notify_file = @import("notify_file.zig");
@@ -63,7 +63,7 @@ const Main = struct {
     scopes: *Scopes,
     messages: *Bus,
     tickets: *Tickets,
-    slots: struct { store: ?usize = null, apps: ?usize = null, icons: ?usize = null, clipboard: usize = 0, stats: usize = 0, admin: ?usize = null, agent: [2]?usize = .{ null, null }, bus: ?usize = null, sound: ?usize = null, net: ?usize = null, ping: ?usize = null, messages: ?usize = null, helpers: ?usize = null, end: ?usize = null } = .{},
+    slots: struct { store: ?usize = null, apps: ?usize = null, icons: ?usize = null, clipboard: usize = 0, stats: usize = 0, admin: ?usize = null, agent: [2]?usize = .{ null, null }, bus: ?usize = null, net: ?usize = null, ping: ?usize = null, messages: ?usize = null, helpers: ?usize = null, end: ?usize = null } = .{},
     /// The threads for pictures and for the clipboard, in one place: the loop has only so many. -1: none.
     helpers: sys.fd_t = -1,
     pictures: bool = false,
@@ -257,7 +257,10 @@ const Main = struct {
         if (app.dock.step(app)) |at| loop.wakeAt(at);
         // The session ends: what isn't on the disk yet is written on the way out.
         if (came(loop, m.slots.end)) return loop.stop();
-        if (came(loop, m.slots.sound) and app.sound.take()) app.stir();
+        if (app.sound.line) |l| {
+            if (app.sound.take(now)) app.stir();
+            loop.wakeAt(l.deadline());
+        }
         m.connected(loop, now);
         if (came(loop, m.slots.store) and app.store.again()) m.chosen();
         if (came(loop, m.slots.apps) and app.apps.stirred()) m.apps_at = now + 300 * std.time.ns_per_ms;
@@ -493,9 +496,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
     defer seat.deinit();
     var stats: Stats = try .init(gpa, env);
     defer stats.deinit();
-    const pulse: ?*Pulse = Pulse.start(gpa) catch null;
-    defer if (pulse) |p| p.stop();
-    if (pulse) |p| app.sound.line = &p.line;
+    var loud: sound.Client = try .init(gpa, env, "sound");
+    defer loud.deinit();
+    app.sound.line = &loud;
     var admin: Admin = .{};
     defer admin.deinit();
     var agent: Agent = undefined;
@@ -565,7 +568,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         app.clip.start(clip_file.folderOf(env), line) catch {};
         if (app.clip.work) |w| try m.hear(w.done.fd);
     }
-    if (pulse) |p| m.slots.sound = try loop.add(p.line.done.fd, POLL.IN);
+    _ = try loop.add(loud.fd, POLL.IN);
     if (end) |fd| m.slots.end = try loop.add(fd, POLL.IN);
     // Not again when only the panel had to be started anew.
     if (std.mem.eql(u8, env.get("RYO_JUST_BEGAN") orelse "", "1")) _ = @import("apps.zig").begin(gpa, env, &app);
@@ -621,7 +624,6 @@ test {
     _ = @import("memory.zig");
     _ = @import("stats.zig");
     _ = @import("sound.zig");
-    _ = @import("pulse.zig");
     _ = @import("net.zig");
     _ = @import("job.zig");
     _ = @import("internet.zig");

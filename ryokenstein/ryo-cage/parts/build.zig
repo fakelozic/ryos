@@ -16,6 +16,7 @@ const Part = struct {
 /// Whoever is used comes before.
 const parts = [_]Part{
     .{ .name = "line", .program = false },
+    .{ .name = "sound", .uses = &.{"line"} },
 };
 
 pub fn build(b: *std.Build) void {

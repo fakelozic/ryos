@@ -1,131 +1,35 @@
-//! Sound: how loud everything is, through which device, and what is playing. The sound server is asked in
-//! a thread of its own (pulse.zig); here is what it said last, and what a person makes of it.
+//! Sound: how loud everything is, through which device, and what is playing. The part `sound` of ryo-cage
+//! knows; here is what it said last, and what a person makes of it.
 
 const std = @import("std");
 const zui = @import("zui");
+const part = @import("sound");
 const kit = @import("kit.zig");
 const look = @import("look.zig");
 const App = @import("app.zig").App;
-const Name = @import("app.zig").Name;
 const Ui = zui.Ui;
 const Rect = zui.draw.Rect;
-const Mutex = zui.os.Mutex;
 const put = kit.put;
 const style = kit.style;
 
-/// What can be louder: a device to hear with, one to speak into, an app.
-pub const Kind = enum { out, in, app };
-
-pub const One = struct {
-    kind: Kind,
-    /// The server's number of a device; of an app, one of ours: all that it plays counts as one.
-    key: u64,
-    /// For people.
-    name: Name = .{},
-    /// Of an app: what its .desktop file may be called.
-    id: Name = .{},
-    /// In hundredths, the louder side.
-    volume: u16 = 0,
-    muted: bool = false,
-    /// The device that is used now.
-    chosen: bool = false,
-};
-
-pub const most = 24;
-
-pub const State = struct {
-    /// Outputs, then microphones, then apps.
-    all: [most]One = undefined,
-    count: usize = 0,
-    /// So many wishes are in it.
-    heard: u32 = 0,
-
-    pub fn add(s: *State, one: One) void {
-        if (s.count == most) return;
-        s.all[s.count] = one;
-        s.count += 1;
-    }
-    pub fn slice(s: *State) []One {
-        return s.all[0..s.count];
-    }
-    pub fn find(s: *State, kind: Kind, key: u64) ?*One {
-        for (s.slice()) |*o| if (o.kind == kind and o.key == key) return o;
-        return null;
-    }
-    /// The device in use.
-    pub fn chosen(s: *State, kind: Kind) ?*One {
-        for (s.slice()) |*o| if (o.kind == kind and o.chosen) return o;
-        return null;
-    }
-    pub fn many(s: *State, kind: Kind) usize {
-        var n: usize = 0;
-        for (s.slice()) |o| n += @intFromBool(o.kind == kind);
-        return n;
-    }
-};
-
-pub const Wish = struct {
-    kind: Kind,
-    key: u64,
-    what: What,
-
-    pub const What = union(enum) { volume: u16, muted: bool, choose };
-};
-
-/// Between the panel and the thread.
-pub const Line = struct {
-    lock: Mutex = .{},
-    go: zui.os.sync.Bell,
-    done: zui.os.sync.Bell,
-    /// Not heard yet. A newer wish for the same thing takes the older one's place.
-    wishes: [32]Wish = undefined,
-    count: usize = 0,
-    /// Wishes since the start.
-    sent: u32 = 0,
-    state: State = .{},
-    /// Somebody looks: how loud the microphone is matters now.
-    listen: bool = false,
-    level: f32 = 0,
-    quit: bool = false,
-
-    pub fn init() !Line {
-        const go: zui.os.sync.Bell = try .open();
-        errdefer go.close();
-        return .{ .go = go, .done = try .open() };
-    }
-    pub fn deinit(l: *Line) void {
-        l.go.close();
-        l.done.close();
-    }
-
-    fn put(l: *Line, w: Wish) u32 {
-        l.lock.lock();
-        defer l.lock.unlock();
-        l.sent +%= 1;
-        for (l.wishes[0..l.count]) |*o| if (o.kind == w.kind and o.key == w.key and std.meta.activeTag(o.what) == std.meta.activeTag(w.what)) {
-            o.* = w;
-            l.go.ring();
-            return l.sent;
-        };
-        if (l.count < l.wishes.len) {
-            l.wishes[l.count] = w;
-            l.count += 1;
-        }
-        l.go.ring();
-        return l.sent;
-    }
-};
+pub const Kind = part.Kind;
+pub const One = part.One;
+pub const State = part.State;
+pub const Asked = part.Asked;
 
 pub const Sound = struct {
     /// Null in tests: what is wished for happens here only.
-    line: ?*Line = null,
+    line: ?*part.Client = null,
     now: State = .{},
+    /// What the part is just saying, until it is done.
+    coming: State = .{},
+    /// Wishes since the line began.
     sent: u32 = 0,
     level: f32 = 0,
     listening: bool = false,
     scroll: kit.Scroll = .{},
     /// What was wished for last, for the tests.
-    last: ?Wish = null,
+    last: ?Asked = null,
 
     pub fn opened(s: *Sound) void {
         s.scroll = .{};
@@ -136,47 +40,81 @@ pub const Sound = struct {
     pub fn listen(s: *Sound, on: bool) void {
         if (s.listening == on) return;
         s.listening = on;
-        const l = s.line orelse return;
-        l.lock.lock();
-        l.listen = on;
-        l.lock.unlock();
-        l.go.ring();
+        s.level = 0;
+        if (s.line) |l| _ = l.ask(Asked{ .listen = .{ .on = on } });
     }
 
-    /// Takes what the thread found out. True: something is different.
-    pub fn take(s: *Sound) bool {
+    /// Takes what the part said. True: something is different.
+    pub fn take(s: *Sound, now: u64) bool {
         const l = s.line orelse return false;
-        _ = l.done.take();
-        l.lock.lock();
-        defer l.lock.unlock();
-        s.level = l.level;
-        // What was wished for since is more right than an older answer.
-        if (l.state.heard == s.sent) s.now = l.state;
-        return true;
+        var news = false;
+        while (l.next(now)) |event| switch (event) {
+            // It counts anew, and doesn't know who listens.
+            .began => {
+                s.sent = 0;
+                if (s.listening) _ = l.ask(Asked{ .listen = .{ .on = true } });
+            },
+            .ended => {
+                s.coming = .{};
+                s.now = .{};
+                s.level = 0;
+                news = true;
+            },
+            .said => |said| switch (said) {
+                .one => |o| s.coming.add(o),
+                .done => |d| {
+                    // What was wished for since is more right than an older answer.
+                    if (d.heard == s.sent) s.now = s.coming;
+                    s.coming = .{};
+                    news = true;
+                },
+                .level => |v| {
+                    s.level = v.value;
+                    news = true;
+                },
+            },
+        };
+        return news;
     }
 
-    pub fn wish(s: *Sound, w: Wish) void {
-        s.last = w;
-        const o = s.now.find(w.kind, w.key) orelse return;
-        switch (w.what) {
-            .volume => |v| o.volume = v,
-            .muted => |m| o.muted = m,
-            .choose => for (s.now.slice()) |*q| {
-                if (q.kind == w.kind) q.chosen = q == o;
-            },
+    /// Here at once, and with the part soon after.
+    fn wish(s: *Sound, asked: Asked) void {
+        s.last = asked;
+        const l = s.line orelse return;
+        s.sent +%= 1;
+        var numbered = asked;
+        switch (numbered) {
+            .listen => unreachable,
+            inline else => |*w| w.n = s.sent,
         }
-        if (s.line) |l| s.sent = l.put(w);
+        // Nobody there: the next line tells how things are.
+        if (!l.ask(numbered)) s.sent = 0;
+    }
+
+    /// This device is the one to use.
+    pub fn choose(s: *Sound, kind: Kind, key: u64) void {
+        const o = s.now.find(kind, key) orelse return;
+        for (s.now.slice()) |*q| if (q.kind == kind) {
+            q.chosen = q == o;
+        };
+        s.wish(.{ .choose = .{ .kind = kind, .key = key } });
+    }
+    fn muted(s: *Sound, o: *One, on: bool) void {
+        o.muted = on;
+        s.wish(.{ .mute = .{ .kind = o.kind, .key = o.key, .on = on } });
     }
 
     /// Setting it to something is wanting to hear it.
     pub fn set(s: *Sound, kind: Kind, key: u64, volume: u16) void {
         const o = s.now.find(kind, key) orelse return;
-        if (o.muted) s.wish(.{ .kind = kind, .key = key, .what = .{ .muted = false } });
-        if (o.volume != volume) s.wish(.{ .kind = kind, .key = key, .what = .{ .volume = volume } });
+        if (o.muted) s.muted(o, false);
+        if (o.volume == volume) return;
+        o.volume = volume;
+        s.wish(.{ .volume = .{ .kind = kind, .key = key, .to = volume } });
     }
     pub fn mute(s: *Sound, kind: Kind, key: u64) void {
         const o = s.now.find(kind, key) orelse return;
-        s.wish(.{ .kind = kind, .key = key, .what = .{ .muted = !o.muted } });
+        s.muted(o, !o.muted);
     }
 
     /// From the wheel and the keys, for the output in use. False: there is none.
@@ -196,24 +134,6 @@ pub const Sound = struct {
 
 pub fn quiet(o: *const One) bool {
     return o.muted or o.volume == 0;
-}
-
-/// Hundredths of what the server counts in.
-pub fn percent(v: u32) u16 {
-    return @intCast(@min(999, (@as(u64, v) * 100 + 0x8000) / 0x10000));
-}
-
-/// A device's name without what only a technician wants to know.
-pub fn plain(words: []const u8, profile: []const u8) []const u8 {
-    // The screen the sound goes to.
-    if (std.mem.endsWith(u8, words, "]")) if (std.mem.findScalarLast(u8, words, '[')) |i| if (i + 2 < words.len) return words[i + 1 .. words.len - 1];
-    var w = words;
-    if (profile.len > 0 and std.mem.endsWith(u8, w, profile)) w = w[0 .. w.len - profile.len];
-    for ([_][]const u8{ " Analog Stereo", " Digital Stereo (IEC958)", " Digital Stereo (HDMI)", " Mono", " Stereo" }) |end| if (std.mem.endsWith(u8, w, end)) {
-        w = w[0 .. w.len - end.len];
-    };
-    w = std.mem.trimEnd(u8, w, " ");
-    return if (w.len == 0) words else w;
 }
 
 // ── what opens ───────────────────────────────────────────────────────────────────────────────
@@ -295,7 +215,7 @@ fn devices(ui: *Ui, app: *App, r: Rect, from: f32, kind: Kind) f32 {
         const h = kit.row(ui, app, "device", o.key, q);
         if (o.chosen) kit.chosen(ui, app, q);
         _ = put(ui, style(.text, 14), o.name.slice(), q.x + 12, y + 18, .left, q.w - 24, if (o.chosen or h.over) p.ink else p.txt);
-        if (h.hit and !o.chosen) app.sound.wish(.{ .kind = kind, .key = o.key, .what = .choose });
+        if (h.hit and !o.chosen) app.sound.choose(kind, o.key);
         y += row;
     };
     return y;
@@ -362,40 +282,44 @@ pub fn quick(ui: *Ui, app: *App, r: Rect) void {
 
 const t = std.testing;
 
-test "a device's name is what it says on the box" {
-    try t.expectEqualStrings("BenQ GW2480L", plain("GA104 High Definition Audio Controller Digital Stereo (HDMI) [BenQ GW2480L]", "Digital Stereo (HDMI)"));
-    try t.expectEqualStrings("IMMORTAL IM-300", plain("IMMORTAL IM-300 Digital Stereo (IEC958)", ""));
-    try t.expectEqualStrings("Seiren Mini", plain("Seiren Mini Mono", "Mono"));
-    try t.expectEqualStrings("Mono", plain("Mono", "Mono"));
-    try t.expectEqualStrings("[]", plain("[]", ""));
-    try t.expectEqualStrings("", plain("", ""));
-}
-
-test "hundredths" {
-    try t.expectEqual(60, percent(39322));
-    try t.expectEqual(100, percent(0x10000));
-    try t.expectEqual(150, percent(0x18000));
-    try t.expectEqual(999, percent(std.math.maxInt(u32)));
-}
-
 test "wishes: the newest counts, and older answers don't undo them" {
-    var l: Line = try .init();
+    const talk = @import("line");
+    var room: talk.place.Room = undefined;
+    try room.init();
+    defer room.deinit();
+    var server: talk.Server(Asked, struct {}) = try .init(t.allocator, room.env(), "sound");
+    defer server.deinit();
+    var l: part.Client = try .init(t.allocator, room.env(), "sound");
     defer l.deinit();
     var s: Sound = .{ .line = &l };
-    l.state.add(.{ .kind = .out, .key = 7, .volume = 40, .chosen = true });
-    l.state.add(.{ .kind = .out, .key = 9, .volume = 10 });
-    try t.expect(s.take());
+    s.listen(true);
+    // Nobody is there yet.
+    try t.expect(!s.take(0));
+    const guest = server.next().?.came;
+    const Say = struct {
+        fn all(g: anytype, volume: u16, heard: u32) void {
+            g.say(part.Said{ .one = .{ .kind = .out, .key = 7, .volume = volume, .chosen = true } });
+            g.say(part.Said{ .one = .{ .kind = .out, .key = 9, .volume = 10 } });
+            g.say(part.Said{ .done = .{ .heard = heard } });
+        }
+    };
+    try t.expect(server.next().?.asked.what.listen.on);
+    Say.all(guest, 40, 0);
+    server.flush();
+    try t.expect(s.take(0));
+    try t.expect(s.now.count == 2 and s.now.chosen(.out).?.volume == 40);
     s.set(.out, 7, 50);
     s.set(.out, 7, 60);
-    s.set(.out, 9, 30);
-    // Two are left of three, and the sum tells all of them.
-    try t.expect(l.count == 2 and l.wishes[0].what.volume == 60 and l.sent == 3);
+    const w = server.next().?.asked.what.volume;
+    try t.expect(w.key == 7 and w.to == 50 and w.n == 1);
     // An answer from before.
-    _ = s.take();
+    Say.all(guest, 50, 1);
+    server.flush();
+    _ = s.take(0);
     try t.expectEqual(60, s.now.chosen(.out).?.volume);
-    l.state.all[0].volume = 58;
-    l.state.heard = 3;
-    _ = s.take();
+    Say.all(guest, 58, 2);
+    server.flush();
+    _ = s.take(0);
     try t.expectEqual(58, s.now.chosen(.out).?.volume);
     // Louder than it may be: it doesn't jump down, and doesn't go up.
     s.now.chosen(.out).?.volume = 120;
@@ -403,10 +327,20 @@ test "wishes: the newest counts, and older answers don't undo them" {
     try t.expectEqual(120, s.now.chosen(.out).?.volume);
     try t.expect(s.louder(-2, 100));
     try t.expectEqual(118, s.now.chosen(.out).?.volume);
-    s.wish(.{ .kind = .out, .key = 9, .what = .choose });
+    s.choose(.out, 9);
     try t.expectEqual(9, s.now.chosen(.out).?.key);
     s.mute(.out, 9);
     try t.expectEqual(.sound_off, s.sign());
     s.set(.out, 9, 80);
     try t.expectEqual(.sound, s.sign());
+    // The part broke: nothing is there, until the next one says so.
+    guest.wire.close();
+    try t.expect(s.take(1));
+    try t.expect(s.now.count == 0 and s.sign() == .sound_off);
+    try t.expect(!s.take(l.deadline().?));
+    s.sent = 0;
+    while (server.next()) |event| if (event == .came) Say.all(event.came, 33, 0);
+    server.flush();
+    try t.expect(s.take(0));
+    try t.expectEqual(33, s.now.chosen(.out).?.volume);
 }

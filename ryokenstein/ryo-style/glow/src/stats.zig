@@ -159,7 +159,7 @@ fn tops(a: std.mem.Allocator, proc: []const u8, out: *memory.More) void {
             i += e.reclen;
             if (!std.ascii.isDigit(name[0])) continue;
             var buf: [1024]u8 = undefined;
-            var p: [128]u8 = undefined;
+            var p: [512]u8 = undefined;
             const statm = slurp(&buf, std.fmt.bufPrintSentinel(&p, "{s}/{s}/statm", .{ proc, name }, 0) catch continue) orelse continue;
             const bytes = ownIn(statm);
             if (bytes == 0) continue;

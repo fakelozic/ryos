@@ -27,6 +27,8 @@ pub fn build(b: *std.Build) void {
             });
             mod.addImport("zui", lib);
             mod.addImport("desk", extra);
+            const parts = o.dependency("parts", .{ .target = t, .optimize = m });
+            for ([_][]const u8{ "line", "sound" }) |name| mod.addImport(name, parts.module(name));
             return mod;
         }
     };

@@ -21,7 +21,7 @@ const Screen = @import("settings/screens.zig").Screen;
 const Talk = @import("settings/talk.zig").Talk;
 const one_mod = @import("settings/one.zig");
 const Icons = @import("icons.zig").Icons;
-const Pulse = @import("pulse.zig").Pulse;
+const sound = @import("sound");
 const Settings = state.Settings;
 
 const text = zui.text;
@@ -66,8 +66,8 @@ const Main = struct {
     one: one_mod.One,
     clipboard: input.Clipboard,
     pasted: ?input.clipboard.Reading = null,
-    /// Listens to the sound server from when somebody looks at the page of it.
-    pulse: ?*Pulse = null,
+    /// Asks how loud everything is, from when somebody looks at the page of it.
+    loud: ?sound.Client = null,
     late_fonts: text.desktop.Late,
     fonts: *text.Fonts,
     loaded: Loaded,
@@ -93,7 +93,6 @@ const Main = struct {
         store: ?usize = null,
         apps: ?usize = null,
         icons: ?usize = null,
-        sound: ?usize = null,
         net: ?usize = null,
         bus: ?usize = null,
         talk: ?usize = null,
@@ -351,12 +350,15 @@ const Main = struct {
         if (came(loop, m.slots.clipboard) != 0) m.clipboard.step(now);
         if (m.late_fonts.count > 0) _ = m.late_fonts.reap();
 
-        if (m.pulse == null and (s.page == .sound or s.field.text().len > 0)) if (Pulse.start(m.gpa) catch null) |q| {
-            m.pulse = q;
-            app.sound.line = &q.line;
-            m.slots.sound = try loop.add(q.line.done.fd, POLL.IN);
+        if (m.loud == null and (s.page == .sound or s.field.text().len > 0)) if (sound.Client.init(m.gpa, app.env, "sound") catch null) |c| {
+            m.loud = c;
+            app.sound.line = &m.loud.?;
+            _ = try loop.add(c.fd, POLL.IN);
         };
-        if (came(loop, m.slots.sound) != 0 and app.sound.take()) s.stir();
+        if (m.loud) |*l| {
+            if (app.sound.take(now)) s.stir();
+            loop.wakeAt(l.deadline());
+        }
 
         const open = s.online();
         const i = &app.internet;
@@ -622,10 +624,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
     defer m.dropPaste();
     defer m.talk.deinit();
     defer if (m.links >= 0) sys.close(m.links);
-    // Its thread is done before what it tells of goes.
-    defer if (m.pulse) |q| {
+    defer if (m.loud) |*l| {
         s.app.sound.line = null;
-        q.stop();
+        l.deinit();
     };
     for (display.globals.list[0..display.globals.count]) |*g| if (std.mem.eql(u8, g.interface(), p.wl_output.name)) try m.plug(g.name, g.version);
     if (page) |q| {

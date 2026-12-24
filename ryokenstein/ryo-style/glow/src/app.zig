@@ -38,20 +38,7 @@ const Allocator = std.mem.Allocator;
 pub const Open = enum { none, launcher, memory, calendar, sound, internet, bell, more, clipboard };
 
 /// Names that are kept for a moment: of an app, mostly.
-pub const Name = struct {
-    buf: [256]u8 = undefined,
-    len: usize = 0,
-
-    pub fn of(words: []const u8) Name {
-        var n: Name = .{};
-        n.len = @min(words.len, n.buf.len);
-        @memcpy(n.buf[0..n.len], words[0..n.len]);
-        return n;
-    }
-    pub fn slice(n: *const Name) []const u8 {
-        return n.buf[0..n.len];
-    }
-};
+pub const Name = @import("line").Name;
 
 pub const Deed = enum { open, admin, favourite, pin, folder, new_window, close, monitor, edit, hide_dock };
 

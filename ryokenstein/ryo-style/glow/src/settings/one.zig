@@ -97,9 +97,10 @@ pub const One = struct {
 
 test "the second one tells the first which page is wanted" {
     const t = std.testing;
-    const dirs = zui.os.private_file.testing_dir;
-    const dir = try dirs.make("one");
-    defer dirs.removeTree(dir.slice()) catch {};
+    var room: @import("line").place.Room = undefined;
+    try room.init();
+    defer room.deinit();
+    const dir = &room.dir;
     var line: [300]u8 = undefined;
     const block = [_:null]?[*:0]const u8{ (try std.fmt.bufPrintSentinel(&line, "XDG_RUNTIME_DIR={s}", .{dir.slice()}, 0)).ptr, "WAYLAND_DISPLAY=/x/w7" };
     const env: sys.Environ = .{ .block = &block };

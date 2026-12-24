@@ -10,7 +10,8 @@ and asks the parts. Another shell can take its place and ask the same parts.
 
 | Folder | Its one job | Program |
 | --- | --- | --- |
-| `line` | How a part and whoever asks it talk. | none: the others are built with it |
+| [`line`](line) | How a part and whoever asks it talk. | none: the others are built with it |
+| [`sound`](sound) | How loud everything is, through which device, and what is playing. | `ryo-sound` |
 
 ## How they fit together
 
@@ -37,4 +38,5 @@ and asks the parts. Another shell can take its place and ask the same parts.
     zig build test                   # every test; test-NAME: of one part
     zig build bench-NAME -Doptimize=safe
 
-Every part runs by hand too (`zig-out/bin/ryo-sound`) and then makes its socket itself. Every part answers `ping`.
+
+Every part runs by hand too (`zig-out/bin/ryo-sound`) and then makes its socket itself.
