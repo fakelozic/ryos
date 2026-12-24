@@ -149,6 +149,7 @@ pub const Capture = struct {
     pub fn begin(c: *Capture, v: *Server, way: Way, at_once: bool) bool {
         const shell = if (v.shell) |*s| s else return false;
         if (!shell.captures()) return false;
+        if (v.lock.on) return true;
         if (way == .none) {
             c.end(v);
             return true;

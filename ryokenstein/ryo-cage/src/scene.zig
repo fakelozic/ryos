@@ -570,6 +570,10 @@ pub const Scene = struct {
     pub fn collect(s: *Scene, v: *Server, list: *paint.List) Error!void {
         s.moving = false;
         list.clip = null;
+        if (v.lock.covered) {
+            try v.lock.collect(v, list);
+            return v.rest.collect(v, list);
+        }
         if (v.capture.on) {
             try v.capture.collect(v, list);
             return v.rest.collect(v, list);

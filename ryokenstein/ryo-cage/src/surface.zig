@@ -236,7 +236,7 @@ pub const Input = union(enum) {
     }
 };
 
-pub const Role = enum { none, window, popup, layer, part, cursor, x11 };
+pub const Role = enum { none, window, popup, layer, lock, part, cursor, x11 };
 
 /// What makes a surface a part of another one.
 const Part = struct {

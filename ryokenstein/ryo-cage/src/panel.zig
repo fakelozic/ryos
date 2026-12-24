@@ -1,5 +1,6 @@
-//! The panel program: started with the screen, and again whenever it ends. It gets a socket of its own,
-//! and with it the right to see and move all windows (shell.zig).
+//! The programs of the desktop itself, started again whenever they end. The panel: with the screen, over a socket of
+//! its own, and with it the right to see and move all windows (shell.zig). And the lock: only while the screen is
+//! locked and nobody holds that (lock.zig).
 
 const std = @import("std");
 const zui = @import("zui");
@@ -17,8 +18,12 @@ pub const no_parent: spawn.Var = .{ .name = "_JAVA_AWT_WM_NONREPARENTING", .valu
 pub const session: spawn.Var = .{ .name = "XDG_SESSION_TYPE", .value = "wayland" };
 /// One that lived this long didn't end early.
 const long = 20 * std.time.ns_per_s;
+/// A lock program that hasn't taken the lock after this long hangs.
+const hangs = 5 * std.time.ns_per_s;
 
 pub const Panel = struct {
+    /// What it is for.
+    is: enum { panel, lock } = .panel,
     path: [*:0]const u8,
     environ: sys.Environ,
     /// Where other programs find us: those it starts need it.
@@ -34,6 +39,10 @@ pub const Panel = struct {
 
     /// Starts it if it is time. What went wrong is told, and tried again later.
     pub fn work(q: *Panel, server: *Server, now: u64) ?anyerror {
+        if (q.is == .lock) {
+            if (!server.lock.alone()) return null;
+            if (q.running) |r| if (now -| r.since >= hangs) spawn.signalGroup(r.pid, .KILL);
+        }
         if (now < q.due orelse return null) return null;
         q.due = null;
         q.start(server, now) catch |err| {
@@ -43,12 +52,22 @@ pub const Panel = struct {
         return null;
     }
 
+    /// When `work` has something to do that nobody will tell us about.
+    pub fn next(q: *const Panel, server: *const Server) ?u64 {
+        if (q.is == .lock) {
+            if (!server.lock.alone()) return null;
+            // Again and again until it is gone: it was told to go, and that takes no time.
+            if (q.running) |r| return r.since + hangs;
+        }
+        return q.due;
+    }
+
     fn start(q: *Panel, server: *Server, now: u64) !void {
         const pair = try sys.socketPair();
         {
             errdefer sys.close(pair[1]);
             const c = try server.connect(pair[0]);
-            c.is_panel = true;
+            if (q.is == .panel) c.is_panel = true else c.is_lock = true;
         }
         defer sys.close(pair[1]);
         var buf: [16]u8 = undefined;
@@ -86,8 +105,10 @@ pub const Panel = struct {
         q.running = null;
         const exit = spawn.wait(r.pid) catch null;
         sys.close(r.fd);
-        if (now -| r.since > long) q.fails = 0;
-        q.later(now);
+        const good = if (exit) |e| e.success() else false;
+        // A lock that ended well did its work, and the next one comes at once.
+        if (now -| r.since > long or (q.is == .lock and good)) q.fails = 0;
+        if (q.is == .lock and good) q.due = now else q.later(now);
         return exit;
     }
 };

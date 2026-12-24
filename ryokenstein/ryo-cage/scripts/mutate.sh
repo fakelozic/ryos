@@ -331,4 +331,38 @@ card.zig~const fence = card.busyWith(frame) orelse return buffer.finished();~if 
 card.zig~if (!sync.done(l.fence)) {~if (false) {
 server.zig~linux.MFD.CLOEXEC | linux.MFD.ALLOW_SEALING~linux.MFD.CLOEXEC
 sync.zig~const fd = try sys.eventFd();\n    errdefer~const fd = try sys.eventFd();\n    if (point > 1) try sys.writeAll(fd, &.{ 1, 0, 0, 0, 0, 0, 0, 0 });\n    errdefer
+server.zig~        if (v.lock.on) return if (v.lock.window) |w| if (w.pick(x, y)) |hit| .{ .app = hit } else null else null;~
+focus.zig~if (v.lock.on) (if (v.lock.window) |w| w.surface else null) else ~
+focus.zig~ and !v.lock.on) f.tap = v.time;~) f.tap = v.time;
+focus.zig~                else => return false,\n            }\n            return true;\n        }\n        if (s == shortcuts.escape)~                else => {},\n            }\n        }\n        if (s == shortcuts.escape)
+focus.zig~        if (s.topWindow()) |w| if (w.kind == .lock) return null;\n~
+share.zig~        if (c.server.lock.on) return;~
+capture.zig~        if (v.lock.on) return true;~
+focus.zig~        v.capture.end(v);\n        v.capture.drop();\n        f.cancelDrag(v);~        f.cancelDrag(v);
+focus.zig~        f.cancelDrag(v);\n        f.endWalk(v, false);\n        f.killing~        f.killing
+shell.zig~if (!v.lock.on) {\n                v.leaving = true;\n            }~v.leaving = true
+rest.zig~if (!k.screen and !v.lock.on)~if (!k.screen)
+scene.zig~        if (v.lock.covered) {~        if (v.lock.covered and v.lock.window != null) {
+lock.zig~        if (l.drawn) l.safe = true;~        l.safe = true;
+lock.zig~        l.holder = null;\n        l.ours = true;~        l.holder = null; l.end(c.server);
+lock.zig~(c.is_lock or !l.own_program)~true
+lock.zig~else !c.is_lock;~else true;
+lock.zig~        if (unseen) l.safe = true;~
+lock.zig~(unseen or l.window~(l.window
+lock.zig~if (!l.ours) l.end(v);~l.end(v);
+lock.zig~        if (h.client != w.surface.client or h.id != w.lock_id) return;~
+server.zig~        v.lock.resized(v);~
+panel.zig~if (now -| r.since >= hangs) spawn~if (now -| r.since > hangs + 99) spawn
+panel.zig~        if (q.is == .lock) {\n            if (!server.lock.alone()) return null;\n            if (q.running) |r| if~        if (q.is == .lock) {\n            if (q.running) |r| if
+server.zig~        if (v.lock.due(now)) |left| least = @min(least orelse left, left);~
+rest.zig~        v.lock.work(v);~
+lock.zig~        // If nobody sees the screen now, the next one to look finds it covered: also when that is before the next turn.\n        l.work(v);~
+rest.zig~        if (v.lock.wants.sleep) _ = v.lock.want(v);~
+rest.zig~if (r.quiet - after - dimming >=~if (r.quiet - after >=
+rest.zig~.dark => if (!v.lock.on and v.lock.own_program)~.dark => if (v.lock.own_program)
+lock.zig~.wants = l.wants, ~
+seat.zig~if (seat.path_len == 0 or !std.mem.eql(u8, m.path, seat.path())) return null;~
+seat.zig~ and !m.is(session_interface, "Unlock")) return;~) return;
+focus.zig~        if (it == .lock) return v.lock.want(v);~        if (it == .lock) { _ = v.lock.want(v); return true; }
+lock.zig~            l.drop(v, w);\n        };~        };
 L

@@ -21,6 +21,7 @@ pub const usage =
     \\  --style FILE     the design (~/.config/ryo/style.zon); read again whenever it changes
     \\  --settings FILE  what the person chose (~/.config/ryo/settings.zon); read again as well
     \\  --panel FILE     the program for the panel; started again whenever it ends
+    \\  --lock FILE      the program that locks the screen; started again while it is locked
     \\  --hands FILE     in memory: pretend hands do what the file says (src/act.zig)
     \\  --timing FILE    write when each picture was drawn and shown to this file
     \\
@@ -44,6 +45,7 @@ pub const Options = struct {
     settings: ?[*:0]const u8 = null,
     hands: ?[*:0]const u8 = null,
     panel: ?[]const u8 = null,
+    lock: ?[]const u8 = null,
     /// Take the real screen.
     on_screen: bool = false,
     real: Real = .{},
@@ -111,6 +113,8 @@ pub fn parse(args: []const [:0]const u8, store: [][*:0]const u8) error{ Help, Ba
             o.settings = value.ptr;
         } else if (is(arg, "--panel")) {
             o.panel = value;
+        } else if (is(arg, "--lock")) {
+            o.lock = value;
         } else if (is(arg, "--hands")) {
             o.hands = value.ptr;
         } else if (is(arg, "--timing")) {

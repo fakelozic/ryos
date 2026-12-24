@@ -54,7 +54,7 @@ pub const Dock = struct {
         const screen = v.screen.logical();
         const place: Rect = .{ .x0 = k.x, .y0 = screen.y1 -| k.height, .x1 = k.x +| k.width, .y1 = screen.y1 };
         // A film lies above the dock: nobody calls it there.
-        if (v.topAt() < v.windows.items.len) k.near = false else if (v.focus.button_count == 0) {
+        if (v.lock.on or v.topAt() < v.windows.items.len) k.near = false else if (v.focus.button_count == 0) {
             const y = v.pointerUnits()[1];
             k.near = y >= @as(f64, @floatFromInt(screen.y1 -| if (k.near) @max(edge, k.reach) else edge));
         }
@@ -98,7 +98,10 @@ pub const Shell = struct {
             op(D, "minimize") => if (find(v, r.uint(0))) |w| v.minimize(w),
             op(D, "close") => if (find(v, r.uint(0))) |w| v.close(w),
             op(D, "move_to") => if (find(v, r.uint(0))) |w| v.sendTo(w, std.math.lossyCast(u8, r.uint(1))),
-            op(D, "leave") => v.leaving = true,
+            // Not from a locked screen: what comes after it may be open.
+            op(D, "leave") => if (!v.lock.on) {
+                v.leaving = true;
+            },
             op(D, "paste") => if (find(v, r.uint(0))) |w| v.focus.pasteInto(v, w, r.uint(1) == D.How.terminal),
             op(D, "capture") => {
                 const way = std.enums.fromInt(capture_mod.Way, r.uint(0)) orelse return c.conn.fail(r.id, D.Error.bad_value, "way {d}", .{r.uint(0)});

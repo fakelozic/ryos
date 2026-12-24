@@ -39,6 +39,8 @@ pub const Data = union(enum) {
     /// A word for a window, and what another app made of it.
     lent: *foreign.Lent,
     taken: *foreign.Taken,
+    /// How far a lock of the screen is (lock.zig).
+    lock: @import("lock.zig").Phase,
 };
 
 /// A file of shared memory. It is read with `pread`, never mapped: an app that makes its file

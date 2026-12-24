@@ -204,7 +204,10 @@ pub const Focus = struct {
     }
 
     pub fn keyClient(f: *const Focus) ?*Client {
-        return if (f.keys_on) |s| s.client else null;
+        const s = f.keys_on orelse return null;
+        // A lock has the keys, but no business with the clipboard.
+        if (s.topWindow()) |w| if (w.kind == .lock) return null;
+        return s.client;
     }
 
     // ── the mouse ────────────────────────────────────────────────────────────────────────────
@@ -668,7 +671,7 @@ pub const Focus = struct {
         const plain = f.keyboard.plain(code);
         if (plain == super_left or plain == super_right) {
             if (pressed) {
-                if (f.down_count == 1 and f.button_count == 0 and f.drag == null and f.walking == null and !f.killing and !v.capture.on) f.tap = v.time;
+                if (f.down_count == 1 and f.button_count == 0 and f.drag == null and f.walking == null and !f.killing and !v.capture.on and !v.lock.on) f.tap = v.time;
             } else if (tapped) |at_| if (!f.hasAllKeys()) if (v.time -% at_ < tap_within) if (v.shell) |*shell| {
                 f.closeMenus(v);
                 shell.key(.launcher, true);
@@ -696,6 +699,16 @@ pub const Focus = struct {
     fn forUs(f: *Focus, v: *Server, code: u32) bool {
         const s = f.keyboard.plain(code);
         if (keyboard_mod.isModifier(s)) return false;
+        if (v.lock.on) {
+            // Of our own keys only those for the volume.
+            const it = f.own.find(f.heldMods(), s, v.desks) orelse return false;
+            if (it != .panel) return false;
+            switch (it.panel) {
+                .louder, .quieter, .mute, .mute_mic => if (v.shell) |*shell| shell.key(it.panel, true),
+                else => return false,
+            }
+            return true;
+        }
         if (s == shortcuts.escape) {
             if (f.drag != null) {
                 f.cancelDrag(v);
@@ -726,6 +739,8 @@ pub const Focus = struct {
         if (f.drag != null) return true;
         if (f.walking != null and (action == null or action.? != .walk)) return true;
         const it = action orelse return false;
+        // Without a program that locks it, the key is the app's.
+        if (it == .lock) return v.lock.want(v);
         if (it == .capture) return v.capture.begin(v, it.capture.way, it.capture.at_once);
         if (it == .panel) {
             const shell = if (v.shell) |*shell| shell else return false;
@@ -953,7 +968,7 @@ pub const Focus = struct {
     /// Gives the keys to the newest menu, the layer that wants them, or the window in use.
     fn aimKeys(f: *Focus, v: *Server) void {
         const menus = f.menus.items;
-        const to: ?*Surface = if (v.capture.on) null else if (menus.len > 0) menus[menus.len - 1].surface else if (v.keyLayer() orelse v.activeWindow()) |w| w.surface else null;
+        const to: ?*Surface = if (v.lock.on) (if (v.lock.window) |w| w.surface else null) else if (v.capture.on) null else if (menus.len > 0) menus[menus.len - 1].surface else if (v.keyLayer() orelse v.activeWindow()) |w| w.surface else null;
         if (to == f.keys_on) return;
         const before = f.keyClient();
         if (f.keys_on) |s| {
@@ -968,6 +983,20 @@ pub const Focus = struct {
             v.marked.tell(s.client);
         }
         for (s.client.keyboards.items) |id| f.sendEnter(v, s, id);
+    }
+
+    /// The screen is locked: whatever was going on here is over, and nobody has the mouse or the keys.
+    pub fn lockBegan(f: *Focus, v: *Server) void {
+        v.capture.end(v);
+        v.capture.drop();
+        f.cancelDrag(v);
+        f.endWalk(v, false);
+        f.killing = false;
+        f.ask_again = null;
+        f.pasting = null;
+        f.captureBegan(v);
+        f.setCursor(v, .{ .kind = .arrow });
+        f.settle(v);
     }
 
     // ── while a picture of the screen is taken ───────────────────────────────────────────────

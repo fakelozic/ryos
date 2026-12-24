@@ -164,6 +164,8 @@ pub const Clipboard = struct {
 
     /// Shows an app what is there. It must have the keyboard, or get it right after this.
     pub fn tell(b: *const Clipboard, c: *Client) void {
+        // What was copied is part of the desktop.
+        if (c.server.lock.on) return;
         for (if (b.kind == .copied) c.data_devices.items else c.marked_devices.items) |id| b.tellDevice(c, id);
     }
 

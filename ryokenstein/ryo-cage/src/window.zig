@@ -22,6 +22,7 @@ const arrange = @import("arrange.zig");
 const Edges = arrange.Edges;
 const trim = @import("trim.zig");
 const layer_mod = @import("layer.zig");
+const Lock = @import("lock.zig").Lock;
 const server_mod = @import("server.zig");
 const Dress = @import("scene.zig").Dress;
 const Pair = @import("pair.zig").Pair;
@@ -59,7 +60,7 @@ pub const Goal = struct {
 pub const Window = struct {
     surface: *Surface,
     /// `loose`: an X11 menu, which lies where its app puts it.
-    kind: enum { none, window, popup, layer, loose } = .none,
+    kind: enum { none, window, popup, layer, lock, loose } = .none,
     /// What X11 knows of it, if it is an X11 app's.
     xwin: ?*XWin = null,
     toplevel_id: u32 = 0,
@@ -142,6 +143,9 @@ pub const Window = struct {
 
     /// Only for a layer: where it hangs.
     layer: layer_mod.Layer = .{},
+    /// Only on a locked screen: its `ext_session_lock_v1`, or 0 once that is gone, and whether it ever had a picture.
+    lock_id: u32 = 0,
+    lock_seen: bool = false,
 
     /// Its open menus, from the bottom to the top.
     menus: std.ArrayList(*Window) = .empty,
@@ -222,6 +226,7 @@ pub const Window = struct {
         if (w.shown and w.kind == .popup) server.changed();
         if (w.kind == .layer) server.dropLayer(w);
         if (w.kind == .loose) server.dropLoose(w);
+        if (w.kind == .lock) server.lock.drop(server, w);
         w.shown = false;
         w.started = false;
         w.answered = false;
@@ -362,7 +367,7 @@ pub const Window = struct {
     /// The window without its shadow, in the surface's units.
     pub fn inner(w: *const Window) Rect {
         if (w.surface.picture == null) return .{};
-        if (w.kind == .layer) {
+        if (w.kind == .layer or w.kind == .lock) {
             const size = w.surface.size().?;
             return .of(0, 0, size[0], size[1]);
         }
@@ -446,6 +451,7 @@ pub const Window = struct {
         w.news = false;
         if (w.kind == .popup) return w.configureMenu();
         if (w.kind == .layer) return layer_mod.configure(w);
+        if (w.kind == .lock) return Lock.configure(w);
         const client = w.surface.client;
         const server = client.server;
         const conn = &client.conn;
@@ -641,6 +647,7 @@ pub const Window = struct {
     pub fn beforeCommit(w: *Window, picture: bool) bool {
         const conn = &w.surface.client.conn;
         if (w.xwin != null) return true;
+        if (w.kind == .lock) return Lock.beforeCommit(w, picture);
         if (w.kind == .layer) {
             const L = p.zwlr_layer_surface_v1.Error;
             if (picture and !w.answered) {
@@ -676,6 +683,7 @@ pub const Window = struct {
         w.limits = c.limits;
         const server = w.surface.client.server;
         if (w.kind == .layer) return server.layerCame(w, c.layer);
+        if (w.kind == .lock) return server.lock.came(server, w, c.agreed);
         if (w.kind == .loose) return server.looseCame(w);
         if (w.surface.picture == null) {
             // Its window says when it is hidden.

@@ -191,6 +191,7 @@ pub const App = struct {
     compositor: u32 = 0,
     subcompositor: u32 = 0,
     shm: u32 = 0,
+    output: u32 = 0,
     shell: u32 = 0,
     viewporter: u32 = 0,
     /// Serials of `xdg_surface.configure` not acked yet, by surface id.
@@ -208,6 +209,8 @@ pub const App = struct {
     enters: usize = 0,
     /// What its layers were told and didn't answer yet, by their id.
     layers: std.AutoHashMapUnmanaged(u32, Told) = .empty,
+    /// What its lock of the screen heard: "locked" and "finished".
+    locks: [2]usize = .{ 0, 0 },
     bounds: [2]i32 = .{ 0, 0 },
     /// Whether it was told that glass works here.
     can_frost: ?bool = null,
@@ -230,10 +233,10 @@ pub const App = struct {
         const pair = try sys.socketPair();
         var a: App = .{ .conn = try .fromFd(pair[0], .client), .client = try d.server.connect(pair[1]) };
         const registry = try p.wl_display.get_registry(&a.conn, 1);
-        inline for (.{ p.wl_compositor, p.wl_subcompositor, p.wl_shm, p.wl_output, p.xdg_wm_base, p.wp_viewporter }, .{ 6, 1, 1, 4, 6, 1 }, .{ 1, 2, 3, 4, 5, 7 }, .{ "compositor", "subcompositor", "shm", "", "shell", "viewporter" }) |I, version, name, field| {
+        inline for (.{ p.wl_compositor, p.wl_subcompositor, p.wl_shm, p.wl_output, p.xdg_wm_base, p.wp_viewporter }, .{ 6, 1, 1, 4, 6, 1 }, .{ 1, 2, 3, 4, 5, 7 }, .{ "compositor", "subcompositor", "shm", "output", "shell", "viewporter" }) |I, version, name, field| {
             const id = try a.conn.create(&I.interface, version);
             try a.conn.send(registry, 0, .{ @as(u32, name), @as([]const u8, I.name), @as(u32, version), id });
-            if (field.len > 0) @field(a, field) = id;
+            @field(a, field) = id;
         }
         return a;
     }
@@ -276,6 +279,8 @@ pub const App = struct {
                 .configure => |c| try a.layers.put(testing.allocator, m.id, .{ .serial = c.serial, .size = .{ @intCast(c.width), @intCast(c.height) } }),
                 .closed => a.closes += 1,
             };
+            if (try m.as(p.ext_session_lock_surface_v1)) |e| try a.layers.put(testing.allocator, m.id, .{ .serial = e.configure.serial, .size = .{ @intCast(e.configure.width), @intCast(e.configure.height) } });
+            if (try m.as(p.ext_session_lock_v1)) |e| a.locks[@backingInt(std.meta.activeTag(e))] += 1;
             if (try m.as(more.ryo_frost_manager_v1)) |e| a.can_frost = e.can.on != 0;
             if (try m.as(p.ext_background_effect_manager_v1)) |e| a.can_blur = e.capabilities.flags & 1 != 0;
             if (try m.as(p.wl_callback)) |_| {
