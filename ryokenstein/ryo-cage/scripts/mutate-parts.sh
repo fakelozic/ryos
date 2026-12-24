@@ -132,4 +132,16 @@ tray/host.zig~            const at = i.at + if (i.asked) patience else 0;~      
 tray/host.zig~            const at = o.at + if (o.asked) patience else 0;~            if (o.asked) return next;\n            const at = o.at;
 tray/host.zig~if (i.asked) p.pending.forget(.{ .facts = i.number });~
 tray/host.zig~ and o.asked and p.now < o.at + patience) return;~ and o.asked) return;
+start/start.zig~if (!std.fs.path.isAbsolute(file) or !runs(path)) return~if (false) return
+start/start.zig~        k.breaks += 1;\n~
+start/start.zig~        if (was == .own) k.by = .ours;\n~
+start/start.zig~        k.gave_up = was;\n~
+start/start.zig~            s.next(k);\n            return s.begin(k, now);~            return s.later(k, now);
+start/start.zig~        } else if (s.broke(k)) s.begin(k, now) else s.later(k, now);~        } else if (!clean and s.broke(k)) s.begin(k, now) else s.later(k, now);
+part/part.zig~if (k.answers(name, j.pid, until)) seen~if (k.answers(name, j.pid, until) or true) seen
+part/part.zig~        if (how == .silent) try k.ask(.{ .back = .{ .name = .of(name) } });\n~
+part/part.zig~if (s.kind != .link) return error.Theirs;~if (s.kind == .other) return error.Theirs;
+part/part.zig~    if (!start.runs(out)) return error.NoProgram;\n~
+part/part.zig~            try unlink(link);\n            if (how == .silent)~            if (how == .silent)
+sound/alsa.zig~        return if (e[1] == .out) null else~        return if (false) null else
 L

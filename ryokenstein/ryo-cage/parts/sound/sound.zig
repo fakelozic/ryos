@@ -9,6 +9,7 @@ const sys = zui.os.sys;
 
 pub const Pulse = @import("pulse.zig").Pulse;
 pub const Wish = @import("pulse.zig").Wish;
+pub const Alsa = @import("alsa.zig").Alsa;
 pub const Kind = words.Kind;
 pub const One = words.One;
 pub const State = words.State;
@@ -97,5 +98,6 @@ pub fn Part(comptime Mixer: type) type {
 test {
     _ = words;
     _ = @import("pulse.zig");
+    _ = @import("alsa.zig");
     _ = @import("tests.zig");
 }

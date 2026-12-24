@@ -9,6 +9,10 @@ const Part = struct {
     /// Its folder, its main file, and the module others import. The program is ryo-NAME.
     name: []const u8,
     program: bool = true,
+    /// One that runs for a moment, for people, has nothing to measure.
+    bench: bool = true,
+    /// Other programs for the same job: WORD is main_WORD.zig, and becomes ryo-NAME.WORD.
+    others: []const []const u8 = &.{},
     /// Other parts' modules it uses.
     uses: []const []const u8 = &.{},
 };
@@ -21,10 +25,11 @@ const parts = [_]Part{
     .{ .name = "walls", .program = false },
     .{ .name = "markup", .program = false },
     .{ .name = "bus", .program = false },
-    .{ .name = "sound", .uses = &.{"line"} },
+    .{ .name = "sound", .uses = &.{"line"}, .others = &.{"alsa"} },
     .{ .name = "tray", .uses = &.{ "line", "bus", "apps", "pictures", "markup" } },
     .{ .name = "start", .uses = &.{"line"} },
     .{ .name = "ask", .uses = &.{ "line", "start" } },
+    .{ .name = "part", .uses = &.{ "line", "start" }, .bench = false },
 };
 
 pub fn build(b: *std.Build) void {
@@ -62,11 +67,13 @@ pub fn build(b: *std.Build) void {
         b.step(b.fmt("test-{s}", .{part.name}), b.fmt("Run the tests of {s}", .{part.name})).dependOn(&run.step);
         all.dependOn(&run.step);
 
-        const bench = b.addExecutable(.{ .name = b.fmt("bench-{s}", .{part.name}), .root_module = Make.from(b, "bench.zig", options, zui, part, made) });
-        bench.root_module.addImport(part.name, module.*);
-        const measure = b.addRunArtifact(bench);
-        measure.addPassthruArgs();
-        b.step(b.fmt("bench-{s}", .{part.name}), b.fmt("Measure {s}", .{part.name})).dependOn(&measure.step);
+        if (part.bench) {
+            const bench = b.addExecutable(.{ .name = b.fmt("bench-{s}", .{part.name}), .root_module = Make.from(b, "bench.zig", options, zui, part, made) });
+            bench.root_module.addImport(part.name, module.*);
+            const measure = b.addRunArtifact(bench);
+            measure.addPassthruArgs();
+            b.step(b.fmt("bench-{s}", .{part.name}), b.fmt("Measure {s}", .{part.name})).dependOn(&measure.step);
+        }
 
         if (!part.program) continue;
         const exe = b.addExecutable(.{ .name = b.fmt("ryo-{s}", .{part.name}), .root_module = Make.from(b, "main.zig", options, zui, part, made) });
@@ -76,5 +83,12 @@ pub fn build(b: *std.Build) void {
         b.step(part.name, b.fmt("Build ryo-{s}", .{part.name})).dependOn(&b.addInstallArtifact(exe, .{}).step);
         // It compiles, too.
         run.step.dependOn(&exe.step);
+        for (part.others) |word| {
+            const other = b.addExecutable(.{ .name = b.fmt("ryo-{s}.{s}", .{ part.name, word }), .root_module = Make.from(b, b.fmt("main_{s}.zig", .{word}), options, zui, part, made) });
+            other.root_module.addImport(part.name, module.*);
+            other.pie = true;
+            b.installArtifact(other);
+            run.step.dependOn(&other.step);
+        }
     }
 }

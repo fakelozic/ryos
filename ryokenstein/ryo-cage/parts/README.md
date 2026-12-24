@@ -13,12 +13,13 @@ and asks the parts. Another shell can take its place and ask the same parts.
 | [`line`](line) | How a part and whoever asks it talk. | none: the others are built with it |
 | [`start`](start) | Starts the parts when they are asked for, and again when they break. | `ryo-start` |
 | [`ask`](ask) | Talks with a part by hand, to look into it. | `ryo-ask` |
+| [`part`](part) | Which program does which job, and changing that. | `ryo-part` |
 | [`apps`](apps) | Which apps are installed, how one is started, and which one a process is. | none |
 | [`pictures`](pictures) | Finding, reading and writing pictures, without showing them. | none |
 | [`walls`](walls) | The wallpapers that are ours, painted. | none |
 | [`markup`](markup) | The words apps send: read with their marks, or made plain. | none |
 | [`bus`](bus) | A line to the session bus that comes back when it broke, and says who asks too much. | none |
-| [`sound`](sound) | How loud everything is, through which device, and what is playing. | `ryo-sound` |
+| [`sound`](sound) | How loud everything is, through which device, and what is playing. | `ryo-sound` (PipeWire, PulseAudio), `ryo-sound.alsa` (no sound server) |
 | [`tray`](tray) | Which apps go on in the background, their icons and their menus. | `ryo-tray` |
 
 ## How they fit together
@@ -32,6 +33,20 @@ and asks the parts. Another shell can take its place and ask the same parts.
 - Words and names one side doesn't know are left out, so an older shell and a newer part understand each other. A value it
   doesn't know (a new kind of thing) leaves out that whole message: better not said than misunderstood.
 - Any program can ask: `echo ping | socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/ryo/sound`. No message is longer than 64 KB.
+
+## Putting another program in a part's place
+
+A job is a name and its words (`words.zig`). Any program that speaks them on the socket it is given (its number is in
+`RYO_LISTEN`) can do the job, in any language. `ryo-start` takes the first one there is:
+
+1. one on trial: `ryo-part try sound ./my-sound`, until the next login;
+2. the person's choice: `ryo-part use sound ./my-sound`. It is a link in `~/.local/lib/ryo/parts/`, and nothing else;
+3. the one that came with the desktop.
+
+The change takes a moment, nobody has to log out, and whoever asks meanwhile waits in line. A new program has to answer a
+ping before it counts. One that breaks three times has to go, and the next one takes its place. `ryo-part back sound` takes
+it out by hand; `ryo-part` lists who does what. A program called `ryo-NAME.WORD` beside the others is known by its word:
+`ryo-part use sound alsa` is all it takes to do without a sound server.
 
 ## Rules for a part
 

@@ -28,9 +28,10 @@ pub fn main(init: std.process.Init.Minimal) u8 {
         const n = sys.check(std.os.linux.readlink("/proc/self/exe", &buf, buf.len)) catch return fail("can't find its own folder");
         break :own std.fs.path.dirname(buf[0..n]) orelse "/";
     };
+    const own = start.ownFolder(env);
     var all: start.Start = undefined;
     // The compositor gives us a second to end, so a part gets less.
-    all.init(std.heap.c_allocator, env, dir, &parts, .{ .grace = 700 }) catch |err| return fail(switch (err) {
+    all.init(std.heap.c_allocator, env, dir, &parts, .{ .grace = 700, .own = if (own) |*o| o.slice() else null }) catch |err| return fail(switch (err) {
         error.Taken => "it runs already",
         error.NoFolder => "XDG_RUNTIME_DIR isn't set",
         else => sys.describe(err),

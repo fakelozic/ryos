@@ -4,6 +4,7 @@ const std = @import("std");
 const zui = @import("zui");
 const line = @import("line");
 const start = @import("start.zig");
+const words = start.words;
 const sys = zui.os.sys;
 const linux = std.os.linux;
 const t = std.testing;
@@ -368,7 +369,18 @@ fn state(h: *House, guest: sys.fd_t, buf: []u8) ![]const u8 {
         len += n;
     }
     const before = std.mem.findLast(u8, buf[0 .. len - "done\n".len], "done\n");
-    return buf[if (before) |at| at + "done\n".len else 0..len];
+    // Who does the job is for other tests.
+    const all = buf[if (before) |at| at + "done\n".len else 0..len];
+    var n: usize = 0;
+    var lines = std.mem.splitScalar(u8, all, '\n');
+    while (lines.next()) |l| {
+        const kept = if (std.mem.find(u8, l, " by=")) |at| l[0..at] else l;
+        @memmove(all[n..][0..kept.len], kept);
+        n += kept.len;
+        if (lines.index != null) all[n] = '\n';
+        n += @intFromBool(lines.index != null);
+    }
+    return all[0..n];
 }
 
 test "it says how the parts are, and restarts one when asked" {
@@ -682,4 +694,168 @@ test "somebody at the door of a broken part doesn't keep it awake" {
     const n = try polls(&h, 400 * ms);
     try t.expect(n >= 3 and n <= 8);
     try t.expectEqual(2, h.kept(0).starts);
+}
+
+/// The one line `start` says of its first part. Everything else is for `done`.
+fn aboutIt(h: *House, buf: []u8) !words.Said {
+    const g = try h.call("start");
+    defer sys.close(g);
+    h.turn();
+    const got = try hear(g, buf);
+    return line.read(words.Said, buf[0..got.len]);
+}
+
+fn say(h: *House, comptime format: []const u8, args: anytype) !void {
+    var buf: [600]u8 = undefined;
+    const g = try h.call("start");
+    defer sys.close(g);
+    h.turn();
+    try sys.writeAll(g, try std.fmt.bufPrint(&buf, format ++ "\n", args));
+    h.turn();
+}
+
+test "another program does a part's job for a while, and then the usual one again" {
+    var h: House = undefined;
+    try h.init(&.{.{ .name = "a" }}, .{});
+    defer h.deinit();
+    try h.answering("a");
+    try h.answering("a.new");
+    var buf: [500]u8 = undefined;
+    const before = try h.call("a");
+    defer sys.close(before);
+    try sys.writeAll(before, "x\n");
+    h.turn();
+    _ = try answered(before, "x", "a");
+    try say(&h, "try name=a program={s}/ryo-a.new", .{h.room.dir.slice()});
+    // It was told to end, and somebody asks while nobody is there.
+    const g = try h.call("a");
+    defer sys.close(g);
+    try sys.writeAll(g, "y\n");
+    try h.end(0);
+    const new = try answered(g, "y", "a.new");
+    try t.expectEqual(h.pid(0), new);
+    const it = (try aboutIt(&h, &buf)).part;
+    try t.expectEqual(.trial, it.by);
+    try t.expectEqualStrings((try h.path("ryo-a.new")).slice(), it.program.slice());
+    // Told to begin anew it is still the one on trial.
+    try say(&h, "restart name=a", .{});
+    try h.end(0);
+    try t.expectEqual(.trial, h.kept(0).by);
+    try say(&h, "back name=a", .{});
+    const again = try h.call("a");
+    defer sys.close(again);
+    try sys.writeAll(again, "z\n");
+    try h.end(0);
+    _ = try answered(again, "z", "a");
+    const now = (try aboutIt(&h, &buf)).part;
+    try t.expect(now.by == .ours and now.gave_up == null);
+    // Nothing to go back from: it is left alone.
+    const pid = h.pid(0);
+    try say(&h, "back name=a", .{});
+    try t.expect(h.pid(0) == pid and !h.kept(0).again);
+    try t.expectEqualStrings("", h.logged());
+}
+
+test "one on trial that breaks again and again has to go, and who waits is answered by the usual one" {
+    // One that breaks, and one that says it is done while somebody waits.
+    for ([_][]const u8{ "exit 3", "exit 0" }) |how| {
+        var h: House = undefined;
+        try h.init(&.{.{ .name = "a" }}, .{ .waits = &.{ 100, 500 } });
+        defer h.deinit();
+        try h.answering("a");
+        try h.script("a.new", how);
+        const g = try h.call("a");
+        defer sys.close(g);
+        try sys.writeAll(g, "x\n");
+        try say(&h, "try name=a program={s}/ryo-a.new", .{h.room.dir.slice()});
+        if (h.kept(0).by == .trial and h.kept(0).again) try h.end(0);
+        for (0..3) |i| {
+            try t.expectEqual(.trial, h.kept(0).by);
+            try h.marked("a.new", i + 1);
+            try h.end(0);
+            if (i < 2) h.now = h.kept(0).due.?;
+            h.turn();
+        }
+        var buf: [500]u8 = undefined;
+        const now = (try aboutIt(&h, &buf)).part;
+        try t.expect(now.by == .ours and now.gave_up.? == .trial and now.state == .runs);
+        const more = try h.call("a");
+        defer sys.close(more);
+        try sys.writeAll(more, "y\n");
+        _ = try answered(more, "y", "a");
+        try t.expect(std.mem.endsWith(u8, h.logged(), "ryo-start: a: the program on trial had to go, ours does its job now\n"));
+        // The next one on trial has all its chances again.
+        try h.answering("a.new");
+        try say(&h, "try name=a program={s}/ryo-a.new", .{h.room.dir.slice()});
+        try t.expect(h.kept(0).breaks == 0 and h.kept(0).gave_up == null);
+    }
+}
+
+test "what is no program doesn't end the one that runs" {
+    var h: House = undefined;
+    try h.init(&.{.{ .name = "a", .when = .always }}, .{});
+    defer h.deinit();
+    try h.answering("a");
+    try h.file("ryo-a.plain", "text", 0o600);
+    h.turn();
+    const pid = h.pid(0);
+    const dir = h.room.dir.slice();
+    try say(&h, "try name=a program={s}/ryo-a.plain", .{dir});
+    try say(&h, "try name=a program={s}/nothing", .{dir});
+    try say(&h, "try name=a program={s}", .{dir});
+    try say(&h, "try name=a program=ryo-a", .{});
+    try say(&h, "try name=b program={s}/ryo-a", .{dir});
+    try t.expect(h.pid(0) == pid and !h.kept(0).again and h.kept(0).by == .ours);
+    // One that goes before it could begin: the usual one is there at once.
+    try h.answering("a.new");
+    try say(&h, "try name=a program={s}/ryo-a.new", .{dir});
+    try sys.removeIfThere((try h.path("ryo-a.new")).z());
+    try h.end(0);
+    try t.expect(h.pid(0) != 0 and h.pid(0) != pid);
+    try t.expect(h.kept(0).by == .ours and h.kept(0).gave_up.? == .trial);
+}
+
+test "the person's own program goes before ours, until it breaks too often" {
+    var h: House = undefined;
+    var room: line.place.Room = undefined;
+    try room.init();
+    defer room.deinit();
+    const own = try sys.Path.join(&.{ room.dir.slice(), "ryo-a" });
+    try h.init(&.{.{ .name = "a", .when = .always }}, .{ .own = room.dir.slice(), .waits = &.{100} });
+    defer h.deinit();
+    try h.answering("a");
+    try h.answering("a.own");
+    h.turn();
+    try t.expectEqual(.ours, h.kept(0).by);
+    // It is noticed when the part begins anew.
+    _ = try sys.check(linux.symlink((try h.path("ryo-a.own")).z(), own.z()));
+    try say(&h, "restart name=a", .{});
+    try h.end(0);
+    try t.expectEqual(.own, h.kept(0).by);
+    const g = try h.call("a");
+    defer sys.close(g);
+    try sys.writeAll(g, "x\n");
+    _ = try answered(g, "x", "a.own");
+    // One on trial breaks: back to the own one, which has all its chances.
+    try h.script("a.new", "exit 3");
+    try say(&h, "try name=a program={s}/ryo-a.new", .{h.room.dir.slice()});
+    try h.end(0);
+    for (0..3) |i| {
+        try h.end(0);
+        if (i < 2) h.now = h.kept(0).due.?;
+        h.turn();
+    }
+    try t.expect(h.kept(0).by == .own and h.kept(0).gave_up.? == .trial and h.kept(0).breaks == 0);
+    // Then the own one breaks, with a long life in between: that doesn't help it.
+    for (0..3) |i| {
+        h.now += 30 * sec;
+        const c = try h.call("a");
+        defer sys.close(c);
+        try sys.writeAll(c, "die\n");
+        try h.end(0);
+        if (i < 2) h.now = h.kept(0).due.?;
+        h.turn();
+    }
+    try t.expect(h.kept(0).by == .ours and h.kept(0).gave_up.? == .own);
+    try t.expect(h.pid(0) != 0);
 }

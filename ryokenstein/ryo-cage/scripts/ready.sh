@@ -11,10 +11,10 @@ mkdir -p out/real/parts
 for f in zig-out/bin/ryo-cage "$glow/zig-out/bin/ryo-panel" "$glow/zig-out/bin/ryo-settings" "$glow"/share/ryo-settings.*; do
   cp --remove-destination "$f" out/real/
 done
-# ryo-start and the parts it starts lie side by side. ryo-ask is for people.
+# ryo-start and the parts it starts lie side by side. ryo-ask and ryo-part are for people.
 rm -f out/real/parts/ryo-*
 cp parts/zig-out/bin/ryo-* out/real/parts/
-mv out/real/parts/ryo-ask out/real/
+mv out/real/parts/ryo-ask out/real/parts/ryo-part out/real/
 # The icon of Settings: a drawing of its own for each small size.
 rm -rf out/real/icons
 for f in "$glow"/share/icons/*.svg; do
