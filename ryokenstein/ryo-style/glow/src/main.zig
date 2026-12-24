@@ -599,6 +599,7 @@ fn beside(env: sys.Environ) ?sys.Path {
 
 test {
     _ = @import("fonts.zig");
+    _ = @import("entries.zig");
     _ = outside;
     _ = @import("notify_words.zig");
     _ = @import("notify_file.zig");

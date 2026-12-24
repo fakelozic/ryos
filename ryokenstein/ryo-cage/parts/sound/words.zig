@@ -46,7 +46,8 @@ pub const State = struct {
     count: usize = 0,
 
     pub fn add(s: *State, one: One) void {
-        if (s.count == most) return;
+        // One that is there twice would be one row twice, and whoever draws it couldn't tell them apart.
+        if (s.count == most or s.find(one.kind, one.key) != null) return;
         s.all[s.count] = one;
         s.count += 1;
     }

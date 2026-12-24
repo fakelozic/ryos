@@ -228,7 +228,8 @@ fn gauge(ui: *Ui, app: *App, r: Rect, y: f32, o: *const One) void {
     const mid = y + slide / 2;
     const off = quiet(o);
     const which: kit.Sign = if (o.kind == .in) (if (o.muted) .mic_off else .mic) else if (off) .sound_off else .sound;
-    const n = o.key +% @backingInt(o.kind);
+    // A speaker and a microphone may have the same number, or the next one.
+    const n = o.key *% 8 +% @backingInt(o.kind);
     const app_row = o.kind == .app;
     const at: Rect = if (app_row) .{ .x = r.x + 146, .y = y, .w = 144, .h = slide } else .{ .x = r.x + 46, .y = y, .w = 272, .h = slide };
     if (app_row) {

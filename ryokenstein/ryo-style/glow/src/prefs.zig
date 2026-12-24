@@ -4,6 +4,7 @@
 
 const std = @import("std");
 const zui = @import("zui");
+const entries = @import("entries.zig");
 const sys = zui.os.sys;
 const linux = std.os.linux;
 
@@ -157,7 +158,7 @@ pub const Prefs = struct {
         brightness: u8 = 100,
 
         fn sane(d: *Display) void {
-            d.scale = std.math.clamp((d.scale + 12) / 25 * 25, 100, 200);
+            d.scale = std.math.clamp((d.scale +| 12) / 25 * 25, 100, 200);
             d.brightness = std.math.clamp(d.brightness, 10, 100);
         }
     };
@@ -323,11 +324,26 @@ pub const Store = struct {
     }
 
     fn changed(s: *Store, a: std.mem.Allocator, next: Prefs) !struct { Prefs, []const u8 } {
-        var newest = if (s.words(a)) |w| parse(a, w) orelse s.now else s.now;
-        merge(Prefs, &newest, &s.now, &next);
-        // Once more through its own words, so that everything lies in `a`.
-        const text = try write(a, newest);
+        const none: Prefs = .{};
+        const text = whole: {
+            const old = s.words(a) orelse break :whole try entries.change(Prefs, a, ".{}\n", &none, &next);
+            const there = try a.dupeSentinel(u8, old, 0);
+            var was = s.now;
+            // This one follows from another entry, so the file may not say it yet, and won't be able to tell later.
+            if (entries.read(Prefs, a, there)) |raw| was.panel.memory_as = raw.panel.memory_as else |_| {}
+            break :whole entries.change(Prefs, a, there, &was, &next) catch |err| {
+                if (err != error.Broken) return err;
+                // Nobody can read it, but a person may still want what is in it.
+                s.aside(old);
+                break :whole try entries.change(Prefs, a, ".{}\n", &none, &next);
+            };
+        };
         return .{ parse(a, text) orelse return error.Broken, text };
+    }
+    fn aside(s: *const Store, text: []const u8) void {
+        const folder = &(s.folder orelse return);
+        const path = sys.Path.join(&.{ folder.slice(), name ++ ".broken" }) catch return;
+        zui.os.private_file.replace(path.slice(), text) catch {};
     }
 
     fn wait(s: *const Store) ?sys.fd_t {
@@ -340,46 +356,16 @@ pub const Store = struct {
     }
 };
 
-/// Takes over into `to` what is different between `was` and `next`.
-fn merge(T: type, to: *T, was: *const T, next: *const T) void {
-    if (@typeInfo(T) == .@"struct") {
-        inline for (@typeInfo(T).@"struct".field_names) |f| merge(@FieldType(T, f), &@field(to, f), &@field(was, f), &@field(next, f));
-    } else if (!same(T, was.*, next.*)) to.* = next.*;
-}
-
-/// Whether two values say the same, wherever their words lie.
-pub fn same(T: type, a: T, b: T) bool {
-    switch (@typeInfo(T)) {
-        .pointer => |p| {
-            if (a.len != b.len) return false;
-            for (a, b) |x, y| if (!same(p.child, x, y)) return false;
-            return true;
-        },
-        .optional => |o| return if (a == null or b == null) a == null and b == null else same(o.child, a.?, b.?),
-        .@"struct" => |s| {
-            inline for (s.field_names) |f| if (!same(@FieldType(T, f), @field(a, f), @field(b, f))) return false;
-            return true;
-        },
-        else => return a == b,
-    }
-}
+pub const same = entries.same;
 
 fn parse(a: std.mem.Allocator, text: []const u8) ?Prefs {
     const source = a.dupeSentinel(u8, text, 0) catch return null;
-    var wrong: std.zon.parse.Diagnostics = undefined;
-    var p = std.zon.parse.fromSlice(Prefs, .{ .gpa = a, .arena = a, .source = source, .diagnostics = &wrong, .ignore_unknown_fields = true }) catch return null;
+    var p = entries.read(Prefs, a, source) catch return null;
     p.sane();
     const displays = a.dupe(Prefs.Display, p.displays) catch return null;
     for (displays) |*d| d.sane();
     p.displays = displays;
     return p;
-}
-
-fn write(a: std.mem.Allocator, p: Prefs) ![]const u8 {
-    var w: std.Io.Writer.Allocating = .init(a);
-    try std.zon.stringify.serialize(p, .{}, &w.writer);
-    try w.writer.writeAll("\n");
-    return w.written();
 }
 
 const t = std.testing;
@@ -415,9 +401,49 @@ test "what is chosen is kept, and another's change is seen once" {
     try zui.os.private_file.replace(file.slice(), ".{ .spaces = .{ .count = 99 }, .motion = 60000, .color = .mint }");
     try t.expect(b.again());
     try t.expect(b.now.spaces.count == 10 and b.now.motion == 1000 and b.now.color == .mint and b.now.panel.side == .dock);
-    try zui.os.private_file.replace(file.slice(), ".{ .color = .purple }");
+    try zui.os.private_file.replace(file.slice(), ".{ .color = .mint, ");
     try t.expect(!b.again());
-    try t.expect(b.now.color == .mint);
+    try t.expect(b.now.color == .mint and b.now.motion == 1000);
+    // One that nobody can read is put aside, and what was chosen before stays with what is chosen now.
+    next = b.now;
+    next.pins = &.{"one"};
+    b.set(next);
+    try t.expect(b.now.color == .mint and b.now.motion == 1000 and b.now.pins.len == 1);
+    const aside = try zui.os.private_file.readAlloc(t.allocator, (try sys.Path.join(&.{ dir.slice(), "ryo", "settings.zon.broken" })).z(), 1000, null);
+    defer t.allocator.free(aside);
+    try t.expectEqualStrings(".{ .color = .mint, ", aside);
+    // A word this version doesn't know costs only itself, and stays.
+    try zui.os.private_file.replace(file.slice(), ".{ .color = .violet, .motion = 200 }");
+    try t.expect(b.again());
+    try t.expect(b.now.color == (Prefs{}).color and b.now.motion == 200);
+}
+
+test "what nobody chose isn't written, and what a newer version wrote stays" {
+    const testing_dir = zui.os.private_file.testing_dir;
+    const dir = try testing_dir.make("ryo-prefs-only");
+    defer testing_dir.removeTree(dir.slice()) catch {};
+    var line: [300]u8 = undefined;
+    const block = [_:null]?[*:0]const u8{(try std.fmt.bufPrintSentinel(&line, "XDG_CONFIG_HOME={s}", .{dir.slice()}, 0)).ptr};
+    var s: Store = .init(t.allocator, .{ .block = &block });
+    defer s.deinit();
+    var next = s.now;
+    next.pins = &.{"folio"};
+    s.set(next);
+    const file = try sys.Path.join(&.{ dir.slice(), "ryo", "settings.zon" });
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var text = try zui.os.private_file.readAlloc(a, file.z(), 4000, null);
+    // The compositor takes "us" for a choice, and a German keyboard would type English.
+    try t.expect(std.mem.find(u8, text, "folio") != null and std.mem.find(u8, text, "layout") == null and std.mem.find(u8, text, "motion") == null);
+    try zui.os.private_file.replace(file.slice(), ".{ .tomorrow = .{ .x = 3 }, .color = .violet, .displays = .{.{ .name = \"A\", .scale = 65530 }} }");
+    try t.expect(s.again());
+    try t.expectEqual(200, s.now.displays[0].scale);
+    next = s.now;
+    next.keyboard.layout = "de";
+    s.set(next);
+    text = try zui.os.private_file.readAlloc(a, file.z(), 4000, null);
+    for ([_][]const u8{ ".tomorrow = .{ .x = 3 }", ".color = .violet", "\"de\"" }) |w| try t.expect(std.mem.find(u8, text, w) != null);
 }
 
 test "two programs change different things, and nothing is lost" {
