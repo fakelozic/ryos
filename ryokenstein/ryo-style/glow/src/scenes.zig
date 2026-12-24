@@ -76,7 +76,11 @@ pub const scenes = [_]Scene{
     .{ .name = "ask-wrong", .run = wrong },
     .{ .name = "ask-wait", .choices = .{ .mode = .light }, .run = tooMany },
     .{ .name = "root", .run = root },
+    .{ .name = "root-light", .choices = .{ .mode = .light }, .run = rootWrong },
+    .{ .name = "root-app", .run = rootApp },
+    .{ .name = "root-wrong", .run = rootWrong },
     .{ .name = "root-none", .choices = .{ .mode = .light }, .run = rootNone },
+    .{ .name = "root-long", .run = rootLong },
     .{ .name = "ask-off", .run = askOff },
     .{ .name = "ask-off-light", .choices = .{ .mode = .light, .color = .mint }, .run = askOff },
     .{ .name = "ask-busy", .run = askBusy },
@@ -754,19 +758,32 @@ fn wrong(p: *Play) !void {
     try p.wait(600);
 }
 /// A program wants something of polkit.
-fn wants(p: *Play, app: []const u8, words: []const u8, whose: []const u8) !void {
+fn wants(p: *Play, app: []const u8, action: []const u8, words: []const u8, line: []const u8, whose: []const u8) !void {
     const a = try p.app.gpa.create(app_mod.Ask);
-    a.* = .{ .what = .root, .app = .of(app), .words = .of(words), .whose = .of(whose) };
+    a.* = .{ .what = .root, .app = .of(app), .action = .of(action), .words = .of(words), .line = .of(line), .whose = .of(whose) };
     p.app.ask = a;
     p.app.stir();
     try p.wait(400);
 }
 fn root(p: *Play) !void {
-    try wants(p, "ryo-settings", "Authentication is required to set the system timezone.", "");
+    try wants(p, "ryo-settings", "org.freedesktop.timedate1.set-timezone", "Authentication is required to set the system timezone.", "", "");
     try p.type_("secret");
 }
+fn rootApp(p: *Play) !void {
+    try wants(p, "com.mitchellh.ghostty", "org.freedesktop.policykit.exec", "Authentication is needed to run `/usr/bin/id' as the super user", "/usr/bin/id", "");
+}
+fn rootWrong(p: *Play) !void {
+    try root(p);
+    p.app.ask.?.refused(p.now);
+    p.app.stir();
+    try p.wait(700);
+}
 fn rootNone(p: *Play) !void {
-    try wants(p, "", "Authentication is needed to run `/usr/bin/btrfs subvolume snapshot / /.snapshots/today' as the super user", "root");
+    try wants(p, "", "org.freedesktop.policykit.exec", "Authentication is needed to run `/usr/bin/btrfs' as the super user", "/usr/bin/btrfs subvolume snapshot / /.snapshots/today", "root");
+}
+/// Nothing in our list, and too long for a title.
+fn rootLong(p: *Play) !void {
+    try wants(p, "com.mitchellh.ghostty", "com.example.rules", "Authentication is required to change what every program on this computer may do from now on.", "", "");
 }
 fn tooMany(p: *Play) !void {
     try ask(p);

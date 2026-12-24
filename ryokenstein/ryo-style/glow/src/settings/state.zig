@@ -76,6 +76,8 @@ pub const Menu = struct {
     typed_at: u64 = 0,
 };
 
+const new_keys = "Press the new keys";
+
 pub const Dialog = struct {
     what: enum { display, forget, keys, reset_keys, wifi, admin, clear },
     title: Name,
@@ -791,7 +793,7 @@ pub const Settings = struct {
             .keep => return s.listed(.keep, id.n, v.on),
             .mute => return s.listed(.mute, id.n, !v.on),
             .place => p.place = E.pick(@TypeOf(p.place), v.pick),
-            .forget => return s.open(.{ .what = .forget, .title = .of("Forget window positions?"), .words = .of("Windows will open in the middle again."), .yes = "Forget" }),
+            .forget => return s.open(.{ .what = .forget, .title = .of("Forget window positions?"), .yes = "Forget" }),
             .focus => p.focus = E.pick(@TypeOf(p.focus), v.pick),
             .snap => p.snap = v.on,
             .spaces_on => p.spaces.on = v.on,
@@ -913,12 +915,12 @@ pub const Settings = struct {
             .clip_pictures => p.clip.pictures = v.on,
             .clip_stay => p.clip.stay = v.on,
             .clip_secrets => p.clip.secrets = !v.on,
-            .clip_clear => return s.open(.{ .what = .clear, .title = .of("Clear clipboard history?"), .words = .of("All copied items will be deleted. You can’t undo this."), .yes = "Clear" }),
+            .clip_clear => return s.open(.{ .what = .clear, .title = .of("Clear clipboard history?"), .yes = "Clear" }),
             .layout => p.keyboard.layout = s.layoutsNow()[v.pick].name,
             .delay => p.keyboard.delay = rounded(u16, v),
             .repeat => p.keyboard.rate = rounded(u8, v),
-            .keys => return s.open(.{ .what = .keys, .title = .of(pages.shortcuts[id.n].title), .words = .of("Press the new keys, with Ctrl, Alt, Shift or Super."), .yes = "Save", .ready = false, .about = .of(pages.shortcuts[id.n].field) }),
-            .reset_keys => return s.open(.{ .what = .reset_keys, .title = .of("Reset all shortcuts?"), .words = .of("The shortcuts you chose will be gone."), .yes = "Reset" }),
+            .keys => return s.open(.{ .what = .keys, .title = .of(new_keys), .yes = "Save", .ready = false, .about = .of(pages.shortcuts[id.n].field) }),
+            .reset_keys => return s.open(.{ .what = .reset_keys, .title = .of("Reset all shortcuts?"), .yes = "Reset" }),
             .main => p.mouse.main = E.pick(@TypeOf(p.mouse.main), v.pick),
             .speed => p.mouse.speed = rounded(u8, v),
             .constant => p.mouse.constant = v.on,
@@ -1135,8 +1137,8 @@ pub const Settings = struct {
         s.stir();
     }
     /// Asks for a password, for a network or for the PC.
-    fn askSecret(s: *Settings, what: @FieldType(Dialog, "what"), title: Name, words: []const u8, yes: []const u8, about: []const u8) void {
-        s.open(.{ .what = what, .title = title, .words = .of(words), .yes = yes, .secret = true, .ready = false, .about = .of(about), .ask = .{ .what = if (what == .wifi) .wifi else .admin } });
+    fn askSecret(s: *Settings, what: @FieldType(Dialog, "what"), title: Name, yes: []const u8, about: []const u8) void {
+        s.open(.{ .what = what, .title = title, .yes = yes, .secret = true, .ready = false, .about = .of(about), .ask = .{ .what = if (what == .wifi) .wifi else .admin } });
     }
 
     pub fn answer(s: *Settings, yes: bool) void {
@@ -1210,6 +1212,7 @@ pub const Settings = struct {
     pub fn bound(s: *Settings, words: []const u8, wrong: ?[]const u8) void {
         const d = &(s.dialog orelse return);
         d.ready = false;
+        d.title = .of(new_keys);
         defer s.stir();
         if (wrong) |w| {
             d.words = .of(w);
@@ -1218,9 +1221,11 @@ pub const Settings = struct {
         const k = &s.choices().keys;
         inline for (pages.shortcuts) |q| if (!std.mem.eql(u8, q.field, d.about.slice()) and std.mem.eql(u8, @field(k, q.field), words)) {
             var b: [256]u8 = undefined;
-            d.words = .of(std.fmt.bufPrint(&b, "{s} is already assigned to “{s}”.", .{ words, q.title }) catch "");
+            d.words = .of(std.fmt.bufPrint(&b, "Used for “{s}”.", .{q.title}) catch "");
+            d.title = .of("Already in use");
             return;
         };
+        d.title = .of("Use these keys?");
         d.words = .of(words);
         d.ready = true;
     }
@@ -1267,7 +1272,7 @@ pub const Settings = struct {
                     s.doing = what;
                 } else {
                     s.doing = what;
-                    s.askSecret(.admin, .of(if (what == .zone) "Change the time zone?" else "Change the device name?"), "It changes for everyone on this computer.", "Change", "");
+                    s.askSecret(.admin, .of(if (what == .zone) "Change the time zone?" else "Change the device name?"), "Change", "");
                 }
             },
         }
@@ -1299,7 +1304,7 @@ pub const Settings = struct {
                 q.ask.refused(s.app.time);
                 q.ready = q.ask.secret.len > 0;
             } else if (secret and s.dialog == null) {
-                s.askSecret(.wifi, titled("Connect to {s}", name), "Enter the password of this network.", "Connect", name);
+                s.askSecret(.wifi, titled("Connect to {s}?", name), "Connect", name);
             } else s.say("Couldn’t connect to {s}.", .{name});
             s.stir();
         }

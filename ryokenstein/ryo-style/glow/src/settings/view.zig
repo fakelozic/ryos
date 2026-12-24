@@ -1046,7 +1046,7 @@ fn dialog(v: *View) void {
         },
         .title = d.title.slice(),
         .words = d.words.slice(),
-        .keys = d.what == .keys and d.ready,
+        .keys = d.what == .keys and (d.ready or d.words.len == 0),
         .yes = d.yes,
         .no = d.no,
         .ready = d.ready,

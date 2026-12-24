@@ -82,9 +82,11 @@ pub const Ask = struct {
     what: enum { admin, wifi, root, restart, off, leave } = .admin,
     /// The app, or the network.
     app: Name = .{},
-    /// What a program wants root for (polkit.zig), which of those that wait it is, and whose password it takes: empty
-    /// for one's own.
+    /// What a program wants root for (polkit_words.zig), which of those that wait it is, and whose password it takes:
+    /// empty for one's own.
+    action: Name = .{},
     words: Name = .{},
+    line: Name = .{},
     number: u32 = 0,
     whose: Name = .{},
     /// Why it didn't work, if somebody said.

@@ -1,12 +1,12 @@
-//! A question, the same everywhere. It is read from the top down, and all of it has the same two edges: what it is
-//! about, one large line, a quiet one, what is typed, two answers. Three sizes of words, and besides the title only one
+//! A question, the same everywhere. What it is about stands before one large line and a quiet one, in the middle of
+//! both. Below, from edge to edge: what is typed, two answers. Three sizes of words, and besides the title only one
 //! thing that is loud: the answer that does it. A wrong password turns the upper part warm, until the next letter.
 
 const std = @import("std");
 const zui = @import("zui");
 const kit = @import("kit.zig");
 const look = @import("look.zig");
-const polkit = @import("polkit.zig");
+const polkit_words = @import("polkit_words.zig");
 const App = @import("app.zig").App;
 const Secret = @import("admin.zig").Secret;
 const Ui = zui.Ui;
@@ -23,6 +23,8 @@ const button_face = style(.medium, 14.5);
 /// From one line to the next.
 const title_line = 26;
 const line = 20;
+/// What it is about is at least so high.
+const least = 32;
 /// Its two edges.
 const side = 20;
 /// Between what belongs together, and between one part and the next.
@@ -31,6 +33,11 @@ const apart = 20;
 /// The answers, and what is typed in.
 const high = 36;
 const field = 40;
+/// Beside a title alone, and beside a title with words.
+const sign_size = [2]f32{ 30, 36 };
+const app_size = [2]f32{ 32, 40 };
+/// Between what it is about and the words.
+const beside = 14;
 
 /// What it is about.
 pub const Art = union(enum) {
@@ -39,11 +46,18 @@ pub const Art = union(enum) {
     /// A small screen that counts: the seconds that are left, and the part of all of them.
     count: struct { left: u32, part: f32 },
 
-    fn height(a: Art) f32 {
+    /// What is seen of it. A sign has 20 steps, and the padlock and the bin are narrow ones.
+    fn width(a: Art, large: bool) f32 {
         return switch (a) {
-            .sign => 28,
-            .app => 48,
-            .count => 36,
+            .sign => |s| sign_size[@intFromBool(large)] / 20 * @as(f32, switch (s) {
+                .padlock => 12,
+                .trash => 15,
+                .wifi => 18,
+                else => 16,
+            }),
+            // Its picture ends a little inside of its square.
+            .app => app_size[@intFromBool(large)] - 4,
+            .count => 62,
         };
     }
 };
@@ -67,9 +81,9 @@ pub const Password = struct {
 pub const Question = struct {
     art: Art,
     title: []const u8,
-    words: []const u8,
+    words: []const u8 = "",
     apps: Shown = .{},
-    /// `words` are keys to press.
+    /// `words` are keys to press. Empty: none yet.
     keys: bool = false,
     /// The head says this instead: what went wrong, and what now.
     wrong: ?[]const u8 = null,
@@ -98,24 +112,32 @@ pub const Moves = struct {
     run: Track = .{},
     was: bool = false,
     ready: bool = false,
-    said: []const u8 = "",
-    then: [64]u8 = undefined,
+    said: [64]u8 = undefined,
+    said_len: usize = 0,
+    then: [256]u8 = undefined,
     then_len: usize = 0,
 };
 
 pub const Said = struct { yes: Rect, no: Rect, hit: enum { nothing, yes, no, eye } = .nothing };
 
-const Lines = struct { title: [3][]const u8 = undefined, titles: usize, words: [4][]const u8 = undefined, count: usize };
+const Lines = struct { title: [3][]const u8 = undefined, titles: usize, words: [8][]const u8 = undefined, count: usize, large: bool };
 fn linesOf(fonts: *const zui.text.Fonts, q: *const Question) Lines {
-    var l: Lines = .{ .titles = 0, .count = 0 };
-    l.titles = @min(l.title.len, kit.wrap(fonts, title_face, q.title, wide - 2 * side, &l.title));
-    if (!q.keys and q.words.len > 0) l.count = @min(l.words.len, kit.wrap(fonts, words_face, q.words, wide - 2 * side, &l.words));
+    var l: Lines = .{ .titles = 0, .count = 0, .large = q.keys or q.words.len > 0 or q.then.len > 0 };
+    const room = wide - 2 * side - q.art.width(l.large) - beside;
+    l.titles = @min(l.title.len, kit.wrap(fonts, title_face, q.title, room, &l.title));
+    if (l.titles > 1) l.large = true;
+    if (!q.keys and q.words.len > 0) l.count = @min(l.words.len, kit.wrap(fonts, words_face, q.words, room, &l.words));
+    // There is room for why it went wrong, an empty line until it says so.
+    if (q.then.len > 0 and l.count == 0) {
+        l.words[0] = "";
+        l.count = 1;
+    }
     return l;
 }
 /// Down to the end of its words.
 fn upper(q: *const Question, l: *const Lines) f32 {
     const words = if (q.keys) 34 else if (l.count == 0) 0 else near + line * @as(f32, @floatFromInt(l.count));
-    return side + q.art.height() + 14 + title_line * @as(f32, @floatFromInt(l.titles)) + words;
+    return side + @max(least, title_line * @as(f32, @floatFromInt(l.titles)) + words);
 }
 pub fn height(fonts: *const zui.text.Fonts, q: *const Question) f32 {
     const l = linesOf(fonts, q);
@@ -130,17 +152,19 @@ pub fn view(ui: *Ui, app: *App, r: Rect, q: *const Question, m: *Moves) Said {
     const l = linesOf(ui.fonts, q);
     const x = r.x + side;
     const w = r.w - 2 * side;
-    drawArt(ui, app, q, m, x, r.y + side + q.art.height() / 2);
-    var y = r.y + side + q.art.height() + 14;
-    const title_at = y;
+    const from = x + q.art.width(l.large) + beside;
+    const room = r.right() - side - from + 2;
+    var y = r.y + side;
+    drawArt(ui, app, q, m, x, (y + r.y + upper(q, &l)) / 2, l.large);
+    if (!l.large) y += (least - title_line) / 2;
     for (l.title[0..l.titles]) |words| {
-        _ = put(ui, title_face, words, x, y + title_line / 2, .left, w + 2, p.ink);
+        _ = put(ui, title_face, words, from, y + title_line / 2, .left, room, p.ink);
         y += title_line;
     }
-    if (q.keys) _ = caps(ui, app, x, y + 10 + 12, q.words) else {
+    if (q.keys) _ = caps(ui, app, from, y + 10 + 12, q.words) else {
         y += near;
         for (l.words[0..l.count]) |words| {
-            _ = put(ui, words_face, words, x, y + line / 2, .left, w + 2, p.sub);
+            _ = put(ui, words_face, words, from, y + line / 2, .left, room, p.sub);
             y += line;
         }
     }
@@ -157,7 +181,7 @@ pub fn view(ui: *Ui, app: *App, r: Rect, q: *const Question, m: *Moves) Said {
         y += 32;
     }
     // The warm part ends well above what is typed in, so that neither lies on the other.
-    drawWrong(ui, app, r, y + apart / 2 - 2, title_at, q, m);
+    drawWrong(ui, app, r, y + apart / 2 - 2, l.large, q, m);
 
     var said: Said = .{ .yes = .{ .x = 0, .y = 0, .w = 0, .h = 0 }, .no = undefined };
     if (q.password) |*s| if (drawPassword(ui, app, .{ .x = x, .y = y + apart, .w = w, .h = field }, s, q)) {
@@ -175,7 +199,7 @@ pub fn view(ui: *Ui, app: *App, r: Rect, q: *const Question, m: *Moves) Said {
     return said;
 }
 
-fn drawArt(ui: *Ui, app: *App, q: *const Question, m: *Moves, left: f32, mid: f32) void {
+fn drawArt(ui: *Ui, app: *App, q: *const Question, m: *Moves, left: f32, mid: f32, large: bool) void {
     const p = &app.pal;
     // While it is tried, it breathes.
     var seen: f32 = 1;
@@ -186,9 +210,8 @@ fn drawArt(ui: *Ui, app: *App, q: *const Question, m: *Moves, left: f32, mid: f3
         seen = 1 - 0.65 * at;
     } else m.breath.jump(0) catch {};
     switch (q.art) {
-        .sign => |s| kit.signAt(ui, app, s, left + 14, mid, 28, p.ink.withAlpha(seen), p.cool.withAlpha(seen)),
-        // An icon's picture ends a little inside of its square: the picture is what has to stand over the words.
-        .app => |a| kit.icon(ui, app, a.icon, a.name, left + 24 - 3, mid, 48, seen),
+        .sign => |s| kit.signAt(ui, app, s, left + q.art.width(large) / 2, mid, sign_size[@intFromBool(large)], p.ink.withAlpha(seen), p.cool.withAlpha(seen)),
+        .app => |a| kit.icon(ui, app, a.icon, a.name, left + q.art.width(large) / 2, mid, app_size[@intFromBool(large)], seen),
         .count => |c| {
             const s: Rect = .{ .x = left, .y = mid - 18, .w = 62, .h = 36 };
             kit.box(ui, s, .{ .radius = 5, .exponent = look.exponent, .fill = p.flat, .border = .{ .width = 1, .color = p.hair } });
@@ -231,11 +254,12 @@ fn edge(ui: *Ui, r: Rect, part: f32, color: zui.draw.Color) void {
 }
 
 /// What went wrong lies where the title and its words were: nothing moves for it.
-fn drawWrong(ui: *Ui, app: *App, r: Rect, end: f32, title_at: f32, q: *const Question, m: *Moves) void {
+fn drawWrong(ui: *Ui, app: *App, r: Rect, end: f32, large: bool, q: *const Question, m: *Moves) void {
     const p = &app.pal;
     if (q.wrong) |w| {
         // It is still read while it fades.
-        m.said = w;
+        m.said_len = @min(m.said.len, w.len);
+        @memcpy(m.said[0..m.said_len], w[0..m.said_len]);
         m.then_len = @min(m.then.len, q.then.len);
         @memcpy(m.then[0..m.then_len], q.then[0..m.then_len]);
         if (!m.was) m.shut.jump(1) catch {};
@@ -250,10 +274,13 @@ fn drawWrong(ui: *Ui, app: *App, r: Rect, end: f32, title_at: f32, q: *const Que
     kit.box(ui, r, .{ .radius = look.round, .exponent = look.exponent, .fill = p.hot.withAlpha(t) });
     const ink = p.hot_ink.withAlpha(t);
     const x = r.x + side;
+    const from = x + q.art.width(large) + beside;
+    const mid = @round((r.y + end) / 2);
+    const top = mid - @as(f32, if (m.then_len > 0) (title_line + near + line) / 2 else title_line / 2);
     // The padlock snaps shut.
-    kit.signAt(ui, app, .padlock, x + 17, title_at - 14 - 19 - 8 * shut, 38 * (1 + 0.25 * shut), ink, ink);
-    _ = put(ui, title_face, m.said, x, title_at + title_line / 2, .left, null, ink);
-    _ = put(ui, words_face, m.then[0..m.then_len], x, title_at + title_line + near + line / 2, .left, null, ink);
+    kit.signAt(ui, app, .padlock, x + q.art.width(large) / 2, mid - 6 * shut, sign_size[@intFromBool(large)] * (1 + 0.2 * shut), ink, ink);
+    _ = put(ui, title_face, m.said[0..m.said_len], from, top + title_line / 2, .left, null, ink);
+    if (m.then_len > 0) _ = put(ui, words_face, m.then[0..m.then_len], from, top + title_line + near + line / 2, .left, r.right() - side - from, ink);
 }
 
 /// True: its eye was pressed.
@@ -308,6 +335,14 @@ fn caps(ui: *Ui, app: *App, from: f32, mid: f32, words: []const u8) f32 {
     const p = &app.pal;
     const face = style(.medium, 13);
     var x = from;
+    // Three that wait to be pressed.
+    if (words.len == 0) {
+        for ([_]f32{ 40, 44, 26 }) |w| {
+            kit.box(ui, .{ .x = x, .y = mid - 12, .w = w, .h = 24 }, .{ .radius = look.inner, .exponent = look.exponent, .border = .{ .width = 1, .color = p.hair } });
+            x += w + 4;
+        }
+        return x - 4 - from;
+    }
     var it = std.mem.splitSequence(u8, words, " + ");
     while (it.next()) |w| {
         const r: Rect = .{ .x = x, .y = mid - 12, .w = @ceil(kit.wide(ui, face, w)) + 16, .h = 24 };
@@ -330,22 +365,18 @@ pub fn now(app: *App, b: *[600]u8) ?Question {
         .restart, .off, .leave => return app.end.question(app, a, b),
         .wifi => .{
             .art = .{ .sign = .wifi },
-            .title = std.fmt.bufPrint(b, "{s} to {s}", .{ if (a.state == .trying) "Connecting" else "Connect", name }) catch "Connect",
-            .words = if (a.state == .trying) "This can take a few seconds." else "Enter the password of this network.",
+            .title = std.fmt.bufPrint(b, "{s} to {s}{s}", if (a.state == .trying) .{ "Connecting", name, "…" } else .{ "Connect", name, "?" }) catch "Connect?",
             .yes = "Connect",
         },
         // For a program that has no app, the padlock.
         .root => blk: {
             const known = app.apps.find(name);
-            var w: [290]u8 = undefined;
-            const words = polkit.plain(&w, a.words.slice());
-            const title = if (known) |k| std.fmt.bufPrint(b, "Let {s} act as root?", .{short(k.name)}) catch "" else "Allow this as root?";
-            @memcpy(b[200..][0..words.len], words);
+            const said = polkit_words.say(b[0..200], a.action.slice(), a.words.slice(), a.line.slice());
             break :blk .{
                 .art = if (known) |k| .{ .app = .{ .icon = k.icon, .name = short(k.name) } } else .{ .sign = .padlock },
-                .title = title,
-                .words = b[200..][0..words.len],
-                .yes = "Allow",
+                .title = said.title,
+                .words = said.words,
+                .yes = said.yes,
             };
         },
         .admin => blk: {
@@ -354,7 +385,6 @@ pub fn now(app: *App, b: *[600]u8) ?Question {
             break :blk .{
                 .art = .{ .app = .{ .icon = if (known) |k| k.icon else "", .name = called } },
                 .title = std.fmt.bufPrint(b, "Open {s} with sudo?", .{called}) catch "Open with sudo?",
-                .words = "It will be able to change any file.",
                 .yes = "Open",
             };
         },
@@ -374,13 +404,12 @@ pub fn withPassword(q: *Question, a: *const @import("app.zig").Ask, time: u64, b
     const wifi = a.what == .wifi;
     if (a.until != 0) {
         const left = (a.until -| time + std.time.ns_per_s - 1) / std.time.ns_per_s;
-        q.wrong = "Too many tries";
-        q.then = std.fmt.bufPrint(b, "Try again in {d} second{s}.", .{ left, if (left == 1) "" else "s" }) catch "";
+        q.wrong = std.fmt.bufPrint(b, "Try again in {d} second{s}", .{ left, if (left == 1) "" else "s" }) catch "Try again soon";
     } else if (a.state == .wrong) {
         q.wrong = "Wrong password";
-        q.then = if (wifi) "Check it for a wrong letter." else if (a.why.len > 0) a.why.slice() else "Try again.";
+        if (!wifi) q.then = a.why.slice();
     }
-    q.password = .{ .secret = &a.secret, .hint = if (wifi) "Wi-Fi password" else if (a.whose.len > 0) (std.fmt.bufPrint(b[40..], "Password of {s}", .{short(a.whose.slice())}) catch "Password") else "Your password", .shown = a.shown, .all = a.all };
+    q.password = .{ .secret = &a.secret, .hint = if (wifi) "Wi-Fi password" else if (a.whose.len > 0) if (std.mem.eql(u8, a.whose.slice(), "root")) "Root password" else (std.fmt.bufPrint(b[40..], "{s}’s password", .{short(a.whose.slice())}) catch "Password") else "Your password", .shown = a.shown, .all = a.all };
     q.busy = a.state == .trying;
     q.ready = a.can();
 }

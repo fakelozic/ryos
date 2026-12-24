@@ -387,12 +387,14 @@ test "a shortcut of one's own" {
     try t.expect(!s.dialog.?.ready);
     try p.press(.d, .{ .super = true });
     try t.expect(!s.dialog.?.ready);
-    try t.expect(std.mem.find(u8, s.dialog.?.words.slice(), "already assigned") != null);
+    try t.expect(std.mem.find(u8, s.dialog.?.words.slice(), "Used for “") != null);
+    try t.expectEqualStrings("Already in use", s.dialog.?.title.slice());
     try p.press(.enter, .{});
     try t.expect(s.dialog != null);
     // Keys that mean something else everywhere else in here.
     try p.press(.q, .{ .ctrl = true });
     try t.expectEqualStrings("Ctrl + Q", s.dialog.?.words.slice());
+    try t.expectEqualStrings("Use these keys?", s.dialog.?.title.slice());
     try t.expect(!s.asks.close);
     try p.press(.page_up, .{ .super = true, .shift = true });
     try t.expectEqualStrings("Super + Shift + Page Up", s.dialog.?.words.slice());

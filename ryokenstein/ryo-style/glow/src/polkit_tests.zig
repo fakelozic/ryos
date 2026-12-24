@@ -5,6 +5,7 @@ const zui = @import("zui");
 const scenes = @import("scenes.zig");
 const fonts_mod = @import("fonts.zig");
 const polkit = @import("polkit.zig");
+const question = @import("question.zig");
 const App = @import("app.zig").App;
 const bus = zui.dbus.bus;
 const wire = zui.dbus.wire;
@@ -142,7 +143,7 @@ const Stage = struct {
         w.string(words);
         w.string("");
         const facts = w.beginArray(8);
-        for ([_][2][]const u8{ .{ "polkit.caller-pid", "99999999" }, .{ "other", "x" } }) |f| {
+        for ([_][2][]const u8{ .{ "polkit.caller-pid", "99999999" }, .{ "command_line", "/usr/bin/id -u" } }) |f| {
             w.beginStruct();
             w.string(f[0]);
             w.string(f[1]);
@@ -236,6 +237,8 @@ test "several ask, some are gone before their turn" {
     const c = try s.begin(":1.5", "3-c", "three", &.{0});
     const d = try s.begin(":1.5", "4-d", "four", &.{me});
     try t.expectEqualStrings("one", s.app.ask.?.words.slice());
+    try t.expectEqualStrings("org.example.do", s.app.ask.?.action.slice());
+    try t.expectEqualStrings("/usr/bin/id -u", s.app.ask.?.line.slice());
     // Not by anybody else.
     const x = try s.cancel(":1.66", "1-a");
     try s.answers("no {d} " ++ bus.errors.access_denied ++ "\n", .{x});
@@ -248,6 +251,10 @@ test "several ask, some are gone before their turn" {
     // It takes root's password, and says so.
     try t.expectEqualStrings("three", s.app.ask.?.words.slice());
     try t.expectEqualStrings("root", s.app.ask.?.whose.slice());
+    var texts: [600]u8 = undefined;
+    try t.expectEqualStrings("Root password", question.now(&s.app, &texts).?.password.?.hint);
+    s.app.ask.?.whose = .of("mia");
+    try t.expectEqualStrings("mia’s password", question.now(&s.app, &texts).?.password.?.hint);
     // The one on the screen is taken back.
     const z = try s.cancel(":1.5", "3-c");
     try s.answers("no {d} " ++ no ++ "\nyes {d}\n", .{ c, z });

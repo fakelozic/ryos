@@ -162,9 +162,9 @@ pub const End = struct {
             .art = .{ .sign = sign(way) },
             .title = words.ask,
             .words = switch (n) {
-                0 => "No apps are open.",
-                1 => std.fmt.bufPrint(b, "{s} will close. Save your work first.", .{q_.short(all.list[0].name)}) catch "",
-                else => std.fmt.bufPrint(b, "These {d} apps will close. Save your work first.", .{n}) catch "",
+                0 => "",
+                1 => std.fmt.bufPrint(b, "{s} will close.", .{q_.short(all.list[0].name)}) catch "",
+                else => std.fmt.bufPrint(b, "{d} apps will close.", .{n}) catch "",
             },
             .apps = if (n > 1) all else .{},
             .yes = words.do,
@@ -193,7 +193,11 @@ pub const End = struct {
         return .{
             .art = .{ .app = .{ .icon = if (known) |k| k.icon else "", .name = name } },
             .title = std.fmt.bufPrint(b, "{s} is still open", .{name}) catch "Still open",
-            .words = if (all.len > 1) std.fmt.bufPrint(b[300..], "It may ask you to save. {d} more {s} open too.", .{ all.len - 1, if (all.len == 2) "is" else "are" }) catch "" else "It may ask you to save your work.",
+            .words = switch (all.len) {
+                0, 1 => "Check for unsaved work.",
+                2 => "Check for unsaved work in both apps.",
+                else => std.fmt.bufPrint(b[300..], "Check for unsaved work in all {d} apps.", .{all.len}) catch "",
+            },
             .yes = words.anyway,
             .ready = e.doing != .go,
             .even = true,

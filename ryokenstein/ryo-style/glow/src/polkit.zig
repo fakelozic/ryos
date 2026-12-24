@@ -39,7 +39,10 @@ const Wish = struct {
     /// What polkit knows it by, and the helper.
     cookie: []const u8,
     app: Name,
+    /// The name of what is wanted, polkit's words for it, and how a program was started.
+    action: []const u8,
     words: []const u8,
+    line: []const u8,
     /// Whose password it takes. Empty: one's own.
     whose: Name,
     login: Name,
@@ -215,7 +218,9 @@ pub const Agent = struct {
             app.close();
             const q = a.gpa.create(app_mod.Ask) catch return a.done(failed);
             q.* = .{ .what = .root, .app = w.app, .whose = w.whose, .number = w.number };
+            q.action = .of(w.action);
             q.words = .of(w.words);
+            q.line = .of(w.line);
             a.last = w.number;
             app.ask = q;
             return app.stir();
@@ -266,16 +271,18 @@ pub const Agent = struct {
 
     fn add(a: *Agent, call: *bus.Call) !void {
         const r = &call.args;
-        _ = try r.string();
+        const action = try r.string();
         const words = try r.string();
         _ = try r.string();
         var subject: u32 = 0;
         var caller: u32 = 0;
+        var line: []const u8 = "";
         const facts = try r.arrayEnd(8);
         while (r.pos < facts) {
             try r.alignTo(8);
             const key = try r.string();
             const value = try r.string();
+            if (eql(u8, key, "command_line")) line = value;
             const pid = std.fmt.parseInt(u32, value, 10) catch continue;
             if (eql(u8, key, "polkit.subject-pid")) subject = pid else if (eql(u8, key, "polkit.caller-pid")) caller = pid;
         }
@@ -310,7 +317,9 @@ pub const Agent = struct {
             .caller = undefined,
             .cookie = try s.dupe(u8, cookie),
             .app = a.appOf(if (subject != 0) subject else caller),
-            .words = try s.dupe(u8, cut(words, 250)),
+            .action = try s.dupe(u8, action),
+            .words = try told(s, words),
+            .line = try told(s, line),
             .whose = if (uid == me) .{} else .of(login),
             .login = .of(login),
             .arena = undefined,
@@ -373,23 +382,20 @@ fn loginOf(a: std.mem.Allocator, file: [*:0]const u8, uid: u32) !?[]const u8 {
     return null;
 }
 
+/// What somebody else wrote, for a question about root: one line, and where it is cut one sees that it goes on.
+fn told(gpa: std.mem.Allocator, words: []const u8) ![]const u8 {
+    const some = cut(words, 246);
+    const all = try std.mem.concat(gpa, u8, &.{ some, if (some.len < words.len) " …" else "" });
+    for (all) |*c| if (std.ascii.isControl(c.*)) {
+        c.* = ' ';
+    };
+    return all;
+}
+
 fn cut(words: []const u8, long: usize) []const u8 {
     var n = @min(words.len, long);
     while (n < words.len and n > 0 and words[n] & 0xc0 == 0x80) n -= 1;
     return words[0..n];
-}
-
-/// What is wanted, as a sentence: polkit's own begin with what we say already.
-pub fn plain(buf: []u8, words: []const u8) []const u8 {
-    const rest = for ([_][]const u8{ "Authentication is required to ", "Authentication is needed to " }) |p| {
-        if (std.mem.startsWith(u8, words, p)) break words[p.len..];
-    } else return words;
-    const all = std.mem.trimEnd(u8, rest, ".");
-    // pkexec names a program between a ` and a ', and calls root by another name.
-    const user = "' as the super user";
-    if (std.mem.startsWith(u8, all, "run `") and std.mem.endsWith(u8, all, user))
-        return std.fmt.bufPrint(buf, "It wants to run “{s}” as root.", .{all["run `".len .. all.len - user.len]}) catch words;
-    return std.fmt.bufPrint(buf, "It wants to {s}.", .{all}) catch words;
 }
 
 /// One try: polkit's helper asks, and says whether it was right.
@@ -496,12 +502,15 @@ const Talk = struct {
 
 const t = std.testing;
 
-test "polkit's own words become ours" {
-    var b: [290]u8 = undefined;
-    try t.expectEqualStrings("It wants to set the system time zone.", plain(&b, "Authentication is required to set the system time zone."));
-    try t.expectEqualStrings("It wants to run “/usr/bin/it's `me` id” as root.", plain(&b, "Authentication is needed to run `/usr/bin/it's `me` id' as the super user"));
-    try t.expectEqualStrings("It wants to run `/usr/bin/id' as mia.", plain(&b, "Authentication is needed to run `/usr/bin/id' as mia"));
-    try t.expectEqualStrings("Ein Passwort ist nötig.", plain(&b, "Ein Passwort ist nötig."));
+test "what somebody else wrote is one line, and says that it goes on" {
+    const gpa = t.allocator;
+    const a = try told(gpa, "id\n\n-u\x1b");
+    defer gpa.free(a);
+    try t.expectEqualStrings("id  -u ", a);
+    const long: [260]u8 = @splat('a');
+    const b = try told(gpa, &long);
+    defer gpa.free(b);
+    try t.expect(b.len == 250 and std.mem.endsWith(u8, b, "a …"));
 }
 
 test "a login name by its number" {
@@ -561,9 +570,11 @@ test "the helper hears the password, and nothing of it stays" {
     }
     // One that ends without a word, or never ends, lets nobody in.
     var k: Talk = .{};
-    try k.start(env, none.z(), "/bin/true", "mia", "7-abc");
-    try t.expectEqual(.wrong, try wait(&k, &secret));
-    k.stop();
+    // It may be gone before it was told anything: then it can't even be started.
+    if (k.start(env, none.z(), "/bin/true", "mia", "7-abc")) {
+        try t.expectEqual(.wrong, try wait(&k, &secret));
+        k.stop();
+    } else |_| try t.expect(k.fd < 0 and k.pid == null);
     try k.start(env, none.z(), "/usr/bin/yes", "mia", "7-abc");
     try t.expectEqual(.wrong, try wait(&k, &secret));
     k.stop();
