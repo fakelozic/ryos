@@ -1,0 +1,11 @@
+#!/bin/sh
+# Ryokenstein, for whoever just logged in on this text screen. It ends when they log out.
+[ -r /etc/profile ] && . /etc/profile
+[ -r "$HOME/.profile" ] && . "$HOME/.profile"
+export XDG_CURRENT_DESKTOP=Ryokenstein XDG_SESSION_DESKTOP=ryokenstein XDG_SESSION_TYPE=wayland
+/usr/bin/ryo-cage --screen --panel /usr/lib/ryo/panel
+code=$?
+# What was started for this session ends with it.
+systemctl --user stop ryo-session.target
+systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE
+exit $code

@@ -1,0 +1,36 @@
+# Our own programs as two packages for Arch. os/pack.sh puts what they hold beside this file.
+pkgbase=ryo
+pkgname=(ryo-desktop ryo-apps)
+pkgver=0.1.0
+pkgrel=1
+arch=(x86_64)
+url=https://github.com/fakelozic/ryos
+license=(GPL-3.0-only)
+options=(!strip !debug)
+
+package_ryo-desktop() {
+  pkgdesc='Ryokenstein, the desktop of RyOS: windows, panel and Settings'
+  depends=(
+    glibc libinput libxkbcommon systemd-libs mesa libglvnd   # ryo-cage
+    xorg-xwayland                                            # apps that speak X11
+    cairo librsvg libjpeg-turbo libwebp                      # pictures and icons
+    fontconfig inter-font ttf-jetbrains-mono
+    libpulse pipewire pipewire-pulse pipewire-alsa wireplumber rtkit
+    networkmanager iputils curl sudo                         # what Settings and the panel ask and change
+    xdg-desktop-portal xdg-desktop-portal-gtk xdg-utils glib2 dconf gsettings-desktop-schemas
+    hwdata tzdata hicolor-icon-theme adwaita-cursors adwaita-icon-theme gnome-themes-extra
+    dbus polkit
+  )
+  optdepends=('bluez: Bluetooth' 'power-profiles-daemon: the power mode' 'upower: how full batteries are')
+  cp -r "$startdir/desktop/." "$pkgdir/"
+}
+
+package_ryo-apps() {
+  pkgdesc='The apps of RyOS'
+  depends=(
+    ryo-desktop libpng
+    opusfile                      # Lull
+    mpv harfbuzz ffmpeg yt-dlp    # Tape
+  )
+  cp -r "$startdir/apps/." "$pkgdir/"
+}

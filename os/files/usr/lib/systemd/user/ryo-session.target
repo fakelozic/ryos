@@ -1,0 +1,5 @@
+[Unit]
+Description=Ryokenstein is on the screen
+BindsTo=graphical-session.target
+Wants=graphical-session-pre.target
+After=graphical-session-pre.target

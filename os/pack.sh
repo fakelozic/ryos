@@ -1,0 +1,25 @@
+#!/bin/bash
+# pack.sh FOLDER: all that makepkg needs for our two packages. The programs of out/real (scripts/ready.sh) and the
+# apps installed on this computer.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+root=$here/../ryokenstein/ryo-cage
+out=$(realpath -m "$1")
+rm -rf "$out"
+mkdir -p "$out"/{desktop,apps}/usr/bin "$out"/{desktop,apps}/usr/share/{applications,icons}
+cp "$here/PKGBUILD" "$out"
+cp -r "$here/files/." "$out/desktop"
+for f in ryo-cage ryo-panel ryo-settings; do install -m755 "$root/out/real/$f" "$out/desktop/usr/bin"; done
+cp "$root/out/real/ryo-settings.desktop" "$out/desktop/usr/share/applications"
+cp -r "$root/out/real/icons/hicolor" "$out/desktop/usr/share/icons"
+cp -r "$root/out/real/share/ryo" "$out/desktop/usr/share/ryo"
+share=$HOME/.local/share
+for a in buzz folio glance lull noon scout tally tape watchtower; do
+  install -m755 "$HOME/.local/bin/$a" "$out/apps/usr/bin"
+  # There they say where this account has them.
+  sed "s|\"\?$HOME/.local/bin/\([a-z]*\)\"\?|\1|" "$share/applications/$a.desktop" >"$out/apps/usr/share/applications/$a.desktop"
+  # A drawing for each size.
+  (cd "$share/icons" && cp --parents hicolor/*/apps/"$a".svg "$out/apps/usr/share/icons")
+done
+chmod -R u=rwX,go=rX "$out"
+! grep -rl "$HOME" "$out" --include='*.desktop' --include='*.svg'

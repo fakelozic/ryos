@@ -1,0 +1,12 @@
+[Default Applications]
+inode/directory=buzz.desktop
+image/png=glance.desktop
+image/jpeg=glance.desktop
+image/webp=glance.desktop
+image/gif=glance.desktop
+text/plain=folio.desktop
+text/markdown=folio.desktop
+text/x-markdown=folio.desktop
+text/html=firefox.desktop
+x-scheme-handler/http=firefox.desktop
+x-scheme-handler/https=firefox.desktop

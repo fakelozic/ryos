@@ -1,0 +1,19 @@
+#!/bin/bash
+# The first thing the installation system fetches: RyOS for the test machine.
+exec >/dev/ttyS0 2>&1
+base=http://10.0.2.2:8765
+curl -fsS $base/os-install.sh -o /tmp/install.sh
+if DISK=/dev/vda CACHE=/dev/vdb PERSON=ryo PASSWORD=ryo FROM=$base/ryo.tar MORE='openssh' bash /tmp/install.sh; then
+  # Only for the test: a way in for the host, and a login without a login screen, which RyOS does not have yet.
+  curl -fsS $base/key.pub | install -Dm600 /dev/stdin /mnt/root/.ssh/authorized_keys
+  curl -fsS $base/ryo-login.service -o /mnt/etc/systemd/system/ryo-login.service
+  arch-chroot /mnt systemctl enable sshd ryo-login
+  # Deep sleep hangs in this machine on waking, also without RyOS.
+  install -Dm644 /dev/stdin /mnt/etc/systemd/sleep.conf.d/vm.conf <<<$'[Sleep]\nMemorySleepMode=s2idle'
+  echo "RYOS: INSTALLED"
+else
+  echo "RYOS: FAILED"
+fi
+sync
+umount -R /mnt
+poweroff

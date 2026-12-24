@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Ryokenstein
+Comment=The desktop of RyOS
+Exec=/usr/lib/ryo/session
+DesktopNames=Ryokenstein
