@@ -157,9 +157,11 @@ pub fn report(gpa: std.mem.Allocator, fonts: *const zui.text.Fonts, all: bool, l
     return worst;
 }
 
-/// How far off a label may be: the ink's edges are found to half a device pixel, a quarter of
-/// a logical pixel at scale 2, on each side.
-pub const tolerance = 0.4;
+/// How far off a label may be: a device pixel, half a logical one at scale 2. The ink's edges are
+/// found to half a device pixel on each side, and zui draws letters a whole number of pixels tall
+/// (`text.Grid`), so a label's middle can be up to half a pixel from its outline's: Glow's "."
+/// is the furthest. At 100 % that puts more labels in the middle than before, not fewer.
+pub const tolerance = 0.5;
 
 test "every key's label, switch label and the top row sit where they should, to the pixels drawn" {
     const fonts = fonts_mod.forTests();
