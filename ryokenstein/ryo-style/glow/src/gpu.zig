@@ -88,17 +88,23 @@ pub const Gpu = struct {
                 } else nan;
             },
             .helper => |h| {
-                sys.writeAll(h.fd, "?") catch return;
+                sys.writeAll(h.fd, "?") catch return g.gone();
                 // It takes a moment the first time. What comes too late counts the next time.
                 var fds = [1]linux.pollfd{.{ .fd = h.fd, .events = linux.POLL.IN, .revents = 0 }};
-                if (linux.errno(linux.poll(&fds, 1, 400)) != .SUCCESS or fds[0].revents & linux.POLL.IN == 0) return;
+                if (linux.errno(linux.poll(&fds, 1, 400)) != .SUCCESS or fds[0].revents == 0) return;
                 var got: [8]Answer = undefined;
                 const n = (sys.read(h.fd, std.mem.sliceAsBytes(&got)) catch 0) / @sizeOf(Answer);
-                if (n == 0) return;
+                if (n == 0) return g.gone();
                 g.load = got[n - 1].load;
                 g.heat = got[n - 1].heat;
             },
         }
+    }
+
+    /// The helper ended: its last numbers aren't true any more.
+    fn gone(g: *Gpu) void {
+        g.load = nan;
+        g.heat = nan;
     }
 
     fn file(folder: *const sys.Path, comptime name: []const u8, args: anytype) ?u64 {
@@ -118,6 +124,11 @@ test "a helper that answers, and one that dies" {
     sys.sleepNs(20 * std.time.ns_per_ms);
     g.step();
     try t.expect(g.load == 7 and g.heat == 50);
+    // It dies later: nothing is shown then, not what it said last.
+    _ = linux.kill(g.from.helper.pid, .KILL);
+    sys.sleepNs(20 * std.time.ns_per_ms);
+    g.step();
+    try t.expect(std.math.isNan(g.load) and std.math.isNan(g.heat));
     g.deinit();
     var dead = try Gpu.start("/usr/bin/true", "x", env);
     sys.sleepNs(20 * std.time.ns_per_ms);

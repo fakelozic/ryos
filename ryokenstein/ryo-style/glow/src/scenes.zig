@@ -66,7 +66,11 @@ pub const scenes = [_]Scene{
     .{ .name = "start-all-top", .choices = .{ .panel = .{ .side = .top }, .launcher = .list }, .run = everyApp },
     .{ .name = "start-list", .choices = .{ .launcher = .list }, .run = launcher },
     .{ .name = "start-found", .run = found },
+    .{ .name = "start-deeds", .run = deedsFound },
+    .{ .name = "start-deeds-list", .choices = .{ .launcher = .list, .mode = .light }, .run = deedsFound },
     .{ .name = "start-nothing", .run = nothing },
+    .{ .name = "didnt", .run = didNot },
+    .{ .name = "wifi-failed", .run = wifiFailed },
     .{ .name = "start-power", .run = power },
     .{ .name = "start-menu", .run = menu },
     .{ .name = "start-empty", .choices = .{ .favourites = &.{} }, .run = launcher },
@@ -714,6 +718,22 @@ fn everyApp(p: *Play) !void {
 fn found(p: *Play) !void {
     try launcher(p);
     try p.type_("o");
+}
+fn deedsFound(p: *Play) !void {
+    try launcher(p);
+    try p.type_("di");
+}
+/// Something that was asked for didn't happen.
+fn didNot(p: *Play) !void {
+    p.app.tell(.info, "Couldn’t open Kate", @import("starts.zig").missing);
+    p.app.tell(.moon, "Couldn’t go to sleep", "Another program is still working.");
+    try p.wait(600);
+}
+fn wifiFailed(p: *Play) !void {
+    try netSeen(p);
+    p.app.internet.joined = .{ .name = .of("Maple"), .wrong = .{ .why = "It didn’t answer in time." } };
+    p.app.stir();
+    try p.wait(100);
 }
 fn nothing(p: *Play) !void {
     try launcher(p);
@@ -1482,8 +1502,39 @@ test "the launcher: finding, keys, and closing one thing at a time" {
     try t.expect(!l.power);
     try p.click(try p.where(.pop, "power"));
     try p.click(try p.whereN(.pop, "way", 0));
-    try q.did("run systemctl");
+    try q.did("end sleep");
     try t.expect(q.app.ask == null);
+}
+
+test "the start menu finds what there is to do" {
+    var q: Tried = undefined;
+    try q.init(.{});
+    defer q.deinit();
+    const p = &q.p;
+    const l = &q.app.launcher;
+    // One letter is only for apps.
+    try launcher(p);
+    try p.type_("r");
+    for (0..l.found.items.len) |i| try t.expectEqual(null, l.deedAt(i));
+    // It is asked first, as from the corner.
+    try p.type_("est");
+    try t.expectEqualStrings("Restart", l.deedAt(0).?.name());
+    try p.key(.enter);
+    try t.expectEqual(.restart, q.app.ask.?.what);
+    try t.expectEqual(.none, q.app.open);
+    q.app.answer(false);
+    try p.frame();
+    // With the mouse; a page of the Settings.
+    try launcher(p);
+    try p.type_("displ");
+    try p.click(try p.whereN(.pop, "deed", kit.hash("Displays")));
+    try q.did("settings screen");
+    try t.expectEqual(.none, q.app.open);
+    // Without the Settings there are no pages of it.
+    q.app.settings_at = null;
+    try launcher(p);
+    try p.type_("displ");
+    for (0..l.found.items.len) |i| try t.expectEqual(null, l.deedAt(i));
 }
 
 test "restart: asked first, every window may answer, and nothing is forced" {
@@ -1957,9 +2008,36 @@ test "the internet: copying, DNS, joining a network" {
     q.app.joined("Maple", null);
     try p.frame();
     try t.expect(q.app.ask == null);
-    // Refused for another reason: no question about a password.
+    // Refused for another reason: no question about a password, but it is said, also when all is to be quiet.
+    q.app.notes.setQuiet(&q.app, true);
+    q.app.joined("Maple", .{ .why = "It’s out of reach." });
+    try t.expect(q.app.ask == null and q.app.notes.shown == 1);
+    try t.expectEqualStrings("Couldn’t connect to Maple", q.app.notes.all.items[0].title.text);
+    try t.expectEqualStrings("It’s out of reach.", q.app.notes.all.items[0].body.text);
+    q.app.notes.setQuiet(&q.app, false);
+    q.app.notes.clear(&q.app);
+    // With the list in sight its row says it.
+    try netSeen(p);
     q.app.joined("Maple", .{});
-    try t.expect(q.app.ask == null);
+    try t.expect(q.app.notes.all.items.len == 0);
+    // One nobody ever told us the password of: it is asked at once. One that is known is tried.
+    s.heard("ipv4.dns:\n\n=\nenabled:enabled\n\n=\n :90:WPA2:New\n :80:WPA2:Known\n\n=\nKnown\n\n=\nall\n");
+    q.app.stir();
+    try p.frame();
+    try p.click(try p.whereN(.pop, "spot", kit.hash("Known")));
+    try t.expect(s.asks.join and std.mem.eql(u8, s.joining.slice(), "Known") and q.app.ask == null);
+    // A second click stops it; one on another network does that instead.
+    try p.click(try p.whereN(.pop, "spot", kit.hash("Known")));
+    try t.expect(!s.asks.join and s.joining.len == 0);
+    try p.click(try p.whereN(.pop, "spot", kit.hash("Known")));
+    try p.click(try p.whereN(.pop, "spot", kit.hash("New")));
+    try t.expect(!s.asks.join and s.joining.len == 0 and q.app.ask.?.what == .wifi and std.mem.eql(u8, q.app.ask.?.app.slice(), "New"));
+    try p.frame();
+    try p.type_("secret");
+    try p.key(.enter);
+    try t.expect(s.asks.join and std.mem.eql(u8, s.secret[0..s.secret_len], "secret") and std.mem.eql(u8, s.joining.slice(), "New"));
+    s.drop();
+    q.app.answer(false);
     // Wi-Fi off, and no cable any more.
     try netSeen(p);
     try p.click(try p.where(.pop, "wifi"));
@@ -2160,4 +2238,114 @@ test "anything in any order" {
         }
         try t.expect(q.app.pins().len <= 27);
     }
+}
+
+test "what was asked for and didn't open is told, once, and only that" {
+    const spawn = zui.os.spawn;
+    var q: Tried = undefined;
+    try q.init(.{});
+    defer q.deinit();
+    const app = &q.app;
+    const n = &app.notes;
+    const env: zui.os.sys.Environ = .{ .block = &[_:null]?[*:0]const u8{ "PATH=/usr/bin:/bin", "HOME=/" } };
+    const real = app.env;
+    app.env = env;
+    defer app.env = real;
+    app.live = true;
+    defer app.live = false;
+    const wait = struct {
+        fn wait(a: *App) !void {
+            for (0..200) |_| {
+                a.reap();
+                if (a.running.all.items.len == 0) return;
+                zui.os.sys.sleepNs(10 * std.time.ns_per_ms);
+            }
+            return error.StillThere;
+        }
+    }.wait;
+    // Not there at all: at once.
+    app.run(&.{"no-such-program"});
+    try t.expectEqualStrings("Couldn’t open no-such-program", n.all.items[0].title.text);
+    try t.expect(n.shown == 1 and app.running.next(app.time) == null);
+    // The same once more is still one message.
+    app.run(&.{"no-such-program"});
+    try t.expect(n.all.items.len == 1 and n.shown == 1);
+    n.clear(app);
+    // It ends badly at once.
+    app.run(&.{ "sh", "-c", "exit 3" });
+    try t.expect(app.running.next(app.time) != null);
+    try wait(app);
+    try t.expectEqualStrings("Couldn’t open sh", n.all.items[0].title.text);
+    try t.expectEqualStrings("It ended right after it was started.", n.all.items[0].body.text);
+    n.clear(app);
+    // It ends well; nobody asked for it; or it ran for a while before.
+    app.run(&.{ "sh", "-c", "exit 0" });
+    app.started(try spawn.spawn("/bin/sh", &.{ "sh", "-c", "exit 3" }, .{ .environ = env }), "at-login");
+    try wait(app);
+    app.run(&.{ "sh", "-c", "sleep 0.1; exit 3" });
+    app.time += 6 * std.time.ns_per_s;
+    app.reap();
+    // One that runs costs nothing from then on.
+    try t.expect(app.running.all.items.len == 1 and app.running.next(app.time) == null);
+    try wait(app);
+    // Or a window of it was there.
+    app.run(&.{ "sh", "-c", "sleep 0.1; exit 3" });
+    app.running.all.items[0].id = .of(app.ownerOf(&app.desk.windows.items[0]));
+    try wait(app);
+    try t.expectEqual(0, n.all.items.len);
+}
+
+test "sleep that is refused is told, with the reason" {
+    var q: Tried = undefined;
+    try q.init(.{});
+    defer q.deinit();
+    const app = &q.app;
+    const dirs = zui.os.private_file.testing_dir;
+    const dir = try dirs.make("glow-sleep");
+    defer dirs.removeTree(dir.slice()) catch {};
+    const tool = try zui.os.sys.Path.join(&.{ dir.slice(), "systemctl" });
+    var b: [4200]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&b, "PATH={s}:/usr/bin:/bin", .{dir.slice()}, 0);
+    const real = app.env;
+    const block = [_:null]?[*:0]const u8{path.ptr};
+    app.env = .{ .block = &block };
+    defer app.env = real;
+    app.live = true;
+    defer app.live = false;
+    for ([_][3][]const u8{
+        .{ "echo 'Operation inhibited by \"pacman\"' >&2; exit 1", "Couldn’t go to sleep", "Another program is still working." },
+        .{ "exit 1", "Couldn’t go to sleep", "The system refused, and didn’t say why." },
+        .{ "exit 0", "", "" },
+    }) |c| {
+        var words: [200]u8 = undefined;
+        try zui.os.private_file.replace(tool.slice(), try std.fmt.bufPrint(&words, "#!/bin/sh\n{s}\n", .{c[0]}));
+        _ = std.os.linux.chmod(tool.z(), 0o700);
+        app.power(.sleep);
+        for (0..300) |_| {
+            app.end.step(app);
+            if (app.end.doing == .nothing) break;
+            zui.os.sys.sleepNs(10 * std.time.ns_per_ms);
+        } else return error.StillThere;
+        const n = app.notes.all.items;
+        try t.expectEqual(@intFromBool(c[1].len > 0), n.len);
+        if (n.len > 0) try t.expectEqualStrings(c[1], n[0].title.text);
+        if (n.len > 0) try t.expectEqualStrings(c[2], n[0].body.text);
+        app.notes.clear(app);
+        try t.expect(app.ask == null and app.end.way == null);
+    }
+}
+
+test "a speaker and a microphone with numbers next to each other" {
+    var q: Tried = undefined;
+    try q.init(.{});
+    defer q.deinit();
+    const s = &q.app.sound;
+    s.now = .{};
+    s.now.add(.{ .kind = .in, .key = 6, .chosen = true, .volume = 40 });
+    s.now.add(.{ .kind = .out, .key = 7, .chosen = true, .volume = 50 });
+    s.now.add(.{ .kind = .app, .key = 5, .volume = 60 });
+    q.app.stir();
+    try q.p.click(try q.p.where(.bar, "sound"));
+    try q.p.wait(200);
+    try t.expectEqual(.sound, q.app.open);
 }

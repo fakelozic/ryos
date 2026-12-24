@@ -144,24 +144,15 @@ pub const Shots = struct {
     }
     /// With a picture: a click opens it. It isn't kept in the list then, since it is in the folder.
     fn tell(s: *Shots, app: *App, title: []const u8, body: []const u8, job: ?*Job) !void {
-        const n = try notify.Note.make(s.gpa);
-        fill(n, app, title, body, job) catch |err| {
+        const n = try app.notes.ours(app, "Screenshots", .shot, title, body);
+        if (job) |j| fill(n, j) catch |err| {
             n.destroy(s.gpa);
             return err;
         };
         app.notes.take(app, n);
     }
-    fn fill(n: *notify.Note, app: *App, title: []const u8, body: []const u8, job: ?*Job) !void {
+    fn fill(n: *notify.Note, j: *Job) !void {
         const a = n.arena.allocator();
-        n.id = app.notes.newId();
-        n.app = "Screenshots";
-        n.name = n.app;
-        n.said = n.app;
-        n.sign = .shot;
-        n.title = try words_mod.bold(a, try a.dupe(u8, title));
-        n.body = .{ .text = try a.dupe(u8, body) };
-        n.at = app.wall;
-        const j = job orelse return;
         n.transient = true;
         n.file = try a.dupeSentinel(u8, j.saved.?.slice(), 0);
         n.actions = &.{.{ .key = "folder", .label = "Show in folder" }};

@@ -53,6 +53,8 @@ pub const Spot = struct {
     /// Anybody can join.
     open: bool,
     on: bool,
+    /// It has a password, and nobody ever told us which.
+    asks: bool = false,
 };
 
 const Trial = struct {
@@ -112,6 +114,7 @@ pub const Internet = struct {
         s.slide = .{};
         s.trial = .{};
         s.copied = .{};
+        s.joined = null;
         s.asks.look = true;
         s.asks.scan = false;
         if (live) s.ping.open((s.dns orelse Dns.auto).answers());
@@ -137,6 +140,7 @@ pub const Internet = struct {
     /// First without a password: it may be known, or none is needed.
     pub fn join(s: *Internet, name: []const u8, secret: []const u8) void {
         s.joining = .of(name);
+        s.joined = null;
         s.secret_len = @min(secret.len, s.secret.len);
         @memcpy(s.secret[0..s.secret_len], secret[0..s.secret_len]);
         s.asks.join = true;
@@ -243,6 +247,10 @@ pub const Internet = struct {
         if (s.radio != true) return;
         var lines = std.mem.splitScalar(u8, spots, '\n');
         while (lines.next()) |words| s.spot(words);
+        // Which are known. If that couldn't be found out, none is taken for new.
+        const saved = parts.next() orelse "";
+        const all = std.mem.eql(u8, std.mem.trim(u8, parts.next() orelse "", "\n"), "all");
+        for (s.spots[0..s.count]) |*o| o.asks = o.asks and all and !known(saved, o.name.slice());
         // The one in use first, then the strongest.
         std.mem.sort(Spot, s.spots[0..s.count], {}, struct {
             fn less(_: void, a: Spot, b: Spot) bool {
@@ -250,6 +258,15 @@ pub const Internet = struct {
                 return if (a.bars != b.bars) a.bars > b.bars else std.mem.lessThan(u8, a.name.slice(), b.name.slice());
             }
         }.less);
+    }
+
+    fn known(saved: []const u8, name: []const u8) bool {
+        var lines = std.mem.splitScalar(u8, saved, '\n');
+        while (lines.next()) |words| {
+            var it: Fields = .{ .rest = words };
+            if (std.mem.eql(u8, (it.next() orelse continue).slice(), name)) return true;
+        }
+        return false;
     }
 
     fn spot(s: *Internet, words: []const u8) void {
@@ -264,11 +281,12 @@ pub const Internet = struct {
         // Several boxes with one name are one network.
         for (s.spots[0..s.count]) |*o| if (std.mem.eql(u8, o.name.slice(), name.slice())) {
             o.on = o.on or on;
+            o.asks = o.asks and !on;
             o.bars = @max(o.bars, bars);
             return;
         };
         if (s.count == s.spots.len) return;
-        s.spots[s.count] = .{ .name = name, .bars = bars, .open = open, .on = on };
+        s.spots[s.count] = .{ .name = name, .bars = bars, .open = open, .on = on, .asks = !open and !on and std.mem.find(u8, lock.slice(), "802.1X") == null };
         s.count += 1;
     }
 
@@ -363,6 +381,11 @@ const look_at_all: [*:0]const u8 =
     \\nmcli -t -f WIFI-HW,WIFI radio
     \\printf '\n=\n'
     \\nmcli -t -f IN-USE,SIGNAL,SECURITY,SSID device wifi list --rescan "$2"
+    \\printf '\n=\n'
+    \\all=$(nmcli -t -f UUID,TYPE connection show) || exit 0
+    \\set --; for id in $(printf '%s\n' "$all" | sed -n 's/:802-11-wireless$//p'); do set -- "$@" uuid "$id"; done
+    \\[ $# -eq 0 ] || nmcli -g 802-11-wireless.ssid connection show "$@" || exit 0
+    \\printf '\n=\nall\n'
     \\exit 0
 ;
 /// $1: the link. $2, $3: the servers, short and long addresses; empty: whatever the network says.
@@ -561,14 +584,18 @@ pub fn view(ui: *Ui, app: *App, r: Rect) void {
             const high = ([_]f32{ 5, 7, 9, 12 })[i];
             kit.box(ui, .{ .x = q.right() - 12 - 18 + 5 * @as(f32, @floatFromInt(i)), .y = mid + 6 - high, .w = 3, .h = high }, .{ .radius = 1, .fill = if (i < o.bars) p.txt else p.track });
         }
-        const says = if (joining) "Connecting" else if (o.on) "Connected" else if (o.open) "No password" else "";
+        const wrong: ?fault.Heard = if (s.joined) |*j| (if (std.mem.eql(u8, o.name.slice(), j.name.slice())) j.wrong else null) else null;
+        const says = if (joining) (if (h.over) "Stop" else "Connecting") else if (wrong) |why| fault.short(why) else if (o.on) "Connected" else if (o.open) "No password" else "";
         const took = put(ui, style(.text, 13.5), says, q.right() - 12 - 18 - 11, mid, .right, null, p.sub);
         if (o.on) kit.chosen(ui, app, q);
         _ = put(ui, style(.text, 14), o.name.slice(), q.x + 12, mid, .left, q.w - 24 - 18 - 11 - took - 11, if (o.on or h.over) p.ink else p.txt);
-        if (h.hit and !o.on and s.joining.len == 0) {
+        if (h.hit and !o.on) {
             const name = o.name;
-            s.join(name.slice(), "");
+            const ask = o.asks;
+            // A try that lasts is stopped by a click, or by one on another network.
+            if (s.joining.len > 0) s.drop();
             app.stir();
+            if (joining) s.asks.look = true else if (ask) return app.askNetwork(name.slice()) else s.join(name.slice(), "");
         }
         y += row;
     }
@@ -646,6 +673,14 @@ test "what nmcli says" {
     try t.expect(s.spots[0].on and s.spots[0].bars == 4 and !s.spots[0].open);
     try t.expect(s.spots[1].open and s.spots[1].bars == 3);
     try t.expectEqualStrings("Cafe: \\o/", s.spots[2].name.slice());
+    // Only one that has a password nobody told us is asked about at once; none if that isn't known.
+    const list = "x\n=\nenabled:enabled\n\n=\n :90:WPA2:New\n :80:WPA2:A\\:b\n :70::Cafe\n :60:WPA2 802.1X:Office\n*:50:WPA2:Mine\n\n=\n";
+    for ([_]struct { []const u8, []const u8 }{ .{ "", "" }, .{ "A\\:b\n", "" }, .{ "A\\:b\n\n=\nall\n", "New" } }) |c| {
+        var b: [400]u8 = undefined;
+        s.heard(try std.fmt.bufPrint(&b, "{s}{s}", .{ list, c[0] }));
+        try t.expectEqual(5, s.count);
+        for (s.spots[0..s.count]) |*o| try t.expectEqual(std.mem.eql(u8, o.name.slice(), c[1]), o.asks);
+    }
     s.heard("ipv4.dns:192.168.1.5\n\n=\nenabled:disabled\n\n=\n");
     try t.expect(s.dns == .own and s.radio == false and s.count == 0);
     s.heard("");

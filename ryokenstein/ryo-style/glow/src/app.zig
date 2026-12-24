@@ -24,6 +24,7 @@ const tray_mod = @import("tray.zig");
 const Clip = @import("clip.zig").Clip;
 const Shots = @import("shot.zig").Shots;
 const End = @import("end.zig").End;
+const starts = @import("starts.zig");
 const fault_mod = @import("fault.zig");
 const question = @import("question.zig");
 const kit = @import("kit.zig");
@@ -216,7 +217,7 @@ pub const App = struct {
     did: Name = .{},
     /// Programs that were started: those without a group of their own yet (scopes.zig), and all that run.
     new: std.ArrayList(Started) = .empty,
-    running: std.ArrayList(zui.os.spawn.pid_t) = .empty,
+    running: starts.Starts = .{},
 
     screen: [2]f32 = .{ 1920, 1080 },
     now: clock.Local,
@@ -432,36 +433,56 @@ pub const App = struct {
     pub fn start(s: *App, id: []const u8) void {
         const app = s.apps.find(id) orelse return;
         s.note("start", id);
-        if (s.live) if (apps_mod.start(s.gpa, s.env, app)) |pid| s.started(pid, id);
+        if (!s.live) return;
+        const pid = apps_mod.start(s.gpa, s.env, app) orelse return starts.failed(s, app.name, starts.missing);
+        s.started(pid, id);
+        s.waitedFor(app.name, .app);
     }
     pub fn started(s: *App, pid: zui.os.spawn.pid_t, id: []const u8) void {
         @import("scopes.zig").goesFirst(pid);
         s.new.append(s.gpa, .{ .pid = pid, .id = .of(id) }) catch {};
-        s.running.append(s.gpa, pid) catch {};
+        s.running.all.append(s.gpa, .{ .pid = pid, .id = .of(id), .at = s.time }) catch {};
+    }
+    /// Somebody asked for the one that was started last: if it doesn't open, they hear it.
+    fn waitedFor(s: *App, name: []const u8, kind: starts.Kind) void {
+        const all = s.running.all.items;
+        if (all.len == 0) return;
+        all[all.len - 1].name = .of(name);
+        all[all.len - 1].kind = kind;
+        s.stir();
     }
     /// Another program, for what isn't an app of its own.
     pub fn run(s: *App, argv: []const [*:0]const u8) void {
-        s.note("run", std.mem.span(argv[0]));
-        if (s.live) if (apps_mod.run(s.env, argv, "")) |pid| s.started(pid, std.mem.span(argv[0]));
+        s.runFor(argv, std.fs.path.basename(std.mem.span(argv[0])), .app);
+    }
+    /// `name`: what it opens.
+    fn runFor(s: *App, argv: []const [*:0]const u8, name: []const u8, kind: starts.Kind) void {
+        const first = std.mem.span(argv[0]);
+        s.note("run", first);
+        if (!s.live) return;
+        const pid = apps_mod.run(s.env, argv, "") orelse return starts.failed(s, name, starts.missing);
+        s.started(pid, first);
+        s.waitedFor(name, kind);
+    }
+    /// What somebody asked for didn't happen: they hear that, and why. It is an answer, so it shows also when
+    /// messages are to be quiet.
+    pub fn tell(s: *App, sign: signs.Name, title: []const u8, words: []const u8) void {
+        s.notes.answer(s, sign, title, words) catch {};
+        s.note("tell", title);
     }
     /// A file, in the app that is for its kind.
     pub fn openFile(s: *App, path: *const sys.Path) void {
-        s.run(&.{ "xdg-open", path.z() });
+        s.runFor(&.{ "xdg-open", path.z() }, std.fs.path.basename(path.slice()), .file);
         s.note("open", path.slice());
     }
     /// The folder a file is in, and the file marked there.
     pub fn showFile(s: *App, path: [:0]const u8) void {
-        s.run(&.{ "buzz", "--pick", path });
+        s.runFor(&.{ "buzz", "--pick", path }, std.fs.path.basename(std.fs.path.dirname(path) orelse path), .file);
         s.note("show", path);
     }
     /// Lets go of those that ended.
     pub fn reap(s: *App) void {
-        var i = s.running.items.len;
-        while (i > 0) {
-            i -= 1;
-            const still = if (zui.os.spawn.tryWait(s.running.items[i])) |exit| exit == null else |_| false;
-            if (!still) _ = s.running.swapRemove(i);
-        }
+        s.running.step(s);
     }
 
     /// A click on an app: its window comes to the front, or goes away if it is there already. Without one
@@ -498,7 +519,7 @@ pub const App = struct {
     pub fn power(s: *App, way: Way) void {
         s.close();
         s.note("power", @tagName(way));
-        if (way == .sleep) return s.run(&.{ "systemctl", "suspend" });
+        if (way == .sleep) return s.end.sleep(s);
         if (s.ask != null) s.answer(false);
         const a = s.gpa.create(Ask) catch return;
         a.* = .{ .what = switch (way) {
@@ -765,11 +786,22 @@ pub const App = struct {
             a.failed(wrong orelse return s.answer(false), s.time);
             return;
         };
-        if ((wrong orelse return).fault != .password or s.ask != null) return;
-        s.close();
+        // Its row says what is wrong, if it can be seen.
+        if ((wrong orelse return).fault != .password) {
+            var b: [300]u8 = undefined;
+            if (s.open != .internet) s.tell(.wifi, std.fmt.bufPrint(&b, "Couldn’t connect to {s}", .{name}) catch "Couldn’t connect", if (wrong.?.why.len > 0) wrong.?.why else "It didn’t say why.");
+            return;
+        }
+        s.askNetwork(name);
+    }
+    /// Its password.
+    pub fn askNetwork(s: *App, name: []const u8) void {
+        if (s.ask != null) return;
         const a = s.gpa.create(Ask) catch return;
         a.* = .{ .what = .wifi, .app = .of(name) };
         s.ask = a;
+        s.close();
+        s.stir();
     }
 
     /// The card in the ask place only tells what is waited for: it is at the edge, and leaves the keys to the apps.

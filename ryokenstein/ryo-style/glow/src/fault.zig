@@ -52,6 +52,14 @@ pub fn network(said: []const u8) Heard {
     return .{};
 }
 
+/// The same in the row of the network, where there is little room.
+pub fn short(h: Heard) []const u8 {
+    if (h.fault == .password) return "Wrong password";
+    if (has(h.why, "in time")) return "No answer";
+    if (has(h.why, "reach")) return "Out of reach";
+    return "Couldn’t connect";
+}
+
 /// Whether a program that was told to ask nobody would only have needed a password.
 pub fn wantsPassword(said: []const u8) bool {
     return has(said, "nteractive authentication") or has(said, "ccess denied") or has(said, "ermission denied") or has(said, "ot authorized");
@@ -79,6 +87,9 @@ test "only a password that was looked at is called wrong" {
         try t.expectEqual(c[1], h.fault);
         try t.expectEqualStrings(c[2], h.why);
     }
+    try t.expectEqualStrings("No answer", short(network("Error: Timeout expired (25 seconds)")));
+    try t.expectEqualStrings("Out of reach", short(network("Error: No network with SSID 'Maple' found.")));
+    try t.expectEqualStrings("Couldn’t connect", short(network("")));
     try t.expectEqual(.password, network("Error: Connection activation failed: (7) Secrets were required, but not provided.").fault);
     for ([_][2][]const u8{
         .{ "Error: Timeout expired (25 seconds)", "It didn’t answer in time." },

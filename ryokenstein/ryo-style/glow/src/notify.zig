@@ -80,6 +80,8 @@ pub const Note = struct {
     file: [:0]const u8 = "",
     /// It was waiting at the edge of the screen when we ended by accident (`comeBack`).
     back: bool = false,
+    /// It says what became of something somebody just asked for (`App.tell`).
+    answers: bool = false,
     /// It wants to be in the list only.
     listed: bool = false,
     /// The app wasn't looked at since.
@@ -255,6 +257,32 @@ pub const Notes = struct {
 
     // ── coming ───────────────────────────────────────────────────────────────────────────────
 
+    /// One of our own. Its words are taken over; `take` shows it.
+    pub fn ours(s: *Notes, app: *const App, who: []const u8, sign: @import("signs.zig").Name, title: []const u8, body: []const u8) error{OutOfMemory}!*Note {
+        const n = try Note.make(s.gpa);
+        errdefer n.destroy(s.gpa);
+        const a = n.arena.allocator();
+        n.id = s.newId();
+        n.app = who;
+        n.name = who;
+        n.said = who;
+        n.sign = sign;
+        n.title = try markup.bold(a, try a.dupe(u8, title));
+        n.body = .{ .text = try a.dupe(u8, body) };
+        n.at = app.wall;
+        return n;
+    }
+    /// What became of something somebody asked for. The same once more takes the place of the first.
+    pub fn answer(s: *Notes, app: *App, sign: @import("signs.zig").Name, title: []const u8, body: []const u8) error{OutOfMemory}!void {
+        const n = try s.ours(app, "System", sign, title, body);
+        n.answers = true;
+        for (s.all.items) |q| if (q.answers and std.mem.eql(u8, q.title.text, title)) {
+            s.remove(app, q, .expired);
+            break;
+        };
+        s.take(app, n);
+    }
+
     /// One came, and is ours from here on. With the number of one that is there, it takes its place.
     pub fn take(s: *Notes, app: *App, n: *Note) void {
         s.accept(app, n) catch n.destroy(s.gpa);
@@ -264,7 +292,7 @@ pub const Notes = struct {
     fn accept(s: *Notes, app: *App, n: *Note) error{OutOfMemory}!void {
         try s.all.ensureUnusedCapacity(s.gpa, 1);
         try s.dead.ensureUnusedCapacity(s.gpa, 2 + s.all.items.len);
-        try s.hear(n.app);
+        if (!n.answers) try s.hear(n.app);
         const p = &app.choices().notify;
         const at_work = if (app.desk.active()) |w| std.mem.eql(u8, app.ownerOf(w), n.app) else false;
         n.unread = !at_work;
@@ -294,7 +322,8 @@ pub const Notes = struct {
         }
         const muted = app_mod.holds(p.muted, n.app);
         const covered = app.desk.covered() and n.urgency != .critical;
-        if (s.hushed(app) or muted or covered or app.open == .bell or n.listed or !again) {
+        const quiet = (s.hushed(app) or muted or covered) and !n.answers;
+        if (quiet or app.open == .bell or n.listed or !again) {
             if (n.transient) s.remove(app, n, .expired);
             return;
         }

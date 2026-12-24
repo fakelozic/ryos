@@ -51,6 +51,7 @@ const Kept = struct {
         critical: bool = false,
         /// It was at the edge of the screen until somebody does something, and nobody did.
         waits: bool = false,
+        sign: []const u8 = "",
     };
     const Act = struct { key: []const u8 = "", label: []const u8 = "", target: ?[]const u8 = null };
 };
@@ -119,6 +120,7 @@ fn save(app: *App, bus: []const u8) !void {
             .resident = n.resident,
             .critical = n.urgency == .critical,
             .waits = n.waits() and s.deckOf(n.id) != null,
+            .sign = if (n.sign) |g| @tagName(g) else "",
         });
     }
     try write(app.env, app.gpa, "notifications.zon", Kept{ .bus = bus, .next = s.next, .dot = s.dot, .notes = list.items });
@@ -209,6 +211,7 @@ fn fill(n: *Note, o: Kept.One, known_bus: bool) !void {
         n.reply = .{ .hint = try a.dupe(u8, r[0]), .send = try a.dupe(u8, r[1]) };
     }
     n.resident = o.resident;
+    n.sign = std.meta.stringToEnum(@TypeOf(n.sign.?), o.sign);
     if (o.critical) n.urgency = .critical;
     n.back = o.waits;
     if (o.portal) |p| n.portal = .{ .app = try a.dupe(u8, p[0]), .id = try a.dupe(u8, p[1]) };

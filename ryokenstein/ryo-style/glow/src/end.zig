@@ -32,7 +32,7 @@ pub const End = struct {
     /// For the question: what isn't done yet.
     busy: Name = .{},
     look_at: u64 = 0,
-    doing: enum { nothing, look, go } = .nothing,
+    doing: enum { nothing, look, go, sleep } = .nothing,
     job: Job = .{},
     moves: q_.Moves = .{},
 
@@ -63,12 +63,29 @@ pub const End = struct {
         e.* = .{ .job = e.job, .busy = e.busy, .look_at = e.look_at };
     }
 
+    /// It comes at once, without a question. If it can't be, that is said.
+    pub fn sleep(e: *End, app: *App) void {
+        app.note("end", "sleep");
+        if (!app.live or e.doing == .go) return;
+        e.job.stop();
+        e.doing = .sleep;
+        if (!e.job.start(app.env, &.{ "sh", "-c", "exec systemctl suspend 2>&1" }, "")) e.awake(app, "");
+        app.stir();
+    }
+    fn awake(e: *End, app: *App, said: []const u8) void {
+        e.doing = .nothing;
+        const why = reason(said);
+        app.tell(.moon, "Couldn’t go to sleep", if (std.mem.eql(u8, why, unknown)) "The system refused, and didn’t say why." else why);
+    }
+
     /// Time went by, or a window did.
     pub fn step(e: *End, app: *App) void {
         if (e.job.step(app.gpa)) |good| {
             const what = e.doing;
             e.doing = .nothing;
-            if (what == .look) {
+            if (what == .sleep) {
+                if (!good) e.awake(app, e.job.said.items);
+            } else if (what == .look) {
                 const now: Name = if (good) told(app.gpa, e.job.said.items) else .{};
                 if (!std.mem.eql(u8, now.slice(), e.busy.slice())) app.stir();
                 e.busy = now;
@@ -122,7 +139,7 @@ pub const End = struct {
         const words = &[_][*:0]const u8{ "sh", "-c", if (way == .restart) "exec systemctl reboot 2>&1" else "exec systemctl poweroff 2>&1" };
         if (!e.job.start(app.env, words, "")) {
             e.doing = .nothing;
-            e.failed = .of("The computer is still on.");
+            e.failed = .of(unknown);
             e.seen = true;
         }
     }
@@ -257,8 +274,9 @@ fn told(gpa: std.mem.Allocator, said: []const u8) Name {
 fn reason(said: []const u8) []const u8 {
     if (fault.wantsPassword(said)) return "It needs root.";
     if (std.mem.find(u8, said, "nhibit") != null) return "Another program is still working.";
-    return "The computer is still on.";
+    return unknown;
 }
+const unknown = "The computer is still on.";
 
 test "only what holds up a restart counts, and it is said who and why" {
     const t = std.testing;

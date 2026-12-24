@@ -1,11 +1,13 @@
 //! The app menu. It opens calm, with only the favourites; a line at its foot opens all apps, as small rows, and
-//! leads back. A field finds one by its name. In the corner: what turns the PC off.
+//! leads back. A field finds one by its name, and what else there is to do (deeds.zig). In the corner: what turns the
+//! PC off.
 
 const std = @import("std");
 const zui = @import("zui");
 const kit = @import("kit.zig");
 const look = @import("look.zig");
 const hold = @import("hold.zig");
+const deeds = @import("deeds.zig");
 const app_mod = @import("app.zig");
 const apps_mod = @import("apps");
 
@@ -43,6 +45,11 @@ const Lay = struct {
     fn all(app: *const App) Lay {
         return if (app.choices().launcher == .grid) .{ .cols = 3, .high = 44, .gap = 2, .how = .row } else large(app);
     }
+    /// Where the one at place `k` is, in what begins at `g`.
+    fn at(l: Lay, g: Rect, k: usize) Rect {
+        const w = (g.w - 2 * @as(f32, @floatFromInt(l.cols - 1))) / @as(f32, @floatFromInt(l.cols));
+        return .{ .x = g.x + @as(f32, @floatFromInt(k % l.cols)) * (w + 2), .y = g.y + @as(f32, @floatFromInt(k / l.cols)) * l.high, .w = w, .h = l.high - l.gap };
+    }
     fn rows(l: Lay, n: usize) f32 {
         return @as(f32, @floatFromInt(std.math.divCeil(usize, n, l.cols) catch 0)) * l.high;
     }
@@ -53,7 +60,7 @@ const Spot = struct { id: u64, x: Track = .{}, y: Track = .{}, seen: bool = true
 
 pub const Launcher = struct {
     field: zui.Field = .{},
-    /// What the field finds, the best first: places in `Apps.all`.
+    /// What the field finds, the best first: places in `Apps.all`; from `deed_from` on, in `deeds.all`.
     found: std.ArrayList(u16) = .empty,
     /// The one the keys are on, in what is shown. Null: none yet.
     pick: ?usize = null,
@@ -128,7 +135,7 @@ pub const Launcher = struct {
 
     /// Something was typed, or the apps are others now.
     pub fn search(l: *Launcher, app: *App) void {
-        rank(app.gpa, app.apps.all[0..app.apps.shown], l.field.text(), &l.found);
+        rank(app.gpa, app.apps.all[0..app.apps.shown], l.field.text(), app.settings_at != null, &l.found);
         l.power = false;
         l.way = null;
         l.pick = if (l.searching() and l.found.items.len > 0) 0 else null;
@@ -147,7 +154,11 @@ pub const Launcher = struct {
     }
     fn idAt(l: *const Launcher, app: *const App, i: usize) ?[]const u8 {
         if (!l.searching() and !l.every) return favourite(app, i);
-        return if (i < l.found.items.len) app.apps.all[l.found.items[i]].id else null;
+        return if (i < l.found.items.len and l.found.items[i] < deed_from) app.apps.all[l.found.items[i]].id else null;
+    }
+    pub fn deedAt(l: *const Launcher, i: usize) ?deeds.Deed {
+        if (i >= l.found.items.len or l.found.items[i] < deed_from) return null;
+        return deeds.all[l.found.items[i] - deed_from];
     }
 
     pub const Key = enum { up, down, left, right, page_up, page_down, enter };
@@ -160,7 +171,7 @@ pub const Launcher = struct {
         const cols = l.lay(app).cols;
         if (k == .enter) {
             const at = l.pick orelse if (l.searching()) 0 else return true;
-            if (at == apps and !l.searching()) l.turn(app) else if (l.idAt(app, at)) |id| app.goTo(id);
+            if (at == apps and !l.searching()) l.turn(app) else if (l.idAt(app, at)) |id| app.goTo(id) else if (l.searching()) if (l.deedAt(at)) |d| d.act(app);
             return true;
         }
         if ((k == .left or k == .right) and (cols == 1 or l.pick == null)) return false;
@@ -257,9 +268,12 @@ fn shelfHigh(app: *const App) f32 {
     return label + Lay.large(app).rows(n);
 }
 
+const deed_from = 0xf000;
+
 /// Which apps fit what was typed, the best first; all of them, by name, when nothing was. Typing mistakes count
-/// only when nothing fits without them.
-fn rank(gpa: std.mem.Allocator, apps: []const apps_mod.App, typed: []const u8, out: *std.ArrayList(u16)) void {
+/// only when nothing fits without them. Deeds from two letters on, after apps that are as good. `pages`: those of
+/// Settings too.
+fn rank(gpa: std.mem.Allocator, apps: []const apps_mod.App, typed: []const u8, pages: bool, out: *std.ArrayList(u16)) void {
     const Hit = struct { score: u32, at: u16 };
     const q: zui.find.Question = .init(typed);
     // Only signs: no name has them, and nothing was left out by saying so.
@@ -271,6 +285,11 @@ fn rank(gpa: std.mem.Allocator, apps: []const apps_mod.App, typed: []const u8, o
             const score = q.score(&.{ a.name, a.also }, .{ .slips = slips, .shorter = false });
             if (score > 0) hits.append(gpa, .{ .score = score, .at = @intCast(i) }) catch {};
         }
+        if (std.mem.trim(u8, typed, " ").len >= 2) for (deeds.all, 0..) |d, i| {
+            if (d == .page and !pages) continue;
+            const score = d.score(&q, slips);
+            if (score > 0) hits.append(gpa, .{ .score = score, .at = @intCast(deed_from + i) }) catch {};
+        };
         if (hits.items.len > 0) break;
     }
     // Those as good as each other stay in the order of their names.
@@ -304,7 +323,7 @@ pub fn cardOf(ui: *Ui, app: *App, r: Rect) Rect {
 pub fn view(ui: *Ui, app: *App, r: Rect) void {
     const l = &app.launcher;
     const p = &app.pal;
-    _ = typing(ui, app, .{ .x = r.x + 8, .y = r.y + 8, .w = r.w - 16, .h = 38 }, "Search apps", &l.field, .{});
+    _ = typing(ui, app, .{ .x = r.x + 8, .y = r.y + 8, .w = r.w - 16, .h = 38 }, "Search apps and settings", &l.field, .{});
 
     const finds = l.searching();
     const below: f32 = foot + if (finds) @as(f32, 0) else line_high;
@@ -333,9 +352,10 @@ pub fn view(ui: *Ui, app: *App, r: Rect) void {
         const n = l.found.items.len;
         l.whole = above + how.rows(n) + 4;
         if (finds) {
-            if (n == 0) _ = put(ui, style(.text, 14), "No app has that name.", r.x + r.w / 2, list.y + 44, .middle, null, p.sub);
+            if (n == 0) _ = put(ui, style(.text, 14), "Nothing has that name.", r.x + r.w / 2, list.y + 44, .middle, null, p.sub);
         } else _ = put(ui, style(.medium, 13), "All apps", inner.x + 12, top + 10 + 9, .left, null, p.sub.withAlpha(fade));
-        for (l.found.items, 0..) |i, k| if (one(ui, app, .all, app.apps.all[i].id, k, how, .{ .x = inner.x, .y = top + above, .w = inner.w, .h = 0 }, list, fade)) {
+        const g: Rect = .{ .x = inner.x, .y = top + above, .w = inner.w, .h = 0 };
+        for (l.found.items, 0..) |i, k| if (if (l.deedAt(k)) |d| deed(ui, app, d, k, how, g, list, fade) else one(ui, app, .all, app.apps.all[i].id, k, how, g, list, fade)) {
             changed = true;
             break;
         };
@@ -419,11 +439,10 @@ fn one(ui: *Ui, app: *App, from: app_mod.Held.From, id: []const u8, k: usize, ho
     const l = &app.launcher;
     const p = &app.pal;
     const cols = how.cols;
-    const w = (g.w - 2 * @as(f32, @floatFromInt(cols - 1))) / @as(f32, @floatFromInt(cols));
     const high = how.high;
-    const x = g.x + @as(f32, @floatFromInt(k % cols)) * (w + 2);
-    const y = @as(f32, @floatFromInt(k / cols)) * high;
-    var r: Rect = .{ .x = x, .y = g.y + y, .w = w, .h = high - how.gap };
+    var r = how.at(g, k);
+    const x = r.x;
+    const y = r.y - g.y;
     if (r.bottom() < seen.y - high * 2 or r.y > seen.bottom() + high * 2) return false;
     const key = kit.hash(id) +% @backingInt(from);
     if (from == .favourites) if (l.spot(app.gpa, key)) |s| {
@@ -485,6 +504,35 @@ fn one(ui: *Ui, app: *App, from: app_mod.Held.From, id: []const u8, k: usize, ho
         },
     }
     return false;
+}
+
+/// Something to do, among the apps that were found. True: a click changed everything.
+fn deed(ui: *Ui, app: *App, d: deeds.Deed, k: usize, how: Lay, g: Rect, seen: Rect, fade: f32) bool {
+    const p = &app.pal;
+    const r = how.at(g, k);
+    if (r.bottom() < seen.y or r.y > seen.bottom()) return false;
+    const key = kit.hash(d.name());
+    const h = kit.pressN(ui, "deed", key, r);
+    kit.elementN(ui, "deed", key);
+    const mine = app.launcher.pick == k;
+    if (mine) kit.plate(ui, r, p.on) else if (h.over) kit.plate(ui, r, p.over);
+    const ink = p.ink.withAlpha(fade);
+    const blue = p.cool.withAlpha(fade);
+    switch (how.how) {
+        .cell => {
+            kit.signAt(ui, app, d.sign(), r.x + r.w / 2, r.y + 15 + 18, 28, ink, blue);
+            _ = put(ui, style(.text, 13), d.name(), r.x + r.w / 2, r.y + 15 + 36 + 10 + 9, .middle, r.w - 10, p.txt.withAlpha(fade));
+        },
+        .row => {
+            const mid = r.y + r.h / 2;
+            if (mine) kit.chosen(ui, app, r);
+            kit.signWith(ui, app, d.sign(), r.x + 12 + 12, mid, ink, blue);
+            const kind = put(ui, style(.text, 13.5), d.kind(), r.right() - 12, mid, .right, null, p.sub.withAlpha(fade));
+            _ = put(ui, style(.text, 14), d.name(), r.x + 49, mid, .left, r.w - 58 - kind - 8, ink);
+        },
+    }
+    if (h.hit) d.act(app);
+    return h.hit;
 }
 
 /// What turns it off, as on the lock screen. `line`: above it.
@@ -602,7 +650,7 @@ test "apps are found by their name, by other words in any order, and with a typi
     var out: std.ArrayList(u16) = .empty;
     defer out.deinit(t.allocator);
     for ([_]struct { []const u8, []const u16 }{ .{ "", &.{ 0, 1, 2 } }, .{ "te", &.{2} }, .{ "ed", &.{ 1, 2 } }, .{ "WRI", &.{2} }, .{ "editor text", &.{2} }, .{ "frefox", &.{0} }, .{ "zzqq", &.{} }, .{ "!!", &.{} }, .{ "  ", &.{ 0, 1, 2 } } }) |c| {
-        rank(t.allocator, &apps, c[0], &out);
+        rank(t.allocator, &apps, c[0], false, &out);
         try t.expectEqualSlices(u16, c[1], out.items);
     }
 }

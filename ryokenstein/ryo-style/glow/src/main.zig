@@ -304,6 +304,8 @@ const Main = struct {
         try m.pasting(loop, now);
         if (now >= m.tick) m.ticked(now);
         loop.wakeAt(m.tick);
+        app.reap();
+        if (app.running.next(now)) |at| loop.wakeAt(at);
 
         m.stats.want(app.open == .memory);
         app.sound.listen(app.open == .sound);
@@ -411,7 +413,6 @@ const Main = struct {
             app.internet.net.count(now);
             app.internet.ping.ask(now);
         }
-        app.reap();
         app.stir();
     }
 
@@ -603,6 +604,8 @@ test {
     _ = outside;
     _ = @import("notify_words.zig");
     _ = @import("notify_file.zig");
+    _ = @import("starts.zig");
+    _ = @import("deeds.zig");
     _ = @import("notify_portal.zig");
     _ = @import("looks_portal.zig");
     _ = @import("notify_ticket.zig");
