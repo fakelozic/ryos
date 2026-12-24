@@ -17,6 +17,8 @@ const Part = struct {
 const parts = [_]Part{
     .{ .name = "line", .program = false },
     .{ .name = "sound", .uses = &.{"line"} },
+    .{ .name = "start", .uses = &.{"line"} },
+    .{ .name = "ask", .uses = &.{ "line", "start" } },
 };
 
 pub fn build(b: *std.Build) void {

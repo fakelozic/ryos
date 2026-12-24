@@ -11,6 +11,8 @@ and asks the parts. Another shell can take its place and ask the same parts.
 | Folder | Its one job | Program |
 | --- | --- | --- |
 | [`line`](line) | How a part and whoever asks it talk. | none: the others are built with it |
+| [`start`](start) | Starts the parts when they are asked for, and again when they break. | `ryo-start` |
+| [`ask`](ask) | Talks with a part by hand, to look into it. | `ryo-ask` |
 | [`sound`](sound) | How loud everything is, through which device, and what is playing. | `ryo-sound` |
 
 ## How they fit together
@@ -38,5 +40,12 @@ and asks the parts. Another shell can take its place and ask the same parts.
     zig build test                   # every test; test-NAME: of one part
     zig build bench-NAME -Doptimize=safe
 
+In a running session:
+
+    ryo-ask                          # every part: whether it runs, its memory, its processor time, how it ended last
+    ryo-ask sound                    # what it says, as it happens; what you type is sent to it
+    ryo-ask sound 'volume to=40'     # one line sent, and the answer
+    ryo-ask --time sound             # how fast it answers
+    ryo-ask start 'restart name=sound'
 
 Every part runs by hand too (`zig-out/bin/ryo-sound`) and then makes its socket itself.
