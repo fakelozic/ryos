@@ -6,6 +6,7 @@ const sys = zui.os.sys;
 const spawn = zui.os.spawn;
 const linux = std.os.linux;
 pub const who = @import("who.zig");
+const kinds = @import("kinds.zig");
 
 fn read(a: std.mem.Allocator, path: [*:0]const u8, most: usize) ?[]u8 {
     return zui.os.private_file.readAlloc(a, path, most, null) catch null;
@@ -177,7 +178,7 @@ fn parse(a: std.mem.Allocator, id: []const u8, file: []const u8, text: []const u
     return .{
         .id = id,
         .name = plain(a, entry(text, "Name") orelse id) catch id,
-        .also = a.print("{s} {s} {s}", .{ last(id), entry(text, "GenericName") orelse "", entry(text, "Keywords") orelse "" }) catch "",
+        .also = a.print("{s} {s} {s}{s}", .{ last(id), entry(text, "GenericName") orelse "", entry(text, "Keywords") orelse "", kinds.of(a, entry(text, "Categories") orelse "") catch "" }) catch "",
         .icon = entry(text, "Icon") orelse "",
         .file = file,
         .exec = exec,
@@ -192,7 +193,7 @@ fn parse(a: std.mem.Allocator, id: []const u8, file: []const u8, text: []const u
 /// Meant for every desktop, or for ours.
 fn ours(text: []const u8) bool {
     var only = std.mem.tokenizeScalar(u8, entry(text, "OnlyShowIn") orelse return true, ';');
-    while (only.next()) |d| if (std.mem.eql(u8, d, "Ryokenstein")) return true;
+    while (only.next()) |d| if (std.mem.eql(u8, d, "RyOS") or std.mem.eql(u8, d, "Ryokenstein")) return true;
     return false;
 }
 
@@ -243,9 +244,13 @@ fn plain(a: std.mem.Allocator, s: []const u8) ![]const u8 {
     return out.items;
 }
 
+/// Longer than any command that means something. A line of 40 KB can ask for its app's name ten thousand times.
+const most_command = 64 << 10;
+
 /// The words of an Exec line, without the places for files: nothing is opened with it.
 fn split(a: std.mem.Allocator, s: []const u8, name: []const u8) ![]const [*:0]const u8 {
     var out: std.ArrayList([*:0]const u8) = .empty;
+    var total: usize = 0;
     var i: usize = 0;
     while (i < s.len) {
         while (i < s.len and s[i] == ' ') i += 1;
@@ -265,10 +270,14 @@ fn split(a: std.mem.Allocator, s: []const u8, name: []const u8) ![]const [*:0]co
             '%' => if (i + 1 < s.len) {
                 i += 1;
                 if (s[i] == '%') try word.append(a, '%');
-                if (s[i] == 'c') try word.appendSlice(a, name);
+                if (s[i] == 'c') {
+                    if (total + word.items.len + name.len > most_command) return error.TooLong;
+                    try word.appendSlice(a, name);
+                }
             },
             else => |c| try word.append(a, c),
         };
+        total += word.items.len;
         if (word.items.len > 0 or empty_ok) try out.append(a, try a.dupeSentinel(u8, word.items, 0));
     }
     return out.items;
@@ -563,4 +572,26 @@ test "apps are read from their files, and windows find their app" {
     try testing.expect(s.stirred());
     s.load();
     try testing.expectEqualStrings("Other", s.find("b").?.name);
+}
+
+test "a command that asks for its name again and again is refused" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const long: [20_000]u8 = @splat('n');
+    try testing.expectEqual(4, (try split(arena.allocator(), "a %c %c %c", &long)).len);
+    try testing.expectError(error.TooLong, split(arena.allocator(), "a %c %c %c %c", &long));
+    try testing.expectError(error.TooLong, split(arena.allocator(), "a %c%c%c%c", &long));
+}
+
+test "our own Settings is in the menu" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var shown = false;
+    const a = parse(arena.allocator(), "ryo-settings", "x", "[Desktop Entry]\nName=Settings\nExec=ryo-settings\nCategories=Settings;\nOnlyShowIn=RyOS;\n", &shown).?;
+    try testing.expectEqualStrings("Settings", a.name);
+    try testing.expect(shown);
+}
+
+test {
+    _ = kinds;
 }

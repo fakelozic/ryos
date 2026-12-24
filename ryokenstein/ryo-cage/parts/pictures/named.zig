@@ -17,6 +17,9 @@ pub const most = 64;
 const most_bytes = 12 << 20;
 const most_svg = 1 << 20;
 const most_px = 256;
+/// As wide and as tall a picture from an app may be: what the notification portal allows too. A few KB can say
+/// that they are 4096 × 4096, and reading that takes a quarter of a second.
+const most_side = 512;
 
 const jpeg = load.Library(struct {
     tjInitDecompress: *const fn () callconv(.c) ?*anyopaque,
@@ -272,17 +275,17 @@ const Maker = struct {
 fn read(gpa: Allocator, path: sys.Path, px: u32, out: []u32) bool {
     const data = plainFile(gpa, path.z()) orelse return false;
     defer gpa.free(data);
-    return decode(gpa, data, px, out);
+    return decode(gpa, data, px, out, 4096);
 }
 
-fn decode(gpa: Allocator, data: []const u8, px: u32, out: []u32) bool {
+fn decode(gpa: Allocator, data: []const u8, px: u32, out: []u32, side: u32) bool {
     if (std.mem.startsWith(u8, data, "\x89PNG")) {
-        var p = png.decode(gpa, data) catch return false;
+        var p = png.decodeUpTo(gpa, data, side) catch return false;
         defer p.deinit(gpa);
         icons.shrink(gpa, p.rgba, p.width, p.height, px, out) catch return false;
         return true;
     }
-    if (std.mem.startsWith(u8, data, "\xff\xd8\xff")) return photo(gpa, data, px, out);
+    if (std.mem.startsWith(u8, data, "\xff\xd8\xff")) return photo(gpa, data, px, out, side);
     if (data.len > most_svg) return false;
     if (std.mem.find(u8, data[0..@min(data.len, 4096)], "<svg") == null) return false;
     return icons.renderSvg(data, px, out);
@@ -290,10 +293,15 @@ fn decode(gpa: Allocator, data: []const u8, px: u32, out: []u32) bool {
 
 /// The same for one that came over the bus, at once: only what is read quickly.
 pub fn decodeSmall(gpa: Allocator, data: []const u8, px: u32, out: []u32) bool {
-    return (std.mem.startsWith(u8, data, "\x89PNG") or std.mem.startsWith(u8, data, "\xff\xd8\xff")) and decode(gpa, data, px, out);
+    return (std.mem.startsWith(u8, data, "\x89PNG") or std.mem.startsWith(u8, data, "\xff\xd8\xff")) and decode(gpa, data, px, out, most_side);
+}
+/// How many points `decodeSmall` would have to read: what a picture costs, before it is read.
+pub fn points(data: []const u8) usize {
+    if (!std.mem.startsWith(u8, data, "\x89PNG") or data.len < 24) return most_side * most_side;
+    return @as(usize, @min(most_side, std.mem.readInt(u32, data[16..20], .big))) * @min(most_side, std.mem.readInt(u32, data[20..24], .big));
 }
 
-fn photo(gpa: Allocator, data: []const u8, px: u32, out: []u32) bool {
+fn photo(gpa: Allocator, data: []const u8, px: u32, out: []u32, side: u32) bool {
     const j = jpeg.get() catch return false;
     const h = j.tjInitDecompress() orelse return false;
     defer _ = j.tjDestroy(h);
@@ -301,7 +309,7 @@ fn photo(gpa: Allocator, data: []const u8, px: u32, out: []u32) bool {
     var tall: c_int = 0;
     var kind: [2]c_int = undefined;
     if (j.tjDecompressHeader3(h, data.ptr, data.len, &w, &tall, &kind[0], &kind[1]) != 0) return false;
-    if (w <= 0 or tall <= 0 or @as(i64, w) * tall > 16 << 20) return false;
+    if (w <= 0 or tall <= 0 or w > side or tall > side or @as(i64, w) * tall > 16 << 20) return false;
     // It can be read at a half, a quarter or an eighth.
     var part: c_int = 1;
     while (part < 8 and @divFloor(@max(w, tall), part * 2) >= 2 * @as(c_int, @intCast(px))) part *= 2;
@@ -417,6 +425,21 @@ test "pixels from the bus: too few, too large or too narrow is nothing, and colo
     const small = fit(gpa, big, 2048, 2048, 2048 * 3, 3, .rgba, 36).?;
     defer gpa.free(small);
     for (small) |p| try t.expect(p >> 24 >= 254 and p & 0xff >= 198 and p & 0xff <= 201);
+}
+
+test "a picture from an app is no larger than an app's picture needs to be" {
+    const all = try t.allocator.alloc(u8, 4 * (most_side + 1) * 8);
+    defer t.allocator.free(all);
+    @memset(all, 255);
+    var out: [16 * 16]u32 = undefined;
+    for ([_]struct { u32, bool }{ .{ most_side, true }, .{ most_side + 1, false } }) |c| for ([_][2]u32{ .{ c[0], 8 }, .{ 8, c[0] } }) |size| {
+        const data = try zui.draw.png.encode(t.allocator, size[0], size[1], all[0 .. 4 * c[0] * 8]);
+        defer t.allocator.free(data);
+        try t.expectEqual(c[1], decodeSmall(t.allocator, data, 16, &out));
+        try t.expectEqual(most_side * 8, points(data));
+        // One of ours, in a file, may be.
+        try t.expect(decode(t.allocator, data, 16, &out, 4096));
+    };
 }
 
 test "addresses of files" {

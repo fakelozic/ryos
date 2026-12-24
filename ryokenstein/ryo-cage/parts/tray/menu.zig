@@ -11,6 +11,8 @@ const wire = zui.dbus.wire;
 const eql = std.mem.eql;
 
 const most_deep = 8;
+/// So many points all pictures of a menu may have together before they are fitted: some 50 ms of reading.
+const most_points = 4 << 20;
 
 pub const Rows = struct {
     arena: std.heap.ArenaAllocator,
@@ -68,6 +70,7 @@ const Reading = struct {
     px: u32,
     list: std.ArrayList(Rows.One) = .empty,
     seen: std.ArrayList(Rows.One) = .empty,
+    left: usize = most_points,
 
     fn node(s: *Reading, r: *wire.Reader, parent: ?i32, deep: usize) !void {
         try r.alignTo(8);
@@ -93,7 +96,7 @@ const Reading = struct {
                 const end = try r.arrayEnd(1);
                 const data = r.data[r.pos..end];
                 r.pos = end;
-                if (data.len > 0 and data.len <= 64 << 10) if (s.picture(data)) |points| {
+                if (data.len > 0 and data.len <= 64 << 10 and one.points.len == 0) if (s.picture(data)) |points| {
                     one.points = points;
                     row.points = numberOf(points);
                 };
@@ -120,6 +123,9 @@ const Reading = struct {
     }
 
     fn picture(s: *Reading, data: []const u8) ?[]const u32 {
+        const cost = pictures.named.points(data);
+        if (cost > s.left) return null;
+        s.left -= cost;
         const out = s.a.alloc(u32, s.px * s.px) catch return null;
         return if (pictures.named.decodeSmall(s.gpa, data, s.px, out)) out else null;
     }
@@ -209,6 +215,21 @@ test "rows, lines between them, marks, and rows under rows" {
     };
     try t.expectEqual(want.len, rows.list.len);
     for (want, rows.list) |a, b| try t.expectEqualDeep(a, b.row);
+}
+
+test "pictures cost no more than a menu is worth" {
+    const side = 512;
+    const all = try t.allocator.alloc(u8, 4 * side * side);
+    defer t.allocator.free(all);
+    @memset(all, 255);
+    const data = try zui.draw.png.encode(t.allocator, side, side, all);
+    defer t.allocator.free(data);
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    var s: Reading = .{ .gpa = t.allocator, .a = arena.allocator(), .px = 16 };
+    var read_ones: usize = 0;
+    for (0..50) |_| read_ones += @intFromBool(s.picture(data) != null);
+    try t.expectEqual(most_points / (side * side), read_ones);
 }
 
 test "a menu without end is cut" {
