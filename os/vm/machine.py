@@ -1,8 +1,8 @@
 #!/usr/bin/python3
-"""RyOS on Arch, in a virtual machine nobody sees or hears, except with "window". Everything lands in out/arch.
+"""RyOS on Arch, in a virtual machine nobody sees or hears, except with "window". Everything lands in out, or where RYO_VM says.
 In its window it has this computer's sound, and all keys go to it while the mouse is over it: Super and Alt+Tab too.
 
-  machine.py install          an empty disk, Arch's own installation system (out/arch/arch.iso), os/install.sh
+  machine.py install          an empty disk, Arch's own installation system (out/arch.iso), os/install.sh
   machine.py start [gl]       start what was installed; gl: with the graphics card
   machine.py window           the same in a window, with the graphics card, to use it by hand
   machine.py off              shut down, or pull the plug when it does not
@@ -14,8 +14,7 @@ In its window it has this computer's sound, and all keys go to it while the mous
 import http.server, json, os, shutil, socket, subprocess, sys, threading, time
 
 here = os.path.dirname(os.path.abspath(__file__))
-root = os.path.dirname(os.path.dirname(here)) + "/ryokenstein/ryo-cage"
-out = f"{root}/out/arch"
+out = os.environ.get("RYO_VM", f"{here}/out")
 www = f"{out}/www"
 disk, cache, vars_, control, serial, key = (f"{out}/{n}" for n in ("ryos.qcow2", "packages.qcow2", "vars.qcow2", "qmp.sock", "serial.txt", "key"))
 wide, high = 1920, 1080

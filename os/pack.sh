@@ -3,7 +3,12 @@
 # apps and the icon theme installed on this computer.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-root=$here/../ryokenstein/ryo-cage
+# The desktop has a repository of its own: beside this one, or where RYOKENSTEIN says.
+root=${RYOKENSTEIN:-$here/../../ryokenstein}/ryo-cage
+[ -x "$root/out/real/ryo-cage" ] || {
+  echo "The desktop isn't built: get https://github.com/fakelozic/ryokenstein into $(realpath -m "$root/..") and run ryo-cage/scripts/ready.sh there" >&2
+  exit 1
+}
 out=$(realpath -m "$1")
 rm -rf "$out"
 mkdir -p "$out"/{desktop,apps}/usr/bin "$out"/{desktop,apps}/usr/share/{applications,icons} "$out"/icons/usr/share/icons
