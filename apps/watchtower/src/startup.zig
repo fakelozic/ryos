@@ -1,4 +1,4 @@
-//! The page "Startup": the apps that open when the person signs in, with a switch for each.
+//! The page "Startup": the apps that open when the person logs in, with a switch for each.
 
 const std = @import("std");
 const zui = @import("zui");
@@ -95,7 +95,7 @@ fn memoryOf(app: *const App, list: []const Entry, only_on: bool) f32 {
     var sum = std.math.nan(f32);
     for ([_][]const *model_mod.Item{ app.model.apps.items, app.model.procs.items }) |items| for (items) |i| {
         // An app as a whole; of the desktop and the background each process for itself.
-        const counts = app.there(i) and if (i.app) |a| a.sys else !i.sys and (i.parts > 0 or app.pin != null);
+        const counts = app.there(i) and if (i.app) |a| a.kind != .app else i.kind == .app and (i.parts > 0 or app.pin != null);
         if (!counts) continue;
         for (list) |*e| if ((e.on or !only_on) and starts(app, e, i)) {
             const v = app.eyes().part(i, .mem);
@@ -118,7 +118,7 @@ pub fn view(ui: *zui.Ui, app: *App, pal: *const look.Pal, W: f32, H: f32) void {
     const list = all(app);
     const then = app.pin != null;
     var b: page.Body = .still(ui, app, pal, W, view_mod.bar_height, H);
-    b.heading("Startup", "Choose which apps open when you sign in.");
+    b.heading("Startup", "Choose which apps open when you log in.");
     b.y += 3;
     var on: usize = 0;
     for (list) |e| on += @intFromBool(e.on);
@@ -154,7 +154,7 @@ pub fn view(ui: *zui.Ui, app: *App, pal: *const look.Pal, W: f32, H: f32) void {
         _ = put(ui, style(.text, 13), if (here) "Running" else "Not running", t.ends[1], mid, .right, null, if (here) pal.good else pal.sub);
         knob(ui, app, pal, s, id, e.on, press.over);
     }
-    if (known and list.len == 0) t.nothing("No apps open when you sign in.");
+    if (known and list.len == 0) t.nothing("No apps open when you log in.");
     t.end(list.len);
 }
 

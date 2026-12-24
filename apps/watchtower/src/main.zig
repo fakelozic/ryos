@@ -10,6 +10,7 @@ const app_mod = @import("app.zig");
 const settings = @import("settings.zig");
 const read = @import("read.zig");
 const detail = @import("detail.zig");
+const facts = @import("facts.zig");
 const stop = @import("stop.zig");
 const keeper = @import("keeper.zig");
 const csv = @import("csv.zig");
@@ -159,13 +160,14 @@ const Main = struct {
                     .delete => .delete,
                     .space => .space,
                     .digit_1, .digit_2, .digit_3, .digit_4, .digit_5 => {
-                        if (free) app.setMetric(switch (k.key) {
+                        const metric: @import("model.zig").Metric = switch (k.key) {
                             .digit_1 => .cpu,
                             .digit_2 => .mem,
                             .digit_3 => .gpu,
                             .digit_4 => .disk,
                             else => .net,
-                        });
+                        };
+                        if (free) if (app.page == .overview) app.openDevice(metric) else app.setMetric(metric);
                         return;
                     },
                     else => if (std.mem.eql(u8, k.text(), "/")) .find else if (std.mem.eql(u8, k.text(), "?")) .help else if (k.isKey(.l)) .look else if (k.isKey(.g)) .graph else return,
@@ -282,6 +284,9 @@ const Main = struct {
             m.rounded = round;
             m.ui.invalidate();
         }
+        if (s.entered_len > 0) if (m.display.output(s.entered[0])) |o| {
+            m.app.screen = .{ @intCast(@max(0, o.mode[0])), @intCast(@max(0, o.mode[1])) };
+        };
         const size = m.window.size();
         const fresh = size[0] != m.built[0] or size[1] != m.built[1] or scale.per120 != m.built[2];
         const ready = s.configured and size[0] > 0 and size[1] > 0 and !m.window.states.suspended and !s.waiting();
@@ -394,7 +399,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     var names_arena: std.heap.ArenaAllocator = .init(gpa);
     defer names_arena.deinit();
-    var worker: read.Worker = try .init(gpa, .{ .folders = try names.Folders.fromEnv(names_arena.allocator(), env), .home = env.folder("HOME") orelse "/" });
+    var worker: read.Worker = try .init(gpa, .{ .folders = try names.Folders.fromEnv(names_arena.allocator(), env), .home = env.folder("HOME") orelse "/", .desktop = try facts.desktop(env, names_arena.allocator()) });
     defer worker.deinit();
     worker.env = env;
     try worker.start();
@@ -510,7 +515,8 @@ test {
     _ = @import("icons.zig");
     _ = @import("glow.zig");
     _ = @import("scenes.zig");
-    _ = @import("facts.zig");
+    _ = facts;
+    _ = @import("dots.zig");
     _ = @import("net.zig");
     _ = @import("tidy.zig");
     _ = @import("gpu.zig");

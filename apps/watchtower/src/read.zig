@@ -108,6 +108,9 @@ pub const Extra = struct {
     }
 };
 
+/// What one disk moved in this second, MB. `name` is Linux's, "nvme0n1".
+pub const Moved = struct { name: []const u8, read: f32, wrote: f32 };
+
 /// One second.
 pub const Sample = struct {
     arena: std.heap.ArenaAllocator,
@@ -120,6 +123,8 @@ pub const Sample = struct {
     pressure: [3]facts.Pressure = @splat(.{}),
     /// Wall clock, seconds.
     wall: i64 = 0,
+    /// What each disk moved.
+    disks: []Moved = &.{},
     /// Percent of each of the processor's threads; `model.unknown` for one that is off.
     cores: []u8 = &.{},
     /// Each process's part of the graphics card can be read, and of the internet.
@@ -142,6 +147,8 @@ pub const Options = struct {
     in_memory: []const []const u8 = &.{ "/tmp", "/dev/shm" },
     home: []const u8 = "/",
     folders: names.Folders,
+    /// Its name, as `facts.desktop` gives it.
+    desktop: []const u8 = "",
     gpu: bool = true,
     net: bool = true,
     /// Keep files of /proc open from one look to the next.
@@ -321,7 +328,8 @@ pub const Sampler = struct {
         var buf: [32 << 10]u8 = undefined;
         if (first) {
             s.machine = try facts.machine(s.options.roots(), s.kept.allocator(), &s.long, s.gpa);
-            s.heat = s.findHeat();
+            s.machine.desktop = s.options.desktop;
+            s.findHeat();
             // A first look that fails is made again.
             if (s.options.gpu and s.gpu == null) s.gpu = Gpu.init(s.options.sys);
         }
@@ -344,10 +352,15 @@ pub const Sampler = struct {
             s.files_gb = gbOf(could -| field(t, "MemAvailable:"));
         }
         if (try s.whole("{s}/diskstats", .{s.options.proc})) |t| {
-            const n = try s.diskTotal(t);
+            const each = try s.diskMoves(t, a, secs);
             if (!first) {
-                out.fact(.read).* = rate(n[0], secs);
-                out.fact(.disk).* = out.fact(.read).* + rate(n[1], secs);
+                out.disks = each;
+                out.fact(.read).* = 0;
+                out.fact(.disk).* = 0;
+                for (each) |d| {
+                    out.fact(.read).* += d.read;
+                    out.fact(.disk).* += d.read + d.wrote;
+                }
             }
         }
         if (try s.whole("{s}/net/dev", .{s.options.proc})) |t| {
@@ -372,6 +385,8 @@ pub const Sampler = struct {
             out.fact(.vram).* = g.vram;
             out.fact(.gpu_heat).* = g.heat;
             out.fact(.watts).* = g.watts;
+            out.fact(.decode).* = g.decode;
+            out.fact(.encode).* = g.encode;
             s.machine.gpu = g.name;
             s.machine.vram = g.vram_all;
         }
@@ -499,9 +514,10 @@ pub const Sampler = struct {
         return .{ all - idle, all };
     }
 
-    /// Bytes read and written since the last look by the disks that are things, not made of others.
-    fn diskTotal(s: *Sampler, t: []const u8) error{OutOfMemory}![2]u64 {
-        var sum: [2]u64 = .{ 0, 0 };
+    /// What each of the disks that are things, not made of others, moved in the `secs` since the last
+    /// look. The names in `a`.
+    fn diskMoves(s: *Sampler, t: []const u8, a: std.mem.Allocator, secs: f32) error{OutOfMemory}![]Moved {
+        var out: std.ArrayList(Moved) = .empty;
         var lines = std.mem.splitScalar(u8, t, '\n');
         while (lines.next()) |l| {
             var w = std.mem.tokenizeScalar(u8, l, ' ');
@@ -512,12 +528,14 @@ pub const Sampler = struct {
             var f: [7]u64 = @splat(0);
             for (&f) |*v| v.* = std.fmt.parseInt(u64, w.next() orelse break, 10) catch 0;
             const mm = std.fmt.bufPrint(&number, "{s}:{s}", .{ major, minor }) catch continue;
-            try s.device(&s.disks, "block", name, mm, .{ f[2] *| 512, f[6] *| 512 }, &sum);
+            const n = try s.device(&s.disks, "block", name, mm, .{ f[2] *| 512, f[6] *| 512 }) orelse continue;
+            try out.append(a, .{ .name = try a.dupe(u8, name), .read = rate(n[0], secs), .wrote = rate(n[1], secs) });
         }
         s.unplugged(&s.disks);
-        return sum;
+        return out.items;
     }
 
+    /// Bytes that came in and went out since the last look, through all cards.
     fn netTotal(s: *Sampler, t: []const u8) error{OutOfMemory}![2]u64 {
         var sum: [2]u64 = .{ 0, 0 };
         var lines = std.mem.splitScalar(u8, t, '\n');
@@ -526,30 +544,34 @@ pub const Sampler = struct {
             var w = std.mem.tokenizeScalar(u8, rest, ' ');
             var f: [9]u64 = @splat(0);
             for (&f) |*v| v.* = std.fmt.parseInt(u64, w.next() orelse break, 10) catch 0;
-            try s.device(&s.links, "class/net", std.mem.trim(u8, name, " "), "", .{ f[0], f[8] }, &sum);
+            const n = try s.device(&s.links, "class/net", std.mem.trim(u8, name, " "), "", .{ f[0], f[8] }) orelse continue;
+            for (&sum, n) |*x, v| x.* +|= v;
         }
         s.unplugged(&s.links);
         return sum;
     }
 
-    /// Adds what `name` moved since the last look to `sum`; `now` is all it has moved. A real disk or
-    /// card has a "device" in /sys; a partition, a bridge or a tunnel hasn't.
-    fn device(s: *Sampler, list: *std.ArrayList(Device), class: []const u8, name: []const u8, number: []const u8, now: [2]u64, sum: *[2]u64) error{OutOfMemory}!void {
+    /// What `name` moved since the last look, nothing in the first one; `now` is all it has moved. Null
+    /// for what is no thing: a real disk or card has a "device" in /sys; a partition, a bridge or a
+    /// tunnel hasn't.
+    fn device(s: *Sampler, list: *std.ArrayList(Device), class: []const u8, name: []const u8, number: []const u8, now: [2]u64) error{OutOfMemory}!?[2]u64 {
         const d = for (list.items) |*d| {
             if (std.mem.eql(u8, d.name, name) and std.mem.eql(u8, d.number, number)) break d;
-        } else {
+        } else blk: {
             const real = if (sys.Path.join(&.{ s.options.sys, class, name, "device" })) |p| (if (sys.stat(p.z(), true)) |_| true else |_| false) else |_| false;
             try list.ensureUnusedCapacity(s.gpa, 1);
             const kept = try s.gpa.dupe(u8, name);
             errdefer s.gpa.free(kept);
-            list.appendAssumeCapacity(.{ .name = kept, .number = try s.gpa.dupe(u8, number), .real = real, .was = now, .round = s.round });
-            return;
+            const new = list.addOneAssumeCapacity();
+            errdefer list.items.len -= 1;
+            new.* = .{ .name = kept, .number = try s.gpa.dupe(u8, number), .real = real, .was = now, .round = s.round };
+            break :blk new;
         };
-        if (d.real) for (sum, now, d.was) |*x, n, w| {
-            x.* +|= n -| w;
-        };
-        d.was = now;
-        d.round = s.round;
+        defer {
+            d.was = now;
+            d.round = s.round;
+        }
+        return if (d.real) .{ now[0] -| d.was[0], now[1] -| d.was[1] } else null;
     }
     /// Those that are gone.
     fn unplugged(s: *Sampler, list: *std.ArrayList(Device)) void {
@@ -568,17 +590,20 @@ pub const Sampler = struct {
         return facts.whole(&s.long, s.gpa, fmt, args);
     }
 
-    fn findHeat(s: *Sampler) ?sys.Path {
+    /// The processor's sensor, and the most it may show.
+    fn findHeat(s: *Sampler) void {
         var buf: [64]u8 = undefined;
         for (0..24) |i| {
             const name = slurp(&buf, "{s}/class/hwmon/hwmon{d}/name", .{ s.options.sys, i }) orelse continue;
             for ([_][]const u8{ "coretemp", "k10temp", "zenpower", "cpu_thermal" }) |want| {
                 if (!std.mem.eql(u8, std.mem.trim(u8, name, " \n"), want)) continue;
                 var p: [128]u8 = undefined;
-                return sys.Path.from(std.fmt.bufPrint(&p, "{s}/class/hwmon/hwmon{d}/temp1_input", .{ s.options.sys, i }) catch return null) catch null;
+                const at = std.fmt.bufPrint(&p, "{s}/class/hwmon/hwmon{d}/temp1_input", .{ s.options.sys, i }) catch return;
+                s.heat = sys.Path.from(at) catch return;
+                s.machine.heat_most = facts.heatMost(at[0 .. at.len - "_input".len]);
+                return;
             }
         }
-        return null;
     }
 
     fn processes(s: *Sampler, out: *Sample, a: std.mem.Allocator, buf: []u8, first: bool, secs: f32) Error!void {
@@ -1057,7 +1082,7 @@ pub const Sampler = struct {
             const files = @min(left, @max(0, s.temporary - s.shared_gb) * now);
             if (files >= least) {
                 left -= files;
-                try kids.append(a, part(small, 1, "Files in /tmp", "Kept in memory until the PC restarts", files));
+                try kids.append(a, part(small, 1, "Files in /tmp", "Stay until the PC restarts", files));
             }
             if (kids.items.len > 0 and left >= least) try kids.append(a, part(small, 2, "Others", "Small ones, and what has closed", left));
         }
@@ -1066,7 +1091,7 @@ pub const Sampler = struct {
         const kernel = @min(left, s.kernel_gb);
         const files = @min(left - kernel, s.files_gb);
         if (kernel >= least) {
-            for ([_][]const u8{ "Kernel", "Files in use", "Drivers and others" }, [_][]const u8{ "Linux’s own", "Programs and files that must stay in memory", "Mostly the graphics card’s" }, [_]f32{ kernel, files, left - kernel - files }, 3..) |name, words, v, i| {
+            for ([_][]const u8{ "Kernel", "Files in use", "Drivers and others" }, [_][]const u8{ "Linux’s own", "Must stay in memory", "Mostly graphics" }, [_]f32{ kernel, files, left - kernel - files }, 3..) |name, words, v, i| {
                 if (v >= least) try kids.append(a, part(linux_, i, name, words, v));
             }
         }
@@ -1516,6 +1541,13 @@ test "a disk and a card that are plugged in leave their past behind" {
     try p.f.put("proc/diskstats", " 8 0 disk0 1 0 0 0 1 0 0 0\n 8 16 disk1 1 0 90002000 0 1 0 90000000 0\n");
     try p.look();
     try testing.expectApproxEqAbs(@as(f32, 1.024), p.out.fact(.disk).*, 0.001);
+    // Each disk's own is told, and nothing of one that has only just come.
+    try testing.expectEqual(@as(usize, 2), p.out.disks.len);
+    for (p.out.disks) |d| {
+        const new = std.mem.eql(u8, d.name, "disk1");
+        try testing.expectApproxEqAbs(@as(f32, if (new) 1.024 else 0), d.read, 0.001);
+        try testing.expectEqual(@as(f32, 0), d.wrote);
+    }
     // One goes, and what the other does in that second still counts.
     try p.f.put("proc/net/dev", "  eth0: 3000000 0 0 0 0 0 0 0 0 0\n");
     try p.look();

@@ -588,7 +588,7 @@ fn name(ui: *Ui, app: *App, pal: *const Pal, row: app_mod.Row, x0: f32, mid: f32
     if (count.len > 0 and there) x += put(ui, small, app.hold(count), x, mid, .left, null, pal.dim) + 9;
     if (paused and there) look.symbol(ui, .pause, x, mid, 12, pal.sub);
     // What it does, where there is room to say.
-    if ((it.app != null or it.bare) and it.words.len > 0 and x + look.wide(ui, style(.text, 13), it.words) < right) _ = put(ui, style(.text, 13), it.words, x + if (paused) @as(f32, 20) else 0, mid, .left, null, pal.dim);
+    if ((it.app != null or it.kind.bare()) and it.words.len > 0 and x + look.wide(ui, style(.text, 13), it.words) < right) _ = put(ui, style(.text, 13), it.words, x + if (paused) @as(f32, 20) else 0, mid, .left, null, pal.dim);
 }
 
 /// A bar of dots, 41 wide.
@@ -611,7 +611,7 @@ pub fn icon(ui: *Ui, app: *App, pal: *const Pal, it: *const Item, x: f32, mid: f
     const of = it.app orelse it;
     if (app.icons) |icons| {
         const px: u32 = @intCast(@max(1, r.snap(ui.info.scale).width()));
-        const names: []const []const u8 = if (of.desktop) &.{ "user-desktop", "desktop", "preferences-desktop" } else if (of.sys) &.{ "applications-system", "preferences-system", "system-run" } else &.{of.icon};
+        const names: []const []const u8 = if (of.kind == .desktop) &.{ "user-desktop", "desktop", "preferences-desktop" } else if (of.kind != .app) &.{ "applications-system", "preferences-system", "system-run" } else &.{of.icon};
         const img = for (names) |n| {
             if (icons.get(n, px)) |i| break i;
         } else null;
@@ -672,7 +672,7 @@ fn foot(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32, edge: f32) void {
         var procs: usize = 0;
         var threads: f32 = 0;
         const l = app.eyes();
-        for (m.apps.items) |a| apps += @intFromBool(app.there(a) and !a.sys);
+        for (m.apps.items) |a| apps += @intFromBool(app.there(a) and a.kind == .app);
         for (m.procs.items) |p| if (app.there(p)) {
             procs += 1;
             threads += l.part(p, .threads);
@@ -683,7 +683,7 @@ fn foot(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32, edge: f32) void {
     const c: Rect = .{ .x = W - edge - 31 + 6, .y = mid - 15.5, .w = 31, .h = 31 };
     const close = look.press(ui, pal, "Clear selection", c, 6);
     look.symbol(ui, .close, c.x + 7.5, mid, 16, if (close.over) pal.ink else pal.sub);
-    if (i.bare) {
+    if (i.kind.bare()) {
         look.element(ui, "picked");
         const nw = put(ui, style(.strong, 13), i.name, edge, mid, .left, null, pal.ink);
         _ = put(ui, st, app.fmt("  ·  {s}", .{i.words}), edge + nw, mid, .left, c.x - 16 - edge - nw, pal.sub);

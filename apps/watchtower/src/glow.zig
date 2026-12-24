@@ -2,18 +2,21 @@
 //! warm colour low in it is the one app you look at, and a thin white line steps once a second (or
 //! more, when it shows more than a minute). It is painted here into pixels of its own, only when it
 //! has changed: once a second its smooth colours are worked out (`Painter.field`), and for each
-//! pixel it then slides only the grain goes on again. The shape and the colours are the design's (`watchtower-1.1.html`, "paint").
+//! pixel it then slides only the grain goes on again. The shape and the colours are the design's
+//! (`watchtower-1.1.html`, "paint"). The small ones on "Overview" and "Hardware" are the same, finer.
 
 const std = @import("std");
+const Color = @import("zui").draw.Color;
 const Warm = @import("look.zig").Warm;
 
 /// The most steps across.
 pub const most = 128;
-/// Room under the picture for the words and above it, logical pixels.
+/// Room under the big picture for the words and above it, logical pixels.
 pub const base = 43;
 pub const top = 33;
 
-const n = 8;
+/// Pixels at a time.
+pub const n = 8;
 const V = @Vector(n, f32);
 const U = @Vector(n, u32);
 
@@ -34,12 +37,28 @@ pub const Picture = struct {
     blank: u32 = 0,
     /// How far the picture still has to slide left, whole device pixels.
     shift: f32 = 0,
+    /// Room under it and above it.
+    base: f32 = base,
+    top: f32 = top,
+    /// All that is soft in it is so much smaller: less than 1 for a low one.
+    fine: f32 = 1,
+    /// What it lies on; null: the window's paper.
+    paper: ?Color = null,
+    /// It hangs down from the top, and is paler: the lower of two that share their middle.
+    hangs: bool = false,
 };
 
 const Ink = struct { paper: [3]f32, blue: [3]f32, deep: [3]f32, dark: f32, low: f32 };
 
 const light_ink: Ink = .{ .paper = .{ 241, 243, 248 }, .blue = .{ 38, 57, 215 }, .deep = .{ 13, 15, 62 }, .dark = 0.9, .low = 0.56 };
 const dark_ink: Ink = .{ .paper = .{ 16, 17, 22 }, .blue = .{ 56, 75, 255 }, .deep = .{ 18, 13, 70 }, .dark = 0.64, .low = 0.22 };
+
+fn inkOf(pic: *const Picture) Ink {
+    var ink = if (pic.light) light_ink else dark_ink;
+    if (pic.paper) |c| ink.paper = .{ @round(c.r * 255), @round(c.g * 255), @round(c.b * 255) };
+    if (pic.hangs) ink.blue = if (pic.light) .{ 120, 112, 214 } else .{ 128, 118, 232 };
+    return ink;
+}
 
 fn warmInk(pic: *const Picture) [3]f32 {
     return switch (pic.warm) {
@@ -97,7 +116,7 @@ pub const Painter = struct {
         }
         const d = pic.scale;
         const across = @as(f32, @floatFromInt(w)) / d;
-        const span = @max(1, @as(f32, @floatFromInt(h)) / d - base - top);
+        const span = @max(1, @as(f32, @floatFromInt(h)) / d - pic.base - pic.top);
         const step = stepOf(across, pic.side, @floatFromInt(pic.steps));
         // It slides by one step at most.
         const reach: usize = @intFromFloat(@max(0, @ceil(step * d)) + 1);
@@ -111,11 +130,11 @@ pub const Painter = struct {
             const x = @as(f32, @floatFromInt(px)) / d;
             side.* = unit((x - 3) / (pic.side + across * 0.08)) * unit((across - 3 - x) / (pic.side + 5)) * (1.0 / 255.0);
         }
-        const ink: *const Ink = if (pic.light) &light_ink else &dark_ink;
+        const ink = inkOf(pic);
         const paper = pack3(ink.paper);
         const nil: V = @splat(0);
         for (0..h) |py| {
-            const row = p.pixels[py * w ..][0..w];
+            const row = p.pixels[(if (pic.hangs) h - 1 - py else py) * w ..][0..w];
             const under = p.field[py * p.wide + reach - shift ..][0..stride];
             var x: usize = 0;
             while (x < w) : (x += n) {
@@ -143,17 +162,18 @@ pub const Painter = struct {
                 }
             }
         }
-        p.line(pic, span, step);
+        // Two that share their middle have that for a line.
+        if (!pic.hangs) p.line(pic, span, step);
     }
 
     /// Works out `field`, unless it shows these numbers already.
-    fn fieldOf(p: *Painter, pic: *const Picture, reach: usize, step: f32, span: f32) error{OutOfMemory}!void {
+    fn fieldOf(p: *Painter, pic: *const Picture, reach: usize, step_: f32, span_: f32) error{OutOfMemory}!void {
         const w: usize = pic.width;
         const h: usize = pic.height;
         var hash: std.hash.Wyhash = .init(2);
         hash.update(std.mem.asBytes(&pic.all));
         hash.update(std.mem.asBytes(&pic.one));
-        hash.update(std.mem.asBytes(&[_]u32{ pic.width, pic.height, pic.blank, pic.steps, @bitCast(pic.side), @bitCast(pic.scale), @intFromBool(pic.light), @backingInt(pic.warm) }));
+        hash.update(std.mem.asBytes(&[_]u32{ pic.width, pic.height, pic.blank, pic.steps, @bitCast(pic.side), @bitCast(pic.scale), @intFromBool(pic.light), @backingInt(pic.warm), @bitCast(pic.base), @bitCast(pic.top), @bitCast(pic.fine), @intFromBool(pic.hangs) }));
         const shows = hash.final();
         if (p.shows == shows) return;
         p.shows = null;
@@ -173,15 +193,19 @@ pub const Painter = struct {
         var c: Columns = undefined;
         inline for (@typeInfo(Columns).@"struct".field_names, 0..) |name, i| @field(c, name) = p.columns[i * stride ..][0..stride];
 
-        // Everything from here on is in logical pixels, but for the places in `field`.
-        const d = pic.scale;
-        const ink: *const Ink = if (pic.light) &light_ink else &dark_ink;
+        // Everything from here on is in logical pixels, smaller ones in a finer picture, but for the
+        // places in `field`.
+        const d = pic.scale * pic.fine;
+        const step = step_ / pic.fine;
+        const span = span_ / pic.fine;
+        const side = pic.side / pic.fine;
+        const ink = inkOf(pic);
         // Before the first second there is nothing, not a glow of nothing.
-        const from_x = pic.side + @as(f32, @floatFromInt(pic.blank)) * step - 18;
+        const from_x = side + @as(f32, @floatFromInt(pic.blank)) * step - 18;
         var highest: f32 = 0;
         for (0..stride) |at| {
             const x = (@as(f32, @floatFromInt(at)) - @as(f32, @floatFromInt(reach))) / d;
-            const a, const b = soft(pic, (x - pic.side) / step - 0.5, step, span);
+            const a, const b = soft(pic, (x - side) / step - 0.5, step, span);
             const rise = 16 + 22 * @min(1, a / span * 1.7);
             highest = @max(highest, a + rise * 1.95);
             c.all[at] = a;
@@ -204,13 +228,14 @@ pub const Painter = struct {
         for (0..h) |py| {
             const row = p.field[py * stride ..][0..stride];
             const down = @as(f32, @floatFromInt(py)) / d;
-            const here = span + top - down;
+            const here = span + pic.top / pic.fine - down;
             if (here > highest or here < -25) {
                 @memset(row, 0);
                 continue;
             }
             const y: V = @splat(here);
-            const reaches: V = @splat(here + 25);
+            // It fades into the room under it, where there is some.
+            const reaches: V = @splat(if (pic.base > 0) here + 25 else 1000);
             // It has faded before the picture's top edge.
             const roof: V = @splat(@min(1, down / 24));
             var x: usize = 0;
@@ -249,7 +274,7 @@ pub const Painter = struct {
     /// The crisp line: a step for each value, and a little light under where each begins.
     fn line(p: *Painter, pic: *const Picture, span: f32, step: f32) void {
         const d = pic.scale;
-        const floor = (span + top) * d;
+        const floor = (span + pic.top) * d;
         const x0 = pic.side * d;
         const x1 = @as(f32, @floatFromInt(pic.width)) - pic.side * d;
         const half_ = 0.825 * d;
@@ -264,7 +289,7 @@ pub const Painter = struct {
             const from = x0 + at * step * d + pic.shift;
             const to = from + step * d + if (i + 1 == pic.steps) step * d else 0;
             if (from >= x0 - 0.5 and from <= x1) {
-                const long = @min(65, v + 9) * d;
+                const long = @min(65, v + 9) * pic.fine * d;
                 p.tail(from, from + @max(1, 0.85 * d), y, long, 0.325 * strong, pic);
                 if (before) |q| if (@abs(q - y) > 2 * half_) p.fill(from - half_, @min(q, y) + half_, from + half_, @max(q, y) - half_, strong, pic);
             }
@@ -321,7 +346,7 @@ pub fn stepOf(across: f32, side: f32, steps: f32) f32 {
     return @max(0.01, across - 2 * side) / steps;
 }
 
-/// Where the line is, from the picture's top, in logical pixels.
+/// Where the line of the big picture is, from its top, in logical pixels.
 pub fn lineY(height: f32, part: f32) f32 {
     return height - base - @min(1, part) * (height - base - top);
 }
@@ -392,7 +417,7 @@ fn exp(v: V) V {
 
 /// The grain at eight pixels from (x, y), 0 to 1: always the same there, so it stands still while
 /// the glow slides under it.
-fn noise(x: u32, y: u32) V {
+pub fn noise(x: u32, y: u32) V {
     const steps: U = std.simd.iota(u32, n);
     var v = (@as(U, @splat(x)) + steps) *% @as(U, @splat(0x9e3779b1)) +% @as(U, @splat(y *% 0x85ebca77));
     v ^= v >> @splat(15);
@@ -462,6 +487,30 @@ test "while it slides, the kept colours give what painting it anew gives" {
             try testing.expectEqualSlices(u32, anew.pixels, kept.pixels);
         }
     }
+}
+
+test "a small one on another paper, and one that hangs is the same turned over" {
+    var up: Painter = .{ .gpa = testing.allocator };
+    defer up.deinit();
+    var down: Painter = .{ .gpa = testing.allocator };
+    defer down.deinit();
+    const flat: Color = .hex(0x1a1c24);
+    var pic: Picture = .{ .width = 301, .height = 74, .scale = 1.25, .light = false, .side = 3, .base = 8, .top = 6, .fine = 0.45, .paper = flat, .all = @splat(0.3) };
+    try up.paint(&pic);
+    var lit: usize = 0;
+    for (up.pixels) |v| lit += @intFromBool(v != flat.pixel());
+    try testing.expect(lit > up.pixels.len / 8);
+    try testing.expectEqual(flat.pixel(), up.pixels[0]);
+    // The first row of the one that hangs is the last of one that stands.
+    pic.hangs = true;
+    try down.paint(&pic);
+    const w = pic.width;
+    var rows: [2]usize = .{ 0, 0 };
+    for (0..pic.height) |y| for (0..w) |x| {
+        if (down.pixels[y * w + x] == flat.pixel()) continue;
+        rows[@intFromBool(y >= pic.height / 2)] += 1;
+    };
+    try testing.expect(rows[0] > 2 * rows[1]);
 }
 
 test "white over a colour: none, all, and within a step between" {

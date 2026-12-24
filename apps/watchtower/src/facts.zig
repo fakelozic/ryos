@@ -29,13 +29,28 @@ pub const Machine = struct {
     /// "nvme0n1".
     disk_dev: []const u8 = "",
     /// GB free where the person's files are, or NaN.
-    free: f32 = std.math.nan(f32),
+    free: f32 = nan,
     /// "Wi-Fi" or "Ethernet", or "".
     net: []const u8 = "",
     /// "enp5s0".
     link: []const u8 = "",
+
+    /// For each thread the first one of its core.
+    siblings: []const u16 = &.{},
+    /// What the processor's makers call the most: °C, GHz and watts; NaN when Linux doesn't say.
+    heat_most: f32 = nan,
+    clock_most: f32 = nan,
+    watts_most: f32 = nan,
+    /// "made-up-pc", "Fedora Linux 45", "7.3.10", "Made-up B650".
+    host: []const u8 = "",
+    system: []const u8 = "",
+    kernel: []const u8 = "",
+    board: []const u8 = "",
+    /// "KDE Plasma 6.8" (`desktop`).
+    desktop: []const u8 = "",
 };
 
+const nan = std.math.nan(f32);
 pub const gib = 1024.0 * 1024 * 1024;
 
 /// Reads a small file whole; what `fmt` names. Null when it isn't there.
@@ -77,9 +92,20 @@ pub fn number(comptime T: type, comptime fmt: []const u8, args: anytype) ?T {
     return std.fmt.parseInt(T, line(&buf, fmt, args) orelse return null, 10) catch null;
 }
 
+/// The most a sensor may show before something is switched off to save it, °C, or NaN. `sensor` is
+/// its path up to "temp1".
+pub fn heatMost(sensor: []const u8) f32 {
+    // Some disks have rubbish in one of them, or nothing.
+    for ([_][]const u8{ "crit", "max" }) |what| {
+        const v = degrees(number(i32, "{s}_{s}", .{ sensor, what }) orelse continue);
+        if (v >= 40 and v <= 130) return v;
+    }
+    return nan;
+}
+
 /// What a sensor says in thousandths, in °C; NaN when it is broken: then it says anything.
 pub fn degrees(v: i32) f32 {
-    return if (v > -50_000 and v < 200_000) @as(f32, @floatFromInt(v)) / 1000 else std.math.nan(f32);
+    return if (v > -50_000 and v < 200_000) @as(f32, @floatFromInt(v)) / 1000 else nan;
 }
 
 /// The number after `name`, at the start of a line or after a space, or 0.
@@ -122,6 +148,7 @@ pub fn tidy(name: []const u8, buf: []u8) []const u8 {
 pub const Roots = struct {
     proc: []const u8 = "/proc",
     sys: []const u8 = "/sys",
+    etc: []const u8 = "/etc",
     /// udev's own notes: they have what only an administrator may read in /sys.
     udev: []const u8 = "/run/udev",
     /// A folder of the person's.
@@ -146,7 +173,67 @@ pub fn machine(roots: Roots, a: std.mem.Allocator, buf: *std.ArrayList(u8), gpa:
     }
     if (m.cores == 0) m.cores = m.threads;
     if (try whole(buf, gpa, "{s}/data/+dmi:id", .{roots.udev})) |t| try memoryOf(&m, t, a);
+    const siblings = try a.alloc(u16, m.threads);
+    for (siblings, 0..) |*to, i| {
+        const fast = number(u32, "{s}/devices/system/cpu/cpu{d}/cpufreq/cpuinfo_max_freq", .{ roots.sys, i }) orelse 0;
+        if (fast > 0 and fast < 100_000_000) m.clock_most = @max(if (std.math.isNan(m.clock_most)) 0 else m.clock_most, @as(f32, @floatFromInt(fast)) / 1e6);
+        // "4-5", "0,6": the first of them.
+        const t = line(&small, "{s}/devices/system/cpu/cpu{d}/topology/thread_siblings_list", .{ roots.sys, i }) orelse "";
+        to.* = std.fmt.parseInt(u16, t[0 .. std.mem.findAny(u8, t, "-,") orelse t.len], 10) catch @intCast(@min(i, std.math.maxInt(u16)));
+    }
+    m.siblings = siblings;
+    m.watts_most = wattsMost(roots);
+    if (line(&small, "{s}/sys/kernel/hostname", .{roots.proc})) |t| m.host = try a.dupe(u8, t);
+    if (line(&small, "{s}/sys/kernel/osrelease", .{roots.proc})) |t| m.kernel = try a.dupe(u8, kernelOf(t));
+    if (line(&small, "{s}/class/dmi/id/board_name", .{roots.sys})) |t| m.board = try a.dupe(u8, t);
+    if (try whole(buf, gpa, "{s}/os-release", .{roots.etc})) |t| m.system = try a.dupe(u8, systemOf(t));
     return m;
+}
+
+/// How much the processor may use for longer than a moment, watts.
+fn wattsMost(roots: Roots) f32 {
+    // What it is set to; a board without a limit says some thousand, then what its makers say.
+    for ([_][]const u8{ "power_limit", "max_power" }) |what| {
+        const v = number(u64, "{s}/class/powercap/intel-rapl:0/constraint_0_{s}_uw", .{ roots.sys, what }) orelse continue;
+        if (v > 0 and v < 1000 * 1_000_000) return @floatCast(@as(f64, @floatFromInt(v)) / 1e6);
+    }
+    return nan;
+}
+
+/// "7.3.10-300.fc45.x86_64" is 7.3.10.
+fn kernelOf(t: []const u8) []const u8 {
+    return t[0 .. std.mem.findAny(u8, t, "-+_ ") orelse t.len];
+}
+
+/// "Fedora Linux 45 (KDE Plasma Desktop Edition)" is known as "Fedora Linux 45".
+fn systemOf(t: []const u8) []const u8 {
+    var lines = std.mem.splitScalar(u8, t, '\n');
+    while (lines.next()) |l| {
+        const v = std.mem.trim(u8, std.mem.cutPrefix(u8, l, "PRETTY_NAME=") orelse continue, " \"'\r");
+        return v[0 .. std.mem.find(u8, v, " (") orelse v.len];
+    }
+    return "";
+}
+
+/// The desktop as people know it, "KDE Plasma 6.8", or "". Its words in `a`.
+pub fn desktop(env: sys.Environ, a: std.mem.Allocator) error{OutOfMemory}![]const u8 {
+    // "ubuntu:GNOME": the last one is what it is.
+    const all = env.get("XDG_CURRENT_DESKTOP") orelse return "";
+    const name = all[if (std.mem.findScalarLast(u8, all, ':')) |i| i + 1 else 0..];
+    if (!std.mem.eql(u8, name, "KDE")) return a.dupe(u8, name);
+    var buf: [8 << 10]u8 = undefined;
+    const t = slurp(&buf, "/usr/share/wayland-sessions/plasma.desktop", .{}) orelse "";
+    const v = plasmaOf(t);
+    return if (v.len > 0) a.print("KDE Plasma {s}", .{v}) else "KDE Plasma";
+}
+
+/// "X-KDE-PluginInfo-Version=6.8.4" is 6.8.
+fn plasmaOf(t: []const u8) []const u8 {
+    const key = "\nX-KDE-PluginInfo-Version=";
+    const from = (std.mem.find(u8, t, key) orelse return "") + key.len;
+    const v = t[from .. std.mem.findScalarPos(u8, t, from, '\n') orelse t.len];
+    const first = std.mem.findScalar(u8, v, '.') orelse return v;
+    return v[0 .. std.mem.findScalarPos(u8, v, first + 1, '.') orelse v.len];
 }
 
 fn memoryOf(m: *Machine, t: []const u8, a: std.mem.Allocator) error{OutOfMemory}!void {
@@ -171,20 +258,26 @@ fn memoryOf(m: *Machine, t: []const u8, a: std.mem.Allocator) error{OutOfMemory}
     m.memory_speed = if (speeds[1] > 0) speeds[1] else speeds[0];
 }
 
-/// The disk the system is on: "nvme0n1", through its partition and what is built on it.
+/// The disk the system is on: "nvme0n1".
 pub fn systemDisk(roots: Roots, buf: []u8) ?[]const u8 {
     var text: [32 << 10]u8 = undefined;
     const t = slurp(&text, "{s}/self/mountinfo", .{roots.proc}) orelse return null;
     var lines = std.mem.splitScalar(u8, t, '\n');
-    const source = while (lines.next()) |l| {
+    while (lines.next()) |l| {
         const left, const right = std.mem.cut(u8, l, " - ") orelse continue;
         var w = std.mem.tokenizeScalar(u8, left, ' ');
         for (0..4) |_| _ = w.next();
         if (!std.mem.eql(u8, w.next() orelse continue, "/")) continue;
         var r = std.mem.tokenizeScalar(u8, right, ' ');
         _ = r.next();
-        break r.next() orelse return null;
-    } else return null;
+        return diskOf(roots, r.next() orelse return null, buf);
+    }
+    return null;
+}
+
+/// The disk that "/dev/…" is on, through its partition and what is built on it. One of them, when
+/// it is on several.
+pub fn diskOf(roots: Roots, source: []const u8, buf: []u8) ?[]const u8 {
     if (!std.mem.startsWith(u8, source, "/dev/")) return null;
     var link: [512]u8 = undefined;
     var name: []const u8 = std.fs.path.basename(source);
@@ -297,14 +390,14 @@ pub fn clock(roots: Roots, threads: u32) f32 {
         sum += @floatFromInt(v);
         n += 1;
     }
-    return if (n > 0) @floatCast(sum / n / 1e6) else std.math.nan(f32);
+    return if (n > 0) @floatCast(sum / n / 1e6) else nan;
 }
 
 /// "some avg10=1.23 avg60=…": in how much of the last 10 seconds, minute and 5 minutes something
 /// waited (some), and everything did (full). Percent; NaN when Linux doesn't say.
 pub const Pressure = struct {
-    some: [3]f32 = @splat(std.math.nan(f32)),
-    full: [3]f32 = @splat(std.math.nan(f32)),
+    some: [3]f32 = @splat(nan),
+    full: [3]f32 = @splat(nan),
 };
 
 pub fn pressure(roots: Roots, what: []const u8) Pressure {
@@ -381,4 +474,15 @@ test "pressure and memory from their files" {
     try testing.expectEqual(@as(u32, 2), m.slots_used);
     try testing.expectEqual(@as(u32, 4), m.slots);
     try testing.expectEqualStrings("DDR4", m.memory_kind);
+}
+
+test "the system, its kernel and the desktop by their usual names" {
+    try testing.expectEqualStrings("Fedora Linux 45", systemOf("NAME=\"Fedora Linux\"\nPRETTY_NAME=\"Fedora Linux 45 (KDE Plasma Desktop Edition)\"\n"));
+    try testing.expectEqualStrings("Arch Linux", systemOf("PRETTY_NAME='Arch Linux'"));
+    try testing.expectEqualStrings("", systemOf("NAME=x\n"));
+    try testing.expectEqualStrings("7.3.10", kernelOf("7.3.10-300.fc45.x86_64"));
+    try testing.expectEqualStrings("7.0.0", kernelOf("7.0.0"));
+    try testing.expectEqualStrings("6.8", plasmaOf("[Desktop Entry]\nName=Plasma\nX-KDE-PluginInfo-Version=6.8.4\nType=x"));
+    try testing.expectEqualStrings("7", plasmaOf("\nX-KDE-PluginInfo-Version=7"));
+    try testing.expectEqualStrings("", plasmaOf("[Desktop Entry]\n"));
 }

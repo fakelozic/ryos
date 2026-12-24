@@ -65,7 +65,7 @@ fn sample(out: *read.Sample, mood: Mood, n: u64, without: ?u32) !void {
     out.wall = clock - 4000 + @as(i64, @intCast(n));
     out.gpu_shares = has_gpu;
     out.net_shares = true;
-    out.machine = .{ .cpu = "Ryzen 5 7600", .cores = 6, .threads = 12, .memory = 15.4, .installed = 16, .memory_kind = "DDR5", .memory_speed = 5600, .slots = 2, .slots_used = 2, .swap = 8, .gpu = if (has_gpu) "Radeon RX 7700" else "", .vram = if (has_gpu) 12 else 0, .disk = "Made-up SSD 1 TB", .disk_dev = "nvme0n1", .free = 412, .net = "Ethernet", .link = "eth0" };
+    out.machine = .{ .cpu = "Ryzen 5 7600", .cores = 6, .threads = 12, .memory = 15.4, .installed = 16, .memory_kind = "DDR5", .memory_speed = 5600, .slots = 2, .slots_used = 2, .swap = 8, .gpu = if (has_gpu) "Radeon RX 7700" else "", .vram = if (has_gpu) 12 else 0, .disk = "Made-up SSD 1 TB", .disk_dev = "nvme0n1", .free = 412, .net = "Ethernet", .link = "eth0", .siblings = &.{ 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5 }, .heat_most = 95, .clock_most = 5.1, .watts_most = 88, .host = "made-up-pc", .system = "Fedora Linux 45", .kernel = "7.3.10", .board = "Made-up B650", .desktop = "KDE Plasma 6.8" };
     out.pressure = .{ .{ .some = .{ 1.12, 0.84, 0.31 }, .full = .{ 0, 0, 0 } }, .{ .some = .{ 0, 0.02, 0.01 }, .full = .{ 0, 0.01, 0 } }, .{ .some = .{ 12.4, 4.18, 1.02 }, .full = .{ 3.5, 1.4, 0.4 } } };
     const t: f32 = @floatFromInt(n);
     var apps: std.ArrayList(read.App) = .empty;
@@ -129,7 +129,7 @@ fn sample(out: *read.Sample, mood: Mood, n: u64, without: ?u32) !void {
         const id = 1 << 63 | @as(u64, 100 + i);
         try apps.append(a, .{ .id = id, .name = name, .icon = "", .kind = kind, .v = v, .parts = 0 });
         const names = if (i == 0) [_][]const u8{ "Files in /tmp", "Web browser", "Desktop" } else [_][]const u8{ "Kernel", "Files in use", "Drivers and others" };
-        const words = if (i == 0) [_][]const u8{ "Kept in memory until the PC restarts", "Its squeezed part", "Its squeezed part" } else [_][]const u8{ "Linux’s own", "Programs and files that must stay in memory", "Mostly the graphics card’s" };
+        const words = if (i == 0) [_][]const u8{ "Stay until the PC restarts", "Its squeezed part", "Its squeezed part" } else [_][]const u8{ "Linux’s own", "Must stay in memory", "Mostly graphics" };
         for (names, words, [_]f32{ 0.5, 0.3, 0.2 }, 0..) |n2, w2, part, k| {
             v[1] = gb * part;
             try apps.append(a, .{ .id = 1 << 63 | @as(u64, 200 + 10 * i + k), .name = n2, .icon = "", .kind = kind, .v = v, .parts = 0, .of = id, .words = w2 });
@@ -155,14 +155,26 @@ fn sample(out: *read.Sample, mood: Mood, n: u64, without: ?u32) !void {
     out.fact(.heat).* = if (mood == .busy) 71 else 49;
     out.fact(.swap).* = 0.2;
     out.fact(.vram).* = if (has_gpu) 2.1 else nan;
+    out.fact(.decode).* = if (has_gpu) @max(0, 22 * @sin(t / 9)) else nan;
+    out.fact(.encode).* = if (has_gpu) 0 else nan;
     out.fact(.gpu_heat).* = if (has_gpu) 46 else nan;
     out.fact(.cpu_watts).* = nan;
     out.fact(.watts).* = if (has_gpu) 31 else nan;
     out.fact(.stall_cpu).* = 1.12;
     out.fact(.stall_mem).* = 0;
     out.fact(.stall_io).* = 12.4;
+    out.disks = try a.dupe(read.Moved, &.{
+        .{ .name = "nvme0n1", .read = sum[3] * 0.6, .wrote = sum[3] * 0.3 },
+        .{ .name = "sda", .read = sum[3] * 0.1, .wrote = 0 },
+    });
     out.apps = apps.items;
     out.procs = procs.items;
+}
+/// The number of the first process of `made[i]`.
+fn pidOf(i: usize) u32 {
+    var pid: u32 = 907;
+    for (made[0..i]) |m| pid += 1000 + 7 * @as(u32, @intCast(m.parts.len));
+    return pid;
 }
 
 /// Nobody's real services: name, what it is, how it is, and whether it is the person's.
@@ -187,7 +199,7 @@ const made_services = [_]struct { []const u8, []const u8, units.State, bool }{
     .{ "photo-sync", "Sends photos to another computer", .stopped, true },
 };
 
-/// What opens when nobody signs in.
+/// What opens at login.
 const made_startup = [_]struct { []const u8, bool }{ .{ "Backup", false }, .{ "Calendar with a very long name that says all it can do for you", true }, .{ "Music", true }, .{ "Notes", true }, .{ "Photos", false }, .{ "Terminal", false }, .{ "Watchtower", false }, .{ "Web browser", true } };
 
 /// How the made-up reader answers.
@@ -209,6 +221,8 @@ const Teller = struct {
     boot: u64 = 32_819,
     /// Neither the PC's bus nor the session's answers.
     silent: bool = false,
+    /// So many disks, up to three.
+    drives: usize = 3,
     refused: detail.Refused = .{},
     /// A command line of so many words.
     words: usize = 0,
@@ -290,13 +304,23 @@ fn tellOf(t: *Teller, a: std.mem.Allocator, to: detail.Ask, now: u64) !detail.De
     const h = &d.hard;
     const n = t.looks;
     switch (to.part) {
+        .pc => {
+            try tellDisks(t, a, h);
+            h.load = .{ 2.24, 1.88, 1.03 };
+            h.up = 19_260 + n;
+            h.clock = 1845;
+            h.fan = 34;
+            h.speed = 1000;
+            h.moved = .{ 4_510_000_000 + n * 1_400_000, 325_000_000 + n * 90_000 };
+            d.about = .{ .running = 31, .failed = 1, .at_login = 4 };
+            d.boot = t.boot;
+        },
         .cpu => h.* = .{ .l3 = 32 << 20, .load = .{ 2.24, 1.88, 1.03 }, .up = 19_260 + n, .virt = "AMD-V", .virt_on = true, .governor = "schedutil", .running = 3, .blocked = 1, .switches = .{ .sum = 9_000_000 + n * 12_345 } },
         .mem => h.* = .{ .cached = 4.1, .dirty = 0.012, .swaps = "/dev/zram0", .faults = .{ .sum = 5000 + n * 3 } },
-        .gpu => h.* = .{ .driver = "amdgpu", .clock = 1845, .memory_clock = 2250, .fan = 34, .decode = 12, .watts_most = 245, .link = .{ 3, 16 }, .link_most = .{ 4, 16 } },
+        .gpu => h.* = .{ .driver = "amdgpu", .clock = 1845, .clock_most = 2600, .memory_clock = 2250, .fan = 34, .heat_most = 100, .watts_most = 245, .link = .{ 3, 16 }, .link_most = .{ 4, 16 }, .held = try a.dupe(board.Held, &.{ .{ .pid = pidOf(4), .much = 0.9 }, .{ .pid = pidOf(0) + 7, .much = 0.5 }, .{ .pid = pidOf(2) + 7, .much = 0.4 }, .{ .pid = pidOf(0), .much = 0.2 }, .{ .pid = 5, .much = 0.05 } }) },
         .disk => {
-            h.* = .{ .device = "nvme0n1", .scheduler = "none", .in_flight = 2, .reads = .{ .sum = 1000 + n * 312 }, .writes = .{ .sum = 1000 + n * 498 }, .spent = .{ .sum = 1000 + n * 97 } };
-            h.systems = try a.dupe(board.System, &.{ .{ .at = "/, /home", .kind = "btrfs", .used = 518, .all = 930 }, .{ .at = "/boot", .kind = "ext4", .used = 0.61, .all = 1.9 }, .{ .at = "/run/media/sam/Holiday pictures", .kind = "exfat", .used = 57, .all = 59 } });
-            h.drives = try a.dupe(board.Drive, &.{ .{ .name = "nvme0n1", .model = "Made-up SSD 1 TB", .size = 1000, .heat = 42, .health = .{ .left = 98, .state = .good } }, .{ .name = "sda", .model = "Old Spinning Disk", .size = 4000, .heat = 31, .health = .{ .state = .failing } }, .{ .name = "sdb", .model = "Memory stick", .size = 62 } });
+            h.device = "nvme0n1";
+            try tellDisks(t, a, h);
         },
         .net => {
             h.* = .{ .local = "192.0.2.7", .gateway = "192.0.2.1", .speed = 2500, .mtu = 1500, .packets_in = .{ .sum = n * 846 }, .packets_out = .{ .sum = n * 132 }, .dropped = .{ 2, 0 }, .errors = .{ 0, 0 } };
@@ -308,8 +332,21 @@ fn tellOf(t: *Teller, a: std.mem.Allocator, to: detail.Ask, now: u64) !detail.De
     return d;
 }
 
+fn tellDisks(t: *const Teller, a: std.mem.Allocator, h: *board.Hard) !void {
+    const n = t.looks;
+    h.systems = try a.dupe(board.System, &.{ .{ .at = "/, /home", .kind = "btrfs", .used = 518, .all = 930, .drive = "nvme0n1" }, .{ .at = "/boot", .kind = "ext4", .used = 0.61, .all = 1.9, .drive = "nvme0n1" }, .{ .at = "/run/media/sam/Holiday pictures", .kind = "exfat", .used = 57, .all = 59, .drive = "sda" }, .{ .at = "/srv/together", .kind = "xfs", .used = 1200, .all = 3700 } });
+    const all = [_]board.Drive{
+        .{ .name = "nvme0n1", .model = "Made-up SSD 1 TB", .size = 1000, .heat = 42, .heat_most = 84, .health = .{ .left = 98, .state = .good }, .scheduler = "none", .in_flight = 2, .reads = .{ .sum = 1000 + n * 312 }, .writes = .{ .sum = 1000 + n * 498 }, .spent = .{ .sum = 1000 + n * 97 }, .busy = .{ .sum = n * 62 } },
+        .{ .name = "sda", .model = "Old Spinning Disk", .size = 64, .heat = 31, .health = .{ .state = .failing }, .scheduler = "mq-deadline", .in_flight = 0, .reads = .{ .sum = n * 40 }, .writes = .{ .sum = 9 }, .spent = .{ .sum = n * 980 }, .busy = .{ .sum = n * 990 } },
+        .{ .name = "sdb", .model = "Memory stick", .size = 62 },
+    };
+    h.drives = try a.dupe(board.Drive, all[0..t.drives]);
+}
+
 pub const Scene = struct {
     name: []const u8,
+    /// What shows from the start.
+    page: app_mod.Page = .activity,
     mood: Mood = .busy,
     dark: bool = true,
     size: [2]u32 = view_mod.start_size,
@@ -378,18 +415,47 @@ pub const scenes = [_]Scene{
     .{ .name = "unlock-light", .dark = false, .run = unlock },
     .{ .name = "disk", .run = disk },
     .{ .name = "network", .dark = false, .run = network },
+    .{ .name = "overview", .page = .overview },
+    .{ .name = "overview-light", .page = .overview, .dark = false },
+    .{ .name = "overview-hover", .page = .overview, .mood = .calm, .run = overviewHover },
+    .{ .name = "overview-end", .page = .overview, .run = overviewEnd },
+    .{ .name = "overview-end-light", .page = .overview, .dark = false, .run = overviewEnd },
+    .{ .name = "overview-one-disk", .page = .overview, .run = overviewDisk1 },
+    .{ .name = "overview-pinned", .page = .overview, .dark = false, .run = overviewPinned },
+    .{ .name = "overview-no-graphics", .page = .overview, .mood = .no_gpu },
+    .{ .name = "overview-bare", .page = .overview, .dark = false, .run = overviewBare },
+    .{ .name = "overview-unknown", .page = .overview, .run = overviewDumb },
+    .{ .name = "overview-first-look", .page = .overview, .seconds = 0 },
+    .{ .name = "overview-small", .page = .overview, .size = view_mod.min_size },
+    .{ .name = "overview-small-end", .page = .overview, .size = view_mod.min_size, .dark = false, .run = overviewEnd },
+    .{ .name = "overview-wide", .page = .overview, .size = .{ 1500, 1000 } },
+    .{ .name = "overview-1.25", .page = .overview, .scale = .{ .per120 = 150 } },
+    .{ .name = "overview-2", .page = .overview, .scale = .whole(2), .dark = false },
     .{ .name = "hardware", .run = hardwareCpu },
+    .{ .name = "hardware-light", .dark = false, .run = hardwareCpu },
     .{ .name = "hardware-end", .dark = false, .run = hardwareEnd },
+    .{ .name = "hardware-rights", .run = hardwareOpen },
     .{ .name = "hardware-memory", .dark = false, .run = hardwareMemory },
+    .{ .name = "hardware-memory-end", .run = hardwareMemoryEnd },
+    .{ .name = "hardware-memory-lit", .mood = .full, .run = hardwareMemoryLit },
     .{ .name = "hardware-graphics", .run = hardwareGraphics },
+    .{ .name = "hardware-graphics-end", .dark = false, .run = hardwareGraphicsEnd },
     .{ .name = "hardware-no-graphics", .dark = false, .mood = .no_gpu, .run = hardwareNoGraphics },
     .{ .name = "hardware-disk", .run = hardwareDisk },
+    .{ .name = "hardware-disk-end", .dark = false, .run = hardwareDiskEnd },
+    .{ .name = "hardware-disk-failing", .run = hardwareDisk2 },
+    .{ .name = "hardware-disk-not-mounted", .run = hardwareDisk3 },
+    .{ .name = "hardware-one-disk", .dark = false, .run = hardwareDisk1 },
+    .{ .name = "hardware-no-disk", .run = hardwareNoDisk },
     .{ .name = "hardware-network", .dark = false, .run = hardwareNetwork },
     .{ .name = "hardware-pinned", .run = hardwarePinned },
+    .{ .name = "hardware-pinned-disk", .dark = false, .run = hardwarePinnedDisk },
     .{ .name = "hardware-pinned-network", .run = hardwarePinnedNetwork },
     .{ .name = "hardware-first-look", .seconds = 0, .run = hardwareBare },
     .{ .name = "hardware-small", .size = view_mod.min_size, .run = hardwareCpu },
-    .{ .name = "hardware-small-disk", .size = view_mod.min_size, .dark = false, .run = hardwareDisk },
+    .{ .name = "hardware-small-memory", .size = view_mod.min_size, .run = hardwareMemory },
+    .{ .name = "hardware-small-graphics", .size = view_mod.min_size, .run = hardwareGraphicsEnd },
+    .{ .name = "hardware-small-disk", .size = view_mod.min_size, .dark = false, .run = hardwareDiskEnd },
     .{ .name = "hardware-1.25", .scale = .{ .per120 = 150 }, .run = hardwareCpu },
     .{ .name = "hardware-2", .scale = .whole(2), .dark = false, .run = hardwareEnd },
     .{ .name = "no-graphics-card", .mood = .no_gpu, .run = graphics },
@@ -564,56 +630,126 @@ fn disk(p: *Play) !void {
 fn network(p: *Play) !void {
     try metric(p, 4);
 }
-fn hardware(p: *Play, n: f32) !void {
-    try p.click(p.width() - view_mod.edgeOf(p.width()) - 20, p.app.list.y - 48);
-    if (p.app.page != .hardware) p.app.goTo(.hardware);
-    if (n > 0) {
-        p.app.scrolls.getPtr(.hardware).at = 0;
-        p.h.ui.refresh();
-        try p.frame();
-        try p.click(p.width() / 5 * (n + 0.5), top + 148);
-    }
-    try p.second();
-    try p.second();
+fn hardware(p: *Play, m: model_mod.Metric) !void {
+    p.app.openDevice(m);
     away(p);
+    // Some numbers take two looks.
+    try p.second();
+    try p.second();
 }
-fn hardwareCpu(p: *Play) !void {
-    try hardware(p, 0);
-}
-fn hardwareEnd(p: *Play) !void {
-    try hardware(p, 0);
+/// The page's end.
+fn toEnd(p: *Play) !void {
+    p.h.ui.refresh();
+    try p.frame();
     p.app.key(.end);
     p.h.ui.refresh();
+    try p.frame();
+}
+fn hardwareCpu(p: *Play) !void {
+    try hardware(p, .cpu);
+}
+fn hardwareEnd(p: *Play) !void {
+    try hardware(p, .cpu);
+    try toEnd(p);
+}
+/// The processor's watts can be read.
+fn hardwareOpen(p: *Play) !void {
+    p.app.setRights(.on);
+    try hardware(p, .cpu);
 }
 fn hardwareMemory(p: *Play) !void {
-    try hardware(p, 1);
+    try hardware(p, .mem);
+}
+fn hardwareMemoryEnd(p: *Play) !void {
+    try hardware(p, .mem);
+    try toEnd(p);
+}
+/// The pointer on the dots.
+fn hardwareMemoryLit(p: *Play) !void {
+    try hardware(p, .mem);
+    p.h.move(300, top + 260);
 }
 fn hardwareGraphics(p: *Play) !void {
-    try hardware(p, 2);
+    try hardware(p, .gpu);
+}
+fn hardwareGraphicsEnd(p: *Play) !void {
+    try hardware(p, .gpu);
+    try toEnd(p);
 }
 fn hardwareNoGraphics(p: *Play) !void {
     p.teller.bare = true;
-    try hardware(p, 2);
+    try hardware(p, .gpu);
 }
 fn hardwareDisk(p: *Play) !void {
-    try hardware(p, 3);
+    try hardware(p, .disk);
+}
+fn hardwareDiskEnd(p: *Play) !void {
+    try hardware(p, .disk);
+    try toEnd(p);
+}
+/// Another one, that is failing.
+fn hardwareDisk2(p: *Play) !void {
+    try hardware(p, .disk);
+    p.app.drive = App.driveId("sda");
+}
+fn hardwareDisk3(p: *Play) !void {
+    try hardware(p, .disk);
+    p.app.drive = App.driveId("sdb");
+}
+fn hardwareDisk1(p: *Play) !void {
+    p.teller.drives = 1;
+    try hardware(p, .disk);
+}
+fn hardwareNoDisk(p: *Play) !void {
+    p.teller.drives = 0;
+    try hardware(p, .disk);
 }
 fn hardwareNetwork(p: *Play) !void {
-    try hardware(p, 4);
+    try hardware(p, .net);
 }
 fn hardwarePinned(p: *Play) !void {
-    try hardware(p, 0);
+    try hardware(p, .cpu);
     p.app.pinAt(40);
-    p.h.ui.refresh();
+}
+fn hardwarePinnedDisk(p: *Play) !void {
+    try hardware(p, .disk);
+    p.app.pinAt(40);
 }
 fn hardwarePinnedNetwork(p: *Play) !void {
-    try hardware(p, 4);
+    try hardware(p, .net);
     p.app.pinAt(40);
-    p.h.ui.refresh();
 }
 fn hardwareBare(p: *Play) !void {
     p.teller.bare = true;
-    try hardware(p, 0);
+    try hardware(p, .cpu);
+}
+fn overviewHover(p: *Play) !void {
+    p.h.move(200, top + 120);
+}
+fn overviewEnd(p: *Play) !void {
+    away(p);
+    try toEnd(p);
+}
+fn overviewPinned(p: *Play) !void {
+    away(p);
+    p.app.pinAt(40);
+}
+fn overviewDisk1(p: *Play) !void {
+    p.teller.drives = 1;
+    try p.second();
+    try overviewEnd(p);
+}
+/// Nothing of the PC is known but its processes.
+fn overviewBare(p: *Play) !void {
+    p.teller.bare = true;
+    try p.second();
+    away(p);
+}
+fn overviewDumb(p: *Play) !void {
+    p.app.boards.getPtr(.pc).clear();
+    p.app.model.machine = .{ .memory = 8 };
+    p.teller.dumb = true;
+    away(p);
 }
 fn hover(p: *Play) !void {
     p.h.move(420, top + 193);
@@ -1004,6 +1140,8 @@ pub fn play(p: *Play, gpa: std.mem.Allocator, scene: Scene, h: *Harness, fonts: 
     app.dark = scene.dark;
     app.clock = clock;
     app.twelve = true;
+    app.page = scene.page;
+    app.screen = .{ 2560, 1440 };
     p.* = .{ .h = h, .app = app, .out = .{ .arena = .init(gpa) }, .fresh = .{ .arena = .init(gpa) }, .mood = scene.mood };
     errdefer p.out.arena.deinit();
     errdefer p.fresh.arena.deinit();
@@ -1709,7 +1847,7 @@ test "a press on a column sorts by it, again turns it round, and it can be put b
     try testing.expectEqualStrings("Web browser", r.first());
 }
 
-test "hardware opens by its name and by Details, scrolls, and leads back" {
+test "hardware opens by its name and by Details, scrolls, and Escape leads back" {
     var r: Rig = .{};
     try r.start(.{ .name = "test", .run = idle });
     defer r.deinit();
@@ -1735,7 +1873,7 @@ test "hardware opens by its name and by Details, scrolls, and leads back" {
     // Another of the five starts at its top; one second gone by asks for nothing.
     app.key(.down);
     try p.frame();
-    try p.click(p.width() / 5 * 3.5, top + 88);
+    try p.click(p.width() / 5 * 3.5, top + 12);
     try testing.expectEqual(model_mod.Metric.disk, app.metric);
     try testing.expectEqual(@as(f32, 0), s.at);
     try testing.expectEqual(detail.Part.disk, app.wants().?.part);
@@ -1750,16 +1888,77 @@ test "hardware opens by its name and by Details, scrolls, and leads back" {
     app.key(.delete);
     app.key(.enter);
     try testing.expect(app.dialog == null);
-    // Back by the button.
-    try p.second();
-    try p.click(p.width() - view_mod.edgeOf(p.width()) - 40, top + 45);
-    try testing.expectEqual(app_mod.Page.activity, app.page);
-    try testing.expect(app.wants() == null);
-    // By its name, and back by Escape.
-    try p.click(195, top / 2);
-    try testing.expectEqual(app_mod.Page.hardware, app.page);
+    // Back to where it was opened from: the list, or the first page.
     app.key(.escape);
     try testing.expectEqual(app_mod.Page.activity, app.page);
+    try testing.expect(app.wants() == null);
+    app.goTo(.overview);
+    try p.frame();
+    try p.click(265, top / 2);
+    try testing.expectEqual(app_mod.Page.hardware, app.page);
+    app.key(.escape);
+    try testing.expectEqual(app_mod.Page.overview, app.page);
+    app.key(.escape);
+    try testing.expectEqual(app_mod.Page.overview, app.page);
+}
+
+test "overview: each tile leads to its page, an app to its row, and its order rests" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .page = .overview, .seconds = 70 });
+    defer r.deinit();
+    const p = &r.p;
+    const app = &r.app;
+    try testing.expectEqual(detail.Part.pc, app.wants().?.part);
+    const Way = struct { f32, f32, model_mod.Metric };
+    for ([_]Way{ .{ 200, 100, .cpu }, .{ 700, 100, .mem }, .{ 300, 350, .gpu }, .{ 700, 700, .net }, .{ 200, 900, .disk } }) |w| {
+        p.h.advance(ms(700));
+        try p.click(w[0], top + w[1]);
+        try testing.expectEqual(app_mod.Page.hardware, app.page);
+        try testing.expectEqual(w[2], app.metric);
+        app.key(.escape);
+        try testing.expectEqual(app_mod.Page.overview, app.page);
+        try p.frame();
+    }
+    // Under the pointer the busiest stay where they are; else they move only now and then.
+    p.h.move(150, top + 620);
+    try p.frame();
+    const was = app.overview;
+    for (0..5) |_| try p.second();
+    try testing.expectEqualSlices(u64, was.ids[0..was.count], app.overview.ids[0..app.overview.count]);
+    try testing.expectEqual(was.at, app.overview.at);
+    const first = was.ids[0];
+    try p.click(150, top + 620);
+    try testing.expectEqual(app_mod.Page.activity, app.page);
+    try testing.expectEqual(first, app.picked.?);
+    app.key(.escape);
+    try testing.expect(app.picked == null);
+    // A digit is a device, and one that was closed isn't among the busiest any more.
+    app.goTo(.overview);
+    away(p);
+    p.without = 3;
+    try p.second();
+    for (app.overview.ids[0..app.overview.count]) |id| try testing.expect(app.model.byId(id).?.alive);
+}
+
+test "hardware: a disk is picked, and what the memory's dots say" {
+    var r: Rig = .{};
+    try r.start(.{ .name = "t", .run = hardwareDisk });
+    defer r.deinit();
+    const p = &r.p;
+    const app = &r.app;
+    try testing.expectEqual(@as(u64, 0), app.drive);
+    try p.click(500, top + 165);
+    try testing.expectEqual(App.driveId("sda"), app.drive);
+    // One that was pulled out: the one the system is on shows.
+    app.drive = App.driveId("gone");
+    p.h.ui.refresh();
+    try p.frame();
+    // The first app of the memory's leads to its row.
+    app.openDevice(.mem);
+    try p.second();
+    try p.click(100, top + 354);
+    try testing.expectEqual(app_mod.Page.activity, app.page);
+    try testing.expectEqualStrings("Web browser", app.model.byId(app.picked.?).?.name);
 }
 
 test "hardware: an address is copied, a locked number and the stalls lead on" {
@@ -1768,26 +1967,26 @@ test "hardware: an address is copied, a locked number and the stalls lead on" {
     defer r.deinit();
     const p = &r.p;
     const app = &r.app;
-    try p.click(p.width() - 100, top + 433);
+    try p.click(p.width() - 100, top + 332);
     try testing.expect(app.clip_asked);
     try testing.expectEqualStrings("192.0.2.80:443", app.clip.items);
     // The connection of another user.
-    try p.click(p.width() - 90, top + 545);
+    try p.click(p.width() - 90, top + 444);
     try testing.expect(app.unlock_asked);
     app.unlock_asked = false;
     app.key(.home);
     app.setMetric(.cpu);
     p.h.ui.refresh();
     try p.frame();
-    try p.click(690, top + 333);
+    try p.click(600, top + 460);
     try testing.expect(app.dialog != null and app.dialog.? == .unlock);
     app.key(.escape);
     app.setRights(.on);
     p.h.ui.refresh();
     try p.frame();
-    try p.click(690, top + 333);
+    try p.click(600, top + 460);
     try testing.expect(app.dialog == null);
-    try p.click(870, top + 855);
+    try p.click(870, top + 847);
     try testing.expect(app.dialog != null and app.dialog.? == .pressure);
 }
 
@@ -1882,6 +2081,7 @@ test "the tree: everybody once, under who started it, and eight times as many ta
 test "the tree: each started by the one before it, far down, and still found" {
     var app: App = try .init(testing.allocator);
     defer app.deinit();
+    app.page = .activity;
     app.setMode(.tree);
     var s: read.Sample = .{ .arena = .init(testing.allocator) };
     defer s.arena.deinit();
@@ -2550,7 +2750,7 @@ test "startup: what runs, its memory, and the last boot" {
     // By the program it runs: an app of another name, a process of the background, and nobody.
     const list = r.app.boards.getPtr(.startup).detail.startup;
     const alone = for (r.app.model.procs.items) |p| {
-        if (p.app.?.sys and !p.foreign and p.v[1] > 0) break p;
+        if (p.app.?.kind != .app and !p.foreign and p.v[1] > 0) break p;
     } else unreachable;
     for (list) |*e| e.on = false;
     try testing.expectEqual(@as(f32, 0), startup.memoryOfAll(&r.app));

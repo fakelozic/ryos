@@ -88,16 +88,8 @@ pub const Metrics = struct {
             _ = put(ui, st, name, mid + wide / 2, y + 19, .right, null, if (on or o) pal.ink else pal.sub);
             var b: [32]u8 = undefined;
             const v = words.amount(m, app.model.total(m, app.at()), &b);
-            const n, const unit = std.mem.cutScalar(u8, v, ' ') orelse .{ v, "" };
-            const size = std.math.clamp(W * 0.029, 19, 25);
-            const big: zui.text.Style = .{ .face = look.Face.display.id(), .size = size, .spacing = -0.03 * size, .tabular = true };
-            const small = style(.medium, size * 0.65);
-            const nw = look.wide(ui, big, n);
-            const uw = if (unit.len > 0) look.wide(ui, small, unit) + 4 else 0;
-            const ink = if (on or o) pal.ink else pal.txt;
-            const from = mid - (nw + uw) / 2;
-            _ = put(ui, big, n, from, y + 46, .left, null, ink);
-            if (unit.len > 0) _ = put(ui, small, unit, from + nw + 4, y + 47.5, .left, null, ink);
+            const big: look.Big = .of(ui, v, std.math.clamp(W * 0.029, 19, 25));
+            big.draw(ui, mid - big.width / 2, y + 46, if (on or o) pal.ink else pal.txt);
             if (on) look.box(ui, .{ .x = x + t.pad, .y = y + 72, .w = t.each - 2 * t.pad, .h = 2 }, .{ .radius = 1, .fill = pal.hot });
         }
     }

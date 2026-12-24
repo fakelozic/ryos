@@ -7,6 +7,8 @@ const zui = @import("zui");
 const model_mod = @import("model.zig");
 const read = @import("read.zig");
 const glow = @import("glow.zig");
+const dots = @import("dots.zig");
+const overview = @import("overview.zig");
 const columns = @import("columns.zig");
 const look = @import("look.zig");
 const detail = @import("detail.zig");
@@ -28,6 +30,7 @@ const Column = columns.Column;
 const sys = zui.os.sys;
 
 pub const Page = enum {
+    overview,
     activity,
     hardware,
     services,
@@ -35,6 +38,7 @@ pub const Page = enum {
 
     pub fn title(p: Page) []const u8 {
         return switch (p) {
+            .overview => "Overview",
             .activity => "Activity",
             .hardware => "Hardware",
             .services => "Services",
@@ -186,17 +190,57 @@ pub const Series = struct {
     peak_at: u64 = 0,
 };
 
+/// The `most` that have most of something, the most first. Of two alike, the one that came first.
+pub fn First(comptime most: usize) type {
+    return struct {
+        items: [most]*Item = undefined,
+        much: [most]f32 = undefined,
+        count: usize = 0,
+
+        pub fn add(f: *@This(), i: *Item, v: f32) void {
+            var at = f.count;
+            while (at > 0 and f.much[at - 1] < v) at -= 1;
+            if (at == most) return;
+            f.count = @min(most, f.count + 1);
+            var k = f.count - 1;
+            while (k > at) : (k -= 1) {
+                f.items[k] = f.items[k - 1];
+                f.much[k] = f.much[k - 1];
+            }
+            f.items[at] = i;
+            f.much[at] = v;
+        }
+    };
+}
+
+/// The last minute of one app or process, worked out once for each second.
+const Minute = struct {
+    key: u64 = 0,
+    v: [minute]f32 = @splat(0),
+};
+pub const minute = 60;
+
 pub const App = struct {
     gpa: std.mem.Allocator,
     model: Model,
     painter: glow.Painter,
+    /// The small pictures.
+    easel: dots.Easel,
+    minutes: std.EnumArray(Metric, Minute) = .initFill(.{}),
     /// Null in the tests: letters stand in.
     icons: ?*Icons = null,
     settings: Settings = .{},
     /// For `main.zig`: they changed, keep them.
     settings_changed: bool = false,
 
-    page: Page = .activity,
+    page: Page = .overview,
+    /// Where Escape leads.
+    home: Page = .overview,
+    overview: overview.Busiest = .{},
+    /// The disk that shows on "Hardware": `driveId` of its name, or 0 for the one the system is on.
+    drive: u64 = 0,
+    /// How many pixels the screen has; nothing when that isn't known.
+    screen: [2]u32 = .{ 0, 0 },
     scrolls: std.EnumArray(Page, Scroll) = .initFill(.{}),
     /// What was read for the pages beside "Activity", kept while another shows.
     boards: std.EnumArray(detail.Part, detail.Look),
@@ -315,12 +359,13 @@ pub const App = struct {
     pub fn init(gpa: std.mem.Allocator) error{OutOfMemory}!App {
         const scratch = try gpa.alloc(f32, model_mod.keep);
         errdefer gpa.free(scratch);
-        return .{ .gpa = gpa, .model = try .init(gpa), .painter = .{ .gpa = gpa }, .scratch = scratch, .inspect = .{ .look = .{ .arena = .init(gpa) } }, .boards = .initFill(.{ .arena = .init(gpa) }) };
+        return .{ .gpa = gpa, .model = try .init(gpa), .painter = .{ .gpa = gpa }, .easel = .{ .gpa = gpa }, .scratch = scratch, .inspect = .{ .look = .{ .arena = .init(gpa) } }, .boards = .initFill(.{ .arena = .init(gpa) }) };
     }
 
     pub fn deinit(app: *App) void {
         app.model.deinit();
         app.painter.deinit();
+        app.easel.deinit();
         app.open.deinit(app.gpa);
         app.shut.deinit(app.gpa);
         app.rows.deinit(app.gpa);
@@ -352,7 +397,7 @@ pub const App = struct {
     pub fn there(app: *const App, i: *const Item) bool {
         const t = app.pin orelse return i.alive;
         // An app may have been closed and opened again: while it runs it has threads.
-        return Model.wasThere(i, t) and (i.app != null or i.sys or i.then[@backingInt(model_mod.Part.threads)] > 0);
+        return Model.wasThere(i, t) and (i.app != null or i.kind != .app or i.then[@backingInt(model_mod.Part.threads)] > 0);
     }
 
     /// One more second. `now` in the frames' clock.
@@ -422,7 +467,7 @@ pub const App = struct {
         var best: ?*Item = null;
         for (app.model.apps.items) |i| {
             // Memory that is no app's has nothing to say here.
-            if (i.alive and !i.bare and (best == null or i.calm[k] > best.?.calm[k])) best = i;
+            if (i.alive and !i.kind.bare() and (best == null or i.calm[k] > best.?.calm[k])) best = i;
         }
         const b = best orelse return;
         if (app.model.byId(app.leader)) |old| if (old.alive and old.app == null and b.calm[k] < old.calm[k] * 1.3 + 0.01) return;
@@ -434,14 +479,48 @@ pub const App = struct {
         if (app.item()) |i| return i;
         if (app.pin == null) return app.model.byId(app.leader);
         // At a second gone by: who used most then.
-        var best: ?*Item = null;
+        var best: [1]*Item = undefined;
+        const n = app.heaviest(app.metric, &best);
+        return if (n.len > 0) n[0] else null;
+    }
+
+    /// The apps that use most of `m`, the most first, as many as `out` has room for, 8 at most.
+    pub fn heaviest(app: *const App, m: Metric, out: []*Item) []*Item {
         const l = app.eyes();
-        const p: model_mod.Part = @fromBackingInt(@backingInt(app.metric));
+        var first: First(most_heaviest) = .{};
         for (app.model.apps.items) |i| {
-            const v = l.part(i, p);
-            if (app.there(i) and !i.bare and !std.math.isNan(v) and (best == null or v > l.part(best.?, p))) best = i;
+            const v = l.part(i, @fromBackingInt(@backingInt(m)));
+            if (i.kind.bare() or std.math.isNan(v) or !app.there(i)) continue;
+            first.add(i, app.steady(i, m));
         }
-        return best;
+        const n = @min(first.count, out.len);
+        @memcpy(out[0..n], first.items[0..n]);
+        return out[0..n];
+    }
+    const most_heaviest = 8;
+    /// What `i` uses of `m` by which lists are put in order: now that of the last few seconds, and who
+    /// is first doesn't change all the time.
+    pub fn steady(app: *const App, i: *const Item, m: Metric) f32 {
+        const v = if (app.pin == null) i.calm[@backingInt(m)] else i.then[@backingInt(m)];
+        return if (std.math.isNan(v)) 0 else v;
+    }
+
+    /// What `i` had of `m` in each second of the minute that ends with the one shown.
+    pub fn minuteOf(app: *App, i: *const Item, m: Metric) *const [minute]f32 {
+        const to = app.minutes.getPtr(m);
+        const end = app.at();
+        const now = std.hash.Wyhash.hash(1, std.mem.asBytes(&[_]u64{ i.id, end, app.model.now })) | 1;
+        if (now == to.key) return &to.v;
+        to.key = now;
+        // Before the first second there was nothing.
+        const missing: usize = @intCast(minute -| end);
+        @memset(to.v[0..missing], 0);
+        app.model.trace(i, m, end + 1 - (minute - missing), to.v[missing..]);
+        return &to.v;
+    }
+
+    pub fn driveId(name: []const u8) u64 {
+        return std.hash.Wyhash.hash(0, name) | 1;
     }
 
     pub fn item(app: *const App) ?*Item {
@@ -505,12 +584,12 @@ pub const App = struct {
         }
         var apps: std.ArrayList(*Item) = .empty;
         // The desktop is always there, but may have nothing running.
-        for (app.model.apps.items) |i| if (app.there(i) and i.of == 0 and (if (i.bare) o.by == .mem and o.look.part(i, .mem) > 0 else i.parts > 0 or app.pin != null)) try apps.append(a, i);
+        for (app.model.apps.items) |i| if (app.there(i) and i.of == 0 and (if (i.kind.bare()) o.by == .mem and o.look.part(i, .mem) > 0 else i.parts > 0 or app.pin != null)) try apps.append(a, i);
         std.mem.sort(*Item, apps.items, o, Order.before);
         if (app.mode == .apps) {
             for (apps.items) |i| {
                 const mine = f.matches(o.look, i);
-                if (i.bare) {
+                if (i.kind.bare()) {
                     try app.partsOf(a, i, mine, &f, o);
                     continue;
                 }
@@ -610,9 +689,25 @@ pub const App = struct {
         const was = app.page;
         app.page = p;
         if (was == p) return;
+        if (was == .overview or was == .activity) app.home = was;
         if (was == .services) services.leave(app);
         if (p == .services) services.open(app);
         if (p == .startup) startup.open(app);
+    }
+    /// The page about the device behind a number.
+    pub fn openDevice(app: *App, m: Metric) void {
+        app.setMetric(m);
+        app.scrolls.getPtr(.hardware).at = 0;
+        app.goTo(.hardware);
+    }
+    /// The list, with that app picked in it.
+    pub fn openApp(app: *App, id: u64, m: Metric) void {
+        app.goTo(.activity);
+        if (app.query.text().len > 0) app.clearQuery();
+        app.setMetric(m);
+        if (app.mode != .apps) app.setMode(.apps);
+        app.pick(id);
+        app.reveal = true;
     }
     /// How far the page is scrolled.
     pub fn scrolled(app: *App) *Scroll {
@@ -744,10 +839,10 @@ pub const App = struct {
     /// Whether it can be closed here.
     pub fn closable(app: *const App, i: *const Item) bool {
         if (app.pin != null or !i.alive) return false;
-        if (!i.sys) return true;
+        if (i.kind == .app) return true;
         // Of the background work, one process of the person's own, but not what holds the session.
         const a = i.app orelse return false;
-        if (a.desktop or i.foreign) return false;
+        if (a.kind == .desktop or i.foreign) return false;
         for ([_][]const u8{ "systemd", "(sd-pam", "dbus-", "startplasma", "plasma_session", "ksmserver", "gnome-session", "Xwayland" }) |w| {
             if (std.mem.startsWith(u8, i.name, w)) return false;
         }
@@ -789,7 +884,7 @@ pub const App = struct {
 
     pub fn inspectIt(app: *App, id: u64, tab: Tab) void {
         app.typing = false;
-        if (app.model.byId(id)) |i| if (i.bare) return;
+        if (app.model.byId(id)) |i| if (i.kind.bare()) return;
         app.show(.inspect);
         app.inspect.from = null;
         app.inspect.tab = tab;
@@ -895,6 +990,7 @@ pub const App = struct {
     /// What the page shows that is read for it alone.
     pub fn need(app: *const App) ?detail.Part {
         return switch (app.page) {
+            .overview => .pc,
             .activity => null,
             .hardware => switch (app.metric) {
                 .cpu => .cpu,
@@ -917,7 +1013,7 @@ pub const App = struct {
         const w = &app.inspect;
         if (w.id == 0) {
             const p = app.need() orelse return null;
-            if (app.pin != null and app.page == .hardware) return null;
+            if (app.pin != null and (app.page == .overview or app.page == .hardware)) return null;
             app.pids.clearRetainingCapacity();
             if (p == .net) for (app.model.procs.items) |i| if (i.alive) app.pids.append(app.gpa, i.pid) catch return null;
             return .{ .key = pageKey(p), .pids = app.pids.items, .part = p };
@@ -1172,8 +1268,7 @@ pub const App = struct {
             },
             // There is no list here to do it to.
             .enter, .delete => return,
-            .left, .right => if (app.page != .hardware) return,
-            .space => if (app.page != .hardware) return,
+            .left, .right, .space => if (app.page != .hardware and app.page != .overview) return,
             else => {},
         };
         switch (k) {
@@ -1225,9 +1320,7 @@ pub const App = struct {
             .escape => if (app.typing or app.field().text().len > 0) {
                 app.typing = false;
                 if (app.field().text().len > 0) app.clearQuery();
-            } else if (app.pin != null) app.pinAt(null) else if (app.page != .activity) {
-                app.goTo(.activity);
-            } else app.pick(null),
+            } else if (app.pin != null) app.pinAt(null) else if (app.page == .activity) app.pick(null) else if (app.page != .overview) app.goTo(app.home),
             .delete => app.askTo(false),
             .space => app.pinAt(if (app.pin == null) app.model.now else null),
             .find => {
@@ -1387,4 +1480,19 @@ fn topOf(app: *const App, peak: f32) f32 {
             return @round(t);
         },
     }
+}
+
+test "the first few, the most first, whatever order they come in" {
+    var items: [6]Item = undefined;
+    const much = [_]f32{ 2, 9, 2, 0, 7, 8 };
+    var f: First(3) = .{};
+    for (&items, much, 0..) |*i, v, n| {
+        f.add(i, v);
+        try std.testing.expectEqual(@min(3, n + 1), f.count);
+    }
+    try std.testing.expectEqualSlices(*Item, &.{ &items[1], &items[5], &items[4] }, &f.items);
+    // Of two alike the earlier one stays.
+    f = .{};
+    for (items[0..3], much[0..3]) |*i, v| f.add(i, v);
+    try std.testing.expectEqualSlices(*Item, &.{ &items[1], &items[0], &items[2] }, &f.items);
 }

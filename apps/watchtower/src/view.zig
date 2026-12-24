@@ -5,6 +5,7 @@ const std = @import("std");
 const zui = @import("zui");
 const app_mod = @import("app.zig");
 const look = @import("look.zig");
+const overview = @import("overview.zig");
 const activity = @import("activity.zig");
 const hardware = @import("hardware.zig");
 const services = @import("services.zig");
@@ -56,6 +57,7 @@ pub fn view(ui: *Ui, app: *App) void {
     app.bg = pal.bg;
     app.said_len = 0;
     if (app.icons) |i| i.frame();
+    app.easel.next();
     app.seen.clearRetainingCapacity();
     const W: f32 = @floatFromInt(ui.info.size[0]);
     const H: f32 = @floatFromInt(ui.info.size[1]);
@@ -69,6 +71,7 @@ pub fn view(ui: *Ui, app: *App) void {
     while (ui.dragged(paper)) |d| hold(app, d, ui.time());
     bar(ui, app, &pal, W);
     switch (app.page) {
+        .overview => overview.view(ui, app, &pal, W, H),
         .activity => activity.view(ui, app, &pal, W, H),
         .hardware => hardware.view(ui, app, &pal, W, H),
         .services => services.view(ui, app, &pal, W, H),

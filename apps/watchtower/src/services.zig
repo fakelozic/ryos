@@ -11,7 +11,6 @@ const listing = @import("listing.zig");
 const units = @import("units.zig");
 const Filter = @import("columns.zig").Filter;
 const detail = @import("detail.zig");
-const model_mod = @import("model.zig");
 const view_mod = @import("view.zig");
 
 const App = app_mod.App;

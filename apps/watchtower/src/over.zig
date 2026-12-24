@@ -122,8 +122,8 @@ fn menu(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
                 app.menu = null;
                 return;
             };
-            if (!i.bare) l.appendAssumeCapacity(.{ .act = .{ .words = app.fmt("Inspect {s}", .{i.name}), .do = .inspect, .symbol = .inspect } });
-            if (i.bare) l.appendAssumeCapacity(.{ .head = "Memory only, not an app" }) else if (app.closable(i)) {
+            if (!i.kind.bare()) l.appendAssumeCapacity(.{ .act = .{ .words = app.fmt("Inspect {s}", .{i.name}), .do = .inspect, .symbol = .inspect } });
+            if (i.kind.bare()) l.appendAssumeCapacity(.{ .head = "Memory only, not an app" }) else if (app.closable(i)) {
                 l.appendAssumeCapacity(.{ .act = .{ .words = "Process controls", .do = .control, .symbol = .sliders } });
                 l.appendAssumeCapacity(.rule);
                 l.appendAssumeCapacity(.{ .act = .{ .words = "End task", .do = .end, .symbol = .close } });
@@ -315,7 +315,7 @@ fn end(ui: *Ui, app: *App, pal: *const Pal, r: Rect, e: app_mod.End) void {
     const what = if (i.app == null and i.parts > 1) app.fmt("All {d} of its processes", .{i.parts}) else app.fmt("Process {d}", .{i.pid});
     const say = if (e.force) app.fmt("{s} will stop at once. Unsaved work is lost.", .{what}) else app.fmt("{s} will be asked to close.", .{if (i.app == null) "The app" else what});
     // The background work isn't an app: something may lean on it.
-    const lean = if (i.sys) app.fmt("{s} Your PC may need it.", .{say}) else say;
+    const lean = if (i.kind != .app) app.fmt("{s} Your PC may need it.", .{say}) else say;
     _ = look.wrapped(ui, st, lean, x, r.y + 66, r.w - 44, 19, 2, pal.sub);
     answer(ui, app, pal, r, if (e.force) "Force stop" else "End task", pal.bad);
 }

@@ -34,6 +34,9 @@ pub const Gpu = struct {
     /// °C.
     heat: f32 = nan,
     watts: f32 = nan,
+    /// Percent of what it has for playing video and for recording it.
+    decode: f32 = nan,
+    encode: f32 = nan,
     name_buf: [96]u8 = undefined,
     name: []const u8 = "",
     has_shares: bool = false,
@@ -45,7 +48,8 @@ pub const Gpu = struct {
     quiet: u32 = 0,
     turn: u32 = 0,
 
-    const Share = struct { pid: u32, sum: f32, n: f32 };
+    /// What one process used, over `n` readings.
+    const Share = struct { pid: u32, sum: f32, dec: f32, enc: f32, n: f32 };
     const nan = std.math.nan(f32);
     const gib = 1024.0 * 1024 * 1024;
 
@@ -81,6 +85,8 @@ pub const Gpu = struct {
                 const d = p.slice();
                 g.name = "AMD graphics";
                 g.load = @floatFromInt(@min(100, facts.number(u32, "{s}/gpu_busy_percent", .{d}) orelse return));
+                // Its one engine for video does both.
+                g.decode = if (facts.number(u32, "{s}/vcn_busy_percent", .{d})) |v| @floatFromInt(@min(100, v)) else nan;
                 g.vram = gb(facts.number(u64, "{s}/mem_info_vram_used", .{d}));
                 g.vram_all = gb(facts.number(u64, "{s}/mem_info_vram_total", .{d}) orelse 0);
                 for (0..24) |i| {
@@ -110,28 +116,45 @@ pub const Gpu = struct {
                 var v: c_uint = 0;
                 if (first or turn == 1) g.heat = if (n.nvmlDeviceGetTemperature(d, 0, &v) == 0) @floatFromInt(v) else nan;
                 if (first or turn == 2) g.watts = if (n.nvmlDeviceGetPowerUsage(d, &v) == 0) @as(f32, @floatFromInt(v)) / 1000 else nan;
-                g.quiet += 1;
-                if (g.quiet > 2) g.use_count = 0;
-                var count: c_uint = 0;
-                _ = n.nvmlDeviceGetProcessUtilization(d, null, &count, g.seen);
-                if (count == 0) return;
-                const uses = a.alloc(Use, count) catch return;
-                if (n.nvmlDeviceGetProcessUtilization(d, uses.ptr, &count, g.seen) != 0) return;
-                var list: std.ArrayList(Share) = .initBuffer(&g.uses);
-                for (uses[0..@min(count, uses.len)]) |u| {
-                    if (u.at <= g.seen and g.seen != 0 or u.sm > 100) continue;
-                    for (list.items) |*l| {
-                        if (l.pid != u.pid) continue;
-                        l.sum += @floatFromInt(u.sm);
-                        l.n += 1;
-                        break;
-                    } else list.appendBounded(.{ .pid = u.pid, .sum = @floatFromInt(u.sm), .n = 1 }) catch break;
+                g.shares(n, d, a);
+                g.decode = if (g.has_shares) 0 else nan;
+                g.encode = g.decode;
+                for (g.uses[0..g.use_count]) |u| {
+                    g.decode = @min(100, g.decode + u.dec / u.n);
+                    g.encode = @min(100, g.encode + u.enc / u.n);
                 }
-                for (uses[0..@min(count, uses.len)]) |u| g.seen = @max(g.seen, u.at);
-                g.use_count = list.items.len;
-                g.quiet = 0;
             },
         }
+    }
+
+    /// What each process used lately.
+    fn shares(g: *Gpu, n: anytype, d: Device, a: std.mem.Allocator) void {
+        g.quiet += 1;
+        if (g.quiet > 2) g.use_count = 0;
+        var count: c_uint = 0;
+        const not_supported = 3;
+        if (n.nvmlDeviceGetProcessUtilization(d, null, &count, g.seen) == not_supported) g.has_shares = false;
+        if (count == 0) return;
+        const uses = a.alloc(Use, count) catch return;
+        if (n.nvmlDeviceGetProcessUtilization(d, uses.ptr, &count, g.seen) != 0) return;
+        const told = uses[0..@min(count, uses.len)];
+        var list: std.ArrayList(Share) = .initBuffer(&g.uses);
+        for (told) |u| {
+            if (u.at <= g.seen and g.seen != 0 or u.sm > 100 or u.dec > 100 or u.enc > 100) continue;
+            const s = for (list.items) |*s| {
+                if (s.pid == u.pid) break s;
+            } else blk: {
+                list.appendBounded(.{ .pid = u.pid, .sum = 0, .dec = 0, .enc = 0, .n = 0 }) catch break;
+                break :blk &list.items[list.items.len - 1];
+            };
+            s.sum += @floatFromInt(u.sm);
+            s.dec += @floatFromInt(u.dec);
+            s.enc += @floatFromInt(u.enc);
+            s.n += 1;
+        }
+        for (told) |u| g.seen = @max(g.seen, u.at);
+        g.use_count = list.items.len;
+        g.quiet = 0;
     }
 
     fn gb(bytes: ?u64) f32 {

@@ -1,6 +1,6 @@
-//! What the page "Hardware" shows and the list of a second doesn't have: caches, load, file systems,
-//! the disks' health, the graphics card's clocks, the network card's counters and who is connected.
-//! Read once a second by `detail.Worker` while that page is open, only the part that shows.
+//! What the pages "Overview" and "Hardware" show and the list of a second doesn't have: caches, load,
+//! file systems, the disks' health, the graphics card's clocks, the network card's counters and who is
+//! connected. Read once a second by `detail.Worker` while one is open, only the part that shows.
 
 const std = @import("std");
 const zui = @import("zui");
@@ -28,6 +28,8 @@ pub const System = struct {
     /// GB.
     used: f32,
     all: f32,
+    /// The `Drive` it is on, by name, or "".
+    drive: []const u8 = "",
 };
 pub const Drive = struct {
     /// "nvme0n1".
@@ -36,7 +38,36 @@ pub const Drive = struct {
     /// GB as they are sold: a thousand million bytes.
     size: f32,
     heat: f32 = nan,
+    /// The most its makers allow.
+    heat_most: f32 = nan,
     health: Health = .{},
+    scheduler: []const u8 = "",
+    in_flight: ?u32 = null,
+    reads: Count = .{},
+    writes: Count = .{},
+    /// Milliseconds everything asked of it took, together, and those in which it did anything.
+    spent: Count = .{},
+    busy: Count = .{},
+    /// Milliseconds each took lately.
+    latency: f32 = nan,
+};
+/// How much of a drive its file systems take, those that are in use.
+pub const Room = struct {
+    /// GB.
+    used: f32 = 0,
+    all: f32 = 0,
+
+    pub fn of(systems: []const System, drive: []const u8) Room {
+        var r: Room = .{};
+        for (systems) |s| if (std.mem.eql(u8, s.drive, drive)) {
+            r.used += s.used;
+            r.all += s.all;
+        };
+        return r;
+    }
+    pub fn part(r: Room) f32 {
+        return if (r.all > 0) r.used / r.all else 0;
+    }
 };
 pub const Health = struct {
     /// Percent of its life left; only NVMe disks say it.
@@ -52,6 +83,13 @@ pub const Talk = struct {
     udp: bool = false,
     /// So many connections alike.
     times: u32 = 1,
+};
+
+/// What a process has of the graphics card's own memory.
+pub const Held = struct {
+    pid: u32,
+    /// GB.
+    much: f32,
 };
 
 /// Only what the part asks for is filled in. 0, "" and NaN: not known.
@@ -84,23 +122,18 @@ pub const Hard = struct {
     memory_clock: f32 = nan,
     /// Percent.
     fan: f32 = nan,
-    decode: f32 = nan,
-    encode: f32 = nan,
+    clock_most: f32 = nan,
+    heat_most: f32 = nan,
     watts_most: f32 = nan,
+    /// Who has how much of its memory, the most first.
+    held: []Held = &.{},
     /// PCIe's generation and lanes, now and at most.
     link: [2]u32 = .{ 0, 0 },
     link_most: [2]u32 = .{ 0, 0 },
 
     // disk
+    /// The `Drive` the system is on, by name.
     device: []const u8 = "",
-    scheduler: []const u8 = "",
-    in_flight: ?u32 = null,
-    reads: Count = .{},
-    writes: Count = .{},
-    /// Milliseconds everything asked of it took, together.
-    spent: Count = .{},
-    /// Milliseconds each took lately.
-    latency: f32 = nan,
     systems: []System = &.{},
     drives: []Drive = &.{},
 
@@ -117,23 +150,33 @@ pub const Hard = struct {
     packets_out: Count = .{},
     dropped: ?[2]u64 = null,
     errors: ?[2]u64 = null,
+    /// Bytes in and out since the PC started.
+    moved: ?[2]u64 = null,
     talks: []Talk = &.{},
 };
 
 /// Works out what takes two looks; `ns` lie between them.
 pub fn follow(old: *const Hard, new: *Hard, ns: u64) void {
     const secs: f32 = @as(f32, @floatFromInt(ns)) / std.time.ns_per_s;
-    new.latency = old.latency;
     // Long ago is no measure of now.
-    if (secs < 0.05 or secs > 5) return;
-    const info = @typeInfo(Hard).@"struct";
-    inline for (info.field_names, info.field_types) |name, T| if (T == Count) {
+    const near = secs >= 0.05 and secs <= 5;
+    if (near) each(Hard, old, new, secs);
+    for (new.drives) |*d| for (old.drives) |*was| if (std.mem.eql(u8, was.name, d.name)) {
+        d.latency = was.latency;
+        if (!near) break;
+        each(Drive, was, d, secs);
+        const asked = d.reads.each + d.writes.each;
+        if (asked > 0) d.latency = d.spent.each / asked;
+        break;
+    };
+}
+fn each(comptime T: type, old: *const T, new: *T, secs: f32) void {
+    const info = @typeInfo(T).@"struct";
+    inline for (info.field_names, info.field_types) |name, F| if (F == Count) {
         if (@field(old, name).sum) |a| if (@field(new, name).sum) |b| {
             @field(new, name).each = @as(f32, @floatFromInt(b -| a)) / secs;
         };
     };
-    const asked = new.reads.each + new.writes.each;
-    if (asked > 0) new.latency = new.spent.each / asked;
 }
 
 /// What lasts from one look to the next.
@@ -158,18 +201,21 @@ pub const Board = struct {
         b.owners.deinit(b.gpa);
     }
 
-    pub fn cpu(b: *Board, a: Allocator) error{OutOfMemory}!Hard {
+    /// A little of everything, for "Overview".
+    pub fn glance(b: *Board, a: Allocator) error{OutOfMemory}!Hard {
         var h: Hard = .{};
         const buf = try a.alloc(u8, 64 << 10);
-        // Processors of several parts have a cache in each.
-        var seen: [64]bool = @splat(false);
-        for (0..512) |i| {
-            const id = facts.number(u32, "{s}/devices/system/cpu/cpu{d}/cache/index3/id", .{ b.roots.sys, i }) orelse break;
-            if (id >= seen.len or seen[id]) continue;
-            seen[id] = true;
-            const t = facts.line(buf, "{s}/devices/system/cpu/cpu{d}/cache/index3/size", .{ b.roots.sys, i }) orelse continue;
-            h.l3 +|= (std.fmt.parseInt(u64, std.mem.trimEnd(u8, t, "K"), 10) catch 0) *| 1024;
-        }
+        b.load(&h, buf);
+        if (b.theCard()) |c| c.now(&h);
+        h.systems = try b.fileSystems(a, buf);
+        h.drives = try b.drives(a, buf);
+        var small: [64]u8 = undefined;
+        if (facts.defaultLink(b.roots, &small)) |l| b.lineOf(l, &h);
+        return h;
+    }
+
+    /// The load, and how long the PC has been on.
+    fn load(b: *Board, h: *Hard, buf: []u8) void {
         if (slurp(buf, "{s}/loadavg", .{b.roots.proc})) |t| {
             var w = std.mem.tokenizeScalar(u8, t, ' ');
             var l: [3]f32 = undefined;
@@ -180,6 +226,21 @@ pub const Board = struct {
         }
         if (slurp(buf, "{s}/uptime", .{b.roots.proc})) |t| {
             h.up = std.fmt.parseInt(u64, t[0 .. std.mem.findScalar(u8, t, '.') orelse 0], 10) catch 0;
+        }
+    }
+
+    pub fn cpu(b: *Board, a: Allocator) error{OutOfMemory}!Hard {
+        var h: Hard = .{};
+        const buf = try a.alloc(u8, 64 << 10);
+        b.load(&h, buf);
+        // Processors of several parts have a cache in each.
+        var seen: [64]bool = @splat(false);
+        for (0..512) |i| {
+            const id = facts.number(u32, "{s}/devices/system/cpu/cpu{d}/cache/index3/id", .{ b.roots.sys, i }) orelse break;
+            if (id >= seen.len or seen[id]) continue;
+            seen[id] = true;
+            const t = facts.line(buf, "{s}/devices/system/cpu/cpu{d}/cache/index3/size", .{ b.roots.sys, i }) orelse continue;
+            h.l3 +|= (std.fmt.parseInt(u64, std.mem.trimEnd(u8, t, "K"), 10) catch 0) *| 1024;
         }
         // One processor's words are enough.
         if (slurp(buf, "{s}/cpuinfo", .{b.roots.proc})) |t| {
@@ -224,41 +285,25 @@ pub const Board = struct {
 
     pub fn graphics(b: *Board, a: Allocator) error{OutOfMemory}!Hard {
         var h: Hard = .{};
+        if (b.theCard()) |c| {
+            c.now(&h);
+            try c.rest(&h, a);
+        }
+        return h;
+    }
+    fn theCard(b: *Board) ?*Card {
         if (!b.card_tried) {
             b.card_tried = true;
             b.card = Card.init(b.roots.sys);
         }
-        if (b.card) |*c| try c.read(&h, a);
-        return h;
+        return if (b.card) |*c| c else null;
     }
 
     pub fn disk(b: *Board, a: Allocator) error{OutOfMemory}!Hard {
         var h: Hard = .{};
         const buf = try a.alloc(u8, 64 << 10);
         var small: [64]u8 = undefined;
-        if (facts.systemDisk(b.roots, &small)) |d| {
-            h.device = try a.dupe(u8, d);
-            if (facts.line(buf, "{s}/block/{s}/queue/scheduler", .{ b.roots.sys, d })) |t| {
-                // "none [mq-deadline] kyber": the one in brackets.
-                const from = if (std.mem.findScalar(u8, t, '[')) |i| i + 1 else 0;
-                h.scheduler = try a.dupe(u8, t[from .. std.mem.findScalarPos(u8, t, from, ']') orelse t.len]);
-            }
-            if (facts.line(buf, "{s}/block/{s}/inflight", .{ b.roots.sys, d })) |t| {
-                var n: u32 = 0;
-                var w = std.mem.tokenizeAny(u8, t, " \t");
-                while (w.next()) |x| n +|= std.fmt.parseInt(u32, x, 10) catch 0;
-                h.in_flight = n;
-            }
-            if (facts.line(buf, "{s}/block/{s}/stat", .{ b.roots.sys, d })) |t| {
-                // reads merged sectors ms, writes merged sectors ms, …
-                var w = std.mem.tokenizeScalar(u8, t, ' ');
-                var f: [8]u64 = @splat(0);
-                for (&f) |*v| v.* = std.fmt.parseInt(u64, w.next() orelse break, 10) catch 0;
-                h.reads.sum = f[0];
-                h.writes.sum = f[4];
-                h.spent.sum = f[3] +| f[7];
-            }
-        }
+        if (facts.systemDisk(b.roots, &small)) |d| h.device = try a.dupe(u8, d);
         h.systems = try b.fileSystems(a, buf);
         h.drives = try b.drives(a, buf);
         return h;
@@ -291,9 +336,42 @@ pub const Board = struct {
         var out: std.ArrayList(System) = .empty;
         for (list.items) |o| {
             const s = facts.space(o.first[0 .. std.mem.find(u8, o.first, ", ") orelse o.first.len]) orelse continue;
-            try out.append(a, .{ .at = o.first, .kind = try a.dupe(u8, o.kind), .used = s.used, .all = s.all });
+            var small: [64]u8 = undefined;
+            const drive = facts.diskOf(b.roots, o.source, &small) orelse "";
+            try out.append(a, .{ .at = o.first, .kind = try a.dupe(u8, o.kind), .used = s.used, .all = s.all, .drive = try a.dupe(u8, drive) });
         }
         return out.items;
+    }
+
+    /// A disk made of others, a file shown as one, or squeezed memory has no "device".
+    fn isThing(b: *Board, name: []const u8) bool {
+        const p = sys.Path.join(&.{ b.roots.sys, "block", name, "device" }) catch return false;
+        return if (sys.stat(p.z(), true)) |_| true else |_| false;
+    }
+
+    /// What it is doing.
+    fn work(b: *Board, d: *Drive, a: Allocator, buf: []u8) error{OutOfMemory}!void {
+        if (facts.line(buf, "{s}/block/{s}/queue/scheduler", .{ b.roots.sys, d.name })) |t| {
+            // "none [mq-deadline] kyber": the one in brackets.
+            const from = if (std.mem.findScalar(u8, t, '[')) |i| i + 1 else 0;
+            d.scheduler = try a.dupe(u8, t[from .. std.mem.findScalarPos(u8, t, from, ']') orelse t.len]);
+        }
+        if (facts.line(buf, "{s}/block/{s}/inflight", .{ b.roots.sys, d.name })) |t| {
+            var n: u32 = 0;
+            var w = std.mem.tokenizeAny(u8, t, " \t");
+            while (w.next()) |x| n +|= std.fmt.parseInt(u32, x, 10) catch 0;
+            d.in_flight = n;
+        }
+        if (facts.line(buf, "{s}/block/{s}/stat", .{ b.roots.sys, d.name })) |t| {
+            // reads merged sectors ms, writes merged sectors ms, under way, ms in which it did anything
+            var w = std.mem.tokenizeScalar(u8, t, ' ');
+            var f: [10]u64 = @splat(0);
+            for (&f) |*v| v.* = std.fmt.parseInt(u64, w.next() orelse break, 10) catch 0;
+            d.reads.sum = f[0];
+            d.writes.sum = f[4];
+            d.spent.sum = f[3] +| f[7];
+            d.busy.sum = f[9];
+        }
     }
 
     /// The disks that are things, not made of others.
@@ -303,11 +381,16 @@ pub const Board = struct {
         var out: std.ArrayList(Drive) = .empty;
         while (dir.next()) |n| {
             const name = try a.dupe(u8, n);
-            const model = facts.line(buf, "{s}/block/{s}/device/model", .{ b.roots.sys, name }) orelse continue;
+            if (!b.isThing(name)) continue;
             const size = facts.number(u64, "{s}/block/{s}/size", .{ b.roots.sys, name }) orelse 0;
             // A card reader with nothing in it.
             if (size == 0) continue;
-            try out.append(a, .{ .name = name, .model = try a.dupe(u8, model), .size = @floatCast(@as(f64, @floatFromInt(size)) * 512 / 1e9), .heat = b.heatOf(name), .health = b.healthOf(name) });
+            // The disk of a virtual PC has no name of its own.
+            const model = facts.line(buf, "{s}/block/{s}/device/model", .{ b.roots.sys, name }) orelse facts.line(buf, "{s}/block/{s}/device/name", .{ b.roots.sys, name }) orelse name;
+            var d: Drive = .{ .name = name, .model = try a.dupe(u8, model), .size = @floatCast(@as(f64, @floatFromInt(size)) * 512 / 1e9), .health = b.healthOf(name) };
+            b.heatOf(&d);
+            try b.work(&d, a, buf);
+            try out.append(a, d);
         }
         std.mem.sort(Drive, out.items, {}, struct {
             fn before(_: void, x: Drive, y: Drive) bool {
@@ -317,19 +400,21 @@ pub const Board = struct {
         return out.items;
     }
 
-    fn heatOf(b: *Board, name: []const u8) f32 {
+    fn heatOf(b: *Board, d: *Drive) void {
         for ([_][]const u8{ "", "/hwmon" }) |under| {
             var path: [200]u8 = undefined;
-            const p = std.fmt.bufPrint(&path, "{s}/block/{s}/device{s}", .{ b.roots.sys, name, under }) catch return nan;
+            const p = std.fmt.bufPrint(&path, "{s}/block/{s}/device{s}", .{ b.roots.sys, d.name, under }) catch return;
             var dir = facts.Folder.at(p) orelse continue;
             defer dir.close();
             while (dir.next()) |n| {
                 if (!std.mem.startsWith(u8, n, "hwmon") or n.len == 5) continue;
                 const v = facts.number(i32, "{s}/{s}/temp1_input", .{ p, n }) orelse continue;
-                return facts.degrees(v);
+                d.heat = facts.degrees(v);
+                var sensor: [300]u8 = undefined;
+                d.heat_most = facts.heatMost(std.fmt.bufPrint(&sensor, "{s}/{s}/temp1", .{ p, n }) catch return);
+                return;
             }
         }
-        return nan;
     }
 
     fn healthOf(b: *Board, name: []const u8) Health {
@@ -393,12 +478,9 @@ pub const Board = struct {
         var small: [64]u8 = undefined;
         if (facts.defaultLink(b.roots, &small)) |found| {
             const l = try a.dupe(u8, found);
-            h.wireless = facts.isWireless(b.roots, l);
+            b.lineOf(l, h);
             h.local = try b.localOf(a, buf, l);
             h.gateway = try b.gatewayOf(a, buf, l);
-            h.speed = facts.number(u32, "{s}/class/net/{s}/speed", .{ b.roots.sys, l }) orelse 0;
-            // Some drivers say -1 while there is no line.
-            if (h.speed == std.math.maxInt(u32)) h.speed = 0;
             h.mtu = facts.number(u32, "{s}/class/net/{s}/mtu", .{ b.roots.sys, l }) orelse 0;
             h.packets_in.sum = b.counter(l, "rx_packets");
             h.packets_out.sum = b.counter(l, "tx_packets");
@@ -423,6 +505,17 @@ pub const Board = struct {
         }
         try b.talks(a, buf, &d, pids, other);
         return d;
+    }
+
+    /// What kind of a line `l` is, how fast, and what has moved over it.
+    fn lineOf(b: *Board, l: []const u8, h: *Hard) void {
+        h.wireless = facts.isWireless(b.roots, l);
+        h.speed = facts.number(u32, "{s}/class/net/{s}/speed", .{ b.roots.sys, l }) orelse 0;
+        // Some drivers say -1 while there is no line.
+        if (h.speed == std.math.maxInt(u32)) h.speed = 0;
+        if (b.counter(l, "rx_bytes")) |x| if (b.counter(l, "tx_bytes")) |y| {
+            h.moved = .{ x, y };
+        };
     }
 
     fn counter(b: *Board, l: []const u8, name: []const u8) ?u64 {
@@ -575,9 +668,17 @@ const nvml = zui.os.load.Library(struct {
     nvmlDeviceGetCurrPcieLinkWidth: *const fn (Device, *c_uint) callconv(.c) c_int,
     nvmlDeviceGetMaxPcieLinkGeneration: *const fn (Device, *c_uint) callconv(.c) c_int,
     nvmlDeviceGetMaxPcieLinkWidth: *const fn (Device, *c_uint) callconv(.c) c_int,
-    nvmlDeviceGetEncoderUtilization: *const fn (Device, *c_uint, *c_uint) callconv(.c) c_int,
-    nvmlDeviceGetDecoderUtilization: *const fn (Device, *c_uint, *c_uint) callconv(.c) c_int,
+    nvmlDeviceGetMaxClockInfo: *const fn (Device, c_uint, *c_uint) callconv(.c) c_int,
+    nvmlDeviceGetTemperatureThreshold: *const fn (Device, c_uint, *c_uint) callconv(.c) c_int,
 }, "libnvidia-ml.so.1");
+/// These are newer: a driver without them still tells the rest.
+const nvml_new = zui.os.load.Library(struct {
+    nvmlDeviceGetGraphicsRunningProcesses_v3: Running,
+    nvmlDeviceGetComputeRunningProcesses_v3: Running,
+
+    const Running = *const fn (Device, *c_uint, ?[*]User) callconv(.c) c_int;
+}, "libnvidia-ml.so.1");
+const User = extern struct { pid: c_uint, memory: c_ulonglong, instance: c_uint, compute: c_uint };
 
 const Card = union(enum) {
     nvidia: Device,
@@ -604,40 +705,108 @@ const Card = union(enum) {
         } else |_| {};
     }
 
-    fn read(c: *Card, h: *Hard, a: Allocator) error{OutOfMemory}!void {
+    /// What is another each second.
+    fn now(c: *const Card, h: *Hard) void {
         switch (c.*) {
             .nvidia => |d| {
                 const n = nvml.get() catch return;
-                var v: c_uint = 0;
-                var w: c_uint = 0;
+                h.clock = ask(n.nvmlDeviceGetClockInfo, .{ d, 0 });
+                h.fan = ask(n.nvmlDeviceGetFanSpeed, .{d});
+            },
+            .amd => |*p| {
+                const d = p.slice();
+                const i = sensors(d) orelse return;
+                h.clock = mhz(d, i, "freq1_input");
+                if (facts.number(u32, "{s}/hwmon/hwmon{d}/pwm1", .{ d, i })) |v| h.fan = @as(f32, @floatFromInt(@min(v, 255))) * 100 / 255;
+            },
+        }
+    }
+
+    /// What "Hardware" shows besides.
+    fn rest(c: *const Card, h: *Hard, a: Allocator) error{OutOfMemory}!void {
+        switch (c.*) {
+            .nvidia => |d| {
+                const n = nvml.get() catch return;
                 var words: [80]u8 = @splat(0);
                 h.driver = if (n.nvmlSystemGetDriverVersion(&words, words.len) == 0) try a.print("NVIDIA {s}", .{std.mem.sliceTo(&words, 0)}) else "NVIDIA";
-                if (n.nvmlDeviceGetClockInfo(d, 0, &v) == 0) h.clock = @floatFromInt(v);
-                if (n.nvmlDeviceGetClockInfo(d, 2, &v) == 0) h.memory_clock = @floatFromInt(v);
-                if (n.nvmlDeviceGetFanSpeed(d, &v) == 0) h.fan = @floatFromInt(v);
-                if (n.nvmlDeviceGetEnforcedPowerLimit(d, &v) == 0) h.watts_most = @as(f32, @floatFromInt(v)) / 1000;
-                if (n.nvmlDeviceGetDecoderUtilization(d, &v, &w) == 0) h.decode = @floatFromInt(v);
-                if (n.nvmlDeviceGetEncoderUtilization(d, &v, &w) == 0) h.encode = @floatFromInt(v);
-                if (n.nvmlDeviceGetCurrPcieLinkGeneration(d, &v) == 0 and n.nvmlDeviceGetCurrPcieLinkWidth(d, &w) == 0) h.link = .{ v, w };
-                if (n.nvmlDeviceGetMaxPcieLinkGeneration(d, &v) == 0 and n.nvmlDeviceGetMaxPcieLinkWidth(d, &w) == 0) h.link_most = .{ v, w };
+                h.memory_clock = ask(n.nvmlDeviceGetClockInfo, .{ d, 2 });
+                h.clock_most = ask(n.nvmlDeviceGetMaxClockInfo, .{ d, 0 });
+                // Where it slows itself down.
+                h.heat_most = ask(n.nvmlDeviceGetTemperatureThreshold, .{ d, 1 });
+                h.watts_most = ask(n.nvmlDeviceGetEnforcedPowerLimit, .{d}) / 1000;
+                const gen = [_]@TypeOf(n.nvmlDeviceGetCurrPcieLinkGeneration){ n.nvmlDeviceGetCurrPcieLinkGeneration, n.nvmlDeviceGetMaxPcieLinkGeneration };
+                const lanes = [_]@TypeOf(n.nvmlDeviceGetCurrPcieLinkWidth){ n.nvmlDeviceGetCurrPcieLinkWidth, n.nvmlDeviceGetMaxPcieLinkWidth };
+                for ([_]*[2]u32{ &h.link, &h.link_most }, gen, lanes) |to, g, l| {
+                    var v: [2]c_uint = undefined;
+                    if (g(d, &v[0]) == 0 and l(d, &v[1]) == 0) to.* = v;
+                }
+                h.held = try holders(d, a);
             },
             .amd => |*p| {
                 const d = p.slice();
                 h.driver = "amdgpu";
-                if (facts.number(u32, "{s}/vcn_busy_percent", .{d})) |v| h.decode = @floatFromInt(@min(100, v));
                 h.link = linkOf(d, "current");
                 h.link_most = linkOf(d, "max");
-                for (0..24) |i| {
-                    if (facts.number(u32, "{s}/hwmon/hwmon{d}/temp1_input", .{ d, i }) == null) continue;
-                    const hz = [_]?u64{ facts.number(u64, "{s}/hwmon/hwmon{d}/freq1_input", .{ d, i }), facts.number(u64, "{s}/hwmon/hwmon{d}/freq2_input", .{ d, i }) };
-                    if (hz[0]) |v| h.clock = @floatFromInt(v / 1_000_000);
-                    if (hz[1]) |v| h.memory_clock = @floatFromInt(v / 1_000_000);
-                    if (facts.number(u32, "{s}/hwmon/hwmon{d}/pwm1", .{ d, i })) |v| h.fan = @as(f32, @floatFromInt(@min(v, 255))) * 100 / 255;
-                    if (facts.number(u64, "{s}/hwmon/hwmon{d}/power1_cap", .{ d, i })) |v| h.watts_most = @floatFromInt(v / 1_000_000);
-                    break;
-                }
+                h.clock_most = fastest(d);
+                const i = sensors(d) orelse return;
+                h.memory_clock = mhz(d, i, "freq2_input");
+                if (facts.number(u64, "{s}/hwmon/hwmon{d}/power1_cap", .{ d, i })) |v| h.watts_most = @floatFromInt(v / 1_000_000);
+                var sensor: [260]u8 = undefined;
+                h.heat_most = facts.heatMost(std.fmt.bufPrint(&sensor, "{s}/hwmon/hwmon{d}/temp1", .{ d, i }) catch return);
             },
         }
+    }
+
+    /// A number that NVIDIA's library gives in its last argument, or NaN.
+    fn ask(f: anytype, args: anytype) f32 {
+        var v: c_uint = 0;
+        return if (@call(.auto, f, args ++ .{&v}) == 0) @floatFromInt(v) else nan;
+    }
+
+    fn holders(d: Device, a: Allocator) error{OutOfMemory}![]Held {
+        const n = nvml_new.get() catch return &.{};
+        var out: std.ArrayList(Held) = .empty;
+        for ([_]@TypeOf(n.nvmlDeviceGetGraphicsRunningProcesses_v3){ n.nvmlDeviceGetGraphicsRunningProcesses_v3, n.nvmlDeviceGetComputeRunningProcesses_v3 }) |f| {
+            var count: c_uint = 0;
+            _ = f(d, &count, null);
+            if (count == 0) continue;
+            // One may start meanwhile.
+            count +|= 8;
+            const users = try a.alloc(User, count);
+            if (f(d, &count, users.ptr) != 0) continue;
+            for (users[0..@min(count, users.len)]) |u| {
+                // It doesn't say for some; and one that draws and computes is told of twice.
+                if (u.memory == 0 or u.memory == std.math.maxInt(c_ulonglong)) continue;
+                for (out.items) |x| {
+                    if (x.pid == u.pid) break;
+                } else try out.append(a, .{ .pid = u.pid, .much = gbOf(u.memory) });
+            }
+        }
+        std.mem.sort(Held, out.items, {}, struct {
+            fn before(_: void, x: Held, y: Held) bool {
+                return if (x.much != y.much) x.much > y.much else x.pid < y.pid;
+            }
+        }.before);
+        return out.items;
+    }
+
+    /// The number of an AMD card's "hwmon".
+    fn sensors(d: []const u8) ?usize {
+        for (0..24) |i| if (facts.number(i32, "{s}/hwmon/hwmon{d}/temp1_input", .{ d, i }) != null) return i;
+        return null;
+    }
+    fn mhz(d: []const u8, i: usize, comptime which: []const u8) f32 {
+        return if (facts.number(u64, "{s}/hwmon/hwmon{d}/" ++ which, .{ d, i })) |v| @floatFromInt(v / 1_000_000) else nan;
+    }
+    /// "0: 500Mhz *\n1: 2600Mhz": the last one.
+    fn fastest(d: []const u8) f32 {
+        var b: [1024]u8 = undefined;
+        const t = facts.line(&b, "{s}/pp_dpm_sclk", .{d}) orelse return nan;
+        const l = t[if (std.mem.findScalarLast(u8, t, '\n')) |i| i + 1 else 0..];
+        _, const v = std.mem.cut(u8, l, ": ") orelse return nan;
+        var n: usize = 0;
+        while (n < v.len and std.ascii.isDigit(v[n])) n += 1;
+        return @floatFromInt(std.fmt.parseInt(u16, v[0..n], 10) catch return nan);
     }
 
     fn linkOf(d: []const u8, comptime which: []const u8) [2]u32 {
@@ -744,6 +913,8 @@ test "graphics: a card that tells through files" {
     try f.put(d ++ "max_link_speed", "16.0 GT/s PCIe\n");
     try f.put(d ++ "max_link_width", "16\n");
     try f.put(d ++ "hwmon/hwmon4/temp1_input", "46000\n");
+    try f.put(d ++ "hwmon/hwmon4/temp1_crit", "100000\n");
+    try f.put(d ++ "pp_dpm_sclk", "0: 500Mhz *\n1: 2600Mhz\n");
     try f.put(d ++ "hwmon/hwmon4/freq1_input", "1845000000\n");
     try f.put(d ++ "hwmon/hwmon4/freq2_input", "1124000000\n");
     try f.put(d ++ "hwmon/hwmon4/pwm1", "51\n");
@@ -753,7 +924,11 @@ test "graphics: a card that tells through files" {
     try testing.expectEqual([4]f32{ 1845, 1124, 20, 245 }, [4]f32{ h.clock, h.memory_clock, h.fan, h.watts_most });
     try testing.expectEqual([2]u32{ 3, 16 }, h.link);
     try testing.expectEqual([2]u32{ 4, 16 }, h.link_most);
-    try testing.expect(std.math.isNan(h.decode));
+    try testing.expectEqual([2]f32{ 2600, 100 }, [2]f32{ h.clock_most, h.heat_most });
+    // The short look has only what changes.
+    const short = try f.board.glance(f.arena.allocator());
+    try testing.expectEqual([2]f32{ 1845, 20 }, [2]f32{ short.clock, short.fan });
+    try testing.expectEqualStrings("", short.driver);
 }
 
 test "disk: each file system once, real disks only, and how long a request took" {
@@ -790,18 +965,30 @@ test "disk: each file system once, real disks only, and how long a request took"
     try testing.expectApproxEqAbs(@as(f32, 1000.2), one.drives[0].size, 0.1);
     try testing.expectApproxEqAbs(@as(f32, 41.85), one.drives[0].heat, 0.01);
     try testing.expectEqual(Health{}, one.drives[0].health);
+    try testing.expectEqualStrings("mq-deadline", one.drives[0].scheduler);
+    try testing.expectEqual(@as(?u32, 3), one.drives[0].in_flight);
     try testing.expectEqualStrings("/made up folder", try plain(a, "/made\\040up\\040folder"));
 
-    // The latency stays as it was last seen when nothing is asked.
-    one = .{ .reads = .{ .sum = 100 }, .writes = .{ .sum = 200 }, .spent = .{ .sum = 100 } };
-    var two: Hard = .{ .reads = .{ .sum = 130 }, .writes = .{ .sum = 210 }, .spent = .{ .sum = 120 } };
+    // How long a request took and how much of the time it was busy, each disk's for itself.
+    try f.put("sys/block/vda/device/x", "");
+    try f.put("sys/block/vda/size", "2048\n");
+    try f.put("sys/block/vda/stat", "1 0 0 1 0 0 0 0 0 0 0\n");
+    one = try f.board.disk(a);
+    try f.put("sys/block/disk0/stat", "  130 5 800 50 210 6 900 70 0 300 100\n");
+    var two = try f.board.disk(a);
     follow(&one, &two, std.time.ns_per_s);
-    try testing.expectApproxEqAbs(@as(f32, 0.5), two.latency, 0.001);
-    var three = two;
-    three.latency = nan;
-    follow(&two, &three, std.time.ns_per_s);
-    try testing.expectApproxEqAbs(@as(f32, 0.5), three.latency, 0.001);
-    try testing.expectEqual(@as(f32, 0), three.reads.each);
+    const d = &two.drives[0];
+    try testing.expectEqual([4]f32{ 30, 10, 0.5, 250 }, [4]f32{ d.reads.each, d.writes.each, d.latency, d.busy.each });
+    try testing.expectEqualStrings("vda", two.drives[1].model);
+    try testing.expectEqual(@as(f32, 0), two.drives[1].reads.each);
+    try testing.expect(std.math.isNan(two.drives[1].latency));
+    // The latency stays as it was last seen when nothing is asked, however long that is.
+    for ([_]u64{ 1, 60 }) |secs| {
+        var three = try f.board.disk(a);
+        follow(&two, &three, secs * std.time.ns_per_s);
+        try testing.expectEqual(@as(f32, 0.5), three.drives[0].latency);
+        try testing.expect(if (secs == 1) three.drives[0].reads.each == 0 else std.math.isNan(three.drives[0].reads.each));
+    }
 }
 
 test "numbers near the end of what a computer counts to, and words that are none" {
@@ -818,19 +1005,19 @@ test "numbers near the end of what a computer counts to, and words that are none
     try f.put("proc/meminfo", "Cached: " ++ most ++ " kB\nDirty: " ++ most ++ " kB\n");
     try testing.expect(std.math.isFinite((try f.board.memory(a)).cached));
     try f.put("proc/self/mountinfo", "22 1 0:30 / / rw shared:1 - ext4 /dev/disk0p2 rw\n");
+    try f.put("sys/block/disk0p2/device/model", "Made-up SSD\n");
+    try f.put("sys/block/disk0p2/size", "9\n");
     try f.put("sys/block/disk0p2/inflight", "4294967295 4294967295\n");
     try f.put("sys/block/disk0p2/stat", "1 2 3 " ++ most ++ " 5 6 7 " ++ most ++ "\n");
-    try testing.expectEqual(@as(?u32, std.math.maxInt(u32)), (try f.board.disk(a)).in_flight);
+    try testing.expectEqual(@as(?u32, std.math.maxInt(u32)), (try f.board.disk(a)).drives[0].in_flight);
     // A card that is off, and one whose sensor is broken.
     try f.put("proc/net/route", "Iface\tDestination\nlo\t00000000\t010200C0\t0003\t0\t0\t100\t00000000\n");
     try f.put("sys/class/net/lo/speed", "4294967295\n");
     try testing.expectEqual(@as(u32, 0), (try f.board.network(a, &.{}, null)).hard.speed);
-    try f.put("sys/block/disk0p2/device/model", "Made-up SSD\n");
-    try f.put("sys/block/disk0p2/size", "9\n");
     try f.put("sys/block/disk0p2/device/hwmon3/temp1_input", "2147483647\n");
     try testing.expect(std.math.isNan((try f.board.disk(a)).drives[0].heat));
     try f.put("sys/block/disk0p2/queue/scheduler", "none] [kyber]\n");
-    try testing.expectEqualStrings("kyber", (try f.board.disk(a)).scheduler);
+    try testing.expectEqualStrings("kyber", (try f.board.disk(a)).drives[0].scheduler);
 }
 
 test "network: the counters, and whose the connections are" {

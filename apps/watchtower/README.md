@@ -2,13 +2,14 @@
 
 Watchtower is a Linux system monitor for Wayland. Track CPU, memory, GPU, disk
 and network activity, then select a point on the graph to find out which app was
-busy at that moment. This guide covers the native app, version 0.0.1.
+busy at that moment. It opens on an overview of the whole PC. This guide covers the
+native app, version 0.0.1.
 
 ## Investigate a spike
 
-1. Choose a resource and a time range of 1, 5, 15 or 60 minutes. Blue shows total
-   usage. Orange or pink shows the selected app, or the busiest app if you haven't
-   selected one.
+1. Open **Activity**. Choose a resource and a time range of 1, 5, 15 or 60 minutes.
+   Blue shows total usage. Orange or pink shows the selected app, or the busiest app
+   if you haven't selected one.
 2. Click the spike. The list shows the recorded sample for that second, including
    processes that have since exited. Use the arrow keys to step through time with
    no row selected. Press Space to return to live data.
@@ -24,17 +25,23 @@ busy at that moment. This guide covers the native app, version 0.0.1.
 
 ## Manage the system
 
+- **Overview** shows the processor, memory, graphics card, busiest apps, network and
+  disks at a glance, with the PC's name, desktop and mainboard. Press a tile to open
+  the page about it.
 - **Control** in the inspector lets you suspend or resume a process and adjust its priority.
   **End task** requests a normal shutdown. **Force stop** in the context menu stops
   the task immediately and can lose unsaved work. Both actions ask for confirmation.
 - In the memory list, open **Compressed memory** or **Linux and drivers** to see what is
   in them, such as files in `/tmp`, which stay in memory until the PC restarts.
-- **Hardware** shows CPU threads, memory use, GPU engines, disk health and capacity,
-  and network connections. **Resource pressure** shows how often work had to wait
-  for CPU time, memory or disk access.
+- **Hardware** has a page for each device: how busy every CPU thread was in each of the
+  last 60 seconds, what fills the memory, what the graphics card is doing and who holds
+  its memory, every disk's speed, health and free space, and the open network
+  connections. Point at a colour in the memory picture to see whose it is.
+  **Resource pressure** shows how often work had to wait for CPU time, memory or disk
+  access.
 - **Services** lists system and user services. You can start or stop supported
   services. System changes may require authentication.
-- **Startup** controls which apps launch when you sign in. Changes are limited to
+- **Startup** controls which apps launch when you log in. Changes are limited to
   your own `~/.config/autostart` directory.
 
 ## Keys
@@ -44,7 +51,7 @@ busy at that moment. This guide covers the native app, version 0.0.1.
 | / or Ctrl+F | Search |
 | Ctrl+V, Ctrl+C, Ctrl+X | Paste into the search; copy or cut what is selected there |
 | Ctrl+Z, Ctrl+Shift+Z | Undo or redo typing in the search |
-| 1 to 5 | Select CPU, memory, GPU, disk or network |
+| 1 to 5 | Select CPU, memory, GPU, disk or network; on Overview, open its page |
 | Space | Pause, or go live |
 | G | Hide or show the graph |
 | Left, Right | Step through time; with a row picked, fold or unfold it |

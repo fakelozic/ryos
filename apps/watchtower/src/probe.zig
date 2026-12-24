@@ -21,7 +21,7 @@ pub fn main(init: std.process.Init) !void {
     const gpa = std.heap.c_allocator;
     const env: sys.Environ = .of(init.minimal.environ);
     const args = try init.minimal.args.toSlice(init.arena.allocator());
-    var s: read.Sampler = try .init(gpa, .{ .folders = try .fromEnv(init.arena.allocator(), env), .home = env.folder("HOME") orelse "/" });
+    var s: read.Sampler = try .init(gpa, .{ .folders = try .fromEnv(init.arena.allocator(), env), .home = env.folder("HOME") orelse "/", .desktop = try @import("facts.zig").desktop(env, init.arena.allocator()) });
     defer s.deinit();
     var out: read.Sample = .{ .arena = .init(gpa) };
     if (args.len == 2 and std.mem.eql(u8, args[1], "hardware")) return hardware(gpa, init.arena.allocator(), env, &s, &out);
@@ -43,6 +43,8 @@ pub fn main(init: std.process.Init) !void {
     }
     const c = out.machine;
     std.debug.print("{s} {d}/{d}; {d:.1} of {d:.0} GB {s} {d}, {d} of {d} slots; {s} {d:.0} GB; {s} {s}, {d:.0} GB free; {s} {s}\n", .{ c.cpu, c.cores, c.threads, c.memory, c.installed, c.memory_kind, c.memory_speed, c.slots_used, c.slots, c.gpu, c.vram, c.disk, c.disk_dev, c.free, c.net, c.link });
+    std.debug.print("{s} | {s} | {s} | {s} | {s}; most {d:.0} C {d:.1} GHz {d:.0} W; siblings {any}\n", .{ c.host, c.system, c.kernel, c.board, c.desktop, c.heat_most, c.clock_most, c.watts_most, c.siblings });
+    for (out.disks) |d| std.debug.print("{s} read {d:.2} wrote {d:.2}\n", .{ d.name, d.read, d.wrote });
     for (m.apps.items) |a| std.debug.print("{s:<24} {d:>3} {s:<8} {t} cpu {d:.2} mem {d:.3} gpu {d:.1} disk {d:.2} net {d:.4} threads {d:.0} swap {d:.2} fds {d}\n", .{ a.name, a.parts, a.user, a.state, a.v[0], a.v[1], a.v[2], a.v[3], a.v[4], a.v[7], a.extra.swap, a.extra.fds });
 }
 
@@ -105,7 +107,7 @@ fn hardware(gpa: std.mem.Allocator, a: std.mem.Allocator, env: sys.Environ, s: *
     w.startup = &folders;
     var old: detail.Look = .{ .arena = .init(gpa) };
     var new: detail.Look = .{ .arena = .init(gpa) };
-    for ([_]detail.Part{ .cpu, .mem, .gpu, .disk, .net, .services, .startup }) |part| {
+    for ([_]detail.Part{ .pc, .cpu, .mem, .gpu, .disk, .net, .services, .startup }) |part| {
         old.clear();
         for (0..2) |i| {
             const t = sys.monoNs();
@@ -125,8 +127,10 @@ fn hardware(gpa: std.mem.Allocator, a: std.mem.Allocator, env: sys.Environ, s: *
             else => {},
         };
         std.debug.print("  load {any} link {any} {any} dropped {any} errors {any} refused {any}\n", .{ h.load, h.link, h.link_most, h.dropped, h.errors, d.refused });
-        for (h.systems) |x| std.debug.print("  {s} {s} {d:.1} of {d:.1}\n", .{ x.at, x.kind, x.used, x.all });
-        for (h.drives) |x| std.debug.print("  {s} {s} {d:.0} GB {d:.0} C {any}\n", .{ x.name, x.model, x.size, x.heat, x.health });
+        for (h.systems) |x| std.debug.print("  {s} {s} {d:.1} of {d:.1} on {s}\n", .{ x.at, x.kind, x.used, x.all, x.drive });
+        for (h.drives) |x| std.debug.print("  {s} {s} {d:.0} GB {d:.0} of {d:.0} C {any} {s} busy {d:.0} latency {d:.2}\n", .{ x.name, x.model, x.size, x.heat, x.heat_most, x.health, x.scheduler, x.busy.each, x.latency });
+        for (h.held) |x| std.debug.print("  {d} holds {d:.3} GB\n", .{ x.pid, x.much });
+        if (part == .pc) std.debug.print("  {any} moved {any}\n", .{ d.about, h.moved });
         for (h.talks) |x| std.debug.print("  {d} {s} x{d} udp {}\n", .{ x.pid, x.remote, x.times, x.udp });
         for (d.services) |x| std.debug.print("  {s}{s} | {s} | {t}{s}\n", .{ if (x.mine) "~" else "", x.name, x.words, x.state, if (x.needed()) " needed" else "" });
         for (d.startup) |x| std.debug.print("  {s} {s} {s} {}\n", .{ x.file, x.name, x.icon, x.on });

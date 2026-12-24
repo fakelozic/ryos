@@ -81,6 +81,13 @@ pub const Pal = struct {
         }
         return p;
     }
+
+    /// Colours for the parts of a whole, side by side: the first one warm, four for what the apps and
+    /// Linux have, four quiet ones.
+    pub fn part(p: *const Pal, i: usize) Color {
+        const cool_ = if (p.light) [_]u24{ 0x2c41cf, 0x5468e6, 0x8391f0, 0x5b6480, 0x7c859c, 0x9aa2b6, 0xb5bccb } else [_]u24{ 0xa3b0ff, 0x7488ff, 0x4e61d8, 0xc3c7d6, 0x9297ab, 0x6f7489, 0x53586b };
+        return if (i == 0) p.hot else .hex(cool_[(i - 1) % cool_.len]);
+    }
 };
 
 pub const Side = enum { left, middle, right };
@@ -111,6 +118,35 @@ pub fn put(ui: *Ui, s: text.Style, w: []const u8, x: f32, mid: f32, side: Side, 
 pub fn wide(ui: *Ui, s: text.Style, w: []const u8) f32 {
     return text.measure(ui.fonts, s, w);
 }
+
+/// A number in big letters with its unit smaller beside it: "3.4 GB".
+pub const Big = struct {
+    number: []const u8,
+    unit: []const u8,
+    size: f32,
+    number_width: f32,
+    width: f32,
+
+    const gap = 4;
+
+    pub fn of(ui: *Ui, w: []const u8, size: f32) Big {
+        const n, const u = std.mem.cutScalar(u8, w, ' ') orelse .{ w, "" };
+        var b: Big = .{ .number = n, .unit = u, .size = size, .number_width = undefined, .width = undefined };
+        b.number_width = wide(ui, b.numbers(), n);
+        b.width = b.number_width + if (u.len > 0) wide(ui, b.units(), u) + gap else 0;
+        return b;
+    }
+    pub fn draw(b: *const Big, ui: *Ui, x: f32, mid: f32, ink: Color) void {
+        _ = put(ui, b.numbers(), b.number, x, mid, .left, null, ink);
+        if (b.unit.len > 0) _ = put(ui, b.units(), b.unit, x + b.number_width + gap, mid + b.size * 0.06, .left, null, ink);
+    }
+    fn numbers(b: *const Big) text.Style {
+        return .{ .face = Face.display.id(), .size = b.size, .spacing = -0.03 * b.size, .tabular = true };
+    }
+    fn units(b: *const Big) text.Style {
+        return style(.medium, b.size * 0.65);
+    }
+};
 
 /// Words over as many lines as they need, up to `most`; `mid` is the first line's middle. Gives
 /// back how many lines.

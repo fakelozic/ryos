@@ -106,6 +106,20 @@ pub const Units = struct {
         return out.items;
     }
 
+    /// How many run and have failed, the PC's and the session's together. Null when neither answers.
+    pub fn count(u: *Units, a: Allocator) error{OutOfMemory}!?struct { running: u32, failed: u32 } {
+        var all: std.ArrayList(Service) = .empty;
+        const pc = try loaded(a, u.system, false, &all);
+        const mine = try loaded(a, &u.session, true, &all);
+        if (!pc and !mine) return null;
+        var n: [2]u32 = .{ 0, 0 };
+        for (all.items) |s| {
+            n[0] += @intFromBool(s.state == .running);
+            n[1] += @intFromBool(s.state == .failed);
+        }
+        return .{ .running = n[0], .failed = n[1] };
+    }
+
     /// One that failed first, then what runs, then the rest.
     pub fn sort(all: []Service) void {
         std.mem.sort(Service, all, {}, struct {

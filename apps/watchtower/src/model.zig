@@ -64,6 +64,9 @@ pub const Fact = enum(u5) {
     vram,
     gpu_heat,
     watts,
+    /// Percent of what the card has for playing video, and for recording it.
+    decode,
+    encode,
     /// The processor's; only `keeper.zig` can read it.
     cpu_watts,
     /// Percent of the last ten seconds in which something waited for it.
@@ -71,7 +74,7 @@ pub const Fact = enum(u5) {
     stall_mem,
     stall_io,
 
-    pub const count = 17;
+    pub const count = 19;
 };
 pub const Facts = [Fact.count]f32;
 
@@ -155,11 +158,8 @@ pub const Item = struct {
     started: i64 = 0,
     state: State = .sleeping,
     nice: i8 = 0,
-    /// The desktop and the background work: they have to keep running.
-    sys: bool = false,
-    desktop: bool = false,
-    /// Only memory, with no process in it (`read.Kind.bare`).
-    bare: bool = false,
+    /// A process has its app's.
+    kind: read.Kind = .app,
     /// It is only a part of that one, by its id; 0 for all others.
     of: u64 = 0,
     /// It is another user's: some of it can't be read.
@@ -233,6 +233,7 @@ pub const Model = struct {
     /// Percent of each processor thread, `threads` of them for each second.
     cores: []u8 = &.{},
     threads: u32 = 0,
+    disks: std.ArrayList(Disk) = .empty,
     blocks: [keep / Block.seconds + 2]Block = @splat(.{}),
     /// The number of the newest second; the first is 1.
     now: u64 = 0,
@@ -245,6 +246,15 @@ pub const Model = struct {
     net_shares: bool = false,
 
     const Half = [Fact.count]f16;
+
+    /// What one disk moved each second, MB; NaN while it wasn't there.
+    const Disk = struct {
+        name: []const u8,
+        /// The last second it was there.
+        seen: u64,
+        /// Read and written; second `t` is at `t % keep`.
+        moved: *[keep][2]f16,
+    };
 
     pub fn init(gpa: std.mem.Allocator) error{OutOfMemory}!Model {
         const facts = try gpa.alloc(Half, keep);
@@ -266,6 +276,13 @@ pub const Model = struct {
         m.gpa.free(m.facts);
         m.gpa.free(m.walls);
         m.gpa.free(m.cores);
+        for (m.disks.items) |d| m.dropDisk(d);
+        m.disks.deinit(m.gpa);
+    }
+
+    fn dropDisk(m: *Model, d: Disk) void {
+        m.gpa.free(d.name);
+        m.gpa.destroy(d.moved);
     }
 
     fn drop(m: *Model, i: *Item) void {
@@ -312,6 +329,12 @@ pub const Model = struct {
         const row = m.cores[k * m.threads ..][0..m.threads];
         @memset(row, unknown);
         @memcpy(row[0..s.cores.len], s.cores);
+        for (m.disks.items) |*d| d.moved[k] = @splat(std.math.nan(f16));
+        for (s.disks) |x| {
+            const d = m.diskOf(x.name) orelse try m.addDisk(x.name);
+            d.moved[k] = .{ half(x.read), half(x.wrote) };
+            d.seen = m.now;
+        }
         m.machine = s.machine;
         m.pressure = s.pressure;
         m.gpu_shares = s.gpu_shares;
@@ -320,9 +343,9 @@ pub const Model = struct {
         const places = try m.gpa.alloc(Place, s.apps.len);
         defer m.gpa.free(places);
         for (s.apps, places) |a, *place| {
-            const i = m.ids.get(a.id) orelse try m.add(&m.apps, .{ .id = a.id, .name = a.name, .icon = a.icon, .sys = a.kind != .app, .desktop = a.kind == .desktop, .bare = a.kind.bare(), .of = a.of });
+            const i = m.ids.get(a.id) orelse try m.add(&m.apps, .{ .id = a.id, .name = a.name, .icon = a.icon, .kind = a.kind, .of = a.of });
             i.parts = a.parts;
-            i.state = if (i.bare) .sleeping else .stopped;
+            i.state = if (i.kind.bare()) .sleeping else .stopped;
             i.extra = .{};
             i.v = a.v;
             i.seen = m.now;
@@ -337,8 +360,7 @@ pub const Model = struct {
             i.app = app;
             i.state = p.state;
             i.nice = p.nice;
-            i.sys = app.sys;
-            i.desktop = app.desktop;
+            i.kind = app.kind;
             i.foreign = p.foreign;
             i.wrapper = p.wrapper;
             i.extra = p.extra;
@@ -368,6 +390,27 @@ pub const Model = struct {
         if (m.then != 0) m.lookAt(m.then);
     }
 
+    fn diskOf(m: *const Model, name: []const u8) ?*Disk {
+        for (m.disks.items) |*d| if (std.mem.eql(u8, d.name, name)) return d;
+        return null;
+    }
+    fn addDisk(m: *Model, name: []const u8) error{OutOfMemory}!*Disk {
+        try m.disks.ensureUnusedCapacity(m.gpa, 1);
+        const kept = try m.gpa.dupe(u8, name);
+        errdefer m.gpa.free(kept);
+        const room = try m.gpa.create([keep][2]f16);
+        room.* = @splat(@splat(std.math.nan(f16)));
+        const d = m.disks.addOneAssumeCapacity();
+        d.* = .{ .name = kept, .seen = m.now, .moved = room };
+        return d;
+    }
+    /// MB that disk `name` read and wrote in second `t`; NaN when that isn't known.
+    pub fn moved(m: *const Model, name: []const u8, t: u64) [2]f32 {
+        const d = m.diskOf(name) orelse return @splat(std.math.nan(f32));
+        if (t == 0 or t > m.now or t < m.oldest()) return @splat(std.math.nan(f32));
+        return .{ d.moved[t % keep][0], d.moved[t % keep][1] };
+    }
+
     /// Room for more processor threads; what is known of the others stays.
     fn widen(m: *Model, n: u32) error{OutOfMemory}!void {
         const new = try m.gpa.alloc(u8, keep * @as(usize, n));
@@ -383,6 +426,12 @@ pub const Model = struct {
         if (i >= m.threads or t < m.oldest() or t > m.now) return std.math.nan(f32);
         const v = m.cores[(t % keep) * m.threads + i];
         return if (v == unknown) std.math.nan(f32) else @floatFromInt(v);
+    }
+
+    /// The same of all of them; nothing when none is known.
+    pub fn coresAt(m: *const Model, t: u64) []const u8 {
+        if (t == 0 or t < m.oldest() or t > m.now) return &.{};
+        return m.cores[(t % keep) * m.threads ..][0..m.threads];
     }
 
     /// Now `i` is `k`. What it was until now is kept, for whoever looks back.
@@ -587,6 +636,10 @@ pub const Model = struct {
                 } else n += 1;
             }
         }
+        var n: usize = 0;
+        while (n < m.disks.items.len) if (m.disks.items[n].seen < m.now -| keep) m.dropDisk(m.disks.swapRemove(n)) else {
+            n += 1;
+        };
         tidy(&m.byNo, std.hash_map.AutoContext(u32){});
         tidy(&m.ids, std.hash_map.AutoContext(u64){});
     }
@@ -848,4 +901,35 @@ test "whoever looks back sees what everybody was called and did then" {
     try testing.expectEqual(Item.most_past, p.past.items.len);
     m.lookAt(m.now - 3);
     try testing.expectEqualStrings("now 96", p.cmd);
+}
+
+test "what each disk moved comes back, also of one that was pulled out" {
+    var m: Model = try .init(testing.allocator);
+    defer m.deinit();
+    var s: read.Sample = .{ .arena = .init(testing.allocator) };
+    defer s.arena.deinit();
+    var both = [_]read.Moved{ .{ .name = "disk0", .read = 1, .wrote = 2 }, .{ .name = "stick", .read = 30, .wrote = 40 } };
+    var cores = [_]u8{ 10, 90 };
+    s.cores = &cores;
+    s.disks = &both;
+    try m.take(&s);
+    s.disks = both[0..1];
+    both[0].read = 5;
+    cores[1] = 20;
+    try m.take(&s);
+    try testing.expectEqual([2]f32{ 1, 2 }, m.moved("disk0", 1));
+    try testing.expectEqual([2]f32{ 5, 2 }, m.moved("disk0", 2));
+    try testing.expectEqual([2]f32{ 30, 40 }, m.moved("stick", 1));
+    try testing.expect(std.math.isNan(m.moved("stick", 2)[0]));
+    for ([_]u64{ 0, 3 }) |t| {
+        try testing.expect(std.math.isNan(m.moved("disk0", t)[1]));
+        try testing.expectEqual(0, m.coresAt(t).len);
+    }
+    try testing.expect(std.math.isNan(m.moved("never seen", 1)[0]));
+    try testing.expectEqualSlices(u8, &.{ 10, 90 }, m.coresAt(1));
+    try testing.expectEqualSlices(u8, &.{ 10, 20 }, m.coresAt(2));
+    // After an hour nothing is left of the stick.
+    for (0..keep + Block.seconds) |_| try m.take(&s);
+    try testing.expectEqual(1, m.disks.items.len);
+    try testing.expectEqual([2]f32{ 5, 2 }, m.moved("disk0", m.now));
 }

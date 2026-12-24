@@ -23,6 +23,8 @@ pub const Part = enum {
     linux,
     control,
     // of the whole PC: `board.zig`, `units.zig` and `autostart.zig`
+    /// A little of everything: the page "Overview".
+    pc,
     cpu,
     mem,
     gpu,
@@ -38,7 +40,7 @@ pub const Part = enum {
     /// What it shows takes two looks: the second comes sooner.
     fn hasty(p: Part) bool {
         return switch (p) {
-            .threads, .cpu, .mem, .disk, .net => true,
+            .threads, .pc, .cpu, .mem, .disk, .net => true,
             else => false,
         };
     }
@@ -103,6 +105,15 @@ pub const Detail = struct {
     startup: []autostart.Entry = &.{},
     /// Milliseconds the PC took to start, or 0.
     boot: u64 = 0,
+    about: About = .{},
+};
+
+/// How many of the PC's and the session's services run and have failed, and how many apps open by
+/// themselves; null for what nobody told.
+pub const About = struct {
+    running: ?u32 = null,
+    failed: ?u32 = null,
+    at_login: ?u32 = null,
 };
 
 pub const Thread = struct {
@@ -1006,11 +1017,10 @@ pub const Worker = struct {
         var other: sys.fd_t = -1;
         defer if (other >= 0) sys.close(other);
         var tools: Tools = undefined;
-        tools.board = .init(w.gpa, w.env, w.roots);
+        tools = .{ .board = .init(w.gpa, w.env, w.roots), .units = undefined, .startup = w.startup };
         tools.board.system.stop = &w.stop;
         tools.units = .init(w.gpa, w.env, &tools.board.system);
         tools.units.session.stop = &w.stop;
-        tools.startup = w.startup;
         defer tools.board.deinit();
         defer tools.units.deinit();
         while (true) {
@@ -1077,10 +1087,32 @@ const Tools = struct {
     board: board.Board,
     units: units.Units,
     startup: ?*const autostart.Folders,
+    /// It takes a while to find out, and seldom changes: asked for only now and then.
+    about: About = .{},
+    about_at: ?u64 = null,
+
+    const about_lasts = 20 * std.time.ns_per_s;
 
     fn read(t: *Tools, a: Allocator, pids: []const u32, part: Part, other: ?Other) error{OutOfMemory}!Detail {
         var d: Detail = .{ .part = part, .at = sys.monoNs() };
         switch (part) {
+            .pc => {
+                d.hard = try t.board.glance(a);
+                d.boot = t.units.bootTime();
+                if (t.about_at == null or d.at -| t.about_at.? > about_lasts) {
+                    t.about_at = d.at;
+                    t.about = .{};
+                    if (try t.units.count(a)) |n| {
+                        t.about.running = n.running;
+                        t.about.failed = n.failed;
+                    }
+                    if (t.startup) |f| {
+                        t.about.at_login = 0;
+                        for (try f.list(a)) |e| t.about.at_login.? += @intFromBool(e.on);
+                    }
+                }
+                d.about = t.about;
+            },
             .cpu => d.hard = try t.board.cpu(a),
             .mem => d.hard = try t.board.memory(a),
             .gpu => d.hard = try t.board.graphics(a),

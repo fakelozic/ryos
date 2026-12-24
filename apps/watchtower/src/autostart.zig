@@ -1,4 +1,4 @@
-//! The apps that open when the person signs in, from the .desktop files in the autostart folders,
+//! The apps that open when the person logs in, from the .desktop files in the autostart folders,
 //! and the switch for each. Only the person's own folder is ever written to.
 
 const std = @import("std");
