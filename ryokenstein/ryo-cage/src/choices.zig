@@ -8,7 +8,7 @@ const std = @import("std");
 const zui = @import("zui");
 const Allocator = std.mem.Allocator;
 const Style = @import("style.zig").Style;
-const walls = @import("walls.zig");
+const walls = @import("walls");
 const Wish = @import("wallpaper.zig").Wish;
 const Folder = @import("wallpaper.zig").Folder;
 

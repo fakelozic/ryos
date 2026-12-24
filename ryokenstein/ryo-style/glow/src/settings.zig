@@ -9,7 +9,7 @@ const clock = @import("clock.zig");
 const net = @import("net.zig");
 const state = @import("settings/state.zig");
 const pages = @import("settings/pages.zig");
-const apps_mod = @import("apps.zig");
+const apps_mod = @import("apps");
 const book = @import("settings/book.zig");
 const view = @import("settings/view.zig");
 const hands = @import("settings/hands.zig");
@@ -20,7 +20,7 @@ const pictures = @import("settings/pictures.zig");
 const Screen = @import("settings/screens.zig").Screen;
 const Talk = @import("settings/talk.zig").Talk;
 const one_mod = @import("settings/one.zig");
-const Icons = @import("icons.zig").Icons;
+const Icons = @import("pictures").icons.Icons;
 const sound = @import("sound");
 const Settings = state.Settings;
 
@@ -668,7 +668,6 @@ test {
     _ = @import("settings/bus.zig");
     _ = @import("settings/talk.zig");
     _ = @import("settings/screens.zig");
-    _ = @import("settings/walls.zig");
     _ = @import("settings/scenes.zig");
     _ = @import("settings/tests.zig");
 }

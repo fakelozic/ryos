@@ -590,10 +590,8 @@ test {
     _ = @import("arrange.zig");
     _ = @import("shortcuts.zig");
     _ = @import("style.zig");
-    _ = @import("walls.zig");
     _ = @import("wallpaper.zig");
     _ = @import("face.zig");
-    _ = @import("png.zig");
     _ = @import("choices.zig");
     _ = @import("places.zig");
     _ = @import("file.zig");

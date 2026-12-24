@@ -7,7 +7,7 @@ cache=$(realpath "${CACHE:-.zig-cache}")
 base=out/x11mut$$
 trap 'rm -rf "$base"' EXIT
 for half in 0 1; do
-  mkdir -p "$base/$half"; cp -r src protocols build.zig build.zig.zon "$base/$half/"; ln -s "$PWD/zig-pkg" "$base/$half/zig-pkg"
+  mkdir -p "$base/$half"; cp -r src protocols build.zig build.zig.zon "$base/$half/"; ln -s "$PWD/zig-pkg" "$PWD/parts" "$base/$half/"
 done
 test() { (cd "$d" && timeout 60 zig build test --cache-dir "$cache" -j2 -Dtest-filter=x11 -Dtest-filter=X11 >log 2>&1); }
 d=$base/0

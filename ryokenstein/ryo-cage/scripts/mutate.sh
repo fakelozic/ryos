@@ -13,7 +13,7 @@ while IFS='~' read -r file from to; do
   # Those need a real card.
   [ "$file" = "=" ] && { [ -n "${CARD:-}" ] && continue || break; }
   case "= $file $from" in *"${1:-}"*) ;; *) continue ;; esac
-  i=$((i+1)); (d=out/mut$$-$i; rm -rf $d; mkdir -p $d; cp -r out/mutbase$$/. $d/; ln -s "$PWD/zig-pkg" $d/zig-pkg
+  i=$((i+1)); (d=out/mut$$-$i; rm -rf $d; mkdir -p $d; cp -r out/mutbase$$/. $d/; ln -s "$PWD/zig-pkg" "$PWD/parts" $d/
   python3 - "$d/src/$file" "$from" "$to" <<'P'
 import sys
 s=open(sys.argv[1]).read(); assert s.count(sys.argv[2].replace('\\n','\n'))>=1, sys.argv[2]

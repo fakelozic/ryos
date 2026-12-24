@@ -16,6 +16,10 @@ const Part = struct {
 /// Whoever is used comes before.
 const parts = [_]Part{
     .{ .name = "line", .program = false },
+    .{ .name = "apps", .program = false },
+    .{ .name = "pictures", .program = false },
+    .{ .name = "walls", .program = false },
+    .{ .name = "markup", .program = false },
     .{ .name = "sound", .uses = &.{"line"} },
     .{ .name = "start", .uses = &.{"line"} },
     .{ .name = "ask", .uses = &.{ "line", "start" } },

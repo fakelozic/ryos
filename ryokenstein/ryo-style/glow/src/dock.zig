@@ -10,7 +10,7 @@ const look = @import("look.zig");
 const hold = @import("hold.zig");
 const bar_mod = @import("bar.zig");
 const app_mod = @import("app.zig");
-const Icons = @import("icons.zig").Icons;
+const Icons = @import("pictures").icons.Icons;
 
 const App = app_mod.App;
 const Ui = zui.Ui;

@@ -9,10 +9,11 @@ const std = @import("std");
 const zui = @import("zui");
 const kit = @import("kit.zig");
 const words_mod = @import("notify_words.zig");
+const markup = @import("markup");
 const file = @import("clip_file.zig");
 const work_mod = @import("clip_work.zig");
 const line_mod = @import("clip_line.zig");
-const newId = @import("notify_pictures.zig").newId;
+const newId = @import("pictures").named.newId;
 const App = @import("app.zig").App;
 const Window = @import("desk.zig").Window;
 const Work = work_mod.Work;
@@ -50,7 +51,7 @@ pub const Item = struct {
     /// It is in the list. One that isn't is only on the clipboard.
     listed: bool = false,
 
-    seen: words_mod.Words = .{},
+    seen: markup.Words = .{},
     lay: words_mod.Lay = .{},
     /// The preview, while the list is open.
     preview: struct { state: enum { none, coming, there, broken } = .none, w: u32 = 0, h: u32 = 0, pixels: []const u32 = &.{}, id: u64 = 0 } = .{},

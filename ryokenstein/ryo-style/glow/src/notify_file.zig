@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const zui = @import("zui");
-const words_mod = @import("notify_words.zig");
+const words_mod = @import("markup");
 const notify = @import("notify.zig");
 const tray = @import("tray.zig");
 const App = @import("app.zig").App;

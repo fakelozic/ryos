@@ -10,7 +10,7 @@ variant() {
   d=out/faults/$1
   mkdir -p "$d"
   cp -r src scripts protocols build.zig build.zig.zon "$d"
-  ln -s ../../../zig-pkg "$d/zig-pkg"
+  ln -s ../../../zig-pkg ../../../parts "$d/"
   /usr/bin/python3 - "$d/src/$2" "$3" "$4" <<'P'
 import sys
 path, old, new = sys.argv[1:]

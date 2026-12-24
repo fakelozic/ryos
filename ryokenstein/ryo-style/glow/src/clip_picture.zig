@@ -4,7 +4,7 @@
 
 const std = @import("std");
 const zui = @import("zui");
-const png = @import("png.zig");
+const png = @import("pictures").png;
 const file = @import("clip_file.zig");
 const load = zui.os.load;
 const Allocator = std.mem.Allocator;

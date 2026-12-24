@@ -13,7 +13,7 @@ const app_mod = @import("app.zig");
 const fonts_mod = @import("fonts.zig");
 const outside = @import("outside.zig");
 const sheet_mod = @import("sheet.zig");
-const Icons = @import("icons.zig").Icons;
+const Icons = @import("pictures").icons.Icons;
 const gpu = @import("gpu.zig");
 const Stats = @import("stats.zig").Stats;
 const Admin = @import("admin.zig").Admin;
@@ -571,7 +571,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     _ = try loop.add(loud.fd, POLL.IN);
     if (end) |fd| m.slots.end = try loop.add(fd, POLL.IN);
     // Not again when only the panel had to be started anew.
-    if (std.mem.eql(u8, env.get("RYO_JUST_BEGAN") orelse "", "1")) _ = @import("apps.zig").begin(gpa, env, &app);
+    if (std.mem.eql(u8, env.get("RYO_JUST_BEGAN") orelse "", "1")) _ = @import("apps").begin(gpa, env, &app);
     if (app.store.fd >= 0) m.slots.store = try loop.add(app.store.fd, POLL.IN);
     if (app.apps.fd >= 0) m.slots.apps = try loop.add(app.apps.fd, POLL.IN);
     if (icons) |*i| m.slots.icons = try loop.add(i.fd(), POLL.IN);
@@ -592,8 +592,6 @@ test {
     _ = @import("fonts.zig");
     _ = outside;
     _ = @import("notify_words.zig");
-    _ = @import("notify_pictures.zig");
-    _ = @import("notify_who.zig");
     _ = @import("notify_file.zig");
     _ = @import("notify_portal.zig");
     _ = @import("looks_portal.zig");
@@ -606,7 +604,6 @@ test {
     _ = @import("clip_work.zig");
     _ = @import("clip_view.zig");
     _ = @import("shot.zig");
-    _ = @import("shot_png.zig");
     _ = @import("shot_view.zig");
     _ = @import("tray_menu.zig");
     _ = @import("tray.zig");
@@ -616,10 +613,6 @@ test {
     _ = @import("look.zig");
     _ = @import("prefs.zig");
     _ = @import("desk.zig");
-    _ = @import("apps.zig");
-    _ = @import("icons.zig");
-    _ = @import("png.zig");
-    _ = @import("icon_theme.zig");
     _ = @import("clock.zig");
     _ = @import("memory.zig");
     _ = @import("stats.zig");

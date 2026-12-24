@@ -6,6 +6,7 @@ const std = @import("std");
 const zui = @import("zui");
 const look = @import("look.zig");
 const words_mod = @import("notify_words.zig");
+const markup = @import("markup");
 const file = @import("notify_file.zig");
 const app_mod = @import("app.zig");
 const App = app_mod.App;
@@ -49,8 +50,8 @@ pub const Note = struct {
     /// The app's own picture. `foreign`: only a name or a file the sender told us.
     icon: []const u8 = "",
     foreign: bool = false,
-    title: words_mod.Words = .{},
-    body: words_mod.Words = .{},
+    title: markup.Words = .{},
+    body: markup.Words = .{},
     /// What it is about: a face, a cover. Either the picture itself, or the name of a file.
     picture: ?Image = null,
     picture_file: []const u8 = "",

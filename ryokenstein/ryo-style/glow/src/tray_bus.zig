@@ -4,9 +4,9 @@
 
 const std = @import("std");
 const zui = @import("zui");
-const words = @import("notify_words.zig");
-const pictures = @import("notify_pictures.zig");
-const who = @import("notify_who.zig");
+const words = @import("markup");
+const pictures = @import("pictures").named;
+const who = @import("apps").who;
 const tray = @import("tray.zig");
 const tray_menu = @import("tray_menu.zig");
 const file = @import("notify_file.zig");

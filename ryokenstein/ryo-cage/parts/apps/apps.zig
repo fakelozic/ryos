@@ -5,7 +5,11 @@ const zui = @import("zui");
 const sys = zui.os.sys;
 const spawn = zui.os.spawn;
 const linux = std.os.linux;
-const read = @import("icon_theme.zig").readAlloc;
+pub const who = @import("who.zig");
+
+fn read(a: std.mem.Allocator, path: [*:0]const u8, most: usize) ?[]u8 {
+    return zui.os.private_file.readAlloc(a, path, most, null) catch null;
+}
 
 pub const App = struct {
     /// The .desktop file's name without its ending: "org.kde.dolphin".
@@ -385,6 +389,10 @@ pub fn runWith(env: sys.Environ, argv: []const [*:0]const u8, in: []const u8, to
 }
 
 const testing = std.testing;
+
+test {
+    _ = who;
+}
 
 test "an app starts in its folder, away from us" {
     const dirs = zui.os.private_file.testing_dir;

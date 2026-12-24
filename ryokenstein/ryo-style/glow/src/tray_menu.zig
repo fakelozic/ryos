@@ -3,8 +3,8 @@
 
 const std = @import("std");
 const zui = @import("zui");
-const words = @import("notify_words.zig");
-const pictures = @import("notify_pictures.zig");
+const words = @import("markup");
+const pictures = @import("pictures").named;
 const wire = zui.dbus.wire;
 const eql = std.mem.eql;
 const Image = zui.draw.canvas.Image;

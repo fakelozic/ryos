@@ -10,8 +10,8 @@ const Track = zui.motion.Track;
 const Allocator = std.mem.Allocator;
 const Plate = @import("objects.zig").Plate;
 const Card = @import("card.zig").Card;
-const walls = @import("walls.zig");
-const png = @import("png.zig");
+const walls = @import("walls");
+const png = @import("pictures").png;
 
 /// Which one.
 pub const Wish = struct {

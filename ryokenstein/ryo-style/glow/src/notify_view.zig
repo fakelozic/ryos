@@ -6,6 +6,7 @@ const kit = @import("kit.zig");
 const look = @import("look.zig");
 const clock = @import("clock.zig");
 const words_mod = @import("notify_words.zig");
+const markup = @import("markup");
 const notify = @import("notify.zig");
 const launcher = @import("launcher.zig");
 const view_mod = @import("view.zig");
@@ -13,7 +14,7 @@ const app_mod = @import("app.zig");
 const App = app_mod.App;
 const Note = notify.Note;
 const Deck = notify.Deck;
-const Words = words_mod.Words;
+const Words = markup.Words;
 const Lay = words_mod.Lay;
 const Ui = zui.Ui;
 const Rect = zui.draw.Rect;
@@ -63,7 +64,7 @@ fn write(ui: *Ui, app: *App, w: *const Words, l: *const Lay, x: f32, y: f32, wid
             cut = last and full > room;
             var ink = color;
             const link: ?[]const u8 = if (p.look.link > 0 and p.look.link <= w.links.len) w.links[p.look.link - 1] else null;
-            if (link != null and words_mod.opens(link.?)) {
+            if (link != null and markup.opens(link.?)) {
                 ink = app.pal.cool;
                 const r: Rect = .{ .x = at, .y = mid - line / 2, .w = @min(full, room), .h = line };
                 const h = kit.pressN(ui, "link", key *% 64 +% p.from, kit.seen(app, r));
@@ -83,7 +84,7 @@ fn write(ui: *Ui, app: *App, w: *const Words, l: *const Lay, x: f32, y: f32, wid
 /// Opens what a link leads to, with the app that is there for it.
 fn follow(app: *App, link: []const u8) void {
     var b: [2100]u8 = undefined;
-    if (link.len >= b.len or !words_mod.opens(link)) return;
+    if (link.len >= b.len or !markup.opens(link)) return;
     @memcpy(b[0..link.len], link);
     b[link.len] = 0;
     app.close();

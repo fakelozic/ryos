@@ -3,8 +3,8 @@
 
 const std = @import("std");
 const zui = @import("zui");
-const png = @import("../png.zig");
-const walls = @import("walls.zig");
+const png = @import("pictures").png;
+const walls = @import("walls");
 const Name = @import("../app.zig").Name;
 const sys = zui.os.sys;
 const linux = std.os.linux;

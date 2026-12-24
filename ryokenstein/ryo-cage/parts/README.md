@@ -13,6 +13,10 @@ and asks the parts. Another shell can take its place and ask the same parts.
 | [`line`](line) | How a part and whoever asks it talk. | none: the others are built with it |
 | [`start`](start) | Starts the parts when they are asked for, and again when they break. | `ryo-start` |
 | [`ask`](ask) | Talks with a part by hand, to look into it. | `ryo-ask` |
+| [`apps`](apps) | Which apps are installed, how one is started, and which one a process is. | none |
+| [`pictures`](pictures) | Finding, reading and writing pictures, without showing them. | none |
+| [`walls`](walls) | The wallpapers that are ours, painted. | none |
+| [`markup`](markup) | The words apps send: read with their marks, or made plain. | none |
 | [`sound`](sound) | How loud everything is, through which device, and what is playing. | `ryo-sound` |
 
 ## How they fit together

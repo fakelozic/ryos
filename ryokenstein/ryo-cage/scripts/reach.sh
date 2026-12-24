@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")/.."
 rm -rf out/reach && mkdir -p out/reach
 cp -r src protocols build.zig build.zig.zon out/reach/
-ln -s "$PWD/zig-pkg" out/reach/zig-pkg
+ln -s "$PWD/zig-pkg" "$PWD/parts" out/reach/
 cd out/reach
 sed -i 's|^        inline for (.{$|        std.debug.print("REQ {s}.{s}\\n", .{ r.interface.name, r.info.name });\n&|' src/client.zig
 sed -i 's|^    reason_len = reason.len;|    std.debug.print("WHY {s}\\n", .{reason});\n&|' src/tests.zig

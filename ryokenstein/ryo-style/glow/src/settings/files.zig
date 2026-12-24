@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const zui = @import("zui");
-const apps_mod = @import("../apps.zig");
+const apps_mod = @import("apps");
 const Name = @import("../app.zig").Name;
 const Apps = apps_mod.Apps;
 const sys = zui.os.sys;

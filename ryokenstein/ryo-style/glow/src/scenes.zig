@@ -12,10 +12,10 @@ const fault = @import("fault.zig");
 const app_mod = @import("app.zig");
 const fonts_mod = @import("fonts.zig");
 const memory = @import("memory.zig");
-const Icons = @import("icons.zig").Icons;
-const Known = @import("apps.zig").App;
+const Icons = @import("pictures").icons.Icons;
+const Known = @import("apps").App;
 const Note = @import("notify.zig").Note;
-const words_mod = @import("notify_words.zig");
+const words_mod = @import("markup");
 const tray_mod = @import("tray.zig");
 const tray_menu = @import("tray_menu.zig");
 const clip_tests = @import("clip_tests.zig");
@@ -469,7 +469,7 @@ pub fn say(p: *Play, s: Said) !u32 {
         const px = app.pixels(36);
         const pixels = try a.alloc(u32, px * px);
         for (pixels, 0..) |*q, i| q.* = 0xff000000 | @as(u32, @intCast(i % px * 255 / px)) << 16 | @as(u32, @intCast(i / px * 255 / px));
-        n.picture = .{ .pixels = pixels, .width = px, .height = px, .id = @import("notify_pictures.zig").newId() };
+        n.picture = .{ .pixels = pixels, .width = px, .height = px, .id = @import("pictures").named.newId() };
     }
     const id = n.id;
     app.notes.take(app, n);
@@ -909,7 +909,7 @@ fn shot(p: *Play, w: u32, h: u32, other: u32) !void {
     app.clip.made(app, app.clip.turn, try clip_tests.thing(p.gpa, .picture, bytes, .{ .kind = .preview, .bytes = seen.preview.? }));
     for (app.clip.items.items) |i| if (i.facts.what == .picture and i.preview.state == .none) {
         const size = [2]u32{ app.pixels(clip_picture.wide), app.pixels(clip_picture.high) };
-        i.preview = .{ .state = .there, .w = size[0], .h = size[1], .pixels = clip_picture.drawn(p.gpa, seen.preview.?, size[0], size[1]).?, .id = @import("notify_pictures.zig").newId() };
+        i.preview = .{ .state = .there, .w = size[0], .h = size[1], .pixels = clip_picture.drawn(p.gpa, seen.preview.?, size[0], size[1]).?, .id = @import("pictures").named.newId() };
     };
 }
 fn clip(p: *Play) !void {

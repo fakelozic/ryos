@@ -7,7 +7,7 @@ const kit = @import("kit.zig");
 const look = @import("look.zig");
 const hold = @import("hold.zig");
 const app_mod = @import("app.zig");
-const apps_mod = @import("apps.zig");
+const apps_mod = @import("apps");
 
 const App = app_mod.App;
 const Ui = zui.Ui;
