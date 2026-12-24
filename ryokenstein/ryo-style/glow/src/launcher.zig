@@ -128,16 +128,10 @@ pub const Launcher = struct {
 
     /// Something was typed, or the apps are others now.
     pub fn search(l: *Launcher, app: *App) void {
-        l.found.clearRetainingCapacity();
-        const words = std.mem.trim(u8, l.field.text(), " ");
-        for (0..4) |rank| for (app.apps.all[0..app.apps.shown], 0..) |*a, i| {
-            if (words.len == 0) {
-                if (rank == 0) l.found.append(app.gpa, @intCast(i)) catch {};
-            } else if (fits(a, words) == rank) l.found.append(app.gpa, @intCast(i)) catch {};
-        };
+        rank(app.gpa, app.apps.all[0..app.apps.shown], l.field.text(), &l.found);
         l.power = false;
         l.way = null;
-        l.pick = if (words.len > 0 and l.found.items.len > 0) 0 else null;
+        l.pick = if (l.searching() and l.found.items.len > 0) 0 else null;
         l.to = 0;
         l.slide.jump(0) catch {};
         l.still = true;
@@ -263,20 +257,30 @@ fn shelfHigh(app: *const App) f32 {
     return label + Lay.large(app).rows(n);
 }
 
-/// 0: the name starts so. 1: a word in it does. 2: it is in there. 3: a word starts so that isn't shown.
-/// 9: no.
-fn fits(a: *const apps_mod.App, words: []const u8) usize {
-    if (std.ascii.startsWithIgnoreCase(a.name, words)) return 0;
-    if (starts(a.name, words)) return 1;
-    if (std.ascii.findIgnoreCase(a.name, words) != null) return 2;
-    return if (starts(a.also, words)) 3 else 9;
-}
-fn starts(text: []const u8, words: []const u8) bool {
-    var i: usize = 0;
-    while (std.ascii.findIgnoreCasePos(text, i, words)) |at| : (i = at + 1) {
-        if (at == 0 or std.mem.findScalar(u8, " -;", text[at - 1]) != null) return true;
+/// Which apps fit what was typed, the best first; all of them, by name, when nothing was. Typing mistakes count
+/// only when nothing fits without them.
+fn rank(gpa: std.mem.Allocator, apps: []const apps_mod.App, typed: []const u8, out: *std.ArrayList(u16)) void {
+    const Hit = struct { score: u32, at: u16 };
+    const q: zui.find.Question = .init(typed);
+    // Only signs: no name has them, and nothing was left out by saying so.
+    if (q.empty() and std.mem.trim(u8, typed, " ").len > 0) return out.clearRetainingCapacity();
+    var hits: std.ArrayList(Hit) = .empty;
+    defer hits.deinit(gpa);
+    for ([_]bool{ false, true }) |slips| {
+        for (apps, 0..) |*a, i| {
+            const score = q.score(&.{ a.name, a.also }, .{ .slips = slips, .shorter = false });
+            if (score > 0) hits.append(gpa, .{ .score = score, .at = @intCast(i) }) catch {};
+        }
+        if (hits.items.len > 0) break;
     }
-    return false;
+    // Those as good as each other stay in the order of their names.
+    std.mem.sort(Hit, hits.items, {}, struct {
+        fn less(_: void, x: Hit, y: Hit) bool {
+            return x.score > y.score;
+        }
+    }.less);
+    out.clearRetainingCapacity();
+    for (hits.items) |h| out.append(gpa, h.at) catch {};
 }
 
 pub fn sizeOf(app: *const App) [2]f32 {
@@ -590,10 +594,15 @@ fn place(ui: *Ui, face: zui.text.Style, f: *zui.Field, x: f32, select: bool) voi
     }
 }
 
-test "names are found from their start, then by a word in them, then anywhere, then by other words" {
+test "apps are found by their name, by other words in any order, and with a typing mistake" {
     const t = std.testing;
-    var a: apps_mod.App = .{ .id = "", .name = "Text Editor", .also = "folio write;clean code", .icon = "", .file = "", .exec = "", .in = "", .class = "", .terminal = false, .flatpak = false };
-    for ([_]struct { []const u8, usize }{ .{ "te", 0 }, .{ "ed", 1 }, .{ "it", 2 }, .{ "WRI", 3 }, .{ "code", 3 }, .{ "ode", 9 }, .{ "x y", 9 } }) |c| try t.expectEqual(c[1], fits(&a, c[0]));
-    a.name = "Freed Editor";
-    try t.expectEqual(1, fits(&a, "ed"));
+    var apps: [3]apps_mod.App = undefined;
+    for (&apps, [_][2][]const u8{ .{ "Firefox", "firefox Web Browser web;internet;" }, .{ "Freed Editor", "freed" }, .{ "Text Editor", "folio write;clean code" } }) |*a, x|
+        a.* = .{ .id = "", .name = x[0], .also = x[1], .icon = "", .file = "", .exec = "", .in = "", .class = "", .terminal = false, .flatpak = false };
+    var out: std.ArrayList(u16) = .empty;
+    defer out.deinit(t.allocator);
+    for ([_]struct { []const u8, []const u16 }{ .{ "", &.{ 0, 1, 2 } }, .{ "te", &.{2} }, .{ "ed", &.{ 1, 2 } }, .{ "WRI", &.{2} }, .{ "editor text", &.{2} }, .{ "frefox", &.{0} }, .{ "zzqq", &.{} }, .{ "!!", &.{} }, .{ "  ", &.{ 0, 1, 2 } } }) |c| {
+        rank(t.allocator, &apps, c[0], &out);
+        try t.expectEqualSlices(u16, c[1], out.items);
+    }
 }

@@ -1,5 +1,6 @@
 //! The search: every row of every page by its name, by the words it is also known by, by what can be chosen
-//! in it, and by its page. A small mistake in a word is forgiven, but only when nothing else is found.
+//! in it, and by its page. Only when nothing else is found, a small mistake in a word is
+//! forgiven, and after that a word that fits nowhere, as long as at least half of them do.
 
 const std = @import("std");
 const pages = @import("pages.zig");
@@ -30,13 +31,13 @@ pub fn find(s: *Settings, a: Allocator, typed: []const u8) ![]const Hit {
         while (it.next()) |w| try terms.append(a, w);
     }
     var hits: std.ArrayList(Hit) = .empty;
-    for ([_]bool{ false, true }) |loose| {
+    for (std.enums.values(How)) |how| {
         for (std.enums.values(pages.Page)) |page| {
             if (!pages.there(s, page)) continue;
             const groups = try pages.of(s, a, page);
             for (groups) |g| for (g.rows, 0..) |r, i| {
                 if (r.kind == .head or r.kind == .note or r.label.len == 0) continue;
-                const rank = try score(a, page, &r, query, terms.items, loose) orelse continue;
+                const rank = try score(a, page, &r, query, terms.items, how) orelse continue;
                 try hits.append(a, .{ .page = page, .row = r, .rank = rank, .owner = if (r.off or r.gone) ownerOf(groups, g.rows, i) else null });
             };
         }
@@ -64,7 +65,9 @@ fn ownerOf(groups: []const pages.Group, rows: []const Row, at: usize) @FieldType
     return null;
 }
 
-fn score(a: Allocator, page: pages.Page, r: *const Row, query: []const u8, terms: []const []const u8, loose: bool) !?i32 {
+const How = enum { exact, mistakes, most };
+
+fn score(a: Allocator, page: pages.Page, r: *const Row, query: []const u8, terms: []const []const u8, how: How) !?i32 {
     const label = try clean(a, r.alone());
     var more: std.ArrayList(u8) = .empty;
     try more.print(a, "{s} {s} {s} ", .{ r.words, r.help, pages.title(page) });
@@ -85,14 +88,19 @@ fn score(a: Allocator, page: pages.Page, r: *const Row, query: []const u8, terms
     };
     var rank: i32 = if (std.mem.eql(u8, label, query)) 90 else 0;
     if (r.kind == .jump) rank -= 1;
+    var missed: usize = 0;
     for (terms) |w| {
         const has = struct {
             fn has(x: []const u8, y: []const u8) bool {
                 return std.mem.find(u8, x, y) != null;
             }
         }.has;
-        rank += if (std.mem.startsWith(u8, label, w)) 12 else if (has(label, w)) 8 else if (has(tags, w)) 5 else if (has(joined[0..n], w)) 3 else if (loose and anyNear(all, w)) 1 else return null;
+        rank += if (std.mem.startsWith(u8, label, w)) 12 else if (has(label, w)) 8 else if (has(tags, w)) 5 else if (has(joined[0..n], w)) 3 else if (how != .exact and anyNear(all, w)) 1 else if (how == .most) miss: {
+            missed += 1;
+            break :miss 0;
+        } else return null;
     }
+    if (missed * 2 > terms.len) return null;
     return rank;
 }
 

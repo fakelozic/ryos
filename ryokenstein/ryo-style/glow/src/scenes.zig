@@ -1397,13 +1397,14 @@ test "the launcher: finding, keys, and closing one thing at a time" {
     try launcher(p);
     const l = &q.app.launcher;
     try t.expectEqual(26, l.found.items.len);
-    // Names that begin so come first, then words that do, then the rest.
+    // Names that begin so come first, then words in them that do.
     try p.type_("st");
     try t.expectEqualStrings("steam", q.app.apps.all[l.found.items[0]].id);
     try t.expectEqualStrings("com.obsproject.Studio", q.app.apps.all[l.found.items[1]].id);
     try t.expectEqual(5, l.found.items.len);
-    // Last what is only found by other words.
-    try t.expectEqualStrings("folio", q.app.apps.all[l.found.items[4]].id);
+    // Then those that begin so by another word ("stone"), and last who has the letters only inside of one.
+    try t.expectEqualStrings("folio", q.app.apps.all[l.found.items[2]].id);
+    try t.expectEqualStrings("systemsettings", q.app.apps.all[l.found.items[4]].id);
     try p.key(.enter);
     try q.asked(.raise, 5);
     try t.expectEqual(.none, q.app.open);
