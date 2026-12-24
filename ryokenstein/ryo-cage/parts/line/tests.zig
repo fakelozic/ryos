@@ -198,15 +198,38 @@ test "a part that broke is found again, and its new line begins anew" {
         now = next;
     }
     p.part = try .init(t.allocator, p.room.env(), "loud");
-    defer p.part.deinit();
     p.loud = 9;
     try t.expect(c.next(now).? == .began);
     p.work();
     try t.expectEqual(9, (try heard(&c)).?);
     // It spoke, so it is called again soon should it break now, however long it was gone before.
-    p.part.guests.items[0].wire.close();
+    p.part.deinit();
+    const soon = 50 * std.time.ns_per_ms;
     try t.expect(c.next(now).? == .ended);
-    try t.expect(c.deadline().? - now <= 50 * std.time.ns_per_ms);
+    try t.expect(c.deadline().? - now <= soon);
+    // Not there yet, so soon once more, and only then less and less often.
+    now = c.deadline().?;
+    try t.expectEqual(null, c.next(now));
+    try t.expect(c.deadline().? - now <= soon);
+}
+
+test "much that is said at once is heard in one turn" {
+    var p: Pair = undefined;
+    try p.init();
+    defer p.deinit();
+    var c: Shell = try .init(t.allocator, p.room.env(), "loud");
+    defer c.deinit();
+    try t.expect(c.next(0).? == .began);
+    p.work();
+    _ = try heard(&c);
+    // Many times what one look at the socket brings.
+    const g = p.part.guests.items[0];
+    for (0..5000) |i| g.say(Said{ .loud = .{ .now = @intCast(i) } });
+    g.say(@as(Said, .done));
+    g.wire.flush();
+    try t.expect(g.wire.idle());
+    try t.expectEqual(4999, (try heard(&c)).?);
+    try t.expect(!ready(c.fd));
 }
 
 test "asked before the part runs, it is heard when it does" {
