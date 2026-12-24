@@ -1,0 +1,40 @@
+# The parts
+
+ryo-cage is the machinery of Ryokenstein: the compositor ([`../src`](../src)), and the parts here. A part is a small program
+that does one job and knows nothing of how the desktop looks. The shell ([ryo-style](../../ryo-style/glow/README.md)) draws,
+and asks the parts. Another shell can take its place and ask the same parts.
+
+    ryo-cage ── starts ──> ryo-start ── starts, when asked for ──> ryo-sound, …
+                                                                      ▲
+    ryo-panel, ryo-settings, ryo-ask ── lines of text over a socket ──┘
+
+| Folder | Its one job | Program |
+| --- | --- | --- |
+| `line` | How a part and whoever asks it talk. | none: the others are built with it |
+
+## How they fit together
+
+- Every part has a socket with its name in `$XDG_RUNTIME_DIR/ryo/`, a folder only this person can open.
+- A message is one line of text: a word, then `name=value`. What a part says and what it can be asked is one union each, in
+  its `words.zig`. That file is all a shell needs to know of it.
+- A part says how things are in whole, then `done`, and again whenever something changed. Whoever is slow gets the newest and
+  never what was in between. So nobody has to be told what they missed, and a part can begin anew at any time.
+- `line.Client` connects by itself, again too. It never waits. A part that is broken costs its own news and nothing else.
+- Words one side doesn't know are left out, so an older shell and a newer part understand each other.
+
+## Rules for a part
+
+1. One job. If its first sentence needs an "and", it is two parts.
+2. It imports `zui` (`os`, `dbus`), `line` and what the build file says it uses. Never anything that draws, never the shell.
+3. It keeps its words (`words.zig`: no waiting, no system calls), its work, and its `main.zig` (a few lines) apart.
+4. It rests when nothing happens: no timers without a reason, no asking again and again.
+5. What others can send it is bounded, and tested with nonsense. It never trusts an app.
+6. It has tests (`zig build test-NAME`), and `bench.zig` says how fast it is and how much memory it takes (`zig build bench-NAME`).
+
+## Look into one
+
+    zig build -Doptimize=safe        # all of them, into zig-out/bin
+    zig build test                   # every test; test-NAME: of one part
+    zig build bench-NAME -Doptimize=safe
+
+Every part runs by hand too (`zig-out/bin/ryo-sound`) and then makes its socket itself. Every part answers `ping`.
