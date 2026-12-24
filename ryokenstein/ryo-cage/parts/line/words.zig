@@ -278,11 +278,11 @@ test "what one side doesn't know it leaves out, and what is missing is as declar
 
 test "nonsense is refused" {
     for ([_][]const u8{
-        "device kind=in name=x",           "device kind=up key=1 name=x",         "device kind=in key=-1 name=x",
-        "device kind=in key=1 name=\"x",   "device kind=in key=1 name=\"x\\",     "device kind=in key=1 name=\"\\x4\"",
-        "device kind=in key=1 name=\"\\q\"", "device kind=in key=1 name=x volume=", "device kind=in key=1 name=x volume=70000",
-        "device kind=in key=1 name=x muted=1", "device kind",                     "level value=nan",
-        "level value=inf",                 "level value=",                        "level",
+        "device kind=in name=x",               "device kind=up key=1 name=x",         "device kind=in key=-1 name=x",
+        "device kind=in key=1 name=\"x",       "device kind=in key=1 name=\"x\\",     "device kind=in key=1 name=\"\\x4\"",
+        "device kind=in key=1 name=\"\\q\"",   "device kind=in key=1 name=x volume=", "device kind=in key=1 name=x volume=70000",
+        "device kind=in key=1 name=x muted=1", "device kind",                         "level value=nan",
+        "level value=inf",                     "level value=",                        "level",
     }) |s| {
         var buf: [200]u8 = undefined;
         @memcpy(buf[0..s.len], s);

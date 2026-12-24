@@ -146,7 +146,7 @@ fn hear(fd: sys.fd_t, buf: []u8) ![]const u8 {
         if (n == 0) return error.TestUnexpectedResult;
         len += n;
     }
-    return buf[0 .. std.mem.findScalar(u8, buf[0..len], '\n').?];
+    return buf[0..std.mem.findScalar(u8, buf[0..len], '\n').?];
 }
 
 /// "heard WHAT NAME PID": the pid of who answered.
@@ -184,6 +184,8 @@ test "started when asked and not before, and what was asked before is heard" {
     h.turn();
     try t.expect(h.pid(0) != 0);
     try t.expectEqual(h.pid(0), try answered(c, "early", "a"));
+    // A Ctrl+C where we were started doesn't reach it.
+    try t.expectEqual(@as(usize, @intCast(h.pid(0))), try sys.check(linux.getpgid(h.pid(0))));
     // While it runs it isn't started twice, whoever else comes.
     const first = h.pid(0);
     const d = try h.call("a");
@@ -427,6 +429,8 @@ test "one that doesn't end when told is killed, at a restart too" {
     h.turn();
     try t.expectEqual(h.now + 2000 * ms, h.kept(0).kill_at.?);
     h.now += 2000 * ms - 1;
+    // Asking again gives it no more time.
+    try sys.writeAll(g, "restart name=a\n");
     h.turn();
     sys.sleepNs(100 * ms);
     h.turn();

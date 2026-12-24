@@ -24,9 +24,9 @@ test "what is asked for, and what is wrong use" {
     try t.expectEqual(2000, todo(&.{ "--time", "sound" }).?.time.n);
     try t.expectEqual(5, todo(&.{ "--time", "sound", "5" }).?.time.n);
     for ([_][]const [:0]const u8{
-        &.{"--what"},           &.{ "--help", "x" },               &.{"--time"},
-        &.{ "--time", "a/b" },  &.{ "--time", "sound", "0" },      &.{ "--time", "sound", "many" },
-        &.{""},                 &.{".."},                         &.{"a.b"},
+        &.{"--what"},             &.{ "--help", "x" },               &.{"--time"},
+        &.{ "--time", "a/b" },    &.{ "--time", "sound", "0" },      &.{ "--time", "sound", "many" },
+        &.{""},                   &.{".."},                          &.{"a.b"},
         &.{ "../sound", "ping" }, &.{ "--time", "sound", "100001" }, &.{ "--time", "sound", "1", "2" },
     }) |wrong| try t.expectEqual(null, todo(wrong));
     try t.expect(ask.isName("a1Z") and !ask.isName("a b") and !ask.isName("-a") and !ask.isName("abcdefghijabcdefghijabcdefghij123"));

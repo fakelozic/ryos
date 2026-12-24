@@ -127,6 +127,10 @@ test "one that is slow hears the newest, and nobody waits for it" {
     }
     // Nothing was added for it.
     try t.expect(g.wire.out.written().len <= behind and g.owed);
+    // The part sleeps, and wakes when there is room to say more.
+    try t.expect(!ready(p.part.fd));
+    while (slow.wire.?.fill()) {}
+    try t.expect(ready(p.part.fd));
     var last: ?u32 = null;
     for (0..1000) |_| {
         last = try heard(&slow) orelse last;
@@ -134,6 +138,39 @@ test "one that is slow hears the newest, and nobody waits for it" {
         if (last == 999) break;
     }
     try t.expectEqual(999, last.?);
+}
+
+fn ready(fd: sys.fd_t) bool {
+    var fds = [_]linux.pollfd{.{ .fd = fd, .events = linux.POLL.IN, .revents = 0 }};
+    sys.poll(&fds, 0) catch return false;
+    return fds[0].revents != 0;
+}
+
+test "much that is asked at once goes out as the part reads it" {
+    var p: Pair = undefined;
+    try p.init();
+    defer p.deinit();
+    var c: Shell = try .init(t.allocator, p.room.env(), "loud");
+    defer c.deinit();
+    try t.expect(c.next(0).? == .began);
+    p.work();
+    _ = try heard(&c);
+    // A word the part doesn't know, so it says nothing back that would wake us.
+    const Hum = union(enum) { hum: struct { text: []const u8 } };
+    const long: [40 << 10]u8 = @splat('m');
+    var n: usize = 0;
+    while (c.wire.?.idle()) : (n += 1) try t.expect(c.ask(Hum{ .hum = .{ .text = &long } }));
+    try t.expect(!ready(c.fd));
+    for (0..100) |_| {
+        p.work();
+        if (c.wire.?.idle()) break;
+        try t.expect(ready(c.fd));
+        try t.expectEqual(null, c.next(0));
+    }
+    p.work();
+    try t.expect(c.wire.?.idle() and p.part.refused == n);
+    // And then it rests.
+    try t.expect(!ready(c.fd) and !ready(p.part.fd));
 }
 
 test "a part that broke is found again, and its new line begins anew" {
@@ -166,6 +203,10 @@ test "a part that broke is found again, and its new line begins anew" {
     try t.expect(c.next(now).? == .began);
     p.work();
     try t.expectEqual(9, (try heard(&c)).?);
+    // It spoke, so it is called again soon should it break now, however long it was gone before.
+    p.part.guests.items[0].wire.close();
+    try t.expect(c.next(now).? == .ended);
+    try t.expect(c.deadline().? - now <= 50 * std.time.ns_per_ms);
 }
 
 test "asked before the part runs, it is heard when it does" {

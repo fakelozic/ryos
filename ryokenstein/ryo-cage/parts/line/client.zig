@@ -59,7 +59,9 @@ pub fn Client(comptime Said: type) type {
                 if (w.next()) |line| {
                     // Said by a newer part, or not to us.
                     const said = words.read(Said, line) catch continue;
+                    // It works, so the next time it breaks it is called again soon.
                     c.fails = 0;
+                    c.due = 0;
                     return .{ .said = said };
                 }
                 if (w.closed) {

@@ -370,7 +370,7 @@ pub const Tray = struct {
         return next;
     }
 
-/// Whether it is on the panel itself.
+    /// Whether it is on the panel itself.
     pub fn kept(app: *const App, i: *const Item) bool {
         return i.is.status != .passive and app_mod.holds(app.choices().tray.keep, i.is.app);
     }

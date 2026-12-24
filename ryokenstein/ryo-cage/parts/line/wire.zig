@@ -68,7 +68,7 @@ pub const Wire = struct {
         std.mem.copyForwards(u8, w.in.items[0..left], w.in.items[w.at..]);
         w.in.shrinkRetainingCapacity(left);
         if (left == 0 and w.in.capacity > kept) w.in.clearAndFree(w.gpa);
-        w.seen -= w.at;
+        w.seen = 0;
         w.at = 0;
     }
     /// The next whole line, without its end. It may be written over, and is there until the next `fill`.
@@ -162,7 +162,13 @@ test "lines arrive whole, however they were cut on the way" {
     _ = to.fill();
     try t.expectEqualStrings("now", (try words.read(Trial, to.next().?)).word.text);
     try t.expectEqual(null, to.next());
-    // The room for all of it isn't kept.
+    // The room for a large one isn't kept.
+    const large: [3 * kept]u8 = @splat('y');
+    from.say(Trial{ .word = .{ .text = &large } });
+    from.flush();
+    while (to.fill()) try t.expectEqual(null, to.next());
+    try t.expectEqualStrings(&large, (try words.read(Trial, to.next().?)).word.text);
+    try t.expect(to.in.capacity > kept and to.next() == null);
     _ = to.fill();
     try t.expect(to.in.capacity <= kept);
 }

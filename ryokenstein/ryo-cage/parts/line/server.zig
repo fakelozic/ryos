@@ -114,7 +114,6 @@ pub fn Server(comptime Asked: type, comptime Mine: type) type {
                     continue;
                 }
                 const g: *Guest = @ptrFromInt(event[0].data.ptr);
-                if (event[0].events & linux.EPOLL.OUT != 0) s.send(g);
                 _ = g.wire.fill();
                 s.now = g;
             }

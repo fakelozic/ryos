@@ -1,0 +1,84 @@
+#!/bin/bash
+# Breaks one thing at a time in a part; its tests must notice.
+# Usage: scripts/mutate-parts.sh [WORD]   only the lines with this word in them, such as tray/
+# One after the other, so that it needs little memory; JOBS=4 for four at once.
+cd "$(dirname "$0")/../parts"
+out=$(mktemp -d "${TMPDIR:-/var/tmp}/ryo-mutate.XXXXXX"); trap 'rm -rf "$out"' EXIT
+cache=${CACHE:-$out/cache}
+mkdir -p "$out/base" && cp -r [a-z]*/ build.zig build.zig.zon "$out/base/" && rm -rf "$out/base/zig-pkg" "$out/base/zig-out"
+i=0
+while IFS='~' read -r file from to; do
+  case "$file $from" in *"${1:-}"*) ;; *) continue ;; esac
+  i=$((i+1)); (d=$out/$i; cp -r "$out/base" "$d"; ln -s "$PWD/zig-pkg" "$d/"
+  python3 - "$d/$file" "$from" "$to" <<'P' || exit
+import sys
+s=open(sys.argv[1]).read(); a=sys.argv[2].replace('\\n','\n'); assert s.count(a)==1, (s.count(a), a)
+open(sys.argv[1],'w').write(s.replace(a,sys.argv[3].replace('\\n','\n')))
+P
+  if (cd "$d" && timeout 100 zig build "test-${file%%/*}" --cache-dir "$cache" -j2 >log 2>&1); then echo "MISSED: $file: $from"
+  elif grep -q "[0-9] errors\?$" "$d/log"; then echo "DOESN'T COMPILE: $file: $from"
+  else echo "caught: $file: $from"; fi
+  rm -rf "$d") &
+  while [ "$(jobs -rp | wc -l)" -ge "${JOBS:-1}" ]; do wait -n; done
+done < <(sed -n '/^<<L$/,/^L$/p' ../scripts/mutate-parts.sh | sed '1d;$d')
+wait
+exit
+<<L
+line/server.zig~        s.bury();\n            while~        while
+line/server.zig~if (s.guests.items.len == most_guests) {~if (false) {
+line/server.zig~if (g.owed and !g.wire.closed and g.wire.idle()) {~if (g.owed and !g.wire.closed) {
+line/server.zig~if (s.pinged(g, line)) continue;~
+line/server.zig~if (waits) @as(u32, linux.EPOLL.OUT) else 0~0
+line/client.zig~if (now < c.due or !c.call(now)) return null;~if (!c.call(now)) return null;
+line/client.zig~                    c.fails = 0;\n~
+line/client.zig~                    c.due = 0;\n~
+line/client.zig~if (!w.fill()) c.round = most_at_once;~_ = w.fill();\n                c.round = most_at_once;
+line/client.zig~if (writing) @as(u32, linux.EPOLL.OUT) else 0~0
+line/wire.zig~if (all.len - w.at > most_line) w.close();~
+line/wire.zig~if (w.out.written().len - w.sent > most_unread) w.close();~
+line/wire.zig~        w.seen = 0;\n~
+line/wire.zig~if (left == 0 and w.in.capacity > kept)~if (left == 1 and w.in.capacity > kept)
+line/words.zig~'"' => "\\\"",~'"' => "\"",
+line/words.zig~} else return error.Nonsense;~} else @field(out, name) = undefined;
+line/place.zig~try sys.makePath(dir.slice(), 0o700);~try sys.makePath(dir.slice(), 0o755);
+line/place.zig~return error.Taken;~
+bus/bus.zig~if (l.tries < 8)~if (l.tries < 80)
+bus/bus.zig~l.more = c.in_end > c.in_start;~
+bus/bus.zig~const left: ?u64 = if (l.more) 0 else~const left: ?u64 =
+bus/bus.zig~_ = linux.madvise(l.in.ptr + kept, l.in.len - kept, linux.MADV.DONTNEED);~
+bus/bus.zig~s.all.left -= 1;~
+bus/bus.zig~if (s.find(unique)) |q| q.* = .{};~_ = s.find(unique);
+bus/bus.zig~if (l.works) l.conn.close();\n        l.works = false;~if (l.works) l.conn.close();
+sound/sound.zig~@min(v.to, 150)~v.to
+sound/sound.zig~if (all) g.mine.n else g.mine.n -% 1~if (all) g.mine.n else g.mine.n
+sound/sound.zig~.went => p.hearing(),~.went => {},
+sound/sound.zig~if (g.mine.listens and g.wire.idle())~if (g.wire.idle())
+sound/sound.zig~p.told = m.version;\n                p.server.owe();~p.told = m.version;
+start/start.zig~if (now -| since >= s.options.long * ms) k.fails = 0;~_ = since;
+start/start.zig~k.fails += 1;~
+start/start.zig~if (k.again) return;\n~
+start/start.zig~.own_group = true,~
+start/start.zig~if (part.when == .always) k.due = 0;~
+start/start.zig~k.kill_at = null;\n                    signal(r.pid, .KILL);~k.kill_at = null;
+start/start.zig~        for (all) |*k| if (k.running) |r| {\n            signal(r.pid, .KILL);~        for (all) |*k| if (k.running) |_| {
+start/start.zig~if (at == null and k.part.when == .asked) fd = k.listener orelse -1;~fd = k.listener orelse -1;
+start/start.zig~if (clean and k.part.when == .asked and !(if (k.listener) |l| ready(l) else false)) {~if (clean and k.part.when == .asked) {
+tray/host.zig~if (was.same(&f)) return f.deinit();~
+tray/host.zig~if (each >= most_each or p.items.items.len >= words.most) return;~if (p.items.items.len >= words.most) return;
+tray/host.zig~if (p.quiet) |until| next = @min(next orelse until, until) else p.tell();~if (p.quiet) |until| next = @min(next orelse until, until);\n        p.tell();
+tray/host.zig~if (now >= until or p.named and p.all()) {~if (now >= until + 9 * second or p.named and p.all()) {
+tray/host.zig~if (p.open) |o| if (o.item == i.number) p.dropMenu();~
+tray/host.zig~if (p.open) |o| if (o.by == g) p.close();~
+tray/host.zig~if (o.item == number and o.by == g) p.close(),~if (o.item == number) p.close(),
+tray/host.zig~if (!i.seen() or !p.link.works) return;~
+tray/host.zig~if (p.wanted("item_px") != was) for (p.items.items) |i| {~if (was == 0) for (p.items.items) |i| {
+tray/host.zig~i.older = !i.older;~
+tray/host.zig~p.apps_until = p.now + apps_rest;~p.apps_until = p.now + 1000 * apps_rest;
+tray/host.zig~if (i.seen()) p.server.owe();\n        p.free(i);~p.free(i);
+tray/host.zig~        // It may be only us who left: then they are asked again.\n        p.moved = false;~
+tray/host.zig~if (!bus.fromBus(m) and !eql(u8, m.sender, i.owner.slice())) return;~
+tray/facts.zig~w > 1024 or h > 1024 or data.len <~w > 1024 or h > 1024 or 0 >
+tray/menu.zig~if (deep == most_deep or~if (deep == 60 or
+tray/menu.zig~s.seen.items[n].row.line = line and above;~s.seen.items[n].row.line = line or !above;
+tray/kept.zig~bus.len > 0 and std.mem.eql(u8, k.bus, bus)~bus.len > 0
+L
