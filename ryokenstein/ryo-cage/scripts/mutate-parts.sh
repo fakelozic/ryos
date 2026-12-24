@@ -26,27 +26,49 @@ exit
 <<L
 line/server.zig~        s.bury();\n            while~        while
 line/server.zig~if (s.guests.items.len == most_guests) {~if (false) {
-line/server.zig~if (g.owed and !g.wire.closed and g.wire.idle()) {~if (g.owed and !g.wire.closed) {
+line/server.zig~                if (!g.wire.idle()) continue;\n~
+line/server.zig~                if (!g.wire.idle()) s.send(g);\n                if (!g.wire.idle()) continue;~                if (!g.wire.idle()) continue;
+line/server.zig~if (!g.wire.closed and g.wire.unread() > most_behind) {~if (false) {
+line/server.zig~if (event[0].events & linux.EPOLL.OUT != 0) s.send(g);~
+line/server.zig~if (over) g.wire.close();~
+line/server.zig~                    g.behind = false;\n~
+line/server.zig~if (g.wire.closed and !over) {~if (false) {
+line/server.zig~if (g.last and g.wire.idle()) g.wire.close();~
+line/server.zig~!g.behind and !g.last~!g.behind
+line/server.zig~!g.behind and !g.last~!g.last
+line/server.zig~if (s.let()) |fd| sys.close(fd) else |_| {}~
+line/server.zig~s.spare = another(s.listener);~s.spare = null;
 line/server.zig~if (s.pinged(g, line)) continue;~
-line/server.zig~if (waits) @as(u32, linux.EPOLL.OUT) else 0~0
+line/server.zig~@intFromBool(g.waits or g.behind)~0
+line/server.zig~@intFromBool(g.waits or g.behind)~@intFromBool(g.waits)
 line/client.zig~if (now < c.due or !c.call(now)) return null;~if (!c.call(now)) return null;
-line/client.zig~                    c.fails = 0;\n~
-line/client.zig~                    c.due = 0;\n~
+line/client.zig~                c.fails = 0;\n~
+line/client.zig~                c.due = 0;\n~
+line/client.zig~if (now -| c.since >= good) {~if (true) {
 line/client.zig~if (!w.fill()) c.round = most_at_once;~_ = w.fill();\n                c.round = most_at_once;
 line/client.zig~if (writing) @as(u32, linux.EPOLL.OUT) else 0~0
 line/wire.zig~if (all.len - w.at > most_line) w.close();~
-line/wire.zig~if (w.out.written().len - w.sent > most_unread) w.close();~
+line/wire.zig~if (w.unread() > most_unread) w.close();~
+line/wire.zig~error.WouldBlock => return w.tidy(),~error.WouldBlock => return,
+line/wire.zig~        w.out.writer.end = left;\n~
+line/wire.zig~if (w.out.writer.end - before > most_line) {~if (false) {
+line/wire.zig~if (w.out.writer.end - before > most_line) {~if (w.out.writer.end - before >= most_line) {
 line/wire.zig~        w.seen = 0;\n~
 line/wire.zig~if (left == 0 and w.in.capacity > kept)~if (left == 1 and w.in.capacity > kept)
 line/words.zig~'"' => "\\\"",~'"' => "\"",
 line/words.zig~} else return error.Nonsense;~} else @field(out, name) = undefined;
 line/place.zig~try sys.makePath(dir.slice(), 0o700);~try sys.makePath(dir.slice(), 0o755);
-line/place.zig~return error.Taken;~
+line/place.zig~        sys.close(fd);\n        return error.Taken;~        sys.close(fd);
+line/place.zig~error.WouldBlock => return error.Taken,~error.WouldBlock => {},
+line/place.zig~if (err != error.Failed or sys.last != .CONNREFUSED) return err,~{},
+line/place.zig~if (err != error.Failed or sys.last != .CONNREFUSED) return err,~return err,
+line/place.zig~std.posix.LOCK.EX~std.posix.LOCK.SH
+line/words.zig~ and r.all[r.at] != ' ') r.at += 1;\n        if (r.at == r.all.len or~) r.at += 1;\n        if (r.at == r.all.len or
 bus/bus.zig~if (l.tries < 8)~if (l.tries < 80)
 bus/bus.zig~l.more = c.in_end > c.in_start;~
 bus/bus.zig~const left: ?u64 = if (l.more) 0 else~const left: ?u64 =
 bus/bus.zig~_ = linux.madvise(l.in.ptr + kept, l.in.len - kept, linux.MADV.DONTNEED);~
-bus/bus.zig~s.all.left -= 1;~
+bus/bus.zig~            from.left -= 1;\n~            _ = &from;\n
 bus/bus.zig~if (s.find(unique)) |q| q.* = .{};~_ = s.find(unique);
 bus/bus.zig~if (l.works) l.conn.close();\n        l.works = false;~if (l.works) l.conn.close();
 sound/sound.zig~@min(v.to, 150)~v.to
@@ -64,7 +86,7 @@ start/start.zig~        for (all) |*k| if (k.running) |r| {\n            signal(
 start/start.zig~if (at == null and k.part.when == .asked) fd = k.listener orelse -1;~fd = k.listener orelse -1;
 start/start.zig~if (clean and k.part.when == .asked and !(if (k.listener) |l| ready(l) else false)) {~if (clean and k.part.when == .asked) {
 tray/host.zig~if (was.same(&f)) return f.deinit();~
-tray/host.zig~if (each >= most_each or p.items.items.len >= words.most) return;~if (p.items.items.len >= words.most) return;
+tray/host.zig~if (each >= most_each) return false;~if (p.items.items.len >= words.most) return;
 tray/host.zig~if (p.quiet) |until| next = @min(next orelse until, until) else p.tell();~if (p.quiet) |until| next = @min(next orelse until, until);\n        p.tell();
 tray/host.zig~if (now >= until or p.named and p.all()) {~if (now >= until + 9 * second or p.named and p.all()) {
 tray/host.zig~if (p.open) |o| if (o.item == i.number) p.dropMenu();~
@@ -82,6 +104,18 @@ tray/facts.zig~w > 1024 or h > 1024 or data.len <~w > 1024 or h > 1024 or 0 >
 tray/menu.zig~if (deep == most_deep or~if (deep == 60 or
 tray/menu.zig~s.seen.items[n].row.line = line and above;~s.seen.items[n].row.line = line or !above;
 tray/kept.zig~bus.len > 0 and std.mem.eql(u8, k.bus, bus)~bus.len > 0
+pictures/named.zig~decode(gpa, data, px, out, most_side);~decode(gpa, data, px, out, 4096);
+tray/host.zig~if (!isUnique(owner) or path.len~if (owner.len > 255 or path.len
+tray/host.zig~    return parts >= 2;~    return parts >= 1;
+tray/host.zig~eql(u8, i.from.slice(), from)~eql(u8, i.owner.slice(), owner)
+tray/host.zig~if (i.facts == null) break p.gone(i);~_ = i;
+tray/host.zig~const silent = i.asked and i.facts == null;~const silent = false;
+tray/host.zig~                p.pending.forget(.{ .pressed = number });\n~
+tray/host.zig~        p.pending.forget(.{ .about = i.number });\n~
+bus/bus.zig~if (q.calls >= few or s.firsts.fill(newly, now) < 1) return false;~if (true) return false;
+tray/menu.zig~        s.left -= cost;\n~
+apps/apps.zig~        total += word.items.len;\n~        _ = &total;\n
+apps/apps.zig~std.mem.eql(u8, d, "RyOS") or ~
 line/place.zig~if (try maker(fd) != linux.getppid()) return error.LeftAlone;~
 tray/host.zig~if (moved) p.menuMoved(i);~
 tray/host.zig~        if (i.facts.?.menu.len > 0) return;\n        // One~        // One

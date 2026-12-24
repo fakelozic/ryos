@@ -130,16 +130,21 @@ pub fn Crowd(comptime Known: type) type {
 
         ones: [48]One = @splat(.{}),
         all: Room = .{},
+        /// For those who have hardly said anything, when the others leave no room.
+        firsts: Room = .{},
 
         pub const One = struct {
             unique: Unique = .{},
             room: Room = .{},
+            calls: u8 = 0,
             known: Known = .{},
         };
 
         /// So many at once, and so many a second after that: from one sender, and from all together.
         const each: Room.Size = .{ .burst = 40, .steady = 8 };
         const together: Room.Size = .{ .burst = 120, .steady = 24 };
+        const newly: Room.Size = .{ .burst = 40, .steady = 8 };
+        const few = 4;
 
         pub fn find(s: *Self, unique: []const u8) ?*One {
             for (&s.ones) |*q| if (q.unique.len > 0 and std.mem.eql(u8, q.unique.slice(), unique)) return q;
@@ -156,10 +161,15 @@ pub fn Crowd(comptime Known: type) type {
                 break :new oldest;
             };
             const mine = q.room.fill(each, now);
-            const ours = s.all.fill(together, now);
-            if (mine < 1 or ours < 1) return false;
+            if (mine < 1) return false;
+            var from = &s.all;
+            if (s.all.fill(together, now) < 1) {
+                if (q.calls >= few or s.firsts.fill(newly, now) < 1) return false;
+                from = &s.firsts;
+            }
+            q.calls +|= 1;
             q.room.left -= 1;
-            s.all.left -= 1;
+            from.left -= 1;
             return true;
         }
         /// Somebody left the bus.

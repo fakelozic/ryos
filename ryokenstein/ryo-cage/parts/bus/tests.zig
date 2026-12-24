@@ -166,5 +166,12 @@ test "so many at once, so many a second, and one doesn't use up everybody's" {
     var name: [20]u8 = undefined;
     var n: usize = 0;
     for (0..400) |i| n += @intFromBool(all.may(try std.fmt.bufPrint(&name, ":1.{d}", .{i}), now));
-    try t.expectEqual(120, n);
+    try t.expectEqual(120 + 40, n);
+    // Five that never stop leave room for one that asks once.
+    var busy: bus.Crowd(struct {}) = .{};
+    for (0..10_000) |i| {
+        const at = now + i * second / 1000;
+        _ = busy.may(try std.fmt.bufPrint(&name, ":2.{d}", .{i % 5}), at);
+        if (i % 1000 == 999) try t.expect(busy.may(try std.fmt.bufPrint(&name, ":3.{d}", .{i}), at));
+    }
 }

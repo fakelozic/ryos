@@ -312,13 +312,90 @@ test "one that registers all the time is told to stop, and nobody waits for it" 
     var b: [40]u8 = undefined;
     var refused: usize = 0;
     for (0..100) |i| refused += @intFromBool((try s.call(":1.50", host.watcher_name, "RegisterStatusNotifierItem", "s", .{try std.fmt.bufPrint(&b, "/pretend/{d}/dead", .{i})})).kind == .failure);
-    try t.expectEqual(60, refused);
-    // Eight of one, and no more.
+    // Eight of one, and no more; and forty are too many at once, whatever they are.
+    try t.expectEqual(92, refused);
     try t.expectEqual(8, s.part.items.items.len);
     const m = try s.call(":1.51", "org.freedesktop.DBus.Properties", "Get", "ss", .{ @as([]const u8, host.watcher_name), @as([]const u8, "IsStatusNotifierHostRegistered") });
     var r = m.body();
     try t.expectEqualStrings("b", try r.variant());
     try t.expect(try r.boolean());
+}
+
+const watch = host.watcher_name;
+
+test "what isn't a place on the bus is refused, whoever says so" {
+    const s = try t.allocator.create(Stage);
+    defer t.allocator.destroy(s);
+    try s.init();
+    defer s.deinit();
+    for ([_][]const u8{ ":1.5 x", ":1", ":", ":1.", ":1..2", ":1.5\n", ":1.5/a b", ":1.5//" }) |given|
+        try t.expectEqual(.failure, (try s.call(":1.50", watch, "RegisterStatusNotifierItem", "s", .{given})).kind);
+    try t.expectEqual(0, s.part.items.items.len);
+    try s.register(":1.30", ":1.30");
+    s.stop();
+    // From a file too, and then the good ones in it still count.
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const good = kept.itemsOn(arena.allocator(), s.env(), s.part.guid.slice());
+    try t.expectEqual(1, good.len);
+    try kept.keepItems(t.allocator, s.env(), s.part.guid.slice(), &.{ .{ ":1.5 x", "/a", "" }, good[0] });
+    try s.start();
+    var g: Guest = try .init(s);
+    defer g.deinit();
+    try g.hear(s);
+    try s.wait(5000);
+    try g.hear(s);
+    try t.expect(g.items.len == 1 and s.part.items.items.len == 1);
+}
+
+test "places others take and never use are there for an app that comes" {
+    const s = try t.allocator.create(Stage);
+    defer t.allocator.destroy(s);
+    try s.init();
+    defer s.deinit();
+    var g: Guest = try .init(s);
+    defer g.deinit();
+    var b: [60]u8 = undefined;
+    var from: [20]u8 = undefined;
+    // Four take eight each, and one of them under the name of the app that comes.
+    for (0..4) |k| for (0..8) |i| {
+        const given = try std.fmt.bufPrint(&b, "{s}/pretend/{d}/{d}/dead", .{ if (k == 0) ":1.30" else "", k, i });
+        try t.expectEqual(.reply, (try s.call(try std.fmt.bufPrint(&from, ":1.6{d}", .{k}), watch, "RegisterStatusNotifierItem", "s", .{given})).kind);
+    };
+    try t.expectEqual(tray.most, s.part.items.items.len);
+    try s.register(":1.30", ":1.30");
+    try g.hear(s);
+    try t.expectEqual(1, g.items.len);
+    // And they don't have them for ever.
+    for (0..8) |_| try s.wait(10_100);
+    try t.expectEqual(1, s.part.items.items.len);
+}
+
+test "clicks on an app that hangs cost the others nothing" {
+    const s = try t.allocator.create(Stage);
+    defer t.allocator.destroy(s);
+    try s.init();
+    defer s.deinit();
+    var g: Guest = try .init(s);
+    defer g.deinit();
+    try s.register(":1.30", ":1.30");
+    try s.register(":1.31", ":1.31");
+    try g.hear(s);
+    const hung = g.items[0].number;
+    try g.ask(s, .{ .menu = .{ .item = hung, .x = 0, .y = 0 } });
+    s.mute = true;
+    for (0..200) |i| {
+        try t.expect(g.client.ask(Asked{ .activate = .{ .item = hung, .x = 0, .y = 0, .token = null } }));
+        try t.expect(g.client.ask(Asked{ .under = .{ .item = hung, .row = @intCast(i) } }));
+        try g.hear(s);
+    }
+    try t.expect(s.part.pending.len() < 10);
+    s.mute = false;
+    s.title = "Still here";
+    try s.says(":1.31", "/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewTitle");
+    try s.wait(1000);
+    try g.hear(s);
+    try t.expect(eql(u8, g.items[1].title, s.title) and !eql(u8, g.items[0].title, s.title));
 }
 
 test "an app takes its menu away, or puts it elsewhere, while it opens and while it is open" {

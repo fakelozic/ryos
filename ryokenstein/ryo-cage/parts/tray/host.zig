@@ -37,6 +37,8 @@ const sizes: dbus.conn.Sizes = .{ .in = 17 << 20, .out = 64 << 10, .scratch = 64
 /// So long one turn listens to the bus at most.
 const turn_most = 4 * ms;
 const most_each = 8;
+/// So often one is asked what it is.
+const most_tries = 6;
 /// Between two questions to the same app.
 const pause = 100 * ms;
 /// An answer that hasn't come by then won't: it is asked for again when there is news.
@@ -68,6 +70,8 @@ pub const Item = struct {
     path: line.Name,
     /// The name it gave for itself on the bus, if that is another one.
     service: line.Name,
+    /// Who told us of it, on the bus: nearly always the app itself.
+    from: line.Name,
     /// The app: the name of its .desktop file, or what it calls itself.
     app: line.Name = .{},
     known: bool = false,
@@ -109,6 +113,19 @@ const Open = struct {
 const Mine = struct { item_px: u16 = 22, row_px: u16 = 16 };
 const Server = line.Server(words.Asked, Mine);
 const Guest = Server.Guest;
+
+/// Whether this is a place on the bus, such as ":1.42". The bus hangs up on who sends to something else, and what an
+/// app gives for its place is anything it likes.
+fn isUnique(name: []const u8) bool {
+    if (name.len < 4 or name.len > 255 or name[0] != ':') return false;
+    var parts: usize = 0;
+    var it = std.mem.splitScalar(u8, name[1..], '.');
+    while (it.next()) |part| : (parts += 1) {
+        if (part.len == 0) return false;
+        for (part) |c| if (!std.ascii.isAlphanumeric(c) and c != '_' and c != '-') return false;
+    }
+    return parts >= 2;
+}
 
 pub const Part = struct {
     gpa: Allocator,
@@ -251,7 +268,7 @@ pub const Part = struct {
         // Not all do: those that were on this bus when we ended are asked.
         var arena: std.heap.ArenaAllocator = .init(p.gpa);
         defer arena.deinit();
-        for (kept.itemsOn(arena.allocator(), p.env, p.guid.slice())) |o| p.add(o[0], o[1], o[2]);
+        for (kept.itemsOn(arena.allocator(), p.env, p.guid.slice())) |o| _ = p.add(o[0], o[0], o[1], o[2]);
     }
 
     /// Somebody left the bus, or gave up a name; what they had here goes with them.
@@ -307,24 +324,34 @@ pub const Part = struct {
         return null;
     }
 
-    fn add(p: *Part, from: []const u8, path: []const u8, service: []const u8) void {
-        if (from.len > 255 or path.len > 255 or service.len > 255 or !wire.validPath(path)) return;
-        const number = numberOf(from, path);
+    /// Told by `from`: there is one at this place. False: it has no room here, or that is no place.
+    fn add(p: *Part, from: []const u8, owner: []const u8, path: []const u8, service: []const u8) bool {
+        if (!isUnique(owner) or path.len > 255 or service.len > 255 or !wire.validPath(path)) return false;
+        const number = numberOf(owner, path);
         if (p.find(number)) |i| {
             i.stale = true;
-            return;
+            return true;
         }
+        // Counted by who says so, or somebody fills an app's places with what it hasn't got.
         var each: usize = 0;
-        for (p.items.items) |i| each += @intFromBool(eql(u8, i.owner.slice(), from));
-        if (each >= most_each or p.items.items.len >= words.most) return;
-        const i = p.gpa.create(Item) catch return;
-        i.* = .{ .number = number, .owner = .of(from), .path = .of(path), .service = .of(service) };
-        p.items.append(p.gpa, i) catch return p.gpa.destroy(i);
+        for (p.items.items) |i| each += @intFromBool(eql(u8, i.from.slice(), from));
+        if (each >= most_each) return false;
+        // The one that has been silent for longest makes room.
+        if (p.items.items.len >= words.most) for (p.items.items) |i| {
+            if (i.facts == null) break p.gone(i);
+        } else return false;
+        const i = p.gpa.create(Item) catch return false;
+        i.* = .{ .number = number, .owner = .of(owner), .path = .of(path), .service = .of(service), .from = .of(from) };
+        p.items.append(p.gpa, i) catch {
+            p.gpa.destroy(i);
+            return false;
+        };
         p.moved = true;
         const pid = p.link.conn.call(bus.bus_name, bus.bus_path, bus.bus_name, "GetConnectionUnixProcessID", "s", .{from});
         if (!p.pending.expectFromBus(pid, .{ .process = number })) i.met = true;
         p.ask(i);
         p.said("StatusNotifierItemRegistered", i);
+        return true;
     }
 
     fn ask(p: *Part, i: *Item) void {
@@ -333,6 +360,7 @@ pub const Part = struct {
         if (i.asked) p.pending.forget(.{ .facts = i.number });
         const serial = p.link.conn.call(i.owner.slice(), i.path.slice(), bus.properties_interface, "GetAll", "s", .{i.interface()});
         i.asked = p.pending.expect(serial, .{ .facts = i.number });
+        i.stale = !i.asked;
     }
 
     /// Tells the bus that one came or went.
@@ -360,7 +388,9 @@ pub const Part = struct {
                 q.* = null;
                 if (!good or !eql(u8, m.signature, "s")) return;
                 var r = m.body();
-                return p.add(r.string() catch return, n.path.slice(), n.service.slice());
+                const owner = r.string() catch return;
+                _ = p.add(owner, owner, n.path.slice(), n.service.slice());
+                return;
             },
             .process => |number| {
                 const i = p.find(number) orelse return;
@@ -399,7 +429,7 @@ pub const Part = struct {
                 if (i.facts != null) return;
                 // Its other name; or it isn't ready yet. After a few times nobody is there.
                 i.tries += 1;
-                if (i.tries == 6) return p.gone(i);
+                if (i.tries == most_tries) return p.gone(i);
                 i.older = !i.older;
                 i.stale = true;
                 i.at = p.now + if (i.older) 0 else @as(u64, 500 * ms);
@@ -509,6 +539,8 @@ pub const Part = struct {
                 p.allow(i, c.token);
                 i.by = g;
                 const serial = p.link.conn.call(i.owner.slice(), i.path.slice(), i.interface(), "Activate", "ii", .{ c.x, c.y });
+                // One that hangs would fill the list of those we wait for with its clicks.
+                p.pending.forget(.{ .pressed = number });
                 _ = p.pending.expect(serial, .{ .pressed = number });
             },
             .secondary => |c| {
@@ -620,6 +652,12 @@ pub const Part = struct {
     fn about(p: *Part, i: *const Item, id: i32) void {
         if (i.facts.?.menu.len == 0) return;
         const serial = p.link.conn.call(i.owner.slice(), i.facts.?.menu, menu_interface, "AboutToShow", "i", .{id});
+        const before = p.pending.len();
+        p.pending.forget(.{ .about = i.number });
+        // The one before might have said yes.
+        if (p.pending.len() < before) if (p.open) |*o| if (o.item == i.number) {
+            o.stale = true;
+        };
         _ = p.pending.expect(serial, .{ .about = i.number });
     }
     fn layout(p: *Part, i: *const Item) void {
@@ -629,6 +667,7 @@ pub const Part = struct {
         p.pending.forget(.{ .layout = i.number });
         const serial = p.link.conn.call(i.owner.slice(), i.facts.?.menu, menu_interface, "GetLayout", "iias", .{ @as(i32, 0), @as(i32, -1), &[_][]const u8{} });
         o.asked = p.pending.expect(serial, .{ .layout = i.number });
+        o.stale = !o.asked;
     }
     fn event(p: *Part, i: *const Item, id: i32, what: []const u8) void {
         const at = i.facts.?.menu;
@@ -680,10 +719,21 @@ pub const Part = struct {
         if (!p.link.works) return next;
         // One that comes and goes all the time is written once a second.
         if (p.moved and p.guid.len > 0) if (p.now >= p.moved_at) p.keep() else soon(&next, p.moved_at);
-        for (p.items.items) |i| if (i.stale) {
+        var k = p.items.items.len;
+        while (k > 0) {
+            k -= 1;
+            const i = p.items.items[k];
+            const silent = i.asked and i.facts == null;
+            if (!i.stale and !silent) continue;
             const at = i.at + if (i.asked) patience else 0;
-            if (p.now >= at) p.ask(i) else soon(&next, at);
-        };
+            if (p.now < at) {
+                soon(&next, at);
+                continue;
+            }
+            // One that never said what it is hasn't got its place for ever.
+            i.tries += @intFromBool(silent);
+            if (i.tries == most_tries) p.gone(i) else p.ask(i);
+        }
         if (p.open) |*o| if (o.stale) {
             const at = o.at + if (o.asked) patience else 0;
             if (p.now >= at) p.layout(p.find(o.item).?) else soon(&next, at);
@@ -698,19 +748,22 @@ pub const Part = struct {
         const given = try call.args.string();
         const sender = call.message.sender;
         if (!p.crowd.may(sender, p.now)) return call.fail(bus.errors.failed, "too many");
-        call.ok();
-        if (given.len == 0) return p.add(sender, item_path, "");
-        if (given[0] == '/') return p.add(sender, given, "");
+        if (p.place(sender, given)) call.ok() else call.fail(bus.errors.failed, "no place on the bus, or too many");
+    }
+    fn place(p: *Part, sender: []const u8, given: []const u8) bool {
+        if (given.len == 0) return p.add(sender, sender, item_path, "");
+        if (given[0] == '/') return p.add(sender, sender, given, "");
         const at = std.mem.findScalar(u8, given, '/') orelse given.len;
         const service = given[0..at];
         const path = if (at < given.len) given[at..] else item_path;
-        if (service.len > 255 or path.len > 255) return;
-        if (service[0] == ':') return p.add(service, path, "");
+        if (service.len > 255 or path.len > 255) return false;
+        if (service[0] == ':') return p.add(sender, service, path, "");
         for (&p.new) |*q| if (q.* == null) {
             p.count +%= 1;
             if (p.pending.expectFromBus(bus.getNameOwner(&p.link.conn, service), .{ .owner = p.count })) q.* = .{ .number = p.count, .service = .of(service), .path = .of(path) };
-            return;
+            return q.* != null;
         };
+        return false;
     }
     fn host(_: *anyopaque, call: *bus.Call) wire.Error!void {
         // Another one that shows them, beside us. That is all right.
