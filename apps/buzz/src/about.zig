@@ -1025,7 +1025,7 @@ const Pen = struct {
             const who: u2 = @intCast(i);
             const mid = y + 22;
             try p.spot(.{ .x = r.x, .y = y, .w = r.w, .h = 44 }, .{ .who = who });
-            p.symbol(([_]symbols.Name{ .person, .people, .globe })[i], .{ .x = r.x, .y = y, .w = 17, .h = 44 }, 17, p.c.secondary);
+            p.symbol(([_]symbols.Name{ .person, .people, .globe })[i], .{ .x = r.x, .y = y, .w = 16, .h = 44 }, 16, p.c.secondary);
             const x = r.x + 30;
             const box: Rect = .{ .x = r.right() - 128, .y = mid - 14.5, .w = 128, .h = 29 };
             const names: [2][]const u8 = switch (i) {
