@@ -10,7 +10,7 @@ blurry in a panel. So each size is drawn on its own pixels, with fewer things in
 | `icons/scalable.svg` | `scalable/apps` | every other size; drawn for 40, RyOS's dock |
 | `NAME.svg` | `96x96`, `128x128`, `256x256` | big, and in the app's own About |
 
-    icons/draw.py        # writes the small sizes of all apps, also into ../lull and ../tape
+    icons/draw.py        # writes the small sizes of all apps, also into ../tape
     icons/install.sh     # puts the icons of these apps into ~/.local/share/icons (no sudo)
 
 After a change, look at every size enlarged, on dark and on light, and drawn by both Qt and librsvg: KDE uses the

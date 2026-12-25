@@ -12,7 +12,7 @@ The window renders at the display's native resolution, including at fractional
 scales. In local measurements, lull opened in about 30 ms and used about 10 MB
 with the window open and 7 MB in the tray.
 
-lull was written in Rust first, with Slint for the window. That version is in this repo's history: the last Rust commit is `0f751cd`.
+lull was written in Rust first, with Slint for the window. That version is in the history, below `apps/lull`: the last Rust commit is `cef684d`.
 This one uses the same files, state format, log format and command line, so it carries on where that one stopped.
 
 ## Needs
@@ -106,5 +106,5 @@ LULL_SCREEN=3840x2160 scripts/window-stress.sh 60 scale_3 # the window at 3x on 
 `window-e2e.sh` uses a headless Mutter: it really draws, so the frame rate and CPU it measures are real. Pointer and keys go in through its remote desktop and pictures come out of its screen cast, so the window is used the way a person uses it. A stand-in tray and notification server on a private bus log every call lull makes. [LEARNINGS.md](LEARNINGS.md) has the side by side numbers against the Rust version.
 
 ## License
-Free software: [GPL-3.0-only](LICENSE). Copyright (C) 2026 fakelozic. It comes with no warranty.
+Free software: [GPL-3.0-only](../../LICENSE). Copyright (C) 2026 fakelozic. It comes with no warranty.
 The bundled font, Barlow Condensed, is under the SIL Open Font License 1.1: see [assets/LICENSES.txt](assets/LICENSES.txt).

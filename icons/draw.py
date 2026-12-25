@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The app icons: one drawing per size, each main edge on a whole pixel of it, so they stay sharp in panels and menus.
 
-    icons/draw.py            writes apps/NAME/packaging/icons/, and ../lull and ../tape when they are there
+    icons/draw.py            writes apps/NAME/packaging/icons/, and ../tape when it is there
     icons/draw.py FOLDER     all of them into FOLDER/NAME/ instead, with RyOS's Settings
 
 apps/NAME/packaging/NAME.svg is the big drawing (128), made by hand; this never writes it. The sizes here have fewer
@@ -10,7 +10,7 @@ The outer box is 7/8 of the size: 1..15 of 16, 1..21 of 22, 2..30 of 32, 3..45 o
 No clip paths, masks or filters: Qt, and so KDE, draws none of them."""
 import os,re,sys
 from math import sqrt
-HERE=os.path.dirname(os.path.abspath(__file__)); ROOT=os.path.dirname(HERE); BESIDE=os.path.dirname(ROOT); LULL=BESIDE+'/lull/packaging/lull.svg'
+HERE=os.path.dirname(os.path.abspath(__file__)); ROOT=os.path.dirname(HERE); BESIDE=os.path.dirname(ROOT); LULL=ROOT+'/apps/lull/packaging/lull.svg'
 C=.659 # the house corner (exponent 2^1.25) as one cubic
 def n(v):
     s=f'{v:.3f}'.rstrip('0').rstrip('.'); return '0' if s in('-0','') else s
@@ -421,8 +421,8 @@ APP={a:(lambda f,a:lambda s:(fit(s) if a=='lull' and s in(22,32) else done(f(s))
 SIZES=(16,22,24,32,36,48,64)
 def main(out=None):
     for a,f in APP.items():
-        home=f'{out}/{a}' if out else f'{BESIDE}/{a}/packaging/icons' if a in('lull','tape') else f'{ROOT}/apps/{a}/packaging/icons'
-        if not out and not os.path.isdir(os.path.dirname(home)) or a=='lull' and not os.path.exists(LULL): continue
+        home=f'{out}/{a}' if out else f'{BESIDE}/{a}/packaging/icons' if a=='tape' else f'{ROOT}/apps/{a}/packaging/icons'
+        if not out and not os.path.isdir(os.path.dirname(home)): continue
         os.makedirs(home,exist_ok=True)
         for s in SIZES: open(f'{home}/{s}.svg','w').write(f(22).svg(1) if s==24 else f(s).svg())
         open(f'{home}/scalable.svg','w').write(f(40).svg())

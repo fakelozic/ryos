@@ -16,6 +16,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -176,7 +177,9 @@ def pause_stops_the_retries():
     sandbox = Sandbox("pause-retry")
     # A sound server that hangs up at once. Counting its callers is the only honest proof: main hides
     # "lost" lines while paused, so their absence would prove nothing.
-    path = sandbox.root / "run/hangup"
+    # In a folder with a short name: a socket's path may only have 107 letters, wherever this checkout is.
+    short = tempfile.TemporaryDirectory(prefix="lull-")
+    path = pathlib.Path(short.name) / "hangup"
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     server.bind(str(path))
     server.listen(16)
@@ -203,6 +206,7 @@ def pause_stops_the_retries():
     assert calls[0] == paused, "kept connecting while paused"
     app.kill()
     server.close()
+    short.cleanup()
 
 
 @test

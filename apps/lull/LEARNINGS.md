@@ -96,7 +96,7 @@ Zig with glibc is not memory safe in ReleaseFast, so both processes were checked
 
 Before and after, on the same machine, with each build taking turns:
 
-| | Before (a9496af) | After |
+| | Before (8074257) | After |
 |---|---|---|
 | Memcheck errors, main process | 10 (7 files left open, 3 leaks) | 0 |
 | Memcheck errors, each second launch | 2 (files left open) | 0 |

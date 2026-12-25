@@ -25,6 +25,7 @@ The terminal will be [Ghostty](https://ghostty.org), which is written in Zig too
 | [Scout](apps/scout/README.md) | Search | Find apps, files and folders by name. On KDE, use Meta+Space with the desktop entry installed. |
 | [Watchtower](apps/watchtower/README.md) | Watchtower | See what uses the processor, memory, graphics card, disk and network, and look back over the last hour. |
 | [Folio](apps/folio/README.md) | Folio | Write Markdown and plain-text notes with or without Vim keys, search a folder of notes and read them without the markup. |
+| [Lull](apps/lull/README.md) | lull | Loop a focus sound without gaps, from the window or the tray, and keep a floating focus timer above your work. |
 
 ### Build one app
 
@@ -43,8 +44,9 @@ intact because Buzz imports Glance's image decoder. Scout's build also makes its
 [search engine](apps/scout/engine/README.md); keep the two programs together.
 
 Buzz, Glance, Tally, Noon, Scout and Watchtower use the desktop's fonts, preferring KDE
-settings and falling back to fontconfig. Folio brings its own. Every app has a desktop entry
-and icons in its `packaging/` directory; [icons](icons/README.md) draws and installs them.
+settings and falling back to fontconfig. Folio brings its own, and Lull reads Inter. Every app
+has a desktop entry and icons in its `packaging/` directory; [icons](icons/README.md) draws and
+installs them.
 [Ryo](icons/theme/README.md) is the icon theme for the whole desktop.
 Building an app leaves it in `zig-out/bin/`.
 
