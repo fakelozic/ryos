@@ -1,24 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-  <!-- A magnifying glass with the sun in it, over the evening. The shapes end at the tile's edge themselves: Qt, and so KDE's menus, know no clip-path. -->
-  <title>Search</title>
-  <defs>
-    <path id="tile" d="M29 5H99C107 5 111 5 115 7Q119 9 121 13C123 17 123 21 123 29V99C123 107 123 111 121 115Q119 119 115 121C111 123 107 123 99 123H29C21 123 17 123 13 121Q9 119 7 115C5 111 5 107 5 99V29C5 21 5 17 7 13Q9 9 13 7C17 5 21 5 29 5Z"/>
-    <linearGradient id="sky" x1=".5" x2=".5" y2="1">
-      <stop stop-color="#14143a"/><stop offset=".5" stop-color="#3239b8"/><stop offset=".9" stop-color="#8a6cff"/>
-    </linearGradient>
-    <linearGradient id="sun" x1=".2" x2=".5" y2="1">
-      <stop stop-color="#fff6b0"/><stop offset=".3" stop-color="#ffc258"/><stop offset=".68" stop-color="#ff7a2c"/><stop offset="1" stop-color="#f03a4e"/>
-    </linearGradient>
-    <linearGradient id="hill" x2=".2" y2="1">
-      <stop stop-color="#5f7dff"/><stop offset=".55" stop-color="#2a41e6"/><stop offset="1" stop-color="#161d75"/>
-    </linearGradient>
-  </defs>
-  <use href="#tile" fill="url(#sky)"/>
-  <path fill="url(#hill)" d="M5 100C28 82 52 84 74 94S108 104 123 92V99C123 107 123 111 121 115Q119 119 115 121C111 123 107 123 99 123H29C21 123 17 123 13 121Q9 119 7 115C5 111 5 107 5 100Z"/>
-  <path d="M78 77 98 97" stroke="#1a1236" stroke-opacity=".45" stroke-linecap="round" stroke-width="18"/>
-  <circle cx="56" cy="55" r="29" fill="url(#sun)"/>
-  <circle cx="56" cy="55" r="29" fill="none" stroke="#f4f6ff" stroke-width="8.5"/>
-  <path d="M78 77 98 97" stroke="#f4f6ff" stroke-linecap="round" stroke-width="12"/>
-  <path d="M40 52A17 17 0 0 1 52 39" fill="none" stroke="#fff" stroke-opacity=".85" stroke-linecap="round" stroke-width="4.500"/>
-  <use href="#tile" fill="none" stroke="#fff" stroke-opacity=".22" stroke-width="1.5"/>
+<title>Search</title>
+<defs><linearGradient id="ring" gradientUnits="userSpaceOnUse" x1="0" y1="6" x2="0" y2="94"><stop offset="0" stop-color="#ff9db0"/><stop offset="0.5" stop-color="#f4527a"/><stop offset="1" stop-color="#c42a66"/></linearGradient><linearGradient id="handle" gradientUnits="userSpaceOnUse" x1="0" y1="74" x2="0" y2="112"><stop offset="0" stop-color="#a78be0"/><stop offset="1" stop-color="#6a4bb4"/></linearGradient><linearGradient id="glass" gradientUnits="userSpaceOnUse" x1="0" y1="18" x2="0" y2="82"><stop offset="0" stop-color="#d5f5ff"/><stop offset="0.5" stop-color="#7fd0fb"/><stop offset="1" stop-color="#3a8fee"/></linearGradient></defs>
+<g opacity=".22"><path d="M85 88 106 109" stroke="#0b0c2c" stroke-linecap="round" stroke-width="20"/><circle cx="52" cy="56" r="38" fill="none" stroke="#0b0c2c" stroke-width="13"/></g><g><path d="M85 85.8 106 106.8" stroke="#40297a" stroke-linecap="round" stroke-width="20"/><circle cx="52" cy="53.8" r="38" fill="none" stroke="#8a1450" stroke-width="13"/></g><circle cx="52" cy="50" r="33" fill="url(#glass)"/><path d="M85 82 106 103" stroke="url(#handle)" stroke-linecap="round" stroke-width="20"/><circle cx="52" cy="50" r="38" fill="none" stroke="url(#ring)" stroke-width="13"/><path d="M9.6 42A43 43 0 0 1 94.4 42" fill="none" stroke="#ffe0e6" stroke-opacity=".75" stroke-width="2" stroke-linecap="round"/><path d="M29 46A23.5 23.5 0 0 1 46 27.4" fill="none" stroke="#fff" stroke-opacity=".9" stroke-linecap="round" stroke-width="5.5"/>
 </svg>

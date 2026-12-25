@@ -7,11 +7,10 @@
 //! Flatpak's exports are found because Flatpak puts them in XDG_DATA_DIRS
 //! (/var/lib/flatpak/exports/share and ~/.local/share/flatpak/exports/share).
 //!
-//! Sizes are buffer pixels: a 26-logical-pixel icon at scale 2 asks for 52. A folder's pixel
-//! size is Size * Scale. Within a theme the best folder wins: exactly the size, then a
-//! scalable folder that covers it, then the nearest size (bigger preferred: shrinking looks
-//! better than blowing up). The file found is drawn at exactly the size asked for anyway
-//! (SVG rendered at it, PNG resampled), so the folder choice only picks the best source.
+//! An icon is ONE drawing, whatever size it is shown at. Themes and apps often bring another
+//! drawing for each size, with other shapes in the small ones; an icon that changes when it grows,
+//! or that looks different in the dock and in the menu, is taken for two. So a lookup has no size:
+//! it finds the large drawing, and that one is drawn at the size it is needed in.
 //!
 //! Folders that index.theme lists but that don't exist are dropped once, when the theme is
 //! loaded, so a lookup only stats files in folders that are really there.
@@ -232,6 +231,9 @@ pub const Format = enum { png, svg, other };
 /// not drawn, so it is not looked for.
 const extensions = [_][]const u8{ ".png", ".svg", ".svgz" };
 
+/// The size, in pixels, whose drawing stands for all of them.
+const large = 256;
+
 /// A theme with everything it inherits, ready for lookups.
 pub const Lookup = struct {
     arena: std.heap.ArenaAllocator,
@@ -286,9 +288,9 @@ pub const Lookup = struct {
         }
     }
 
-    /// The best file for icon `name` at `px` buffer pixels, or null. `name` may be an absolute
-    /// path (a .desktop file's Icon=/path/to/file.png).
-    pub fn find(l: *Lookup, name_in: []const u8, px: u32) ?Found {
+    /// The file with the drawing of icon `name`, or null. `name` may be an absolute path (a .desktop file's
+    /// Icon=/path/to/file.png).
+    pub fn find(l: *Lookup, name_in: []const u8) ?Found {
         if (name_in.len == 0) return null;
         if (name_in[0] == '/') {
             const path = sys.Path.from(name_in) catch return null;
@@ -301,7 +303,7 @@ pub const Lookup = struct {
             name = name[0 .. name.len - ext.len];
         };
         if (!validName(name)) return null;
-        for (l.chain) |*t| if (l.findIn(t, name, px)) |f| return f;
+        for (l.chain) |*t| if (l.findIn(t, name)) |f| return f;
         // Loose files in the base folders, then the pixmaps folders.
         for ([_][]const []const u8{ l.bases.dirs, l.bases.pixmaps }) |group| for (group) |base| {
             for (extensions) |ext| {
@@ -313,11 +315,11 @@ pub const Lookup = struct {
         return null;
     }
 
-    fn findIn(l: *Lookup, t: *const Loaded, name: []const u8, px: u32) ?Found {
+    fn findIn(l: *Lookup, t: *const Loaded, name: []const u8) ?Found {
         const a = l.arena.allocator();
         l.scratch.clearRetainingCapacity();
         for (t.places, 0..) |pl, i| {
-            l.scratch.append(a, .{ .score = t.index.dirs[pl.dir].score(px), .place = @intCast(i) }) catch return null;
+            l.scratch.append(a, .{ .score = t.index.dirs[pl.dir].score(large), .place = @intCast(i) }) catch return null;
         }
         // Stable: equal scores keep index.theme's order.
         std.mem.sort(Scored, l.scratch.items, {}, struct {
@@ -325,15 +327,21 @@ pub const Lookup = struct {
                 return x.score < y.score;
             }
         }.less);
+        // One made of lines is sharp at every size, one made of pixels only below its own.
+        var pixels: ?Found = null;
         for (l.scratch.items) |s| {
             const pl = t.places[s.place];
             for (extensions) |ext| {
+                const format = formatOf(ext);
+                if (format == .png and pixels != null) continue;
                 var path = sys.Path.join(&.{ t.roots[pl.root], t.index.dirs[pl.dir].path, name }) catch continue;
-                if (!appendExt(&path, ext)) continue;
-                if (isFile(path.z())) return .{ .path = path, .format = formatOf(ext) };
+                if (!appendExt(&path, ext) or !isFile(path.z())) continue;
+                const f: Found = .{ .path = path, .format = format };
+                if (format == .svg) return f;
+                pixels = f;
             }
         }
-        return null;
+        return pixels;
     }
 };
 
@@ -689,39 +697,33 @@ test "lookup in a fake theme tree: sizes, HiDPI, scalable, Inherits, hicolor, pi
     try std.testing.expectEqualStrings("Parent", chain[1]);
     try std.testing.expectEqualStrings("hicolor", chain[2]);
 
-    try std.testing.expect(std.mem.endsWith(u8, l.find("a", 16).?.path.slice(), "/16x16/apps/a.png"));
-    try std.testing.expect(std.mem.endsWith(u8, l.find("a", 30).?.path.slice(), "/32x32/apps/a.png"));
-    // 20: 16 is 4 smaller (score 10), 32 is 12 bigger (14).
-    try std.testing.expect(std.mem.endsWith(u8, l.find("a", 20).?.path.slice(), "/16x16/apps/a.png"));
-    // 48 at scale 2 is exactly 24x24@2.
-    try std.testing.expect(std.mem.endsWith(u8, l.find("a", 48).?.path.slice(), "/24x24@2/apps/a.png"));
-    // 100 is in the scalable folder's range.
-    const big = l.find("a", 100).?;
+    // There are pictures of 16, 32 and 48 pixels too. The one of lines stands for them all.
+    const big = l.find("a").?;
     try std.testing.expect(std.mem.endsWith(u8, big.path.slice(), "/scalable/apps/a.svg"));
     try std.testing.expectEqual(Format.svg, big.format);
     // Not in Test: from Parent (before pixmaps' b.png), then from hicolor in either base.
-    try std.testing.expect(std.mem.endsWith(u8, l.find("b", 16).?.path.slice(), "/Parent/22x22/apps/b.svg"));
-    try std.testing.expect(std.mem.endsWith(u8, l.find("c", 16).?.path.slice(), "share/icons/hicolor/48x48/apps/c.png"));
-    try std.testing.expect(std.mem.endsWith(u8, l.find("c2", 16).?.path.slice(), "/icons/hicolor/48x48/apps/c2.png"));
+    try std.testing.expect(std.mem.endsWith(u8, l.find("b").?.path.slice(), "/Parent/22x22/apps/b.svg"));
+    try std.testing.expect(std.mem.endsWith(u8, l.find("c").?.path.slice(), "share/icons/hicolor/48x48/apps/c.png"));
+    try std.testing.expect(std.mem.endsWith(u8, l.find("c2").?.path.slice(), "/icons/hicolor/48x48/apps/c2.png"));
     // Loose files: a base folder's, then pixmaps'.
-    try std.testing.expect(std.mem.endsWith(u8, l.find("loose", 16).?.path.slice(), "/icons/loose.png"));
-    try std.testing.expect(std.mem.endsWith(u8, l.find("d", 16).?.path.slice(), "/pixmaps/d.png"));
-    try std.testing.expect(std.mem.endsWith(u8, l.find("d.png", 16).?.path.slice(), "/pixmaps/d.png"));
+    try std.testing.expect(std.mem.endsWith(u8, l.find("loose").?.path.slice(), "/icons/loose.png"));
+    try std.testing.expect(std.mem.endsWith(u8, l.find("d").?.path.slice(), "/pixmaps/d.png"));
+    try std.testing.expect(std.mem.endsWith(u8, l.find("d.png").?.path.slice(), "/pixmaps/d.png"));
     // Missing, and names that try to leave their folder.
-    try std.testing.expect(l.find("nothing", 16) == null);
-    try std.testing.expect(l.find("../Test/16x16/apps/a", 16) == null);
-    try std.testing.expect(l.find("", 16) == null);
+    try std.testing.expect(l.find("nothing") == null);
+    try std.testing.expect(l.find("../Test/16x16/apps/a") == null);
+    try std.testing.expect(l.find("") == null);
     // An absolute path is used as it is, when it is a file.
     const abs = fx.abs("pixmaps/d.png");
     defer gpa.free(abs);
-    try std.testing.expectEqualStrings(abs, l.find(abs, 16).?.path.slice());
-    try std.testing.expect(l.find("/nonexistent/x.png", 16) == null);
+    try std.testing.expectEqualStrings(abs, l.find(abs).?.path.slice());
+    try std.testing.expect(l.find("/nonexistent/x.png") == null);
 
     // An unknown theme still finds hicolor's icons.
     var u: Lookup = .init(gpa, bases, "NoSuchTheme");
     defer u.deinit();
-    try std.testing.expect(u.find("c", 48) != null);
-    try std.testing.expect(u.find("a", 48) == null);
+    try std.testing.expect(u.find("c") != null);
+    try std.testing.expect(u.find("a") == null);
 
     // A cycle in Inherits ends.
     try fx.file("icons/Loop/index.theme", "[Icon Theme]\nName=Loop\nInherits=Loop,Test\nDirectories=\n");

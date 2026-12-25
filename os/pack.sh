@@ -28,8 +28,7 @@ for a in buzz folio glance lull noon scout tally watchtower; do
   install -m755 "$HOME/.local/bin/$a" "$out/apps/usr/bin"
   # There they say where this account has them.
   sed "s|\"\?$HOME/.local/bin/\([a-z]*\)\"\?|\1|" "$share/applications/$a.desktop" >"$out/apps/usr/share/applications/$a.desktop"
-  # A drawing for each size.
-  (cd "$share/icons" && cp --parents hicolor/*/apps/"$a".svg "$out/apps/usr/share/icons")
+  (cd "$share/icons" && cp --parents hicolor/scalable/apps/"$a".svg "$out/apps/usr/share/icons")
 done
 # Search asks a program of its own, beside it.
 install -m755 "$HOME/.local/bin/scout-engine" "$out/apps/usr/bin"

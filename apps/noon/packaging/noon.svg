@@ -1,26 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-  <!-- The sun as a clock over the day's light. The shapes end at the tile's edge themselves: Qt, and so KDE's menus, know no clip-path. -->
-  <title>Clock</title>
-  <defs>
-    <path id="tile" d="M29 5H99C107 5 111 5 115 7Q119 9 121 13C123 17 123 21 123 29V99C123 107 123 111 121 115Q119 119 115 121C111 123 107 123 99 123H29C21 123 17 123 13 121Q9 119 7 115C5 111 5 107 5 99V29C5 21 5 17 7 13Q9 9 13 7C17 5 21 5 29 5Z"/>
-    <linearGradient id="sky" x1=".5" x2=".5" y2="1">
-      <stop stop-color="#14143a"/><stop offset=".5" stop-color="#3239b8"/><stop offset=".9" stop-color="#8a6cff"/>
-    </linearGradient>
-    <linearGradient id="sun" x1=".2" x2=".5" y2="1">
-      <stop stop-color="#fff6b0"/><stop offset=".3" stop-color="#ffc258"/><stop offset=".68" stop-color="#ff7a2c"/><stop offset="1" stop-color="#f03a4e"/>
-    </linearGradient>
-    <linearGradient id="day" x2=".2" y2="1">
-      <stop stop-color="#5f7dff"/><stop offset=".55" stop-color="#2a41e6"/><stop offset="1" stop-color="#161d75"/>
-    </linearGradient>
-  </defs>
-  <use href="#tile" fill="url(#sky)"/>
-  <circle cx="64" cy="59" r="43" fill="url(#sun)"/>
-  <g stroke="#7a2415" stroke-opacity=".55" stroke-linecap="round" stroke-width="3.6">
-    <path d="M64 22.5v5M100.5 59h-5M27.5 59h5"/>
-  </g>
-  <path d="M64 33V59H84" fill="none" stroke="#1a1236" stroke-linecap="round" stroke-width="7"/>
-  <circle cx="64" cy="59" r="5.6" fill="#1a1236"/>
-  <path fill="url(#day)" d="M5 104H23V96H43V88H85V96H105V104H123C123 109 122.5 112 121 115Q119 119 115 121C111 123 107 123 99 123H29C21 123 17 123 13 121Q9 119 7 115C5.5 112 5 109 5 104Z"/>
-  <path d="M5.5 104H23V96H43V88H85V96H105V104H122.5" fill="none" stroke="#e6f0ff" stroke-linejoin="round" stroke-width="3.6"/>
-  <use href="#tile" fill="none" stroke="#fff" stroke-opacity=".22" stroke-width="1.5"/>
+<title>Clock</title>
+<defs><linearGradient id="case" gradientUnits="userSpaceOnUse" x1="0" y1="7" x2="0" y2="115"><stop offset="0" stop-color="#ffc971"/><stop offset="0.5" stop-color="#ff8a3a"/><stop offset="1" stop-color="#ee4540"/></linearGradient><linearGradient id="dial" gradientUnits="userSpaceOnUse" x1="0" y1="17.5" x2="0" y2="104.5"><stop offset="0" stop-color="#fffdf5"/><stop offset="1" stop-color="#ffe9d2"/></linearGradient></defs>
+<circle cx="64" cy="67.5" r="54" fill="#0b0c2c" opacity=".22"/><circle cx="64" cy="65" r="54" fill="#a8263a"/><circle cx="64" cy="61" r="54" fill="url(#case)"/><circle cx="64" cy="61" r="52.6" fill="none" stroke="#ffe9b8" stroke-opacity=".6" stroke-width="2"/><circle cx="64" cy="61" r="43.5" fill="url(#dial)"/><path d="M64.00 27.50L64.00 23.00M97.50 61.00L102.00 61.00M64.00 94.50L64.00 99.00M30.50 61.00L26.00 61.00" stroke="#8a4038" stroke-opacity=".55" stroke-linecap="round" stroke-width="4"/><path d="M64 34.03V61H84.01" fill="none" stroke="#3a1530" stroke-linecap="round" stroke-linejoin="round" stroke-width="7.5"/><circle cx="64" cy="61" r="6.6" fill="#f0503c"/>
 </svg>

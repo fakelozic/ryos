@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Makes the icon theme: every icon drawn for every size, links for its other names, and links to the desktop's own
+"""Makes the icon theme: one drawing of every icon, links for its other names, and links to the desktop's own
 symbols where ours would be shown in their place. `build.py OUT [NAME]`
 
 A desktop looks for `audio-volume-high` in the first theme, then there for `audio-volume`, for `audio` and for
@@ -7,7 +7,7 @@ A desktop looks for `audio-volume-high` in the first theme, then there for `audi
 name of every other thing that begins with "audio", or the volume button becomes a record."""
 import collections,configparser,glob,os,re,shutil,sys
 from kinds import SET,kind,make
-SIZES=[16,18,19,20,21,22,23,24,26,28,30,32,36,40,48,56,64,72,96,128,192,256]
+SIZE=64 # one drawing, whatever size it is shown at; its edges are on whole pixels here, and at 128 and 256
 MIME='/usr/share/mime'; PARENTS=['Papirus-Dark','breeze-dark','breeze','Adwaita','hicolor']; WHERE=[os.path.expanduser('~/.local/share/icons'),'/usr/share/icons']
 MEDIA={'text','application','image','audio','inode','video','message','model','multipart','x-content','x-epoc'}
 def shorter(name):
@@ -44,7 +44,7 @@ def types():
 def ranges(Z):
     # between two sizes the larger drawing is used, a little smaller
     for i,z in enumerate(Z): yield z,(1 if i==0 else Z[i-1]+1),(z if i<len(Z)-1 else 1024)
-MARK='Comment=RyOS: the Glow look, drawn for each size'
+MARK='Comment=RyOS: the Glow look'
 C=dict(places='Places',mimetypes='MimeTypes',devices='Devices',emblems='Emblems',status='Status')
 def plan(themes):
     """{context: [(name, drawing, {other names})]}, and which names of others need a link."""
@@ -81,12 +81,10 @@ def main(out,name):
     os.makedirs(out); open(f'{out}/index.theme','w').write(MARK)
     themes={p:theme(p) for p in PARENTS}; more,keep,names=plan(themes); dirs=[]; files=links=0
     for ctx,part in SET.items():
-        Z=([8,12]+SIZES) if ctx=='emblems' else SIZES
-        for z,lo,hi in ranges(Z):
-            d=f'{ctx}/{z}'; os.makedirs(f'{out}/{d}'); dirs.append((d,C[ctx],z,lo,hi,'Scalable'))
-            for n,(fn,a),_ in part:
-                open(f'{out}/{d}/{n}.svg','w').write(make(fn,z,**a)); files+=1
-                for q in sorted(more[n]): os.symlink(f'{n}.svg',f'{out}/{d}/{q}.svg'); links+=1
+        d=f'{ctx}/{SIZE}'; os.makedirs(f'{out}/{d}'); dirs.append((d,C[ctx],SIZE,1,1024,'Scalable'))
+        for n,(fn,a),_ in part:
+            open(f'{out}/{d}/{n}.svg','w').write(make(fn,SIZE,**a)); files+=1
+            for q in sorted(more[n]): os.symlink(f'{n}.svg',f'{out}/{d}/{q}.svg'); links+=1
     got=collections.defaultdict(dict)
     for q in keep:
         for p in PARENTS:

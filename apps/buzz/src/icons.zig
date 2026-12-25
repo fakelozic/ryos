@@ -105,7 +105,7 @@ pub const Icons = struct {
     }
 
     fn make(s: *Icons, name: []const u8, px: u32) ?Image {
-        const found = s.themes().find(name, px) orelse return null;
+        const found = s.themes().find(name) orelse return null;
         if (found.format != .svg) return null;
         const pixels = s.arena.allocator().alloc(u32, px * px) catch return null;
         const image: Image = .{ .pixels = pixels, .width = px, .height = px };

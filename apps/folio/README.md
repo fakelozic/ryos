@@ -72,6 +72,6 @@ Zig 0.17.1. libxkbcommon and a Wayland compositor at run time.
     zig build test
     scripts/check.sh                 # everything: tests, replays from a real Neovim, hidden windows
 
-`packaging/` has the desktop entry and the icons: `folio.svg`, and one drawing per small size in `icons/`.
+`packaging/` has the desktop entry and the icon, `folio.svg`: one drawing for every size.
 The fonts and their licences are listed in [assets/fonts](assets/fonts/README.md); `folio --licenses`
 prints them. How it is built, and why: [PLAN.md](PLAN.md). The code is GPL-3.0.

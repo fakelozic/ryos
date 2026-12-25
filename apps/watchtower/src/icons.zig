@@ -138,7 +138,7 @@ pub const Icons = struct {
             .format = if (std.mem.endsWith(u8, name, ".svg")) .svg else if (std.mem.endsWith(u8, name, ".png")) .png else return null,
         } else blk: {
             if (s.lookup == null) s.lookup = .init(s.gpa, s.bases, s.name);
-            break :blk s.lookup.?.find(name, px) orelse return null;
+            break :blk s.lookup.?.find(name) orelse return null;
         };
         const pixels = s.arena.allocator().alloc(u32, px * px) catch return null;
         const bytes = std.mem.sliceAsBytes(pixels);

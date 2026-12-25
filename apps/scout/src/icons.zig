@@ -251,7 +251,7 @@ const Maker = struct {
             .format = if (std.mem.endsWith(u8, name, ".svg")) .svg else if (std.mem.endsWith(u8, name, ".png")) .png else return null,
         } else blk: {
             if (m.lookup == null) m.lookup = .init(m.gpa, m.bases, m.name);
-            break :blk m.lookup.?.find(name, px) orelse return null;
+            break :blk m.lookup.?.find(name) orelse return null;
         };
         const pixels = m.arena.allocator().alloc(u32, px * px) catch return null;
         const bytes = std.mem.sliceAsBytes(pixels);

@@ -18,7 +18,7 @@ const day = std.time.ns_per_day;
 
 /// The most the file holds. The newest icons stay.
 const max_bytes = 512 * 1024;
-const mark: u64 = 0x31_6e6f_6369_7a7a; // "zzicon1"
+const mark: u64 = 0x32_6e6f_6369_7a7a; // "zzicon2"
 
 /// The file starts with this; the watched paths, each ended by a 0, and the icons follow.
 const Head = extern struct {

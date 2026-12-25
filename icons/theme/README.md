@@ -1,7 +1,7 @@
 # Ember, the icon theme of RyOS
 
-Folders, files, devices, badges and the signs in dialogs: 190 drawings, each made anew for 22 sizes from 16 to 256, so
-their edges lie on whole pixels. Nothing is shrunk. Links give them their other names, about 2,200 in all, among them
+Folders, files, devices, badges and the signs in dialogs: 190 drawings, one for each icon, shown at every size from 16 to
+256. An icon doesn't change when it gets smaller. Links give them their other names, about 2,200 in all, among them
 every file type in `/usr/share/mime`. Toolbar and panel symbols and the icons of other programs come from Papirus or
 Breeze, whichever is there.
 

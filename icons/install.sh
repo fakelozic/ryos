@@ -1,5 +1,5 @@
 #!/bin/sh
-# Puts the apps' icons into ~/.local/share/icons for this user, all sizes, and tells Plasma. No sudo.
+# Puts the apps' icons into ~/.local/share/icons for this user and tells Plasma. No sudo.
 # Usage: icons/install.sh [app...]   (default: every app in apps/)
 set -eu
 cd "$(dirname "$0")/../apps"
@@ -12,12 +12,9 @@ put() {
   mv -f "$2.new" "$2"
 }
 for app in "$@"; do
-  for f in "$app"/packaging/icons/*.svg; do
-    size=$(basename "$f" .svg)
-    case $size in scalable) dir=scalable ;; *) dir=${size}x$size ;; esac
-    put "$f" "$icons/$dir/apps/$app.svg"
-  done
-  for size in 96 128 256; do put "$app/packaging/$app.svg" "$icons/${size}x$size/apps/$app.svg"; done
+  put "$app/packaging/$app.svg" "$icons/scalable/apps/$app.svg"
+  # There was another drawing for each size once.
+  rm -f "${icons:?}"/[0-9]*x[0-9]*/apps/"${app:?}.svg"
 done
 
 # An existing GTK cache hides new icons until it is rebuilt.

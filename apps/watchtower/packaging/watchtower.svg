@@ -1,38 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-  <!-- After lookout-tight.svg. Its shapes end at the tile's edge themselves: Qt, and so KDE's menus, know no clip-path. -->
-  <title>Watchtower</title>
-  <defs>
-    <path id="tile" d="M29 5H99C107 5 111 5 115 7Q119 9 121 13C123 17 123 21 123 29V99C123 107 123 111 121 115Q119 119 115 121C111 123 107 123 99 123H29C21 123 17 123 13 121Q9 119 7 115C5 111 5 107 5 99V29C5 21 5 17 7 13Q9 9 13 7C17 5 21 5 29 5Z"/>
-    <linearGradient id="sky" x1=".5" x2=".5" y2="1">
-      <stop stop-color="#16163f"/><stop offset=".44" stop-color="#444ada"/><stop offset=".82" stop-color="#ad74ff"/>
-    </linearGradient>
-    <linearGradient id="sun" x1="0" x2=".1" y2="1">
-      <stop stop-color="#fff49f"/><stop offset=".25" stop-color="#ffb349"/><stop offset=".58" stop-color="#ff6225"/><stop offset="1" stop-color="#ec2856"/>
-    </linearGradient>
-    <linearGradient id="hills" x2=".3" y2="1">
-      <stop stop-color="#617fff"/><stop offset=".55" stop-color="#2a41e6"/><stop offset="1" stop-color="#161d75"/>
-    </linearGradient>
-    <linearGradient id="light" x2="0" y2="1">
-      <stop stop-color="#fffbe1"/><stop offset="1" stop-color="#ffbc44"/>
-    </linearGradient>
-  </defs>
-  <g>
-    <use href="#tile" fill="url(#sky)"/>
-    <circle cx="64" cy="62" r="46" fill="url(#sun)"/>
-    <path fill="#37349c" d="M5 69 21 61 46 82 64 88 85 78 114 58 123 64V99C123 107 123 111 121 115Q119 119 115 121C111 123 107 123 99 123H29C21 123 17 123 13 121Q9 119 7 115C5 111 5 107 5 99Z"/>
-    <path fill="url(#hills)" d="M5 73.4 21 70 61 96 93 84 123 69V99C123 107 123 111 121 115Q119 119 115 121C111 123 107 123 99 123H29C21 123 17 123 13 121Q9 119 7 115C5 111 5 107 5 99Z"/>
-    <g fill="#101333">
-      <path d="M61 19h6v12h-6zM32 40l32-15 32 15v4H32zM40 43h48v16H40zM32 56h64v5l-7 4H39l-7-4z"/>
-      <path d="m44 61-6 42h8l6-42zm32 0 6 42h8l-6-42z"/>
-      <path d="m49 62 33 30m-3-30L46 92" fill="none" stroke="#101333" stroke-width="5"/>
-      <path d="M5 77h12v12h15v6h65V83h11v-7h15V99C123 107 123 111 121 115Q119 119 115 121C111 123 107 123 99 123H29C21 123 17 123 13 121Q9 119 7 115C5 111 5 107 5 99Z"/>
-    </g>
-    <path d="M46 44h8v11h-8zm13 0h10v11H59zm15 0h8v11h-8z" fill="url(#light)"/>
-    <path d="M5 87h16v10h16v-6h16v14h18V93h17v-8h16V75h9" fill="none" stroke="#729aff" stroke-linejoin="round" stroke-width="4.5"/>
-    <path d="M37 91h16v14h18V93h17v-8h16V75h10" fill="none" stroke="#e6f5ff" stroke-linejoin="round" stroke-width="4.5"/>
-    <circle cx="113" cy="75" r="4.5" fill="#ff943e"/>
-    <path d="M24 22v8m-4-4h8m62 -6v5m-2.5-2.5h5" stroke="#c2d7ff" stroke-linecap="round" stroke-width="2.2"/>
-    <circle cx="80" cy="13" r="1.5" fill="#fff"/>
-  </g>
-  <use href="#tile" fill="none" stroke="#fff" stroke-opacity=".22" stroke-width="1.5"/>
+<title>Watchtower</title>
+<defs><linearGradient id="case" gradientUnits="userSpaceOnUse" x1="0" y1="17" x2="0" y2="107"><stop offset="0" stop-color="#c0b4ff"/><stop offset="0.5" stop-color="#8a78f5"/><stop offset="1" stop-color="#5544cf"/></linearGradient><linearGradient id="glass" gradientUnits="userSpaceOnUse" x1="0" y1="28" x2="0" y2="96"><stop offset="0" stop-color="#14163a"/><stop offset="1" stop-color="#2a2c66"/></linearGradient><linearGradient id="sun" gradientUnits="userSpaceOnUse" x1="0" y1="36" x2="0" y2="80"><stop offset="0" stop-color="#ffe08a"/><stop offset="0.32" stop-color="#ffb04a"/><stop offset="0.68" stop-color="#ff7a2c"/><stop offset="1" stop-color="#f2453f"/></linearGradient><linearGradient id="fill" x2="0" y2="1"><stop stop-color="#ff8a3c" stop-opacity=".6"/><stop offset="1" stop-color="#ff5a3a" stop-opacity=".05"/></linearGradient></defs>
+<rect x="8" y="23.5" width="112" height="90" rx="22" fill="#0b0c2c" opacity=".22"/><rect x="8" y="21" width="112" height="90" rx="22" fill="#37298f"/><rect x="8" y="17" width="112" height="90" rx="22" fill="url(#case)"/><path fill="#e8e2ff" d="M9 39Q9 18 30 18H98Q119 18 119 39Q117 20.6 98 20.6H30Q11 20.6 9 39Z"/><rect x="18" y="28.5" width="92" height="69" rx="13" fill="#fff" opacity=".28"/><rect x="18" y="27" width="92" height="69" rx="13" fill="url(#glass)"/><path d="M18 50H110M18 73H110M41 27V96M64 27V96M87 27V96" stroke="#fff" stroke-opacity=".08" stroke-width="1.6"/><path fill="url(#fill)" d="M18 74C26 74 29 62 37 62S46 71 53 68S62 40 71 40S80 60 88 57S100 48 110 47V83Q110 96 97 96H31Q18 96 18 83Z"/><path d="M18 74C26 74 29 62 37 62S46 71 53 68S62 40 71 40S80 60 88 57S100 48 110 47" fill="none" stroke="url(#sun)" stroke-width="6.5"/><circle cx="71" cy="40" r="6.6" fill="#fff"/>
 </svg>

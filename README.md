@@ -45,8 +45,8 @@ intact because Buzz imports Glance's image decoder. Scout's build also makes its
 
 Buzz, Glance, Tally, Noon, Scout and Watchtower use the desktop's fonts, preferring KDE
 settings and falling back to fontconfig. Folio brings its own, and Lull reads Inter. Every app
-has a desktop entry and icons in its `packaging/` directory; [icons](icons/README.md) draws and
-installs them.
+has a desktop entry and one icon in its `packaging/` directory; [icons](icons/README.md) installs
+them.
 [Ember](icons/theme/README.md) is the icon theme for the whole desktop, and [sounds](sounds/README.md) holds what is heard.
 Building an app leaves it in `zig-out/bin/`.
 

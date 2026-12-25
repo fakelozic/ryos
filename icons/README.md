@@ -1,17 +1,10 @@
 # App icons
 
-Every app has one big drawing, `apps/NAME/packaging/NAME.svg` (128), and in `packaging/icons/` one drawing for each
-small size. A big drawing shrunk to 22 pixels puts almost no edge on a whole pixel, and that is what makes an icon look
-blurry in a panel. So each size is drawn on its own pixels, with fewer things in it the smaller it gets.
+Every app has ONE drawing, `apps/NAME/packaging/NAME.svg` (128). It goes to `hicolor/scalable/apps` and is shown at every
+size: in the dock, in the menu, in a title bar. There were simpler drawings for the small sizes once. They were a little
+sharper there, but an icon that changes when it grows, or that looks different in two places, is taken for two.
 
-| File | Goes to `hicolor/` | Shown |
-|---|---|---|
-| `icons/16.svg`, `22`, `24`, `32`, `36`, `48`, `64` | `16x16/apps` … `64x64/apps` | menus, panels, title bars, launchers |
-| `icons/scalable.svg` | `scalable/apps` | every other size; drawn for 40, RyOS's dock |
-| `NAME.svg` | `96x96`, `128x128`, `256x256` | big, and in the app's own About |
-
-    icons/draw.py        # writes the small sizes of all apps, also into ../tape
     icons/install.sh     # puts the icons of these apps into ~/.local/share/icons (no sudo)
 
-After a change, look at every size enlarged, on dark and on light, and drawn by both Qt and librsvg: KDE uses the
-one, our apps the other. KDE shows the 22 drawing at 24 too, because it takes the first folder within 2 pixels.
+So a drawing has to work small: after a change, look at it at 16, 22, 32, 48 and 128, on dark and on light, and drawn by
+both Qt and librsvg: KDE uses the one, our apps the other. No clip paths, masks or filters: Qt draws none of them.
