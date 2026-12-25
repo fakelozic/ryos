@@ -1,11 +1,11 @@
 [Desktop Entry]
 Type=Application
-Name=Watchtower
+Name=System Monitor
 GenericName=System Monitor
 Comment=Monitor resource usage, inspect processes and manage services
 Exec=@BIN@
 Icon=watchtower
 Terminal=false
 Categories=System;Monitor;
-Keywords=task manager;processes;cpu;memory;ram;kill;slow;
+Keywords=watchtower;task manager;processes;cpu;memory;ram;kill;slow;
 StartupWMClass=watchtower

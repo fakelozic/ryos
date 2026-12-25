@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Folio
+Name=Text Editor
 GenericName=Text Editor
 Comment=Write notes in Markdown or plain text
 Exec=folio %F

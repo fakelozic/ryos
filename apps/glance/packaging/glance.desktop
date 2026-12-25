@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=glance
+Name=Image Viewer
 GenericName=Image Viewer
 Comment=View pictures, browse a folder and play animated GIFs
 Exec=glance %F
@@ -8,5 +8,6 @@ Icon=glance
 Terminal=false
 Categories=Graphics;Viewer;
 MimeType=image/png;image/jpeg;image/webp;image/gif;
+Keywords=glance;
 StartupWMClass=glance
 NoDisplay=true

@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Version=1.5
-Name=lull
+Name=Focus Sounds
 GenericName=Focus Sound Player
 Comment=Play calm, looping focus sounds
 Exec="@BIN@"
@@ -9,7 +9,7 @@ TryExec=@BIN@
 Icon=lull
 Terminal=false
 Categories=AudioVideo;Audio;Player;
-Keywords=focus;rain;noise;music;sound;ambient;
+Keywords=lull;focus;rain;noise;music;sound;ambient;
 StartupNotify=true
 StartupWMClass=lull
 SingleMainWindow=true
