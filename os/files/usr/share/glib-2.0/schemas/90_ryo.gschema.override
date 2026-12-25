@@ -5,6 +5,7 @@ monospace-font-name='JetBrains Mono 11'
 color-scheme='prefer-dark'
 gtk-theme='Adwaita-dark'
 icon-theme='Ember'
+cursor-theme='Flick'
 
 [org.gnome.desktop.wm.preferences:Ryokenstein]
 button-layout=':minimize,maximize,close'

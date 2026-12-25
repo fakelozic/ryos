@@ -17,7 +17,8 @@ cp -r "$here/files/." "$out/desktop"
 for f in ryo-cage ryo-panel ryo-settings ryo-ask ryo-part; do install -m755 "$root/out/real/$f" "$out/desktop/usr/bin"; done
 install -Dm755 -t "$out/desktop/usr/lib/ryo/parts" "$root"/out/real/parts/ryo-*
 cp "$root/out/real/ryo-settings.desktop" "$out/desktop/usr/share/applications"
-cp -r "$root/out/real/icons/hicolor" "$out/desktop/usr/share/icons"
+# The desktop's own signs, and Flick, its pointer.
+cp -r "$root"/out/real/icons/{hicolor,Flick*} "$out/desktop/usr/share/icons"
 cp -r "$root/out/real/share/ryo" "$out/desktop/usr/share/ryo"
 share=$HOME/.local/share
 for a in buzz folio glance lull noon scout tally watchtower; do
