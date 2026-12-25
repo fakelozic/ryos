@@ -1,0 +1,7 @@
+#!/bin/sh
+# The login screen. greetd starts it as "greeter", who can do nothing but show it, and starts what was asked for once it
+# has ended. What it keeps, who was there last and how it looked for them, lies in one folder of its own.
+home=/var/lib/ryo/login
+export HOME=$home XDG_CONFIG_HOME=$home XDG_STATE_HOME=$home XDG_CACHE_HOME=$home/cache
+export XDG_CURRENT_DESKTOP=Ryokenstein XDG_SESSION_TYPE=wayland
+exec /usr/bin/ryo-cage --screen --login /usr/bin/ryo-lock

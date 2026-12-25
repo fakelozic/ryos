@@ -58,8 +58,9 @@ def install():
         sh("ssh-keygen", "-qt", "ed25519", "-N", "", "-C", "test machine", "-f", key)
     shutil.copy(f"{key}.pub", f"{www}/key.pub")
     shutil.copy(f"{os.path.dirname(here)}/install.sh", f"{www}/os-install.sh")
-    for f in ("install.sh", "ryo-login.service"):
-        shutil.copy(f"{here}/{f}", www)
+    shutil.copy(f"{here}/install.sh", www)
+    with open(f"{www}/zone", "w") as f:
+        f.write(os.path.realpath("/etc/localtime").split("/zoneinfo/", 1)[-1])
     handler = lambda *a: http.server.SimpleHTTPRequestHandler(*a, directory=www)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 8765), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -178,7 +179,7 @@ def main():
     elif what in ("sh", "me"):
         command = " ".join(more)
         if what == "me":
-            command = "runuser -u ryo -- env XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/ryo WAYLAND_DISPLAY=ryo-0 DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus XDG_CURRENT_DESKTOP=Ryokenstein sh -c " + __import__("shlex").quote("cd; " + command)
+            command = "runuser -u ryo -- env XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/ryo WAYLAND_DISPLAY=ryo-1 DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus XDG_CURRENT_DESKTOP=Ryokenstein sh -c " + __import__("shlex").quote("cd; " + command)
         sys.exit(subprocess.run(["ssh", *ssh, "-p", port, "root@127.0.0.1", command], stdin=subprocess.DEVNULL, timeout=50).returncode)
     elif what == "put":
         sh("scp", *ssh, "-P", port, more[0], f"root@127.0.0.1:{more[1]}")

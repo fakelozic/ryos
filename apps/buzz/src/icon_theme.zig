@@ -475,6 +475,29 @@ pub fn installed(bases: Bases, id: []const u8) bool {
     return false;
 }
 
+/// The theme GTK's settings name: the person's own, or else the system's (`gtk-4.0/settings.ini` in one of the folders
+/// for settings, the person's first). KDE writes the person's; RyOS the system's.
+pub fn named(a: std.mem.Allocator, folders: []const []const u8, bases: Bases) ?[]const u8 {
+    for (folders) |f| for ([_][]const u8{ "gtk-4.0", "gtk-3.0" }) |v| {
+        const path = sys.Path.join(&.{ f, v, "settings.ini" }) catch continue;
+        var lines = std.mem.tokenizeAny(u8, readAlloc(a, path.z(), 64 << 10) orelse continue, "\r\n");
+        while (lines.next()) |line| if (std.mem.cutScalar(u8, line, '=')) |kv| if (std.mem.eql(u8, std.mem.trim(u8, kv[0], " "), "gtk-icon-theme-name")) {
+            const n = std.mem.trim(u8, kv[1], " \"");
+            if (installed(bases, n)) return n;
+        };
+    };
+    return null;
+}
+/// The folders for settings, the person's first.
+pub fn configFolders(a: std.mem.Allocator, env: sys.Environ) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    if (env.folder("XDG_CONFIG_HOME")) |c| try out.append(a, c) else if (env.folder("HOME")) |h| try out.append(a, try a.print("{s}/.config", .{h}));
+    const all = env.get("XDG_CONFIG_DIRS") orelse "";
+    var parts = std.mem.tokenizeScalar(u8, if (all.len > 0) all else "/etc/xdg", ':');
+    while (parts.next()) |p| if (p[0] == '/') try out.append(a, p);
+    return out.items;
+}
+
 /// The theme used when the settings don't name one: Papirus-Dark when it is installed, else
 /// plain hicolor.
 pub const preferred_default = "Papirus-Dark";
@@ -484,6 +507,26 @@ pub fn defaultTheme(bases: Bases) []const u8 {
 }
 
 // ---- tests ----
+
+test "the person's own theme counts, then the system's, and only one that is there" {
+    var f: Fixture = try .create("icon-named");
+    defer f.destroy();
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try f.file("icons/Ember/index.theme", "[Icon Theme]\nName=Ember\n");
+    try f.file("icons/Other/index.theme", "[Icon Theme]\nName=Other\n");
+    const root = f.root.slice();
+    const bases: Bases = .{ .dirs = &.{try a.print("{s}/icons", .{root})} };
+    const folders = [_][]const u8{ try a.print("{s}/mine", .{root}), try a.print("{s}/system", .{root}) };
+    try std.testing.expectEqual(null, named(a, &folders, bases));
+    try f.file("system/gtk-3.0/settings.ini", "[Settings]\ngtk-font-name=Inter 11\ngtk-icon-theme-name=Ember\n");
+    try std.testing.expectEqualStrings("Ember", named(a, &folders, bases).?);
+    try f.file("mine/gtk-3.0/settings.ini", "[Settings]\ngtk-icon-theme-name=Gone\n");
+    try std.testing.expectEqualStrings("Ember", named(a, &folders, bases).?);
+    try f.file("mine/gtk-4.0/settings.ini", "[Settings]\ngtk-icon-theme-name = Other\r\n");
+    try std.testing.expectEqualStrings("Other", named(a, &folders, bases).?);
+}
 
 test "index.theme: folders in listed order, defaults from the spec, unsafe ones dropped" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);

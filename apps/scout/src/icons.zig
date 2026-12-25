@@ -180,7 +180,7 @@ const Maker = struct {
         errdefer arena.deinit();
         const a = arena.allocator();
         const bases: theme.Bases = try .fromEnv(a, env.folder("HOME"), env.folder("XDG_DATA_HOME"), env.get("XDG_DATA_DIRS"));
-        const name = themeName(a, env) orelse theme.defaultTheme(bases);
+        const name = themeName(a, env) orelse theme.named(a, try theme.configFolders(a, env), bases) orelse theme.defaultTheme(bases);
         const cache = sys.appFolder(env, "XDG_CACHE_HOME", ".cache", "scout") catch null;
         const more: zui.os.sync.Bell = try .open();
         errdefer more.close();

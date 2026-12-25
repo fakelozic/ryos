@@ -1,11 +1,13 @@
 #!/bin/bash
 # Puts RyOS on an empty disk. Runs as root in Arch's own installation system; EVERYTHING ON THE DISK IS LOST.
-#   DISK=/dev/vda PERSON=ryo PASSWORD=ryo FROM=http://host/ryo.tar install.sh
+#   DISK=/dev/vda PERSON=ryo PASSWORD=ryo ZONE=Asia/Tokyo FROM=http://host/ryo.tar install.sh
 # FROM is what os/pack.sh makes. Optional: CACHE=/dev/vdb (a disk that keeps the packages), MORE="package ...",
-# COUNTRY zone (ZONE=Asia/Tokyo), KEYS=us, HOST=ryos.
+# KEYS=us, HOST=ryos.
+# ZONE has no usual value: a clock left at UTC shows the wrong time, and YouTube takes such a browser for a robot.
 set -euxo pipefail
-: "$DISK" "$PERSON" "$PASSWORD" "$FROM"
-ZONE=${ZONE:-UTC} KEYS=${KEYS:-us} HOST=${HOST:-ryos}
+: "$DISK" "$PERSON" "$PASSWORD" "$FROM" "$ZONE"
+[ -f "/usr/share/zoneinfo/$ZONE" ]
+KEYS=${KEYS:-us} HOST=${HOST:-ryos}
 to=/mnt
 [ "$(lsblk -dno TYPE "$DISK")" = disk ]
 
@@ -41,7 +43,7 @@ fi
 sed -i 's/^#\?ParallelDownloads.*/ParallelDownloads = 8/' /etc/pacman.conf
 pacstrap -K $to base linux btrfs-progs dosfstools sudo networkmanager bluez power-profiles-daemon upower zram-generator \
   fakeroot debugedit binutils \
-  noto-fonts noto-fonts-emoji ghostty firefox flatpak gnome-keyring xdg-user-dirs nano man-db ${MORE:-}
+  noto-fonts noto-fonts-cjk noto-fonts-emoji ghostty firefox flatpak gnome-keyring xdg-user-dirs nano man-db ${MORE:-}
 cat /tmp/fstab >>$to/etc/fstab
 
 run() { arch-chroot $to "$@"; }
@@ -91,7 +93,7 @@ zram-size = min(ram, 8192)
 compression-algorithm = zstd
 P
 
-run systemctl enable NetworkManager systemd-timesyncd bluetooth power-profiles-daemon systemd-boot-update fstrim.timer
+run systemctl enable greetd NetworkManager systemd-timesyncd bluetooth power-profiles-daemon systemd-boot-update fstrim.timer
 
 run bootctl install
 root=$(blkid -s UUID -o value "${parts[1]}")

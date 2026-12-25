@@ -1,0 +1,7 @@
+# What greetd does in RyOS: on the first text screen it shows ours, and starts what was chosen there.
+[terminal]
+vt = 1
+
+[default_session]
+command = "/usr/lib/ryo/login"
+user = "greeter"

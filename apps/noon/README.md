@@ -48,4 +48,4 @@ Run `zig build zones` to compare Noon's time zone calculations with Python's.
   `tools/cities.py` makes `src/cities.txt` from their lists: the bigger cities only, with shorter fields.
 - Time zones: the system's own (`/usr/share/zoneinfo`).
 - An alarm rings with the sound of RyOS ([sounds](../../sounds/README.md)). Where that isn't installed, and for a timer,
-  the sound is made note by note in `src/sound.zig`.
+  the sound is made note by note in `src/sound.zig`. How loud both get is chosen in RyOS's Settings > Sound.

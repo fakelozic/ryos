@@ -5,6 +5,7 @@ const std = @import("std");
 const zui = @import("zui");
 const pulse = @import("pulse.zig");
 const Clip = @import("clip.zig").Clip;
+const level = @import("level.zig");
 
 const sys = zui.os.sys;
 const rate = pulse.rate;
@@ -39,6 +40,8 @@ pub const Player = struct {
     round: usize,
     /// How long until it is as loud as it gets, in seconds.
     rise: f32,
+    /// As loud as it gets, of what it was made with.
+    top: f32 = 1,
     at: usize = 0,
     /// Instead of the notes: a sound that goes round and round.
     clip: ?Clip = null,
@@ -138,7 +141,7 @@ pub const Player = struct {
     /// It begins at a tenth, and comes closer as the ear hears it.
     fn near(p: *const Player) f32 {
         const t = @min(1, @as(f32, @floatFromInt(p.at)) / rate / p.rise);
-        return std.math.pow(f32, 0.1, 1 - t);
+        return p.top * std.math.pow(f32, 0.1, 1 - t);
     }
 };
 
@@ -174,6 +177,7 @@ pub const Sound = struct {
     fn run(s: *Sound) void {
         var p: Player = .init(s.tune);
         const gpa = std.heap.c_allocator;
+        p.top = level.find(gpa, s.env);
         if (s.tune == .alarm) p.clip = Clip.find(gpa, s.env);
         defer if (p.clip) |*c| c.deinit(gpa);
         while (!s.stopping.load(.acquire)) {
@@ -254,6 +258,11 @@ test "the recorded alarm goes round, and gets louder all the while" {
     }
     // As it was recorded, and no louder.
     try testing.expectEqual(1, most);
+    // Or as loud as somebody wants it.
+    p.top = 0.125;
+    p.at = rate * 27;
+    p.fill(&one);
+    try testing.expectApproxEqAbs(0.125, one[0], 0.0001);
 }
 
 test "without a sound server it gives up quietly, and stops at once" {

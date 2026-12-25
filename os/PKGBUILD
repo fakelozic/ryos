@@ -9,7 +9,7 @@ license=(GPL-3.0-only)
 options=(!strip !debug)
 
 package_ryo-desktop() {
-  pkgdesc='Ryokenstein, the desktop of RyOS: windows, panel, Settings and lock screen'
+  pkgdesc='Ryokenstein, the desktop of RyOS: windows, panel, Settings, lock and login screen'
   depends=(
     glibc libinput libxkbcommon systemd-libs mesa libglvnd   # ryo-cage
     xorg-xwayland                                            # apps that speak X11
@@ -20,9 +20,12 @@ package_ryo-desktop() {
     xdg-desktop-portal xdg-desktop-portal-gtk xdg-utils glib2 dconf gsettings-desktop-schemas
     hwdata tzdata hicolor-icon-theme adwaita-cursors ryo-icons gnome-themes-extra
     dbus polkit
-    pam pambase                                              # the password on the lock screen
+    pam pambase greetd                                       # the password on the lock screen, and logging in
+    accountsservice                                          # who has an account, on the page Users
   )
   optdepends=('bluez: Bluetooth' 'power-profiles-daemon: the power mode' 'upower: how full batteries are')
+  # Settings writes in it whether somebody is logged in without a password.
+  backup=(etc/ryo/greetd.toml etc/xdg/gtk-{3,4}.0/settings.ini)
   cp -r "$startdir/desktop/." "$pkgdir/"
   # As sudo itself has them; it reads no other.
   chmod 750 "$pkgdir/etc/sudoers.d"

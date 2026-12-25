@@ -900,17 +900,9 @@ fn folders(a: std.mem.Allocator, env: sys.Environ, own: []const u8, fallback: []
     return out.items;
 }
 
-fn themeName(a: std.mem.Allocator, env: sys.Environ, config: []const u8, bases: icon_theme.Bases) []const u8 {
+fn themeName(a: std.mem.Allocator, env: sys.Environ, config: []const []const u8, bases: icon_theme.Bases) []const u8 {
     if (env.get("QS_ICON_THEME")) |n| if (n.len > 0 and icon_theme.installed(bases, n)) return n;
-    for ([_][]const u8{ "gtk-4.0", "gtk-3.0" }) |v| {
-        const path = a.printSentinel("{s}/{s}/settings.ini", .{ config, v }, 0) catch continue;
-        var lines = std.mem.tokenizeAny(u8, trash_mod.readWhole(a, path) orelse continue, "\r\n");
-        while (lines.next()) |line| if (std.mem.cutScalar(u8, line, '=')) |kv| if (std.mem.eql(u8, std.mem.trim(u8, kv[0], " "), "gtk-icon-theme-name")) {
-            const n = std.mem.trim(u8, kv[1], " \"");
-            if (icon_theme.installed(bases, n)) return n;
-        };
-    }
-    return icon_theme.defaultTheme(bases);
+    return icon_theme.named(a, config, bases) orelse icon_theme.defaultTheme(bases);
 }
 
 /// The kinds of files, read when first asked for, or beside other work from `begin` on.
@@ -1050,7 +1042,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     types.begin();
     const bases: icon_theme.Bases = try .fromEnv(a, home, env.folder("XDG_DATA_HOME"), env.get("XDG_DATA_DIRS"));
     const icon_cache = if (sys.appFolder(env, "XDG_CACHE_HOME", ".cache", "buzz") catch null) |p| try a.dupeSentinel(u8, p.slice(), 0) else null;
-    var icons: icons_mod.Icons = .init(gpa, bases, themeName(a, env, config[0], bases), icon_cache);
+    var icons: icons_mod.Icons = .init(gpa, bases, themeName(a, env, config, bases), icon_cache);
     if (shows) {
         var paths: std.ArrayList([:0]const u8) = .empty;
         while (args.next()) |x| try paths.append(a, x);

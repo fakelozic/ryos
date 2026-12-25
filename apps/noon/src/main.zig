@@ -450,6 +450,7 @@ test {
     _ = @import("cities.zig");
     _ = @import("sound.zig");
     _ = @import("clip.zig");
+    _ = @import("level.zig");
     _ = @import("glow.zig");
     _ = @import("words.zig");
     _ = @import("symbols.zig");
