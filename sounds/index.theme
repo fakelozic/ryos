@@ -1,0 +1,7 @@
+[Sound Theme]
+Name=RyOS
+Comment=The sounds of RyOS
+Directories=stereo
+
+[stereo]
+OutputProfile=stereo

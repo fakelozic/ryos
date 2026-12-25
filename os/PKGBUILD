@@ -15,7 +15,7 @@ package_ryo-desktop() {
     xorg-xwayland                                            # apps that speak X11
     cairo librsvg libjpeg-turbo libwebp                      # pictures and icons
     fontconfig inter-font ttf-jetbrains-mono
-    libpulse pipewire pipewire-pulse pipewire-alsa wireplumber rtkit
+    libpulse libcanberra pipewire pipewire-pulse pipewire-alsa wireplumber rtkit
     networkmanager iputils curl sudo                         # what Settings and the panel ask and change
     xdg-desktop-portal xdg-desktop-portal-gtk xdg-utils glib2 dconf gsettings-desktop-schemas
     hwdata tzdata hicolor-icon-theme adwaita-cursors ryo-icons gnome-themes-extra

@@ -47,7 +47,7 @@ Buzz, Glance, Tally, Noon, Scout and Watchtower use the desktop's fonts, preferr
 settings and falling back to fontconfig. Folio brings its own, and Lull reads Inter. Every app
 has a desktop entry and icons in its `packaging/` directory; [icons](icons/README.md) draws and
 installs them.
-[Ember](icons/theme/README.md) is the icon theme for the whole desktop.
+[Ember](icons/theme/README.md) is the icon theme for the whole desktop, and [sounds](sounds/README.md) holds what is heard.
 Building an app leaves it in `zig-out/bin/`.
 
 ## Licence

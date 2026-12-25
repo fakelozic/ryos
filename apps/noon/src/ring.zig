@@ -204,7 +204,7 @@ const Ring = struct {
         }
         c.name = r.name.slice();
         if (what.rings()) {
-            r.sound.start(if (what == .timer) .timer else .alarm);
+            r.sound.start(r.env, if (what == .timer) .timer else .alarm);
             if (what != .trial) r.stayAwake();
         } else r.quiet();
     }

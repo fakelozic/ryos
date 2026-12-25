@@ -20,6 +20,9 @@ cp "$root/out/real/ryo-settings.desktop" "$out/desktop/usr/share/applications"
 # The desktop's own signs, and Flick, its pointer.
 cp -r "$root"/out/real/icons/{hicolor,Flick*} "$out/desktop/usr/share/icons"
 cp -r "$root/out/real/share/ryo" "$out/desktop/usr/share/ryo"
+# What it is heard with.
+mkdir -p "$out/desktop/usr/share/sounds/ryos"
+cp -r "$here/../sounds/"{index.theme,stereo} "$out/desktop/usr/share/sounds/ryos"
 share=$HOME/.local/share
 for a in buzz folio glance lull noon scout tally watchtower; do
   install -m755 "$HOME/.local/bin/$a" "$out/apps/usr/bin"

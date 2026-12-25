@@ -449,6 +449,7 @@ test {
     _ = @import("sun.zig");
     _ = @import("cities.zig");
     _ = @import("sound.zig");
+    _ = @import("clip.zig");
     _ = @import("glow.zig");
     _ = @import("words.zig");
     _ = @import("symbols.zig");
