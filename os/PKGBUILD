@@ -40,8 +40,8 @@ package_ryo-apps() {
   pkgdesc='The apps of RyOS'
   depends=(
     ryo-desktop libpng
-    opusfile                      # Lull
-    mpv harfbuzz ffmpeg yt-dlp    # Tape
+    opusfile    # Lull
+    ffmpeg      # Files: how long a film or a song is, and what is in it
   )
   cp -r "$startdir/apps/." "$pkgdir/"
 }

@@ -20,7 +20,7 @@ cp "$root/out/real/ryo-settings.desktop" "$out/desktop/usr/share/applications"
 cp -r "$root/out/real/icons/hicolor" "$out/desktop/usr/share/icons"
 cp -r "$root/out/real/share/ryo" "$out/desktop/usr/share/ryo"
 share=$HOME/.local/share
-for a in buzz folio glance lull noon scout tally tape watchtower; do
+for a in buzz folio glance lull noon scout tally watchtower; do
   install -m755 "$HOME/.local/bin/$a" "$out/apps/usr/bin"
   # There they say where this account has them.
   sed "s|\"\?$HOME/.local/bin/\([a-z]*\)\"\?|\1|" "$share/applications/$a.desktop" >"$out/apps/usr/share/applications/$a.desktop"
