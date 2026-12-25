@@ -4,7 +4,7 @@ document-font-name='Inter 11'
 monospace-font-name='JetBrains Mono 11'
 color-scheme='prefer-dark'
 gtk-theme='Adwaita-dark'
-icon-theme='Ryo'
+icon-theme='Ember'
 
 [org.gnome.desktop.wm.preferences:Ryokenstein]
 button-layout=':minimize,maximize,close'

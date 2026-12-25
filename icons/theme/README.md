@@ -1,11 +1,11 @@
-# Ryo, the icon theme
+# Ember, the icon theme of RyOS
 
 Folders, files, devices, badges and the signs in dialogs: 190 drawings, each made anew for 22 sizes from 16 to 256, so
 their edges lie on whole pixels. Nothing is shrunk. Links give them their other names, about 2,200 in all, among them
 every file type in `/usr/share/mime`. Toolbar and panel symbols and the icons of other programs come from Papirus or
 Breeze, whichever is there.
 
-    icons/theme/install.sh --use     # draws it into ~/.local/share/icons/Ryo and switches the desktop to it
+    icons/theme/install.sh --use     # draws it into ~/.local/share/icons/Ember and switches the desktop to it
     icons/theme/check.py THEME       # is it whole, and does it take no name that isn't its own
     icons/theme/look.py THEME a.png 22 4 qt    # every icon at 22, four times as large, as KDE draws it
 
@@ -25,6 +25,6 @@ Two things that are easy to get wrong:
 
 - **KDE shortens names inside one theme before it asks the next.** Looking for `audio-volume-high` it tries
   `audio-volume`, `audio` and then `audio-x-generic`, so a theme with a picture for sound files turns the volume button
-  into a record. `others/` holds links to the desktop's own symbol for each name Ryo would answer wrongly that way.
+  into a record. `others/` holds links to the desktop's own symbol for each name Ember would answer wrongly that way.
 - **Qt draws no clip paths**, and KDE draws with Qt. It also leaves a hair along sides that lie on one another when it
   enlarges a picture. `flat.py` takes care of both, so a drawing may use `K.clip` freely.

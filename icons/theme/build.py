@@ -105,4 +105,4 @@ def main(out,name):
     if os.path.exists(end): os.rename(end,out+'.old')     # so there is a whole theme there at every moment but one
     os.rename(out,end); shutil.rmtree(out+'.old',ignore_errors=True)
     print(sum(len(p) for p in SET.values()),'icons,',files,'drawings,',links,'links to them;',len(names),'names;',len(keep),'names left to the desktop,',sum(map(len,got.values())),'links')
-if __name__=='__main__': main(sys.argv[1],sys.argv[2] if len(sys.argv)>2 else 'Ryo')
+if __name__=='__main__': main(sys.argv[1],sys.argv[2] if len(sys.argv)>2 else 'Ember')

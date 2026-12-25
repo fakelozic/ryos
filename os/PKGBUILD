@@ -29,7 +29,7 @@ package_ryo-desktop() {
 }
 
 package_ryo-icons() {
-  pkgdesc='Ryo, the icon theme of RyOS'
+  pkgdesc='Ember, the icon theme of RyOS'
   arch=(any)
   # What it doesn't draw itself is theirs.
   depends=(papirus-icon-theme breeze-icons adwaita-icon-theme hicolor-icon-theme)

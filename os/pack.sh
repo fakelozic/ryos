@@ -29,6 +29,6 @@ for a in buzz folio glance lull noon scout tally watchtower; do
 done
 # Search asks a program of its own, beside it.
 install -m755 "$HOME/.local/bin/scout-engine" "$out/apps/usr/bin"
-cp -r "$share/icons/Ryo" "$out/icons/usr/share/icons"
+cp -r "$share/icons/Ember" "$out/icons/usr/share/icons"
 chmod -R u=rwX,go=rX "$out"
 ! grep -rl "$HOME" "$out" --include='*.desktop' --include='*.svg'

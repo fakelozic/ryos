@@ -1,21 +1,21 @@
 #!/bin/sh
-# Draws the Ryo icon theme for this desktop and puts it into ~/.local/share/icons. No sudo.
+# Draws Ember, the icon theme of RyOS, for this desktop and puts it into ~/.local/share/icons. No sudo.
 # Usage: icons/theme/install.sh [--use]   (--use: also switch the desktop to it)
 # Run it again after an update of Papirus or Breeze: some names are links to their symbols.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 icons=${XDG_DATA_HOME:-$HOME/.local/share}/icons
 mkdir -p "$icons"
-python3 "$here/build.py" "$icons/Ryo"
+python3 "$here/build.py" "$icons/Ember"
 
 if [ "${1:-}" = --use ]; then
   if [ -x /usr/libexec/plasma-changeicons ]; then
     was=$(kreadconfig6 --file kdeglobals --group Icons --key Theme 2> /dev/null || true)
-    /usr/libexec/plasma-changeicons Ryo
-    if [ -n "$was" ] && [ "$was" != Ryo ]; then echo "It was $was. Back: /usr/libexec/plasma-changeicons $was"; fi
+    /usr/libexec/plasma-changeicons Ember
+    if [ -n "$was" ] && [ "$was" != Ember ]; then echo "It was $was. Back: /usr/libexec/plasma-changeicons $was"; fi
   elif command -v gsettings > /dev/null; then
     was=$(gsettings get org.gnome.desktop.interface icon-theme)
-    gsettings set org.gnome.desktop.interface icon-theme Ryo
+    gsettings set org.gnome.desktop.interface icon-theme Ember
     echo "It was $was."
   fi
 fi
