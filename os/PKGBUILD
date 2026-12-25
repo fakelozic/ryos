@@ -9,7 +9,7 @@ license=(GPL-3.0-only)
 options=(!strip !debug)
 
 package_ryo-desktop() {
-  pkgdesc='Ryokenstein, the desktop of RyOS: windows, panel and Settings'
+  pkgdesc='Ryokenstein, the desktop of RyOS: windows, panel, Settings and lock screen'
   depends=(
     glibc libinput libxkbcommon systemd-libs mesa libglvnd   # ryo-cage
     xorg-xwayland                                            # apps that speak X11
@@ -20,6 +20,7 @@ package_ryo-desktop() {
     xdg-desktop-portal xdg-desktop-portal-gtk xdg-utils glib2 dconf gsettings-desktop-schemas
     hwdata tzdata hicolor-icon-theme adwaita-cursors ryo-icons gnome-themes-extra
     dbus polkit
+    pam pambase                                              # the password on the lock screen
   )
   optdepends=('bluez: Bluetooth' 'power-profiles-daemon: the power mode' 'upower: how full batteries are')
   cp -r "$startdir/desktop/." "$pkgdir/"

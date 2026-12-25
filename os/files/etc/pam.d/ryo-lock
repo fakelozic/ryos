@@ -1,0 +1,4 @@
+#%PAM-1.0
+# Who may open the lock screen: as Arch has it for every login, with its wait after too many wrong passwords.
+auth     include system-auth
+account  include system-auth

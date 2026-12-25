@@ -11,13 +11,15 @@ In its window it has this computer's sound, and all keys go to it while the mous
   machine.py do STEP ...      hands: click:X,Y  right:X,Y  move:X,Y  drag:X,Y,X,Y  key:super+a  type:words
                               wheel:N  wait:SECONDS  shot:NAME  state  wake  power (its button)
 """
-import http.server, json, os, shutil, socket, subprocess, sys, threading, time
+import http.server, json, os, shutil, socket, subprocess, sys, threading, time, zlib
 
 here = os.path.dirname(os.path.abspath(__file__))
 out = os.environ.get("RYO_VM", f"{here}/out")
 www = f"{out}/www"
 disk, cache, vars_, control, serial, key = (f"{out}/{n}" for n in ("ryos.qcow2", "packages.qcow2", "vars.qcow2", "qmp.sock", "serial.txt", "key"))
 wide, high = 1920, 1080
+# One of its own for each machine: two at once, and none is taken for the other.
+port = str(2222 + zlib.crc32(os.path.realpath(out).encode()) % 700)
 ssh = ["-i", key, "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=3"]
 
 
@@ -38,7 +40,7 @@ def qemu(*more, gl=False, wait=False, window=False):
          "-drive", f"file={disk},if=virtio,cache=unsafe,discard=unmap",
          # Only what the person watches may be heard. The microphone stays out of it.
          "-audiodev", "pipewire,id=sound,out.name=RyOS,in.voices=0" if window else "none,id=sound", "-device", "intel-hda", "-device", "hda-output,audiodev=sound",
-         "-nic", "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22", "-device", "virtio-tablet-pci", "-device", "virtio-rng-pci",
+         "-nic", f"user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:{port}-:22", "-device", "virtio-tablet-pci", "-device", "virtio-rng-pci",
          "-serial", f"file:{serial}", "-qmp", f"unix:{control},server=on,wait=off", "-global", "ICH9-LPC.disable_s3=0", "-vga", "none",
          *(["-display", "gtk,gl=on,show-menubar=off,zoom-to-fit=on,grab-on-hover=on", "-name", "RyOS", "-device", f"virtio-vga-gl,xres={wide},yres={high}"] if window
            else ["-display", "egl-headless,rendernode=" + os.environ.get("CARD", "/dev/dri/renderD128"), "-device", f"virtio-vga-gl,xres={wide},yres={high}"] if gl
@@ -157,7 +159,7 @@ def main():
     elif what in ("start", "window"):
         began = time.time()
         p = qemu(gl="gl" in more, window=what == "window")
-        while subprocess.run(["ssh", *ssh, "-p", "2222", "root@127.0.0.1", "true"], capture_output=True).returncode:
+        while subprocess.run(["ssh", *ssh, "-p", port, "root@127.0.0.1", "true"], capture_output=True).returncode:
             if p.poll() is not None:
                 sys.exit(open(f"{out}/qemu.txt").read())
             if time.time() - began > 90:
@@ -166,7 +168,7 @@ def main():
         print(f"answers after {time.time() - began:.0f} s")
     elif what == "off":
         # Not its power button: that means sleep in RyOS.
-        subprocess.run(["ssh", *ssh, "-p", "2222", "root@127.0.0.1", "poweroff"], stdin=subprocess.DEVNULL, timeout=10)
+        subprocess.run(["ssh", *ssh, "-p", port, "root@127.0.0.1", "poweroff"], stdin=subprocess.DEVNULL, timeout=10)
         for _ in range(150):
             time.sleep(0.2)
             if subprocess.run(["pgrep", "-f", f"file={disk}"], capture_output=True).returncode:
@@ -177,9 +179,9 @@ def main():
         command = " ".join(more)
         if what == "me":
             command = "runuser -u ryo -- env XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/ryo WAYLAND_DISPLAY=ryo-0 DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus XDG_CURRENT_DESKTOP=Ryokenstein sh -c " + __import__("shlex").quote("cd; " + command)
-        sys.exit(subprocess.run(["ssh", *ssh, "-p", "2222", "root@127.0.0.1", command], stdin=subprocess.DEVNULL, timeout=50).returncode)
+        sys.exit(subprocess.run(["ssh", *ssh, "-p", port, "root@127.0.0.1", command], stdin=subprocess.DEVNULL, timeout=50).returncode)
     elif what == "put":
-        sh("scp", *ssh, "-P", "2222", more[0], f"root@127.0.0.1:{more[1]}")
+        sh("scp", *ssh, "-P", port, more[0], f"root@127.0.0.1:{more[1]}")
     elif what == "do":
         h = Hands()
         for step in more:
