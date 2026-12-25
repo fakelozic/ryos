@@ -1,0 +1,9 @@
+[Unit]
+Description=Which PC this is, and what its programs use, for the log on the stick
+RequiresMountsFor=/var/log
+
+[Service]
+ExecStart=/usr/bin/bash /usr/local/lib/ryo-live/log.sh
+
+[Install]
+WantedBy=multi-user.target

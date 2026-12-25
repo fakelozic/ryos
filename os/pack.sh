@@ -12,7 +12,7 @@ root=${RYOKENSTEIN:-$here/../../ryokenstein}/ryo-cage
 out=$(realpath -m "$1")
 rm -rf "$out"
 mkdir -p "$out"/{desktop,apps}/usr/bin "$out"/{desktop,apps}/usr/share/{applications,icons} "$out"/icons/usr/share/icons
-cp "$here/PKGBUILD" "$out"
+cp "$here"/{PKGBUILD,packages,setup.sh} "$out"
 cp -r "$here/files/." "$out/desktop"
 for f in ryo-cage ryo-panel ryo-settings ryo-lock ryo-password ryo-passwd ryo-greet ryo-ask ryo-part; do install -m755 "$root/out/real/$f" "$out/desktop/usr/bin"; done
 install -Dm755 -t "$out/desktop/usr/lib/ryo/parts" "$root"/out/real/parts/ryo-*

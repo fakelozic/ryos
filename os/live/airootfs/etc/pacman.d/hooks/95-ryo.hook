@@ -1,0 +1,9 @@
+[Trigger]
+Operation = Install
+Type = Package
+Target = ryo-desktop
+
+[Action]
+Description = Making it RyOS...
+When = PostTransaction
+Exec = /usr/bin/bash /root/live.sh

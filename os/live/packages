@@ -1,0 +1,16 @@
+# Only on the stick, which must start on any PC.
+mkinitcpio
+mkinitcpio-archiso
+linux-firmware
+sof-firmware
+intel-ucode
+amd-ucode
+nvidia-open
+nvidia-utils
+exfatprogs
+ntfs-3g
+ryo-desktop
+ryo-apps
+ryo-icons
+pciutils
+usbutils

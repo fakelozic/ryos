@@ -3,7 +3,8 @@
 [ -r /etc/profile ] && . /etc/profile
 [ -r "$HOME/.profile" ] && . "$HOME/.profile"
 export XDG_CURRENT_DESKTOP=Ryokenstein XDG_SESSION_DESKTOP=ryokenstein XDG_SESSION_TYPE=wayland
-/usr/bin/ryo-cage --screen --parts /usr/lib/ryo/parts/ryo-start --panel /usr/lib/ryo/panel --lock /usr/bin/ryo-lock
+# What it and the apps say goes into the journal (journalctl -t ryokenstein), not onto the text screen behind it.
+/usr/bin/systemd-cat --identifier=ryokenstein /usr/bin/ryo-cage --screen --parts /usr/lib/ryo/parts/ryo-start --panel /usr/lib/ryo/panel --lock /usr/bin/ryo-lock
 code=$?
 # What was started for this session ends with it.
 systemctl --user stop ryo-session.target

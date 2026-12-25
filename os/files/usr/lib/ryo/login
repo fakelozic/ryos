@@ -4,4 +4,4 @@
 home=/var/lib/ryo/login
 export HOME=$home XDG_CONFIG_HOME=$home XDG_STATE_HOME=$home XDG_CACHE_HOME=$home/cache
 export XDG_CURRENT_DESKTOP=Ryokenstein XDG_SESSION_TYPE=wayland
-exec /usr/bin/ryo-cage --screen --login /usr/bin/ryo-lock
+exec /usr/bin/systemd-cat --identifier=ryo-login /usr/bin/ryo-cage --screen --login /usr/bin/ryo-lock

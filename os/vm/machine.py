@@ -5,6 +5,7 @@ In its window it has this computer's sound, and all keys go to it while the mous
   machine.py install          an empty disk, Arch's own installation system (out/arch.iso), os/install.sh
   machine.py start [gl]       start what was installed; gl: with the graphics card
   machine.py window           the same in a window, with the graphics card, to use it by hand
+  machine.py stick FILE [gl]  start a stick (FILE is what os/live/write.sh wrote on) in a computer without a disk; "do" works
   machine.py off              shut down, or pull the plug when it does not
   machine.py sh 'COMMAND'     run something in it as root      (as the person: machine.py me 'COMMAND')
   machine.py put FILE PLACE   copy a file into it
@@ -27,9 +28,9 @@ def sh(*a, **k):
     return subprocess.run(a, check=True, **k)
 
 
-def qemu(*more, gl=False, wait=False, window=False):
+def qemu(*more, gl=False, wait=False, window=False, stick=None):
     # A second one would take the first one's wires away.
-    if subprocess.run(["pgrep", "-f", f"file={disk}"], capture_output=True).returncode == 0:
+    if subprocess.run(["pgrep", "-f", f"file={stick or disk}"], capture_output=True).returncode == 0:
         sys.exit("it runs already")
     for f in (control, serial):
         if os.path.exists(f):
@@ -37,7 +38,8 @@ def qemu(*more, gl=False, wait=False, window=False):
     ovmf = "/usr/share/edk2/ovmf"
     a = ["qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "host", "-smp", "4", "-m", os.environ.get("MEMORY", "3G"),
          "-drive", f"if=pflash,format=qcow2,readonly=on,file={ovmf}/OVMF_CODE_4M.qcow2", "-drive", f"if=pflash,format=qcow2,file={vars_}",
-         "-drive", f"file={disk},if=virtio,cache=unsafe,discard=unmap",
+         *(["-device", "qemu-xhci", "-drive", f"file={stick},if=none,id=stick,format=raw,cache=unsafe", "-device", "usb-storage,drive=stick,removable=on"] if stick
+           else ["-drive", f"file={disk},if=virtio,cache=unsafe,discard=unmap"]),
          # Only what the person watches may be heard. The microphone stays out of it.
          "-audiodev", "pipewire,id=sound,out.name=RyOS,in.voices=0" if window else "none,id=sound", "-device", "intel-hda", "-device", "hda-output,audiodev=sound",
          "-nic", f"user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:{port}-:22", "-device", "virtio-tablet-pci", "-device", "virtio-rng-pci",
@@ -157,6 +159,9 @@ def main():
     what, more = sys.argv[1], sys.argv[2:]
     if what == "install":
         install()
+    elif what == "stick":
+        shutil.copy("/usr/share/edk2/ovmf/OVMF_VARS_4M.qcow2", vars_)
+        qemu(gl="gl" in more, stick=os.path.realpath(more[0]))
     elif what in ("start", "window"):
         began = time.time()
         p = qemu(gl="gl" in more, window=what == "window")
@@ -179,7 +184,7 @@ def main():
     elif what in ("sh", "me"):
         command = " ".join(more)
         if what == "me":
-            command = "runuser -u ryo -- env XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/ryo WAYLAND_DISPLAY=ryo-1 DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus XDG_CURRENT_DESKTOP=Ryokenstein sh -c " + __import__("shlex").quote("cd; " + command)
+            command = "runuser -u ryo -- env XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/ryo WAYLAND_DISPLAY=ryo-0 DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus XDG_CURRENT_DESKTOP=Ryokenstein sh -c " + __import__("shlex").quote("cd; " + command)
         sys.exit(subprocess.run(["ssh", *ssh, "-p", port, "root@127.0.0.1", command], stdin=subprocess.DEVNULL, timeout=50).returncode)
     elif what == "put":
         sh("scp", *ssh, "-P", port, more[0], f"root@127.0.0.1:{more[1]}")

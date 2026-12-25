@@ -1,0 +1,22 @@
+# What RyOS is made of beside its own packages: on a disk (install.sh) and on the stick (live/).
+base
+linux
+btrfs-progs
+dosfstools
+sudo
+networkmanager
+wireless-regdb
+bluez
+power-profiles-daemon
+upower
+zram-generator
+noto-fonts
+noto-fonts-cjk
+noto-fonts-emoji
+ghostty
+firefox
+flatpak
+gnome-keyring
+xdg-user-dirs
+nano
+man-db

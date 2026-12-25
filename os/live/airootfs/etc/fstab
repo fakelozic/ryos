@@ -1,0 +1,2 @@
+LABEL=RYOS_LOGS /var/log ext4 nofail,noatime,commit=5,x-systemd.device-timeout=10s 0 0
+/var/log/coredump /var/lib/systemd/coredump none bind,nofail,x-systemd.requires-mounts-for=/var/log 0 0

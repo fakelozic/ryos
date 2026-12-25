@@ -1,0 +1,47 @@
+#!/bin/bash
+# Makes RyOS of an Arch that has our packages. Runs inside the new system: on a disk (install.sh), on the stick (live/).
+#   PERSON=ryo PASSWORD=ryo ZONE=Asia/Tokyo setup.sh      Optional: KEYS=us, HOST=ryos.
+# ZONE has no usual value: a clock left at UTC shows the wrong time, and YouTube takes such a browser for a robot.
+set -euxo pipefail
+: "$PERSON" "$PASSWORD" "$ZONE"
+[ -f "/usr/share/zoneinfo/$ZONE" ]
+
+ln -sf "/usr/share/zoneinfo/$ZONE" /etc/localtime
+echo 'en_US.UTF-8 UTF-8' >/etc/locale.gen
+locale-gen
+echo LANG=en_US.UTF-8 >/etc/locale.conf
+echo "KEYMAP=${KEYS:-us}" >/etc/vconsole.conf
+echo "${HOST:-ryos}" >/etc/hostname
+sed -i 's/^#\?ParallelDownloads.*/ParallelDownloads = 8/' /etc/pacman.conf
+
+useradd -mG wheel "$PERSON"
+echo "$PERSON:$PASSWORD" | chpasswd
+passwd -l root
+install -m440 /dev/stdin /etc/sudoers.d/wheel <<<'%wheel ALL=(ALL:ALL) ALL'
+
+# Arch locks an account for ten minutes after three wrong passwords. RyOS says "try again in 10 seconds" after five, and
+# means it.
+sed -i -e 's/^# *deny *=.*/deny = 5/' -e 's/^# *unlock_time *=.*/unlock_time = 10/' /etc/security/faillock.conf
+grep -q '^deny = 5' /etc/security/faillock.conf
+grep -q '^unlock_time = 10' /etc/security/faillock.conf
+
+# Its own name. The package `filesystem` owns the file this was a link to.
+rm -f /etc/os-release
+cat >/etc/os-release <<P
+NAME=RyOS
+PRETTY_NAME=RyOS
+ID=ryos
+ID_LIKE=arch
+BUILD_ID=rolling
+ANSI_COLOR="38;2;255;128;69"
+P
+sed -i 's/^Arch Linux/RyOS/' /etc/issue
+
+# Memory that isn't in use is kept packed, as in Fedora: a full memory slows an app down before it ends one.
+cat >/etc/systemd/zram-generator.conf <<P
+[zram0]
+zram-size = min(ram, 8192)
+compression-algorithm = zstd
+P
+
+systemctl enable greetd NetworkManager systemd-timesyncd bluetooth power-profiles-daemon
