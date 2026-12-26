@@ -6,63 +6,37 @@ const zui = @import("zui");
 const vt = @import("vt");
 const Tab = @import("tab.zig").Tab;
 const Grid = @import("tab.zig").Grid;
+const theme = @import("theme.zig");
+const fonts_mod = @import("fonts.zig");
 
 const draw = zui.draw;
 const text = zui.text;
 const Color = draw.Color;
 const Rect = draw.Rect;
-const glow = draw.glow.dark;
+const Face = fonts_mod.Face;
+const Letters = fonts_mod.Letters;
 const window_buttons = zui.ui.window_buttons;
 const WindowButtons = zui.ui.WindowButtons;
 pub const WindowButton = window_buttons.Button;
 
-// Folio's Glow colours.
-/// Over the background: just enough to tell the bar from the letters.
-const strip: Color = Color.white.withAlpha(0.016);
-/// With the desktop blurred behind it the window is a little see-through. Even over a white one every
-/// colour below keeps a contrast of 4.5 (but the grey, which hasn't got it without glass either).
-const solid = 0.85;
-const ink: Color = .hex(0xdfe3e5);
-const muted: Color = .hex(0xb5bcc1);
-const faint: Color = .hex(0x858d93);
-const picked: Color = .hex(0x343b3f);
-const hover: Color = .hex(0x2b3033);
-const sel: Color = .hex(0x2a3058);
+/// How solid the window is over the desktop's blur, if the settings don't say. Even over a white window
+/// every colour of Glow keeps a contrast of 4.5 (but the grey, which hasn't got it without glass either).
+pub const solid = 0.85;
 const curve = 3.3;
 
 pub const bar = WindowButtons.bar;
 const pad = 8;
-pub const letters = 14;
+/// The words of the bar and the menu.
 const small = 13;
+const hint = 11;
 const menu_row = 28;
+/// A tab is this wide, whatever it says, until there are too many for that.
+const tab_w = 140;
+/// A new tab grows, and the others make room, in this time.
+const moving_ns = 160 * std.time.ns_per_ms;
 
-pub const Face = enum(u8) { mono, bold, sans };
-pub const roles = [_]text.desktop.Role{ .{ .kind = .mono }, .{ .kind = .mono, .weight = 700 }, .{ .kind = .sans } };
-
-/// The sixteen colours programs name, calm enough to stand beside the others.
-const named = [16]u24{
-    0x343b3f, 0xff8888, 0x62d5ac, 0xe8c07a, 0x8f9fff, 0xd99be6, 0x74c7d9, 0xcdd2d5,
-    0x8a9298, 0xffa8a8, 0x8be5c5, 0xf3d6a0, 0xb0bbff, 0xe8bdf1, 0xa2dcea, 0xf3f5f6,
-};
-
-fn rgb(c: u24) vt.color.RGB {
-    return .{ .r = @truncate(c >> 16), .g = @truncate(c >> 8), .b = @truncate(c) };
-}
 fn color(c: vt.color.RGB) Color {
     return .hex(@as(u24, c.r) << 16 | @as(u24, c.g) << 8 | c.b);
-}
-
-/// What lies behind everything.
-pub fn background(glass: bool) Color {
-    return glow.bg.withAlpha(if (glass) solid else 1);
-}
-
-pub fn colors() vt.Terminal.Colors {
-    var c: vt.Terminal.Colors = .default;
-    for (named, 0..) |n, i| c.palette.current[i] = rgb(n);
-    c.background = .init(rgb(0x181b1d));
-    c.foreground = .init(rgb(0xdfe3e5));
-    return c;
 }
 
 /// What the mouse is on.
@@ -78,41 +52,77 @@ pub const Hit = union(enum) {
     cell,
     copy,
     paste,
-    /// The menu's edge.
+    /// The menu's edge, or a question's.
     menu,
+    yes,
+    no,
+    notice,
+};
+
+/// Something to be answered before it goes on.
+pub const Question = struct {
+    title: []const u8,
+    detail: []const u8,
+    /// The words it is about.
+    quote: ?[]const u8 = null,
+    yes: []const u8,
 };
 
 pub const Look = struct {
-    fonts: *const text.Fonts,
+    letters: *Letters,
+    scheme: theme.Scheme,
     /// One letter's size, whole pixels.
-    w: f32,
-    h: f32,
-    menu_w: f32,
+    w: f32 = 8,
+    h: f32 = 17,
+    px: f32 = 14,
+    menu_w: f32 = 0,
     size: [2]f32 = .{ 0, 0 },
+    /// Where the tabs are, and after them the button for a new one.
+    places: [max_tabs + 1]Place = undefined,
     tabs: usize = 0,
-    /// Each tab's right edge.
-    ends: [max_tabs]f32 = @splat(0),
-    starts: f32 = 6,
+    /// When the tabs began to move, while they do.
+    began: ?u64 = null,
 
     /// One waits at each for its program; the window's loop has room for so many.
     pub const max_tabs = 12;
     const gap = 2;
+    const starts = 6;
     const slot = bar - 10;
+    const icon = 1.1 * small;
     const plus_w = 1.26 * small + 16;
 
-    pub fn init(fonts: *const text.Fonts) Look {
+    /// A place on its way from one to another.
+    const Place = struct {
+        id: u64,
+        x: f32,
+        w: f32,
+        from: [2]f32,
+        to: [2]f32,
+    };
+
+    pub fn init(letters: *Letters, scheme: theme.Scheme, px: f32) Look {
+        var l: Look = .{ .letters = letters, .scheme = scheme };
+        l.measure(px);
+        return l;
+    }
+
+    /// Works out the sizes that come from the font, at `px`.
+    pub fn measure(l: *Look, px: f32) void {
+        const fonts = &l.letters.fonts;
+        l.px = px;
+        l.w = @max(@ceil(text.measure(fonts, .{ .size = px }, "M")), 1);
+        // Without a gap, so that lines drawn with letters meet.
+        l.h = @max(@ceil(fonts.get(0).lineHeight(px)), 1);
+        // As wide as its words.
         var words = [_]f32{ 0, 0 };
-        for (menu_rows) |row| for (&words, row) |*most, word| {
-            most.* = @max(most.*, @ceil(text.measure(fonts, .{ .face = @backingInt(Face.sans), .size = small }, word)));
+        for (menu_rows) |row| for (&words, row, [_]f32{ small, hint }) |*most, word, size| {
+            most.* = @max(most.*, @ceil(l.width(size, word)));
         };
-        return .{
-            .fonts = fonts,
-            // As wide as its words.
-            .menu_w = words[0] + 22 + words[1] + 2 * 10 + 2 * 5,
-            .w = @ceil(text.measure(fonts, .{ .size = letters }, "M")),
-            // Without a gap, so that lines drawn with letters meet.
-            .h = @ceil(fonts.get(0).lineHeight(letters)),
-        };
+        l.menu_w = words[0] + 26 + words[1] + 2 * 10 + 2 * 5;
+    }
+
+    fn width(l: *const Look, size: f32, words: []const u8) f32 {
+        return text.measure(&l.letters.fonts, .{ .face = @backingInt(Face.sans), .size = size }, words);
     }
 
     pub fn grid(l: *const Look, size: [2]u32) Grid {
@@ -137,118 +147,225 @@ pub const Look = struct {
         return .{ .x = @max(@min(@round(at[0]), l.size[0] - w - 6), 0), .y = @max(@min(@round(at[1]), l.size[1] - h - 6), 0), .w = w, .h = h };
     }
 
-    fn plusBox(l: *const Look) Rect {
-        const x = if (l.tabs == 0) l.starts else l.ends[l.tabs - 1] + gap;
-        return .{ .x = x, .y = 5, .w = plus_w, .h = slot };
+    /// A question's box and its two buttons: yes, no.
+    fn questionBox(l: *const Look, q: *const Question) [3]Rect {
+        const w = @min(360, l.size[0] - 24);
+        const h: f32 = if (q.quote == null) 116 else 152;
+        const box: Rect = .{ .x = @round((l.size[0] - w) / 2), .y = @round(@max((l.size[1] - h) * 0.4, bar)), .w = w, .h = h };
+        const yes_w = @ceil(l.width(small, q.yes)) + 28;
+        const no_w = @ceil(l.width(small, cancel)) + 28;
+        const y = box.y + h - 18 - button_h;
+        const yes: Rect = .{ .x = box.right() - 18 - yes_w, .y = y, .w = yes_w, .h = button_h };
+        return .{ box, yes, .{ .x = yes.x - 8 - no_w, .y = y, .w = no_w, .h = button_h } };
+    }
+    const cancel = "Cancel";
+    const button_h = 28;
+
+    fn noticeBox(l: *const Look, words: []const u8) Rect {
+        const w = @min(@ceil(l.width(small, words)) + 12 + 14 + icon + 10, l.size[0] - 20);
+        return .{ .x = 10, .y = l.size[1] - 10 - 32, .w = w, .h = 32 };
     }
 
-    pub fn hit(l: *const Look, x: f32, y: f32, menu: ?[2]f32) Hit {
-        if (menu) |at| {
+    /// What is open over the letters.
+    pub const Above = struct { menu: ?[2]f32 = null, question: ?*const Question = null, notice: ?[]const u8 = null };
+
+    pub fn hit(l: *const Look, x: f32, y: f32, above: Above) Hit {
+        if (above.question) |q| {
+            const box, const yes, const no = l.questionBox(q);
+            return if (yes.contains(x, y)) .yes else if (no.contains(x, y)) .no else if (box.contains(x, y)) .menu else .none;
+        }
+        if (above.menu) |at| {
             const box = l.menuBox(at);
             if (!box.contains(x, y)) return .none;
             const row = (y - box.y - 5) / menu_row;
             return if (row < 0 or row >= 2) .menu else if (row < 1) .copy else .paste;
         }
+        if (above.notice) |words| if (l.noticeBox(words).contains(x, y)) return .notice;
         if (y >= bar) return .cell;
         if (WindowButtons.under(&.{ .width = l.size[0] }, x, y)) |b| return .{ .button = b };
-        var from = l.starts;
-        for (l.ends[0..l.tabs], 0..) |end, i| {
-            if (x >= from and x < end) return if (x > end - 10 - small - 4) .{ .tab_close = i } else .{ .tab = i };
-            from = end + gap;
-        }
-        return if (l.plusBox().contains(x, y)) .plus else .bar;
+        if (l.tabs == 0) return .bar;
+        for (l.places[0..l.tabs], 0..) |*p, i| if (x >= p.x and x < p.x + p.w)
+            return if (x > p.x + p.w - 10 - icon - 4) .{ .tab_close = i } else .{ .tab = i };
+        const plus = &l.places[l.tabs];
+        return if (x >= plus.x and x < plus.x + plus.w) .plus else .bar;
     }
 
     pub const Scene = struct {
         tabs: []const *Tab,
         front: usize,
+        /// Whose letters are seen: the one in front, or the one before it until that has something to show.
+        shown: ?*Tab,
         over: Hit,
-        menu: ?[2]f32,
+        above: Above,
         active: bool,
         maximized: bool,
+        now: u64,
     };
 
     pub fn paint(l: *Look, list: *draw.List, size: [2]u32, s: *const Scene) !void {
-        l.size = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) };
+        const c = &l.scheme;
+        const w: f32 = @floatFromInt(size[0]);
+        const resized = w != l.size[0];
+        l.size = .{ w, @floatFromInt(size[1]) };
         list.reset();
         try list.element(key(.bar, 0));
-        try list.box(.{ .x = 0, .y = 0, .w = l.size[0], .h = bar }, .{ .fill = strip }, null);
-        const own: WindowButtons = .{ .width = l.size[0] };
+        // Just enough to tell the bar from the letters.
+        try list.box(.{ .x = 0, .y = 0, .w = w, .h = bar }, .{ .fill = if (c.light()) Color.black.withAlpha(0.03) else Color.white.withAlpha(0.016) }, null);
+        const own: WindowButtons = .{ .width = w };
         for (std.enums.values(WindowButton), 1..) |which, i| {
             const r = own.at(which) orelse continue;
             try list.element(key(.bar, i));
             const over = s.over == .button and s.over.button == which;
-            try window_buttons.draw(list, which, r, .{ .ink = muted, .lit = glow.hot, .plate = picked, .active = s.active, .maximized = s.maximized, .over = if (over) 1 else 0 });
+            try window_buttons.draw(list, which, r, .{ .ink = c.muted(), .lit = .hex(c.accent), .plate = c.picked(), .active = s.active, .maximized = s.maximized, .over = if (over) 1 else 0 });
         }
-        try l.paintTabs(list, s, own.room());
-        try l.paintLetters(list, s.tabs[s.front], s.active);
-        if (s.menu) |at| try l.paintMenu(list, at, s.over, s.tabs[s.front].t.screens.active.selection != null);
+        l.arrange(s.tabs, w - starts - own.room() - 40 - plus_w, resized, s.now);
+        try l.paintTabs(list, s);
+        if (s.shown) |tab| try l.paintLetters(list, tab, s.active and s.above.question == null);
+        if (s.above.notice) |words| try l.paintNotice(list, words, s.over == .notice);
+        if (s.above.menu) |at| try l.paintMenu(list, at, s.over, s.tabs[s.front].t.screens.active.selection != null);
+        if (s.above.question) |q| try l.paintQuestion(list, q, s.over);
     }
 
-    fn paintTabs(l: *Look, list: *draw.List, s: *const Scene, taken: f32) !void {
-        l.tabs = s.tabs.len;
-        const n: f32 = @floatFromInt(s.tabs.len);
-        // They share the room; none is wider than its title or a third of the window.
-        const most = @min(0.3 * l.size[0], (l.size[0] - l.starts - taken - 40 - plus_w) / n - gap);
-        const icon = 1.1 * small;
-        var x = l.starts;
-        for (s.tabs, 0..) |tab, i| {
-            const words = tab.title();
-            const w = @max(@min(@ceil(20 + 2 * icon + 16 + text.measure(l.fonts, .{ .face = @backingInt(Face.sans), .size = small }, words)), most), 20 + 2 * icon);
-            const r: Rect = .{ .x = x, .y = 5, .w = w, .h = slot };
-            l.ends[i] = r.right();
-            x = r.right() + gap;
+    /// Says where each tab belongs, and moves it there: a new one grows, and the others make room. Only a
+    /// tab that came or went moves them; a window that gets another size has them in place at once.
+    fn arrange(l: *Look, tabs: []const *Tab, room: f32, resized: bool, now: u64) void {
+        const n = tabs.len;
+        const w = std.math.clamp(@floor(room / f(n)) - gap, 20 + 2 * icon, tab_w);
+        var next: [max_tabs + 1]Place = undefined;
+        var same = l.tabs == n;
+        var x: f32 = starts;
+        var drawn: f32 = starts;
+        for (next[0 .. n + 1], 0..) |*p, i| {
+            const id = if (i < n) tabs[i].id else 0;
+            const to: [2]f32 = .{ x, if (i < n) w else plus_w };
+            const old: ?*const Place = for (l.places[0..if (l.tabs == 0) 0 else l.tabs + 1]) |*o| {
+                if (o.id == id) break o;
+            } else null;
+            const from: [2]f32 = if (old) |o| .{ o.x, o.w } else .{ drawn, 0 };
+            p.* = .{ .id = id, .x = from[0], .w = from[1], .from = from, .to = to };
+            if (old == null or !std.meta.eql(old.?.to, to)) same = false;
+            drawn = from[0] + from[1] + gap;
+            x += w + gap;
+        }
+        if (!same) {
+            l.began = if (l.tabs == 0 or resized) null else now;
+            l.places = next;
+            l.tabs = n;
+        } else if (resized) l.began = null;
+        const t = if (l.began) |b| @min(f(now -| b) / f(moving_ns), 1) else 1;
+        const done = 1 - (1 - t) * (1 - t) * (1 - t);
+        for (l.places[0 .. n + 1]) |*p| {
+            p.x = @round(p.from[0] + (p.to[0] - p.from[0]) * done);
+            p.w = @round(p.from[1] + (p.to[1] - p.from[1]) * done);
+        }
+        if (t == 1) l.began = null;
+    }
+
+    fn paintTabs(l: *Look, list: *draw.List, s: *const Scene) !void {
+        const c = &l.scheme;
+        const hot: Color = .hex(c.accent);
+        for (s.tabs, l.places[0..s.tabs.len], 0..) |tab, *p, i| {
+            const r: Rect = .{ .x = p.x, .y = 5, .w = p.w, .h = slot };
             const front = i == s.front;
             const on_close = s.over == .tab_close and s.over.tab_close == i;
             const on = on_close or (s.over == .tab and s.over.tab == i);
             try list.element(key(.tab, tab.id));
-            if (front or on) try curved(list, r, 5, if (front) picked else hover);
-            try svg(list, "M5 7l5 5-5 5M12.5 17H19", r.x + 10, r, icon, if (front) glow.hot else glow.cool);
-            const close_x = r.right() - 10 - icon;
-            const name_x = r.x + 10 + icon + 8;
-            _ = try l.put(list, name_x, r, if (on and !on_close) glow.hot else if (front) ink else muted, words, close_x - 6 - name_x);
-            try svg(list, "M6 6l12 12M18 6 6 18", close_x, r, icon, if (on_close) glow.hot else if (front) ink else muted);
+            if (r.w < 1) continue;
+            if (front or on) try curved(list, r, 5, if (front) c.picked() else c.hover());
+            // What is in it doesn't move while it grows: more of it is seen.
+            try list.pushClip(r);
+            const full: Rect = .{ .x = r.x, .y = r.y, .w = p.to[1], .h = r.h };
+            // Where there is little room the name has it: no sign, and × only where it may be wanted.
+            const narrow = full.w < 100;
+            if (!narrow) try svg(list, "M5 7l5 5-5 5M12.5 17H19", r.x + 10, r, icon, if (front) hot else .hex(c.quiet));
+            const crossed = !narrow or front or on;
+            const close_x = full.right() - 10 - icon;
+            const name_x: f32 = r.x + 10 + @as(f32, if (narrow) 0 else icon + 7);
+            const name_end = if (crossed) close_x - 6 else full.right() - 8;
+            _ = try l.put(list, name_x, r, small, if (on and !on_close) hot else if (front) c.ink() else c.muted(), tab.label(), name_end - name_x);
+            if (crossed) try svg(list, "M7 7l10 10M17 7 7 17", close_x, r, icon, if (on_close) hot else if (front or on) c.muted() else c.faint());
+            try list.popClip();
         }
+        const p = &l.places[s.tabs.len];
+        const r: Rect = .{ .x = p.x, .y = 5, .w = plus_w, .h = slot };
         try list.element(key(.bar, 9));
-        const r = l.plusBox();
-        if (s.over == .plus) try curved(list, r, 5, picked);
-        try svg(list, "M12 5v14M5 12h14", r.x + 8, r, 1.26 * small, if (s.over == .plus) glow.hot else muted);
+        if (s.over == .plus) try curved(list, r, 5, c.picked());
+        try svg(list, "M12 5v14M5 12h14", r.x + 8, r, 1.26 * small, if (s.over == .plus) hot else c.muted());
     }
 
-    const menu_rows = [_][2][]const u8{ .{ "Copy", "Ctrl Shift C" }, .{ "Paste", "Ctrl Shift V" } };
+    const menu_rows = [_][2][]const u8{ .{ "Copy", "Ctrl+Shift+C" }, .{ "Paste", "Ctrl+Shift+V" } };
+
+    fn sheet(l: *const Look, list: *draw.List, box: Rect) !void {
+        try list.box(box, .{ .radius = 11, .exponent = curve, .fill = l.scheme.sheet(), .border = .{ .width = 1, .color = l.scheme.line() } }, .{ .dy = 8, .blur = 24, .color = Color.black.withAlpha(if (l.scheme.light()) 0.18 else 0.4) });
+    }
 
     fn paintMenu(l: *const Look, list: *draw.List, at: [2]f32, over: Hit, can_copy: bool) !void {
+        const c = &l.scheme;
         const box = l.menuBox(at);
         try list.element(key(.menu, 0));
-        try list.box(box, .{ .radius = 11, .exponent = curve, .fill = glow.pop, .border = .{ .width = 1, .color = .hex(0x3a4044) } }, .{ .dy = 8, .blur = 24, .color = Color.black.withAlpha(0.4) });
+        try l.sheet(list, box);
         const can = [_]bool{ can_copy, true };
         const under = [_]bool{ over == .copy, over == .paste };
         for (menu_rows, can, under, 0..) |row, able, here, i| {
-            const r: Rect = .{ .x = box.x + 5, .y = box.y + 5 + menu_row * @as(f32, @floatFromInt(i)), .w = box.w - 10, .h = menu_row };
+            const r: Rect = .{ .x = box.x + 5, .y = box.y + 5 + menu_row * f(i), .w = box.w - 10, .h = menu_row };
             const on = able and here;
             try list.element(key(.menu, i + 1));
-            if (on) try curved(list, r, 5, picked);
-            _ = try l.put(list, r.x + 10, r, if (!able) faint.fade(0.7) else if (on) glow.hot else ink, row[0], null);
-            const w = text.measure(l.fonts, .{ .face = @backingInt(Face.sans), .size = small }, row[1]);
-            _ = try l.put(list, r.right() - 10 - w, r, faint, row[1], null);
+            if (on) try curved(list, r, 5, c.picked());
+            _ = try l.put(list, r.x + 10, r, small, if (!able) c.faint().fade(0.7) else if (on) .hex(c.accent) else c.ink(), row[0], null);
+            _ = try l.put(list, r.right() - 10 - l.width(hint, row[1]), r, hint, c.faint().fade(if (able) 0.85 else 0.6), row[1], null);
         }
     }
 
+    fn paintQuestion(l: *const Look, list: *draw.List, q: *const Question, over: Hit) !void {
+        const c = &l.scheme;
+        const box, const yes, const no = l.questionBox(q);
+        try list.element(key(.question, 0));
+        try list.box(.{ .x = 0, .y = 0, .w = l.size[0], .h = l.size[1] }, .{ .fill = Color.black.withAlpha(0.22) }, null);
+        try l.sheet(list, box);
+        const room = box.w - 40;
+        _ = try l.put(list, box.x + 20, .{ .x = box.x, .y = box.y + 16, .w = box.w, .h = 20 }, 14, c.ink(), q.title, room);
+        _ = try l.put(list, box.x + 20, .{ .x = box.x, .y = box.y + 38, .w = box.w, .h = 18 }, small, c.muted(), q.detail, room);
+        if (q.quote) |words| {
+            const r: Rect = .{ .x = box.x + 18, .y = box.y + 66, .w = box.w - 36, .h = 26 };
+            try curved(list, r, 5, .hex(c.background));
+            const face = l.letters.fonts.get(0);
+            _ = try text.render.addText(list, &l.letters.fonts, .{ .size = 12.5 }, r.x + 9, r.y + @round((r.h - face.lineHeight(12.5)) / 2), c.ink(), words, r.w - 18);
+        }
+        for ([_]Rect{ yes, no }, [_][]const u8{ q.yes, cancel }, [_]bool{ over == .yes, over == .no }, 0..) |r, words, here, i| {
+            try list.element(key(.question, i + 1));
+            // The one Enter means is marked.
+            if (i == 0 or here) try curved(list, r, 5, if (here) c.line() else c.picked());
+            _ = try l.put(list, r.x + 14, r, small, if (i == 0) .hex(c.accent) else c.ink(), words, null);
+        }
+    }
+
+    fn paintNotice(l: *const Look, list: *draw.List, words: []const u8, over: bool) !void {
+        const c = &l.scheme;
+        const r = l.noticeBox(words);
+        try list.element(key(.notice, 0));
+        try list.box(r, .{ .radius = 8, .exponent = curve, .fill = c.sheet(), .border = .{ .width = 1, .color = c.line() } }, .{ .dy = 4, .blur = 14, .color = Color.black.withAlpha(0.25) });
+        const x = r.right() - 10 - icon;
+        _ = try l.put(list, r.x + 12, r, small, c.ink(), words, x - 8 - r.x - 12);
+        try svg(list, "M7 7l10 10M17 7 7 17", x, r, icon, if (over) .hex(c.accent) else c.muted());
+    }
+
     /// Words in the middle of a row.
-    fn put(l: *const Look, list: *draw.List, x: f32, r: Rect, c: Color, words: []const u8, most: ?f32) !f32 {
+    fn put(l: *const Look, list: *draw.List, x: f32, r: Rect, size: f32, c: Color, words: []const u8, most: ?f32) !f32 {
         if (most) |m| if (m <= 0) return 0;
         const face = @backingInt(Face.sans);
-        return text.render.addText(list, l.fonts, .{ .face = face, .size = small }, x, r.y + @round((r.h - l.fonts.get(face).lineHeight(small)) / 2), c, words, most);
+        const fonts = &l.letters.fonts;
+        return text.render.addText(list, fonts, .{ .face = face, .size = size }, x, r.y + @round((r.h - fonts.get(face).lineHeight(size)) / 2), c, words, most);
     }
 
     // ── The letters ──
 
     fn paintLetters(l: *const Look, list: *draw.List, tab: *Tab, active: bool) !void {
-        if (!tab.settled) return;
         const s = &tab.state;
+        const fonts = &l.letters.fonts;
         const left = pad;
         const back = color(s.colors.background);
-        const front = color(s.colors.foreground);
+        const sign = if (s.colors.cursor) |c| color(c) else color(s.colors.foreground);
+        const faint = l.scheme.faint();
         for (s.row_data.items(.cells), s.row_data.items(.selection), 0..) |cells, marked, y| {
             const top = bar + pad + l.h * @as(f32, @floatFromInt(y));
             const raw = cells.items(.raw);
@@ -272,15 +389,20 @@ pub const Look = struct {
                 var fg = color(st.fg(.{ .default = s.colors.foreground, .palette = &s.colors.palette }));
                 if (st.flags.inverse) fg = if (st.bg(c, &s.colors.palette)) |b| color(b) else back;
                 if (st.flags.faint) fg = fg.fade(0.6);
+                // What a program wrote on a ground of its own may not be seen on that of the selection.
+                if (marked) |m| if (i >= m[0] and i <= m[1]) {
+                    const under: Color = .hex(l.scheme.selection);
+                    if (draw.color.contrast(fg, under) < 2.5) fg = l.scheme.ink();
+                };
                 if (s.cursor.viewport) |v| if (s.cursor.visible and v.y == y and v.x == i) {
                     switch (if (active) s.cursor.visual_style else .block_hollow) {
                         .block => {
-                            try list.box(cell, .{ .radius = 2, .fill = front }, null);
+                            try list.box(cell, .{ .radius = 2, .fill = sign }, null);
                             fg = back;
                         },
                         .block_hollow => try list.box(cell, .{ .radius = 2, .border = .{ .width = 1, .color = faint } }, null),
-                        .bar => try list.box(.{ .x = cell.x, .y = cell.y, .w = 2, .h = cell.h }, .{ .fill = front }, null),
-                        .underline => try list.box(.{ .x = cell.x, .y = cell.y + cell.h - 2, .w = cell.w, .h = 2 }, .{ .fill = front }, null),
+                        .bar => try list.box(.{ .x = cell.x, .y = cell.y, .w = 2, .h = cell.h }, .{ .fill = sign }, null),
+                        .underline => try list.box(.{ .x = cell.x, .y = cell.y + cell.h - 2, .w = cell.w, .h = 2 }, .{ .fill = sign }, null),
                     }
                 };
                 if (st.flags.underline != .none) try list.box(.{ .x = cell.x, .y = cell.y + cell.h - 2, .w = cell.w, .h = 1 }, .{ .fill = fg }, null);
@@ -295,7 +417,11 @@ pub const Look = struct {
                     if (n + 4 > words.len) break;
                     n += std.unicode.utf8Encode(more, words[n..]) catch break;
                 };
-                _ = try text.render.addText(list, l.fonts, .{ .face = @backingInt(if (st.flags.bold) Face.bold else Face.mono), .size = letters }, cell.x, cell.y, fg, words[0..n], null);
+                const face: Face = if (st.flags.bold) .bold else .mono;
+                const from = l.letters.faceFor(face, first);
+                // A letter of another font stands on the same line as the others.
+                const down = if (from == @backingInt(face)) 0 else fonts.get(@backingInt(face)).ascent(l.px) - fonts.get(from).ascent(l.px);
+                _ = try text.render.addText(list, fonts, .{ .face = from, .size = l.px }, cell.x, cell.y + down, fg, words[0..n], null);
             }
         }
         // How far back this is; at the end there is nothing to say.
@@ -308,8 +434,8 @@ pub const Look = struct {
         }
     }
 
-    fn backOf(_: *const Look, s: *const vt.RenderState, c: *const vt.Cell, styles: []const vt.Style, marked: ?[2]u16, x: usize) ?Color {
-        if (marked) |m| if (x >= m[0] and x <= m[1]) return sel;
+    fn backOf(l: *const Look, s: *const vt.RenderState, c: *const vt.Cell, styles: []const vt.Style, marked: ?[2]u16, x: usize) ?Color {
+        if (marked) |m| if (x >= m[0] and x <= m[1]) return .hex(l.scheme.selection);
         const st: vt.Style = if (c.style_id == 0) .{} else styles[x];
         if (st.flags.inverse) return color(st.fg(.{ .default = s.colors.foreground, .palette = &s.colors.palette }));
         return if (st.bg(c, &s.colors.palette)) |b| color(b) else null;
@@ -320,7 +446,7 @@ fn f(n: usize) f32 {
     return @floatFromInt(n);
 }
 
-fn key(kind: enum(u8) { bar, tab, menu, row, scroll }, n: u64) u64 {
+fn key(kind: enum(u8) { bar, tab, menu, row, scroll, question, notice }, n: u64) u64 {
     return @as(u64, @backingInt(kind)) << 48 | n;
 }
 

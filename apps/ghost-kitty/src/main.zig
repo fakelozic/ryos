@@ -7,6 +7,8 @@ const zui = @import("zui");
 const vt = @import("vt");
 const look_mod = @import("look.zig");
 const tab_mod = @import("tab.zig");
+const config = @import("config.zig");
+const fonts_mod = @import("fonts.zig");
 
 const Tab = tab_mod.Tab;
 const Look = look_mod.Look;
@@ -30,11 +32,22 @@ const most_pasted = 1 << 24;
 /// Two clicks within this are one double click.
 const twice_ms = 400;
 const rows_a_notch = 3;
+/// While the window is pulled to another size, its programs hear of it no more often than this: each one
+/// draws everything anew.
+const resize_ns = 100 * std.time.ns_per_ms;
+/// A selection pulled past the edge goes on by a row this often.
+const pull_ns = 25 * std.time.ns_per_ms;
 
 const Main = struct {
     gpa: std.mem.Allocator,
     io: std.Io,
-    argv: [:null]const ?[*:0]const u8,
+    env: sys.Environ,
+    start: tab_mod.Start,
+    config: config.Config,
+    file: *config.File,
+    file_slot: ?usize = null,
+    /// Larger or smaller than the settings say, for this window.
+    zoom: f32 = 0,
     display: *surface.Display,
     seat: *input.Seat,
     window: surface.Toplevel = undefined,
@@ -45,17 +58,25 @@ const Main = struct {
     paste_slot: ?usize = null,
     /// The tab the paste is for.
     paste_to: u64 = 0,
+    letters: *fonts_mod.Letters,
     renderer: text.Renderer,
     list: draw.List,
     damage: draw.Damage,
     look: Look,
     tabs: std.ArrayList(*Tab) = .empty,
     front: usize = 0,
+    /// The tab seen last: it stays until the one in front has something to show.
+    before: u64 = 0,
     next_id: u64 = 1,
     /// Programs of closed tabs, until they are gone.
     gone: std.ArrayList(spawn.pid_t) = .empty,
     grid: tab_mod.Grid = .{ .cols = 80, .rows = 24, .w = 8, .h = 17 },
     built: [3]u32 = .{ 0, 0, 0 },
+    /// When the programs were last told of a new size, and whether they are to be told of one.
+    told_size: u64 = 0,
+    regrid: bool = false,
+    title_buf: [128]u8 = undefined,
+    title_len: usize = 0,
     rounded: ?bool = null,
     active: bool = false,
     changed: bool = true,
@@ -71,6 +92,13 @@ const Main = struct {
     over: Hit = .none,
     /// Where the menu was asked for.
     menu: ?[2]f32 = null,
+    ask: ?Ask = null,
+    question: look_mod.Question = undefined,
+    detail_buf: [160]u8 = undefined,
+    notice_buf: [120]u8 = undefined,
+    notice_len: usize = 0,
+    /// When the selection goes on, while the mouse holds it past the edge.
+    pull_at: u64 = 0,
     /// Where the left button went down among the letters; a selection starts once it moves on.
     from: ?Tab.Spot = null,
     selecting: bool = false,
@@ -86,11 +114,23 @@ const Main = struct {
         return m.tabs.items[m.front];
     }
 
+    /// What is asked before it is done.
+    const Ask = union(enum) {
+        close_tab: u64,
+        close_window,
+        /// The words, which are freed with it.
+        paste: []const u8,
+    };
+
     fn open(m: *Main) !void {
-        if (m.tabs.items.len == Look.max_tabs) return;
+        try m.openWith(m.start);
+    }
+
+    fn openWith(m: *Main, start: tab_mod.Start) !void {
+        if (m.tabs.items.len == Look.max_tabs) return m.notify("There is room for {d} tabs", .{Look.max_tabs});
         var buf: [4096]u8 = undefined;
         const folder = if (m.tabs.items.len > 0) m.tab().folder(&buf) else null;
-        const new: *Tab = try .open(m.gpa, m.io, m.next_id, m.argv, folder, m.grid, look_mod.colors());
+        const new: *Tab = try .open(m.gpa, m.io, m.next_id, start, folder, m.grid, &m.config.scheme);
         errdefer new.close();
         const place = if (m.tabs.items.len > 0) m.front + 1 else 0;
         try m.tabs.insert(m.gpa, place, new);
@@ -100,6 +140,7 @@ const Main = struct {
 
     fn show(m: *Main, i: usize) void {
         m.front = i;
+        if (m.tab().settled) m.before = m.tab().id;
         m.menu = null;
         m.from = null;
         m.selecting = false;
@@ -110,6 +151,7 @@ const Main = struct {
         const old = m.tabs.orderedRemove(i);
         if (old.slot) |s| if (loop) |l| l.remove(s);
         m.gone.append(m.gpa, old.pid) catch {};
+        if (m.ask) |a| if (a == .close_tab and a.close_tab == old.id) m.unask();
         old.close();
         if (m.tabs.items.len == 0) {
             m.closing = true;
@@ -118,18 +160,141 @@ const Main = struct {
         m.show(if (m.front > i or m.front == m.tabs.items.len) m.front - 1 else m.front);
     }
 
-    /// Closed in the loop, where its place among what is waited for is known.
+    /// Closes a tab, after a question if something runs in it. It is closed in the loop, where its place
+    /// among what is waited for is known.
     fn askClose(m: *Main, i: usize) void {
-        m.tabs.items[i].closing = true;
+        const t = m.tabs.items[i];
+        const pid = if (m.config.ask_close) t.running() else null;
+        if (pid == null) {
+            t.closing = true;
+            return;
+        }
+        var name: [32]u8 = undefined;
+        const said = std.fmt.bufPrint(&m.detail_buf, "{s} is still running in it.", .{Tab.nameOf(pid.?, &name) orelse t.name}) catch unreachable;
+        m.raise(.{ .close_tab = t.id }, .{ .title = "Close this tab?", .detail = said, .yes = "Close" });
+    }
+
+    fn askCloseAll(m: *Main) void {
+        var running: usize = 0;
+        var name: [32]u8 = undefined;
+        var first: []const u8 = "";
+        if (m.config.ask_close) for (m.tabs.items) |t| if (t.running()) |pid| {
+            if (running == 0) first = Tab.nameOf(pid, &name) orelse t.name;
+            running += 1;
+        };
+        if (running == 0) {
+            m.closing = true;
+            return;
+        }
+        const said = (if (running == 1)
+            std.fmt.bufPrint(&m.detail_buf, "{s} is still running.", .{first})
+        else
+            std.fmt.bufPrint(&m.detail_buf, "{s} and {d} more are still running.", .{ first, running - 1 })) catch unreachable;
+        m.raise(.close_window, .{ .title = "Close the window?", .detail = said, .yes = "Close" });
+    }
+
+    fn raise(m: *Main, ask: Ask, question: look_mod.Question) void {
+        m.unask();
+        m.ask = ask;
+        m.question = question;
+        m.menu = null;
+        m.from = null;
+        m.selecting = false;
+        m.over = m.look.hit(m.at[0], m.at[1], m.above());
+        m.changed = true;
+    }
+
+    fn unask(m: *Main) void {
+        const a = m.ask orelse return;
+        if (a == .paste) m.gpa.free(a.paste);
+        m.ask = null;
+        m.over = .none;
+        m.changed = true;
+    }
+
+    fn agree(m: *Main) void {
+        const a = m.ask orelse return;
+        switch (a) {
+            .close_tab => |id| for (m.tabs.items) |t| {
+                if (t.id == id) t.closing = true;
+            },
+            .close_window => m.closing = true,
+            .paste => |words| m.pasteNow(words),
+        }
+        m.unask();
+    }
+
+    fn above(m: *Main) look_mod.Look.Above {
+        return .{ .menu = m.menu, .question = if (m.ask != null) &m.question else null, .notice = if (m.notice_len > 0) m.notice_buf[0..m.notice_len] else null };
+    }
+
+    /// Says something at the lower edge, until it is clicked away.
+    fn notify(m: *Main, comptime words: []const u8, args: anytype) void {
+        m.notice_len = if (std.fmt.bufPrint(&m.notice_buf, words, args)) |said| said.len else |_| m.notice_buf.len;
+        m.changed = true;
+    }
+
+    // ── Settings ──
+
+    /// Takes the settings as they are now. What only counts for new tabs waits for one.
+    fn dress(m: *Main, new: config.Config) void {
+        const old = m.config;
+        if (std.meta.eql(old, new)) return;
+        m.config = new;
+        m.notice_len = 0;
+        if (new.trouble()) |what| m.notify("{s}", .{what});
+        m.start.scrollback = new.scrollback;
+        m.start.cursor = new.cursor;
+        m.look.scheme = new.scheme;
+        m.chrome.glass = new.blur;
+        m.chrome.outline = outline(&new);
+        for (m.tabs.items) |t| t.dress(&new.scheme);
+        if (!std.mem.eql(u8, old.font(), new.font())) {
+            if (fonts_mod.Letters.load(m.env, new.font())) |l| {
+                // What was read of the old ones stays mapped: that takes no memory of its own.
+                m.letters.* = l;
+                m.renderer.cache.clear();
+                m.checkFont();
+            } else |_| m.notify("The font couldn't be read", .{});
+        }
+        m.measure();
+    }
+
+    fn checkFont(m: *Main) void {
+        const asked = m.config.font();
+        if (asked.len > 0 and m.notice_len == 0 and !std.ascii.startsWithIgnoreCase(m.letters.name(), asked))
+            m.notify("There is no font \"{s}\"; this is {s}", .{ asked, m.letters.name() });
+    }
+
+    /// The letters have another size, or there are others.
+    fn measure(m: *Main) void {
+        m.look.measure(std.math.clamp(m.config.font_size + m.zoom, config.sizes[0], config.sizes[1]));
+        m.built = .{ 0, 0, 0 };
+        m.changed = true;
+    }
+
+    fn enlarge(m: *Main, by: f32) void {
+        const now = m.config.font_size + m.zoom;
+        m.zoom = std.math.clamp(now + by, config.sizes[0], config.sizes[1]) - m.config.font_size;
+        m.measure();
+    }
+
+    /// Opens the settings in an editor, in a tab of their own.
+    fn openSettings(m: *Main) !void {
+        const path = m.file.make() orelse return m.notify("There is no folder for settings", .{});
+        const edit = "for e in \"$VISUAL\" \"$EDITOR\" nano vim vi; do [ -n \"$e\" ] && command -v ${e%% *} > /dev/null && exec $e \"$1\"; done; echo \"No editor was found. The settings are in $1\"; read -r _";
+        const argv = [_:null]?[*:0]const u8{ "/bin/sh", "-c", edit, "settings", path };
+        try m.openWith(.{ .argv = &argv, .shell = false, .scrollback = 0, .cursor = m.config.cursor });
     }
 
     pub fn handle(m: *Main, msg: zui.wl.Message) !void {
         _ = try m.display.handle(msg);
         if (try m.window.handle(msg)) |event| switch (event) {
-            .close => m.closing = true,
+            .close => m.askCloseAll(),
             else => {},
         };
         if (try m.seat.handle(msg)) |event| try m.take(event);
+        m.commit();
         try m.clipboard.handle(msg);
     }
 
@@ -144,8 +309,33 @@ const Main = struct {
 
     // ── Keys ──
 
+    /// Letters that came without a key of their own: "é" from "´" and "e".
+    fn commit(m: *Main) void {
+        const c = m.seat.takeCommit() orelse return;
+        if (m.tabs.items.len == 0 or c.surface != m.window.surface.id or m.ask != null) return;
+        m.typed(c.text());
+    }
+
+    /// What is typed goes to the program, and the end comes into view.
+    fn typed(m: *Main, bytes: []const u8) void {
+        const t = m.tab();
+        t.send(bytes);
+        _ = t.selectNone();
+        t.t.scrollViewport(.bottom);
+        m.changed = true;
+    }
+
     fn key(m: *Main, k: *const input.KeyEvent) !void {
         const t = m.tab();
+        const written = m.seat.takeCommit();
+        if (m.ask != null) {
+            if (k.state == .pressed) switch (k.key) {
+                .enter, .kp_enter => m.agree(),
+                .escape => m.unask(),
+                else => {},
+            };
+            return;
+        }
         if (k.down()) {
             if (m.menu != null) {
                 m.menu = null;
@@ -157,6 +347,13 @@ const Main = struct {
                 if (k.isKey(.v)) return m.paste();
                 if (k.isKey(.t)) return m.open();
                 if (k.isKey(.w)) return m.askClose(m.front);
+            }
+            if (k.mods.ctrl and !k.mods.alt) {
+                // With Shift it is "+" on many keyboards; "_" is something programs know.
+                if (k.isKey(.equal) or k.key == .kp_plus) return m.enlarge(1);
+                if (k.isKey(.minus) and !k.mods.shift or k.key == .kp_minus) return m.enlarge(-1);
+                if ((k.isKey(.digit_0) or k.key == .kp_0) and !k.mods.shift) return m.enlarge(-m.zoom);
+                if (k.isKey(.comma) and !k.mods.shift) return if (k.state == .pressed) m.openSettings();
             }
             if (k.mods.ctrl and !k.mods.alt and k.key == .tab) {
                 const n = m.tabs.items.len;
@@ -174,10 +371,11 @@ const Main = struct {
         const plain: u21 = if (label >= 'a' and label <= 'z') label else physical.codepoint() orelse label;
         // With Ctrl or Alt nothing is typed, but which letter it was is what the program asks for.
         var one: [1]u8 = undefined;
-        var typed = k.text();
-        if (typed.len == 0 and label != 0 and (k.mods.ctrl or k.mods.alt)) {
+        var words: []const u8 = if (written) |*c| c.text() else "";
+        const own = words.len > 0;
+        if (!own and label != 0 and (k.mods.ctrl or k.mods.alt)) {
             one[0] = if (k.mods.shift) std.ascii.toUpper(@intCast(label)) else @intCast(label);
-            typed = &one;
+            words = &one;
         }
         var buf: [256]u8 = undefined;
         var w: std.Io.Writer = .fixed(&buf);
@@ -189,17 +387,12 @@ const Main = struct {
             },
             .key = physical,
             .mods = modsOf(k.mods),
-            .consumed_mods = .{ .shift = k.mods.shift and k.text().len > 0 },
-            .utf8 = typed,
+            .consumed_mods = .{ .shift = k.mods.shift and own },
+            .utf8 = words,
             .unshifted_codepoint = plain,
         }, .fromTerminal(&t.t)) catch return;
         if (w.end == 0) return;
-        t.send(w.buffered());
-        if (k.down()) {
-            if (t.selectNone()) m.changed = true;
-            t.t.scrollViewport(.bottom);
-            m.changed = true;
-        }
+        if (k.down()) m.typed(w.buffered()) else t.send(w.buffered());
     }
 
     fn scroll(m: *Main, rows: isize) void {
@@ -220,10 +413,24 @@ const Main = struct {
             .none => {},
             .now => |s| {
                 defer m.gpa.free(s);
-                m.pasteNow(s);
+                m.pasteOr(s);
             },
             .reading => |r| m.pasted = r,
         }
+    }
+
+    /// Pastes, after a question if the words would run by themselves.
+    fn pasteOr(m: *Main, words: []const u8) void {
+        const t = for (m.tabs.items) |t| {
+            if (t.id == m.paste_to) break t;
+        } else return;
+        if (!m.config.ask_paste or !t.wouldRun(words)) return m.pasteNow(words);
+        const kept = m.gpa.dupe(u8, words) catch return;
+        const lines = 1 + std.mem.countScalar(u8, std.mem.trimEnd(u8, kept, "\r\n"), '\n');
+        const said = if (lines == 1) "It would run at once." else std.fmt.bufPrint(&m.detail_buf, "{d} lines, and they would run at once.", .{lines}) catch unreachable;
+        const start = std.mem.trimStart(u8, kept, " \t\r\n");
+        const line = start[0 .. std.mem.findAny(u8, start, "\r\n\x1b") orelse start.len];
+        m.raise(.{ .paste = kept }, .{ .title = "Paste this?", .detail = said, .quote = line[0..@min(line.len, 400)], .yes = "Paste" });
     }
 
     fn pasteNow(m: *Main, words: []const u8) void {
@@ -245,7 +452,7 @@ const Main = struct {
                 m.paste_slot = try loop.add(r.fd, POLL.IN);
                 return loop.wakeAt(r.until);
             }
-            m.pasteNow(r.got.items);
+            m.pasteOr(r.got.items);
         } else |_| {}
         m.dropPaste();
     }
@@ -267,13 +474,13 @@ const Main = struct {
         m.at = .{ p.x, p.y };
         if (p.surface == own) m.edge = m.chrome.edgeAt(&m.window, p.x, p.y);
         if (m.edge != 0 and p.pressed(button.left)) return m.window.resize(m.seat.id, m.seat.lastSerial(), m.edge);
-        const over: Hit = if (p.surface != own) .none else m.look.hit(p.x, p.y, m.menu);
+        const over: Hit = if (p.surface != own) .none else m.look.hit(p.x, p.y, m.above());
         if (!std.meta.eql(over, m.over)) {
             m.over = over;
             m.changed = true;
         }
         const t = m.tab();
-        const tells = t.t.flags.mouse_event != .none and !m.seat.keyboard.mods.shift;
+        const tells = m.ask == null and t.t.flags.mouse_event != .none and !m.seat.keyboard.mods.shift;
         const shape: input.Shape = input.Shape.forEdge(m.edge) orelse if (over == .cell and !tells) .text else .default;
         if (p.surface == own or p.entered) _ = try m.seat.setCursor(shape);
 
@@ -296,7 +503,28 @@ const Main = struct {
         if (over == .cell) m.turn(&p.scroll, tells);
     }
 
+    /// The mouse holds a selection past the edge: more of what was printed comes into view, and into it.
+    fn pull(m: *Main, loop: *surface.Loop, now: u64) void {
+        if (!m.selecting) return;
+        const y = m.look.inside(0, m.at[1])[1];
+        const rows: isize = if (y < 0) -1 else if (y >= m.look.h * @as(f32, @floatFromInt(m.grid.rows))) 1 else return;
+        if (now >= m.pull_at) {
+            m.scroll(rows);
+            m.tab().selectTo(null, m.spot());
+            m.pull_at = now + pull_ns;
+        }
+        loop.wakeAt(m.pull_at);
+    }
+
     fn press(m: *Main, code: u32, time: u32, tells: bool) !void {
+        if (m.ask != null) {
+            if (code == button.left) switch (m.over) {
+                .yes => m.agree(),
+                .no => m.unask(),
+                else => {},
+            };
+            return;
+        }
         if (m.menu != null) {
             const over = m.over;
             m.menu = null;
@@ -306,7 +534,7 @@ const Main = struct {
                 .paste => m.paste(),
                 else => {},
             };
-            m.over = m.look.hit(m.at[0], m.at[1], null);
+            m.over = m.look.hit(m.at[0], m.at[1], m.above());
             // Outside of it the click only puts it away, but a right click asks again where it is.
             if (code != button.right or over != .none) return;
         }
@@ -315,7 +543,12 @@ const Main = struct {
             .button => |b| if (code == button.left) switch (b) {
                 .minimize => try m.window.minimize(),
                 .maximize => try m.window.setMaximized(!m.window.states.maximized),
-                .close => m.closing = true,
+                .close => m.askCloseAll(),
+            },
+            .notice => {
+                m.notice_len = 0;
+                m.over = .none;
+                m.changed = true;
             },
             .tab => |i| if (code == button.left) m.show(i) else if (code == button.middle) m.askClose(i),
             .tab_close => |i| if (code == button.left) m.askClose(i),
@@ -336,7 +569,7 @@ const Main = struct {
                 }
                 if (code == button.right) {
                     m.menu = m.at;
-                    m.over = m.look.hit(m.at[0], m.at[1], m.menu);
+                    m.over = m.look.hit(m.at[0], m.at[1], m.above());
                     m.changed = true;
                 }
                 if (code != button.left) return;
@@ -409,9 +642,17 @@ const Main = struct {
         if (m.closing) return loop.stop();
         const now = sys.monoNs();
         if (loop.ready(m.clipboard_slot) != 0) m.clipboard.step(now);
-        while (m.seat.repeat(now)) |event| try m.take(event);
+        while (m.seat.repeat(now)) |event| {
+            try m.take(event);
+            m.commit();
+        }
+        if (m.file_slot) |i| if (loop.ready(i) != 0) {
+            m.file.heard();
+            m.dress(m.file.read(m.gpa));
+        };
+        m.pull(loop, now);
         try m.pasting(loop, now);
-        try m.listen(loop);
+        try m.listen(loop, now);
         if (m.closing) return loop.stop();
         try m.frame(loop, now);
         loop.wakeAt(m.window.surface.deadline());
@@ -419,7 +660,7 @@ const Main = struct {
     }
 
     /// Takes what the programs printed, and has the loop wait for more.
-    fn listen(m: *Main, loop: *surface.Loop) !void {
+    fn listen(m: *Main, loop: *surface.Loop, now: u64) !void {
         var i: usize = 0;
         while (i < m.tabs.items.len) {
             const t = m.tabs.items[i];
@@ -430,6 +671,10 @@ const Main = struct {
                 here = t.take();
                 // Its title may have changed, wherever it is.
                 m.changed = true;
+            }
+            if (t.look_at) |at| {
+                if (now >= at) m.changed = true;
+                loop.wakeAt(t.named(now));
             }
             if (!here) {
                 m.close(loop, i);
@@ -465,7 +710,7 @@ const Main = struct {
         }
         if (try m.chrome.blur(&m.window)) s.damageAll();
         const glass = m.chrome.glassy(&m.window);
-        try m.chrome.markOpaque(&m.window, !glass);
+        try m.chrome.markOpaque(&m.window, m.background(glass).a == 1);
         if (m.glass != glass) {
             m.glass = glass;
             s.damageAll();
@@ -473,24 +718,44 @@ const Main = struct {
         const fresh = size[0] != m.built[0] or size[1] != m.built[1] or scale.per120 != m.built[2];
         const ready = s.configured and size[0] > 0 and size[1] > 0 and !m.window.states.suspended and !s.waiting();
         if (ready and fresh) {
-            m.grid = m.look.grid(size);
-            for (m.tabs.items) |t| t.resize(m.grid);
             m.damage.invalidate();
             s.damageAll();
             m.built = .{ size[0], size[1], scale.per120 };
+            m.regrid = true;
             m.changed = true;
+        }
+        if (m.regrid) {
+            const next = m.told_size + resize_ns;
+            if (m.window.states.resizing and now < next) loop.wakeAt(next) else {
+                m.regrid = false;
+                m.told_size = now;
+                const grid = m.look.grid(size);
+                if (!std.meta.eql(grid, m.grid)) {
+                    m.grid = grid;
+                    for (m.tabs.items) |t| t.resize(grid);
+                    m.changed = true;
+                }
+            }
         }
         const t = m.tab();
         if (!t.settled) {
             if (t.settle(now)) |at| {
                 loop.wakeAt(at);
-                // The window comes with its prompt in it. A new tab is there at once, and empty until then.
+                // The window comes with its prompt in it. A new tab is there at once, and has the letters of
+                // the one before until its own are whole.
                 if (!m.shown) return;
             } else m.changed = true;
         }
+        if (t.settled) m.before = t.id;
+        if (m.look.began != null or t.drawing != null) m.changed = true;
         if (ready and m.changed) {
-            try t.state.update(m.gpa, &t.t);
-            try m.look.paint(&m.list, size, &.{ .tabs = m.tabs.items, .front = m.front, .over = m.over, .menu = m.menu, .active = m.active, .maximized = m.window.states.maximized });
+            const shown: ?*Tab = for (m.tabs.items) |one| {
+                if (one.id == m.before) break one;
+            } else null;
+            if (shown) |one| if (one.unfinished(now)) |at| loop.wakeAt(at) else try one.state.update(m.gpa, &one.t);
+            try m.look.paint(&m.list, size, &.{ .tabs = m.tabs.items, .front = m.front, .shown = shown, .over = m.over, .above = m.above(), .active = m.active, .maximized = m.window.states.maximized, .now = now });
+            s.animate(m.look.began != null);
+            try m.entitle();
             const device = try s.bufferSize();
             const change = try m.damage.changes(&m.list, scale, device[0], device[1]);
             s.damageChange(&change, m.chrome.edges(&m.window));
@@ -499,7 +764,7 @@ const Main = struct {
         if (m.window.wantsFrame()) if (try m.window.begin()) |fr| {
             var canvas = fr.canvas();
             const redraw = fr.redraw.items();
-            draw.replay(&canvas, &m.list, redraw, .{ .background = look_mod.background(glass), .text = m.renderer.textRenderer() });
+            draw.replay(&canvas, &m.list, redraw, .{ .background = m.background(glass), .text = m.renderer.textRenderer() });
             m.chrome.finish(&m.window, fr.pixels, fr.width, fr.height, fr.scale, redraw);
             try m.window.present(&fr);
             if (!m.shown) {
@@ -508,7 +773,31 @@ const Main = struct {
             }
         };
     }
+
+    /// What lies behind everything. Without blur it is solid, unless the settings say how solid.
+    fn background(m: *const Main, glass: bool) draw.Color {
+        const c: draw.Color = .hex(m.config.scheme.background);
+        return c.withAlpha(m.config.opacity orelse if (glass) look_mod.solid else 1);
+    }
+
+    /// The window's title, for the panel.
+    fn entitle(m: *Main) !void {
+        const title = m.tab().title();
+        const n = @min(title.len, m.title_buf.len);
+        if (std.mem.eql(u8, title[0..n], m.title_buf[0..m.title_len])) return;
+        @memcpy(m.title_buf[0..n], title[0..n]);
+        m.title_len = n;
+        // Only what is text, and never half a letter.
+        var end = n;
+        while (end > 0 and !std.unicode.utf8ValidateSlice(title[0..end])) end -= 1;
+        try m.window.setTitle(title[0..end]);
+    }
 };
+
+/// The faint line around the window, which must be seen on either ground.
+fn outline(c: *const config.Config) draw.Color {
+    return if (c.scheme.light()) draw.Color.black.withAlpha(0.14) else draw.Color.white.withAlpha(0.09);
+}
 
 fn ms(ns: u64) f64 {
     return @as(f64, @floatFromInt(ns)) / 1e6;
@@ -562,6 +851,9 @@ pub fn main(init: std.process.Init) !void {
     const began = sys.monoNs();
     const gpa = std.heap.c_allocator;
     const env: sys.Environ = .of(init.minimal.environ);
+    var file: config.File = .init(env);
+    defer file.deinit();
+    const wanted = file.read(gpa);
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     var argv: [:null]?[*:0]const u8 = undefined;
     if (args.len > 2 and std.mem.eql(u8, args[1], "-e")) {
@@ -580,13 +872,11 @@ pub fn main(init: std.process.Init) !void {
     for ([_][*:0]const u8{ "TERM_PROGRAM_VERSION", "GHOSTTY_RESOURCES_DIR", "KITTY_WINDOW_ID", "KONSOLE_VERSION" }) |old| _ = unsetenv(old);
     // The shell before everything else: it takes longest, and gets ready while the fonts are found and the
     // window is made. It hears of its true size long before it asks.
-    const first: *Tab = try .open(gpa, init.io, 1, argv, null, .{ .cols = 98, .rows = 25, .w = 9, .h = 20 }, look_mod.colors());
+    const start: tab_mod.Start = .{ .argv = argv, .shell = args.len == 1, .scrollback = wanted.scrollback, .cursor = wanted.cursor };
+    const first: *Tab = try .open(gpa, init.io, 1, start, null, .{ .cols = 98, .rows = 25, .w = 9, .h = 20 }, &wanted.scheme);
 
-    var fonts: text.Fonts = .{};
-    const loaded = try text.desktop.load(&fonts, env, &look_mod.roles, text.desktop.limit_ns);
-    fonts.emoji = text.desktop.emoji(env);
-    var late = loaded.late;
-    defer _ = late.reap();
+    var letters: fonts_mod.Letters = try .load(env, wanted.font());
+    defer _ = letters.late.reap();
     var cache: text.GlyphCache = try .init(gpa, .{});
     defer cache.deinit();
 
@@ -594,41 +884,54 @@ pub fn main(init: std.process.Init) !void {
     try display.init(env);
     defer display.deinit();
     var seat: input.Seat = undefined;
-    try seat.init(&display.conn, &display.globals, .{ .keymap = .on_focus });
+    try seat.init(&display.conn, &display.globals, .{ .keymap = .on_focus, .compose = .of(env) });
     defer seat.deinit();
 
     var m: Main = .{
         .trace = if (env.get("GHOST_KITTY_TRACE") != null) began else null,
         .gpa = gpa,
         .io = init.io,
-        .argv = argv,
+        .env = env,
+        .start = start,
+        .config = wanted,
+        .file = &file,
+        .letters = &letters,
+        .chrome = .{ .glass = wanted.blur, .outline = outline(&wanted) },
         .display = &display,
         .seat = &seat,
         .clipboard = try .init(gpa, &display.conn, &display.globals, seat.id),
-        .renderer = .{ .fonts = &fonts, .cache = &cache },
+        .renderer = .{ .fonts = &letters.fonts, .cache = &cache },
         .list = .init(gpa),
         .damage = .init(gpa),
-        .look = .init(&fonts),
+        .look = .init(&letters, wanted.scheme, wanted.font_size),
     };
     defer {
         while (m.tabs.pop()) |t| t.close();
         m.tabs.deinit(gpa);
         m.gone.deinit(gpa);
         m.dropPaste();
+        m.unask();
         m.clipboard.deinit();
         m.damage.deinit();
         m.list.deinit();
     }
-    const start: [2]u32 = .{ 900, 560 };
-    m.grid = m.look.grid(start);
+    const size: [2]u32 = .{ 900, 560 };
+    m.grid = m.look.grid(size);
     first.resize(m.grid);
     try m.tabs.append(gpa, first);
     m.next_id = 2;
-    try m.window.init(&display, .{ .title = "ghost-kitty", .app_id = "ghost-kitty", .size = start, .min_size = .{ 320, 160 }, .decorations = .client, .surface = .{ .format = .argb8888 } });
+    if (wanted.trouble()) |what| m.notify("{s}", .{what}) else m.checkFont();
+    try m.window.init(&display, .{ .title = "ghost-kitty", .app_id = "ghost-kitty", .size = size, .min_size = .{ 320, 160 }, .decorations = .client, .surface = .{ .format = .argb8888 } });
     defer m.window.deinit();
     var loop: surface.Loop = .init(&display.conn);
     m.clipboard_slot = try loop.add(m.clipboard.fd, POLL.IN);
+    if (file.fd >= 0) m.file_slot = try loop.add(file.fd, POLL.IN);
     try loop.run(&m);
+}
+
+test {
+    _ = config;
+    _ = @import("theme.zig");
 }
 
 test "every key has a name in the library" {

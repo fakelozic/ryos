@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Ghost Kitty — Peek</title>
+  <defs>
+    <linearGradient id="coat" x2="0" y2="1">
+      <stop stop-color="#ffffff"/><stop offset=".48" stop-color="#e4f5ff"/><stop offset="1" stop-color="#84b7ff"/>
+    </linearGradient>
+    <linearGradient id="ears" x2="0" y2="1">
+      <stop stop-color="#ff8760"/><stop offset="1" stop-color="#ffb68b"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#91ccff"/><stop offset=".43" stop-color="#548fff"/><stop offset="1" stop-color="#3756de"/>
+    </linearGradient>
+    <linearGradient id="screen" x2="0" y2="1">
+      <stop stop-color="#0f1535"/><stop offset=".54" stop-color="#192862"/><stop offset="1" stop-color="#2445a4"/>
+    </linearGradient>
+    <linearGradient id="caret" x2="0" y2="1">
+      <stop stop-color="#ffdf83"/><stop offset="1" stop-color="#ff893b"/>
+    </linearGradient>
+  </defs>
+  <!-- Ears and crown -->
+  <path d="M23 56Q19 34 20 15C20 7 24 4 31 7Q40 11 48 19Q64 15 80 19Q88 11 97 7C104 4 108 7 108 15Q109 34 105 56Z" fill="#5275d6" opacity=".73"/>
+  <path d="M24 55Q20.5 35 21.5 15C22 8 25 6 31 8.5Q40 12.8 47.5 21Q64 16.5 80.5 21Q88 12.8 97 8.5C103 6 106 8 106.5 15Q107.5 35 104 55Z" fill="url(#coat)"/>
+  <path d="M28.5 33Q27 23 28.5 15Q36 18 42 25Q34 27 28.5 33ZM99.5 33Q101 23 99.5 15Q92 18 86 25Q94 27 99.5 33Z" fill="url(#ears)"/>
+  <path d="M21 58C21 36 35 19 64 19S107 36 107 58Z" fill="url(#coat)"/>
+  <path d="M32 31Q42 18 64 18T96 31Q84 21.5 64 21.5T32 31" fill="white"/>
+  <g fill="#121d4a">
+    <rect x="42" y="31" width="10" height="16" rx="5"/>
+    <rect x="76" y="31" width="10" height="16" rx="5"/>
+  </g>
+  <path d="M60 42Q58.5 40 61 40H67Q69.5 40 68 42L65.5 45Q64 46.5 62.5 45Z" fill="#e66b55"/>
+  <!-- Blue enamel shell -->
+  <rect x="8" y="55" width="112" height="68" rx="18" fill="#081543" opacity=".23"/>
+  <rect x="8" y="52" width="112" height="68" rx="18" fill="#20349c"/>
+  <rect x="8" y="48" width="112" height="68" rx="18" fill="url(#rim)"/>
+  <path d="M9 66Q9 49 26 49H102Q119 49 119 66Q117 52 102 52H26Q11 52 9 66" fill="#d3edff"/>
+  <rect x="15" y="57.5" width="98" height="53" rx="12" fill="#92bfff"/>
+  <rect x="15" y="55.5" width="98" height="53" rx="12" fill="url(#screen)"/>
+  <path d="M40 70L55 83L40 96" fill="none" stroke="#fff" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
+  <rect x="65" y="91" width="27" height="9" rx="4.5" fill="url(#caret)"/>
+  <!-- Paws curl over the top edge -->
+  <g fill="#0b1953" opacity=".45">
+    <rect x="21" y="47" width="20" height="19" rx="9.5"/><rect x="87" y="47" width="20" height="19" rx="9.5"/>
+  </g>
+  <g fill="url(#coat)">
+    <rect x="21.5" y="44" width="19" height="19" rx="9"/><rect x="87.5" y="44" width="19" height="19" rx="9"/>
+  </g>
+</svg>

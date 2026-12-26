@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="128" height="128" viewBox="0 0 128 128">
+  <title>ghost-kitty</title>
+  <defs>
+    <linearGradient id="body" gradientUnits="userSpaceOnUse" x1="40" y1="8" x2="84" y2="118">
+      <stop stop-color="#f7f5ff"/>
+      <stop offset=".45" stop-color="#dbd6ff"/>
+      <stop offset="1" stop-color="#988af1"/>
+    </linearGradient>
+    <linearGradient id="ear" gradientUnits="userSpaceOnUse" x1="0" y1="14" x2="0" y2="36">
+      <stop stop-color="#ff9a8a"/>
+      <stop offset="1" stop-color="#ffc3b4"/>
+    </linearGradient>
+    <linearGradient id="cursor" gradientUnits="userSpaceOnUse" x1="0" y1="50" x2="0" y2="78">
+      <stop stop-color="#ff9a4d"/>
+      <stop offset="1" stop-color="#f2552c"/>
+    </linearGradient>
+    <path id="ghost" d="M13 66C13 58 15.800 53 15.500 45L13.5 14Q13 5.5 21 9L49 24Q64 19.5 79 24L107 9Q115 5.5 114.5 14L112.5 45C112.200 53 115 58 115 66C115 79 108 85 107.500 93C107.300 96 108.500 99 109 102C109 110.06 104.28 115 98.5 115C90.68 115 89.32 108 81.5 108C73.45 108 72.05 116.5 64 116.5C55.95 116.5 54.55 108 46.5 108C38.68 108 37.32 115 29.5 115C23.73 115 19 110.06 19 102C19.500 99 20.700 96 20.500 93C20 85 13 79 13 66Z"/>
+  </defs>
+  <use xlink:href="#ghost" y="7.5" fill="#120d38" opacity=".2"/>
+  <use xlink:href="#ghost" y="4" fill="#6a5bd0"/>
+  <use xlink:href="#ghost" fill="url(#body)" stroke="#6a5bd0" stroke-opacity=".45" stroke-width="1.6"/>
+  <path d="M21.500 39.500L19.500 15.500L41.500 25.500Q28 30.500 21.500 39.500ZM106.5 39.500L108.5 15.500L86.5 25.500Q100.0 30.500 106.5 39.500Z" fill="url(#ear)" stroke="url(#ear)" stroke-width="2" stroke-linejoin="round"/>
+  <g transform="translate(0 -1)"><path d="M37.500 55L48.500 64L37.500 73" fill="none" stroke="#2b2160" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="78" y="50" width="14" height="28" rx="4" fill="url(#cursor)"/>
+  <path d="M60.500 78.500H67.500Q69 78.500 68 79.900L65 83.400Q64 84.400 63 83.400L60 79.900Q59 78.500 60.500 78.500Z" fill="#fb8580"/>
+  <path d="M56.500 86.500Q60 90.700 64 87Q68 90.700 71.500 86.500" fill="none" stroke="#5546a3" stroke-width="2.500" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M34 82.9Q19.75 79.99 5.5 79.48M34 90.1Q19.75 90.61 5.5 93.52M94 82.9Q108.25 79.99 122.5 79.48M94 90.1Q108.25 90.61 122.5 93.52" fill="none" stroke="#7a6cc9" stroke-opacity=".85" stroke-width="2.200" stroke-linecap="round"/></g>
+</svg>

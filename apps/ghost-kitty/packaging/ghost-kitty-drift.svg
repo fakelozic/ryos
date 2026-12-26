@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="128" height="128" viewBox="0 0 128 128">
+  <title>Ghost Kitty — Drift</title>
+  <defs>
+    <linearGradient id="fur" x1=".42" y1="0" x2=".58" y2="1">
+      <stop stop-color="#ffffff"/><stop offset=".31" stop-color="#effbff"/><stop offset=".59" stop-color="#c8efff"/>
+      <stop offset=".82" stop-color="#86cbff"/><stop offset="1" stop-color="#5984fa"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#9ac7f8"/><stop offset=".5" stop-color="#599ae9"/><stop offset="1" stop-color="#3452d0"/>
+    </linearGradient>
+    <linearGradient id="ears" x2="0" y2="1">
+      <stop stop-color="#ff8e64"/><stop offset="1" stop-color="#ffbf90"/>
+    </linearGradient>
+    <path id="body" d="M10 64C10 53 12 46 16 38L16 17C16 10 19 8 25 11L45 23Q55 21 67 23L86 11C92 7 96 9 96 16L96 39C102 50 102 59 102 69C102 81 108 82 116 75C120 71 123 73 122 79C119 98 104 113 87 113C76 113 73 104 67 104C59 104 59 116 47 116C36 116 35 102 28 102C22 102 21 112 12 110C2 107 10 95 10 64Z"/>
+  </defs>
+  <use xlink:href="#body" y="7" fill="#0e1853" opacity=".22"/>
+  <use xlink:href="#body" y="3.8" fill="#3452c0"/>
+  <use xlink:href="#body" fill="url(#fur)" stroke="url(#edge)" stroke-width="1.8"/>
+  <path d="M23 34L22 19Q22 16 25 18L39 26Q29 29 23 34M73 26L87 17Q90 15 90 19L89 34Q81 28 73 26" fill="url(#ears)"/>
+  <path d="M14 61C15 38 32 24 56 24C77 24 91 35 97 49C89 36 75 28 56 28C35 28 20 40 14 61" fill="#fff"/>
+  <path d="M56 108C67 85 101 104 120 77C117 95 101 111 87 111C75 111 70 93 56 108" fill="#4572ec" opacity=".30"/>
+  <path d="M56 108C67 85 101 104 120 77C105 106 71 90 56 108" fill="#d3fbff" opacity=".68"/>
+  <path d="M30 46L44 57L30 68M65 60H83" fill="none" stroke="#16265a" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M48 76Q51 81 56 76Q61 81 64 76" fill="none" stroke="#233875" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M18 75L30 77M19 85L30 82.5M82 77L94 75M82 82.5L93 85" stroke="#457ad9" stroke-width="3.3" stroke-linecap="round"/>
+</svg>

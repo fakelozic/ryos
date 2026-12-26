@@ -4,6 +4,8 @@
 const std = @import("std");
 const zui = @import("zui");
 const vt = @import("vt");
+const config = @import("config.zig");
+const theme = @import("theme.zig");
 
 const sys = zui.os.sys;
 const linux = std.os.linux;
@@ -14,10 +16,10 @@ extern "c" fn execvp(file: [*:0]const u8, argv: [*:null]const ?[*:0]const u8) c_
 extern "c" fn _exit(code: c_int) noreturn;
 extern "c" fn chdir(path: [*:0]const u8) c_int;
 
-/// How much of what was printed is kept to scroll back to.
-const most_kept = 10_000_000;
 /// The most taken from one program before the window is looked after again.
 const most_at_once = 1 << 20;
+/// Nor for longer than this: what was printed so far is to be seen meanwhile.
+const longest_ns = 4 * std.time.ns_per_ms;
 
 /// A prompt is whole once its shell reads keys itself and has said nothing for so long. zsh, bash and fish do
 /// (all programs that edit what is typed), and that moment is exact: no guess at how long a shell takes.
@@ -26,17 +28,38 @@ const pause_ns = 3 * std.time.ns_per_ms;
 const long_pause_ns = 60 * std.time.ns_per_ms;
 /// And nobody waits longer than this for a slow one.
 const patience_ns = 300 * std.time.ns_per_ms;
+/// A program is named in its tab once it has run for so long: `ls` would only make it flicker.
+const named_ns = 300 * std.time.ns_per_ms;
+/// A program that draws in one go says when it begins and when it is done. Nobody waits longer than this
+/// for its end.
+const drawing_ns = 150 * std.time.ns_per_ms;
 
 /// A window's size in letters, and one letter's in pixels.
 pub const Grid = struct { cols: u16, rows: u16, w: u16, h: u16 };
+
+/// What a tab starts with.
+pub const Start = struct {
+    argv: [:null]const ?[*:0]const u8,
+    /// Whether that is a shell, which other programs run in; else it is the program itself.
+    shell: bool,
+    scrollback: usize,
+    cursor: config.Cursor,
+};
 
 pub const Tab = struct {
     id: u64,
     gpa: std.mem.Allocator,
     fd: sys.fd_t,
     pid: linux.pid_t,
-    /// The program's name, until it gives itself a title.
     name: []const u8,
+    shell: bool,
+    /// What its tab says: the folder the shell is in, or the program that runs in it.
+    label_buf: [64]u8 = undefined,
+    label_len: u8 = 0,
+    /// The program seen in front of the shell, and since when.
+    seen: ?struct { pid: linux.pid_t, at: u64 } = null,
+    /// When to look for one again.
+    look_at: ?u64 = null,
     t: vt.Terminal,
     stream: vt.TerminalStream,
     state: vt.RenderState = .empty,
@@ -51,28 +74,37 @@ pub const Tab = struct {
     /// What it prints at its start is there. Until then nothing of it is shown: a prompt that fills in
     /// while one looks is unrest.
     settled: bool = false,
+    /// Since when the program is in the middle of a picture.
+    drawing: ?u64 = null,
     /// It is to be closed.
     closing: bool = false,
 
     /// Starts `argv` in `place`. The tab keeps its place in memory: the stream points into it.
-    pub fn open(gpa: std.mem.Allocator, io: std.Io, id: u64, argv: [:null]const ?[*:0]const u8, place: ?[*:0]const u8, grid: Grid, colors: vt.Terminal.Colors) !*Tab {
+    pub fn open(gpa: std.mem.Allocator, io: std.Io, id: u64, start: Start, place: ?[*:0]const u8, grid: Grid, scheme: *const theme.Scheme) !*Tab {
         const tab = try gpa.create(Tab);
         errdefer gpa.destroy(tab);
-        var t: vt.Terminal = try .init(io, gpa, .{ .cols = grid.cols, .rows = grid.rows, .max_scrollback_bytes = most_kept, .colors = colors });
+        var t: vt.Terminal = try .init(io, gpa, .{ .cols = grid.cols, .rows = grid.rows, .max_scrollback_bytes = start.scrollback, .default_cursor_style = switch (start.cursor) {
+            .block => .block,
+            .bar => .bar,
+            .underline => .underline,
+        } });
         errdefer t.deinit(gpa);
         var fd: c_int = -1;
         const pid = forkpty(&fd, null, null, &.{ .rows = grid.rows, .cols = grid.cols, .x = grid.w *| grid.cols, .y = grid.h *| grid.rows });
         if (pid < 0) return error.NoTerminal;
         if (pid == 0) {
             if (place) |f| _ = chdir(f);
-            _ = execvp(argv[0].?, argv);
+            _ = execvp(start.argv[0].?, start.argv);
             _exit(127);
         }
         _ = linux.fcntl(fd, linux.F.SETFD, linux.FD_CLOEXEC);
         try sys.setNonblocking(fd, true);
-        tab.* = .{ .id = id, .gpa = gpa, .fd = fd, .pid = pid, .name = std.fs.path.basename(std.mem.span(argv[0].?)), .t = t, .stream = undefined, .born = sys.monoNs() };
+        tab.* = .{ .id = id, .gpa = gpa, .fd = fd, .pid = pid, .name = std.fs.path.basename(std.mem.span(start.argv[0].?)), .shell = start.shell, .t = t, .stream = undefined, .born = sys.monoNs() };
         tab.stream = tab.t.vtStream();
         tab.stream.handler.effects.write_pty = answer;
+        tab.dress(scheme);
+        tab.say(tab.name);
+        if (place) |f| if (tab.shell) tab.say(ending(std.mem.span(f)));
         return tab;
     }
 
@@ -86,9 +118,79 @@ pub const Tab = struct {
         tab.gpa.destroy(tab);
     }
 
+    /// Gives it a scheme's colours. What a program changed of them stays changed.
+    pub fn dress(tab: *Tab, scheme: *const theme.Scheme) void {
+        const c = &tab.t.colors;
+        var palette = vt.color.default;
+        for (scheme.ansi, 0..) |n, i| palette[i] = rgb(n);
+        c.palette.changeDefault(tab.gpa, palette) catch {};
+        c.background.default = rgb(scheme.background);
+        c.foreground.default = rgb(scheme.foreground);
+        c.cursor.default = if (scheme.cursor) |n| rgb(n) else null;
+        tab.t.flags.dirty.palette = true;
+    }
+
+    // ── What its tab says ──
+
+    /// The window's title: the program's own, if it gave itself one.
     pub fn title(tab: *const Tab) []const u8 {
-        const own = tab.t.getTitle() orelse return tab.name;
-        return if (own.len == 0) tab.name else own;
+        const own = tab.t.getTitle() orelse return tab.label();
+        return if (own.len == 0) tab.label() else own;
+    }
+
+    pub fn label(tab: *const Tab) []const u8 {
+        return tab.label_buf[0..tab.label_len];
+    }
+
+    fn say(tab: *Tab, words: []const u8) void {
+        var n = @min(words.len, tab.label_buf.len);
+        // Never half a letter.
+        while (n < words.len and n > 0 and words[n] & 0xc0 == 0x80) n -= 1;
+        @memcpy(tab.label_buf[0..n], words[0..n]);
+        tab.label_len = @intCast(n);
+    }
+
+    /// The program that has the terminal, if it isn't the shell. A program started without a shell always has.
+    pub fn running(tab: *const Tab) ?linux.pid_t {
+        if (!tab.shell) return tab.pid;
+        var front: linux.pid_t = 0;
+        _ = sys.check(linux.tcgetpgrp(tab.fd, &front)) catch return null;
+        return if (front > 0 and front != tab.pid) front else null;
+    }
+
+    /// Its name, as the system knows it.
+    pub fn nameOf(pid: linux.pid_t, buf: *[32]u8) ?[]const u8 {
+        var path: [40]u8 = undefined;
+        const file = std.fmt.bufPrintSentinel(&path, "/proc/{d}/comm", .{pid}, 0) catch return null;
+        const fd = sys.open(file, .{ .CLOEXEC = true }, 0) catch return null;
+        defer sys.close(fd);
+        const n = sys.read(fd, buf) catch return null;
+        const name = std.mem.trimEnd(u8, buf[0..n], "\n");
+        return if (name.len > 0) name else null;
+    }
+
+    /// Looks what runs in it. Only asked after it printed something, so a tab at rest costs nothing.
+    fn look(tab: *Tab, now: u64) void {
+        const pid = tab.running() orelse {
+            tab.seen = null;
+            var buf: [4096]u8 = undefined;
+            return tab.say(if (tab.folder(&buf)) |f| ending(std.mem.span(f)) else tab.name);
+        };
+        if (tab.seen == null or tab.seen.?.pid != pid) tab.seen = .{ .pid = pid, .at = now };
+        if (tab.shell and now < tab.seen.?.at + named_ns) return;
+        var buf: [32]u8 = undefined;
+        tab.say(nameOf(pid, &buf) orelse tab.name);
+    }
+
+    /// Looks again if that is due, and says when it will be next. A program may start without a word, so
+    /// it is looked once more a little after something was printed.
+    pub fn named(tab: *Tab, now: u64) ?u64 {
+        const at = tab.look_at orelse return null;
+        if (now < at) return at;
+        tab.look(now);
+        const later = if (tab.seen) |s| s.at + named_ns else 0;
+        tab.look_at = if (later > now) later else null;
+        return tab.look_at;
     }
 
     /// Where its shell is, for a new tab to start in.
@@ -104,12 +206,18 @@ pub const Tab = struct {
     pub fn take(tab: *Tab) bool {
         var buf: [1 << 16]u8 = undefined;
         var all: usize = 0;
-        while (all < most_at_once) {
+        const began = sys.monoNs();
+        defer if (all > 0) {
+            tab.look(tab.said);
+            if (tab.look_at == null) tab.look_at = tab.said + named_ns;
+        };
+        while (all < most_at_once and tab.said < began + longest_ns) {
             const n = sys.read(tab.fd, &buf) catch |err| return err == error.WouldBlock;
             if (n == 0) return false;
             tab.stream.nextSlice(buf[0..n]);
             all += n;
             tab.said = sys.monoNs();
+            if (!tab.t.modes.get(.synchronized_output)) tab.drawing = null else if (tab.drawing == null) tab.drawing = tab.said;
         }
         return true;
     }
@@ -122,6 +230,12 @@ pub const Tab = struct {
         if (now < at) return at;
         tab.settled = true;
         return null;
+    }
+
+    /// While the program is in the middle of a picture: when that is shown all the same.
+    pub fn unfinished(tab: *const Tab, now: u64) ?u64 {
+        const end = (tab.drawing orelse return null) + drawing_ns;
+        return if (now < end) end else null;
     }
 
     /// Whether the program takes each key by itself instead of whole lines.
@@ -170,6 +284,11 @@ pub const Tab = struct {
 
     pub const Spot = struct { x: u16, y: u16 };
 
+    /// Whether these words would run at once, or end the paste themselves, if they were pasted.
+    pub fn wouldRun(tab: *const Tab, words: []const u8) bool {
+        return !vt.input.isSafePasteWith(words, .fromTerminal(&tab.t));
+    }
+
     fn pin(tab: *Tab, at: Spot) ?vt.Pin {
         return tab.t.screens.active.pages.pin(.{ .viewport = .{ .x = at.x, .y = at.y } });
     }
@@ -205,6 +324,19 @@ pub const Tab = struct {
         return null;
     }
 };
+
+fn rgb(c: u24) vt.color.RGB {
+    return .{ .r = @truncate(c >> 16), .g = @truncate(c >> 8), .b = @truncate(c) };
+}
+
+extern "c" fn getenv(name: [*:0]const u8) ?[*:0]const u8;
+
+/// A folder's own name, and "~" for the person's.
+fn ending(path: []const u8) []const u8 {
+    if (getenv("HOME")) |home| if (std.mem.eql(u8, std.mem.span(home), path)) return "~";
+    const name = std.fs.path.basename(path);
+    return if (name.len > 0) name else "/";
+}
 
 const between_words = blk: {
     const all = " \t'\"`|:;,()[]{}<>$";
