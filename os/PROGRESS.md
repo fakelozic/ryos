@@ -18,6 +18,7 @@ more: [BACK.md](BACK.md). `os/vm/back.sh` tries all of it on a machine that was 
 `os/live/` makes an image that starts RyOS from a USB stick on any PC with UEFI and Secure Boot off, NVIDIA's driver
 included. `os/setup.sh` and `os/packages` are the same for the stick and for a disk.
 
+    ryo-cage/scripts/ready.sh; os/apps.sh             # the desktop (in its own repository) and the apps, for any PC
     os/pack.sh ryo                                    # our packages, on this computer
     ZONE=Asia/Tokyo os/live/build.sh ryo FOLDER       # as root, on Arch with `archiso` (the test machine)
     os/live/write.sh IMAGE /dev/STICK                 # as root; ERASES the stick
@@ -40,6 +41,10 @@ It has no way in for us, no photos, UTC as its time zone and a name of its own a
 under Arch, by following the prompt: import, start, the time zone from outside, every app, the internet, copying into it, and
 the size of the window at login. Not tried: a computer with Windows, sound, and copying out of it.
 
+- The first one stayed black on a Ryzen 3700X: Zig builds for the processor it runs on, ours has instructions that one lacks
+  (GFNI), and the login screen ended with "illegal instruction". What is packed is now built for x86-64-v2 (`ready.sh`,
+  `apps.sh`), and `pack.sh` refuses anything else. A virtual machine on the same computer never shows this; an imitated
+  processor does: `qemu-system-x86_64 -accel tcg -cpu EPYC-Rome`.
 - VirtualBox's own start of its helpers takes RyOS for X11, because X11 apps can run in it. Then nothing that is copied outside
   arrives. The person's own autostart file says `--session-type wayland`.
 - Asleep, no key wakes it, only the power button. So it can't sleep, and that button turns it off.

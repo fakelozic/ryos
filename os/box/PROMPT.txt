@@ -48,7 +48,9 @@ HOW TO WORK WITH ME
 3. IMPORT IT
 Below, VBoxManage is the full path from above, called with & in PowerShell.
 - VBoxManage list vms
-  If a machine called RyOS is there already, ask me what to do.
+  If a machine called RyOS is there already, it can be an older version. Ask me
+  whether you may delete it with everything in it, or import the new one under
+  another name.
 - VBoxManage import RyOS.ova --vsys 0 --vmname RyOS
   This takes a few minutes.
 - Give it more of the PC, but never more than half of the cores or a quarter
@@ -85,8 +87,11 @@ IF SOMETHING GOES WRONG
   would lose by turning it off, and let me decide. Don't turn it off yourself.
 - Any other error at the start: read the end of VBox.log in the machine's
   folder, in Logs. Look the error up before you change anything.
-- The screen stays black for more than 2 minutes: take a picture as above,
-  then restart it once with VBoxManage controlvm RyOS reset.
+- The screen stays black for more than 2 minutes, or shows white lines with
+  "FAILED": take a picture as above, then restart it once with
+  VBoxManage controlvm RyOS reset. If that doesn't help, write the report below
+  and add the picture and what this gives:
+    VBoxManage guestcontrol RyOS run --username ryo --password ryo --exe /bin/sh -- -c 'echo ryo | sudo -S journalctl -b -p warning --no-pager | tail -60'
 - If it still doesn't work, don't rebuild it in Hyper-V or VMware. Write a
   short report for my friend: Windows version, VirtualBox version, the exact
   error, and the last 50 lines of VBox.log. Take my name and my user folder

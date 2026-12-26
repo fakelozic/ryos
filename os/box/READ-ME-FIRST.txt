@@ -19,6 +19,8 @@ BY HAND
 2. Double-click RyOS.ova, then "Finish". This takes a few minutes.
 3. Choose RyOS in the list, then "Start".
 
+Is an older RyOS in the list? Remove it first, see the last lines here.
+
 
 LOGGING IN
 

@@ -1,6 +1,6 @@
 #!/bin/bash
-# pack.sh FOLDER: all that makepkg needs for our packages: the programs of out/real (scripts/ready.sh), and the
-# apps and the icon theme installed on this computer.
+# pack.sh FOLDER: all that makepkg needs for our packages: the programs of out/real (scripts/ready.sh), the apps of
+# out/apps (apps.sh), and the icons installed on this computer.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 # The desktop has a repository of its own: beside this one, or where RYOKENSTEIN says.
@@ -9,6 +9,17 @@ root=${RYOKENSTEIN:-$here/../../ryokenstein}/ryo-cage
   echo "The desktop isn't built: get https://github.com/fakelozic/ryokenstein into $(realpath -m "$root/..") and run ryo-cage/scripts/ready.sh there" >&2
   exit 1
 }
+apps=$here/out/apps/bin
+[ -x "$apps/scout-engine" ] || { echo "The apps aren't built: run $here/apps.sh" >&2; exit 1; }
+# Nothing leaves here that only runs on a processor like this one's (2026-12-26: a Ryzen stayed black at the login screen).
+new='[yz]mm|\s(v[a-z0-9]+|gf2p8[a-z]+|shlx|shrx|sarx|rorx|andn|bzhi|pdep|pext|mulx|movbe|lzcnt|sha256[a-z0-9]+|aesenc)\s'
+for f in "$root"/out/real/ryo-* "$root"/out/real/parts/ryo-* "$apps"/*; do
+  file -bL "$f" | grep -q ^ELF || continue
+  if objdump -d --no-show-raw-insn "$f" | grep -qE "$new"; then
+    echo "$f is only for processors like this one's: build it with ready.sh or apps.sh" >&2
+    exit 1
+  fi
+done
 out=$(realpath -m "$1")
 rm -rf "$out"
 mkdir -p "$out"/{desktop,apps}/usr/bin "$out"/{desktop,apps}/usr/share/{applications,icons} "$out"/icons/usr/share/icons
@@ -46,13 +57,13 @@ mkdir -p "$out/desktop/usr/share/sounds/ryos"
 cp -r "$here/../sounds/"{index.theme,stereo} "$out/desktop/usr/share/sounds/ryos"
 share=$HOME/.local/share
 for a in buzz folio glance lull noon scout tally watchtower; do
-  install -m755 "$HOME/.local/bin/$a" "$out/apps/usr/bin"
+  install -m755 "$apps/$a" "$out/apps/usr/bin"
   # There they say where this account has them.
   sed "s|\"\?$HOME/.local/bin/\([a-z]*\)\"\?|\1|" "$share/applications/$a.desktop" >"$out/apps/usr/share/applications/$a.desktop"
   (cd "$share/icons" && cp --parents hicolor/scalable/apps/"$a".svg "$out/apps/usr/share/icons")
 done
 # Search asks a program of its own, beside it.
-install -m755 "$HOME/.local/bin/scout-engine" "$out/apps/usr/bin"
+install -m755 "$apps/scout-engine" "$out/apps/usr/bin"
 cp -r "$share/icons/Ember" "$out/icons/usr/share/icons"
 chmod -R u=rwX,go=rX "$out"
 ! grep -rl "$HOME" "$out" --include='*.desktop' --include='*.svg'
