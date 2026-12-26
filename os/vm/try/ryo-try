@@ -1,0 +1,210 @@
+#!/usr/bin/python3
+"""RyOS Test: a window full of buttons for what is hard to try otherwise, such as keys a small keyboard doesn't have.
+
+Only for test machines, never part of RyOS: its keys come from a keyboard of its own, made with /dev/uinput, and the
+rule beside this file (70-ryo-try.rules) lets every program of the person at the screen do the same. They take the way
+of a real keyboard's, so what works here works there."""
+
+import array, fcntl, math, os, struct, subprocess, sys, tempfile, time, wave
+
+import gi
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gio, GLib, Gtk
+
+# linux/input-event-codes.h
+KEYS = dict(up=115, down=114, mute=113, mic=248, brighter=225, darker=224, play=164, next=163, back=165, stop=166,
+            print=99, power=116, sleep=142, meta=125, space=57, v=47, l=38, n=49, i=23, shift=42, alt=56, tab=15)
+
+
+class Keyboard:
+    """A keyboard that isn't there."""
+
+    def __init__(self):
+        self.fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+        fcntl.ioctl(self.fd, 0x40045564, 1)  # UI_SET_EVBIT, EV_KEY
+        for code in KEYS.values():
+            fcntl.ioctl(self.fd, 0x40045565, code)  # UI_SET_KEYBIT
+        fcntl.ioctl(self.fd, 0x405C5503, struct.pack("4H80sI", 3, 0x1209, 1, 1, b"RyOS Test keys", 0))  # UI_DEV_SETUP
+        fcntl.ioctl(self.fd, 0x5501)  # UI_DEV_CREATE
+
+    def turn(self, name, down):
+        for kind, code, value in ((1, KEYS[name], int(down)), (0, 0, 0)):
+            os.write(self.fd, struct.pack("llHHi", 0, 0, kind, code, value))
+
+    def press(self, *names):
+        for n in names:
+            self.turn(n, True)
+        for n in reversed(names):
+            self.turn(n, False)
+
+
+def told(title, words="", actions=(), **hints):
+    """A message, as any app sends one. Gives back its number."""
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+    kinds = {bool: "b", int: "i", str: "s"}
+    urgency = hints.pop("urgency", 1)
+    replaces = hints.pop("replaces", 0)
+    given = {k.replace("_", "-"): GLib.Variant(kinds[type(v)], v) for k, v in hints.items()}
+    given["urgency"] = GLib.Variant("y", urgency)
+    flat = [x for a in actions for x in a]
+    got = bus.call_sync("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify",
+                        GLib.Variant("(susssasa{sv}i)", ("RyOS Test", replaces, "applications-science", title, words, flat, given, -1)),
+                        None, Gio.DBusCallFlags.NONE, 3000, None)
+    return got.unpack()[0]
+
+
+def tone(seconds=20):
+    """A quiet, steady sound."""
+    path = os.path.join(tempfile.gettempdir(), "ryo-try.wav")
+    rate = 44100
+    with wave.open(path, "wb") as w:
+        w.setparams((1, 2, rate, 0, "NONE", ""))
+        one = array.array("h", (int(2600 * math.sin(2 * math.pi * 330 * i / rate)) for i in range(rate)))
+        for _ in range(seconds):
+            w.writeframes(one.tobytes())
+    subprocess.Popen(["pw-play", path])
+
+
+def free():
+    with open("/proc/meminfo") as f:
+        v = {l.split(":")[0]: int(l.split()[1]) for l in f}
+    return v["MemAvailable"] / v["MemTotal"]
+
+
+def child(what):
+    """The other programs this file can be: each is one thing that goes wrong."""
+    if what == "memory":
+        held = []
+        while free() > 0.14:
+            held.append(bytearray(os.urandom(4096)) * 4096)
+        time.sleep(20)
+    elif what == "busy":
+        until = time.time() + 20
+        while time.time() < until:
+            pass
+    elif what in ("hang", "crash"):
+        app = Adw.Application(application_id="org.ryos.Test" + what.title())
+
+        def begin(app):
+            w = Adw.ApplicationWindow(application=app, title="This one hangs" if what == "hang" else "This one crashes", default_width=420, default_height=240)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            box.append(Adw.HeaderBar())
+            words = "I stop answering in 2 seconds. Try to close me." if what == "hang" else "I crash in 2 seconds."
+            box.append(Gtk.Label(label=words, vexpand=True))
+            w.set_content(box)
+            w.present()
+            GLib.timeout_add(2000, (lambda: time.sleep(3600)) if what == "hang" else os.abort)
+
+        app.connect("activate", begin)
+        app.run([])
+
+
+class Window(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="RyOS Test", default_width=720, default_height=780)
+        self.toasts = Adw.ToastOverlay()
+        self.page = Adw.PreferencesPage()
+        self.toasts.set_child(self.page)
+        view = Adw.ToolbarView(content=self.toasts)
+        view.add_top_bar(Adw.HeaderBar())
+        self.set_content(view)
+        try:
+            self.keys = Keyboard()
+        except OSError as e:
+            self.keys = None
+            self.say(f"The keys don't work here: {e.strerror}")
+
+        self.group("Volume", "Press briefly, or hold.",
+                   ("Louder", self.held("up")), ("Quieter", self.held("down")), ("Mute", self.key("mute")), ("Microphone", self.key("mic")))
+        self.group("Brightness", "Press briefly, or hold.", ("Brighter", self.held("brighter")), ("Darker", self.held("darker")))
+        self.group("Music keys", "Play something first, for example in Watch Later.",
+                   ("Play or pause", self.key("play")), ("Previous", self.key("back")), ("Next", self.key("next")), ("Test sound, 20 seconds", tone))
+        self.group("Shortcuts", None,
+                   ("App menu", self.key("meta")), ("Search", self.key("meta", "space")), ("Clipboard", self.key("meta", "v")),
+                   ("Notifications", self.key("meta", "n")), ("Settings", self.key("meta", "i")), ("Screenshot", self.key("print")), ("Lock", self.key("meta", "l")))
+        self.group("Notifications", None,
+                   ("Simple", lambda: told("A message", "It says something short.")),
+                   ("With buttons", lambda: told("Coffee at four?", "Mira asks.", (("yes", "Yes"), ("no", "No")))),
+                   ("With an answer", lambda: told("Mira", "Where are you?", (("inline-reply", "Reply"),))),
+                   ("Urgent", lambda: told("The disk is full", "This one stays until it is closed.", urgency=2)),
+                   ("Very long", lambda: told("A message with far too many words in its title to fit into one line", "And more words. " * 40)),
+                   ("Six at once", lambda: [told(f"Message {i}", "One of six.") for i in range(1, 7)]),
+                   ("With progress", self.progress))
+        self.group("Things that go wrong", None,
+                   ("App hangs", self.other("hang")), ("App crashes", self.other("crash")),
+                   ("Memory runs low", self.other("memory")), ("Processor busy, 20 seconds", self.other("busy")),
+                   ("Internet off, 15 seconds", self.offline))
+        self.group("Questions", None,
+                   ("Password", lambda: subprocess.Popen(["pkexec", "true"])), ("Open a file", self.pick(False)), ("Save a file", self.pick(True)))
+        self.group("Power keys", "They do what the keys on the computer do. Any key wakes it again.", ("Power", self.key("power")), ("Sleep", self.key("sleep")))
+
+    def group(self, title, words, *buttons):
+        g = Adw.PreferencesGroup(title=title, description=words)
+        flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=5, column_spacing=8, row_spacing=8, homogeneous=False)
+        for name, does in buttons:
+            b = Gtk.Button(label=name)
+            if isinstance(does, str):
+                hold = Gtk.GestureClick(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+                hold.connect("pressed", lambda g, *_, k=does: (g.set_state(Gtk.EventSequenceState.CLAIMED), self.turn(k, True)))
+                hold.connect("released", lambda *_, k=does: self.turn(k, False))
+                hold.connect("cancel", lambda *_, k=does: self.turn(k, False))
+                b.add_controller(hold)
+            else:
+                b.connect("clicked", lambda _, f=does: self.do(f))
+            flow.append(b)
+        g.add(flow)
+        self.page.add(g)
+
+    def do(self, f):
+        try:
+            f()
+        except Exception as e:  # what doesn't work is what this window is for
+            self.say(f"That didn’t work: {e}")
+
+    def say(self, words):
+        self.toasts.add_toast(Adw.Toast(title=words))
+
+    def held(self, name):
+        return name
+
+    def turn(self, name, down):
+        if self.keys:
+            self.keys.turn(name, down)
+
+    def key(self, *names):
+        return lambda: self.keys and self.keys.press(*names)
+
+    def other(self, what):
+        return lambda: subprocess.Popen([sys.executable, os.path.abspath(__file__), what])
+
+    def progress(self):
+        at = {"n": 0, "id": 0}
+
+        def step():
+            at["id"] = told("Copying photos", f"{at['n']} of 100", value=at["n"], replaces=at["id"], urgency=0)
+            at["n"] += 10
+            return at["n"] <= 100
+
+        step()
+        GLib.timeout_add(700, step)
+
+    def offline(self):
+        off = subprocess.run(["nmcli", "networking", "off"], capture_output=True, text=True)
+        if off.returncode:
+            raise OSError(off.stderr.strip())
+        GLib.timeout_add_seconds(15, lambda: subprocess.Popen(["nmcli", "networking", "on"]) and False)
+
+    def pick(self, save):
+        def ask():
+            d = Gtk.FileDialog(initial_name="Test.txt") if save else Gtk.FileDialog()
+            (d.save if save else d.open)(self, None, lambda *_: None)
+        return ask
+
+
+if len(sys.argv) > 1:
+    child(sys.argv[1])
+else:
+    app = Adw.Application(application_id="org.ryos.Test")
+    app.connect("activate", lambda a: (a.get_active_window() or Window(a)).present())
+    app.run([])

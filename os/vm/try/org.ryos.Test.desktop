@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=RyOS Test
+Comment=Try keys, notifications and things that go wrong
+Exec=ryo-try
+Icon=applications-science
+Categories=Development;
+StartupWMClass=org.ryos.Test

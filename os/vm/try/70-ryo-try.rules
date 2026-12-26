@@ -1,0 +1,2 @@
+# Only on test machines: whoever sits at the screen may make keyboards that aren't there, for RyOS Test.
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
