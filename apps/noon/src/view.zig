@@ -23,7 +23,7 @@ const style = look.style;
 
 pub const start_size: [2]u32 = .{ 700, 694 };
 pub const min_size: [2]u32 = .{ 480, 420 };
-/// The same in every app: the window's buttons will go here.
+/// The same in every app.
 pub const bar_height = 36;
 
 pub fn edgeOf(W: f32) f32 {
@@ -93,7 +93,9 @@ fn bar(ui: *Ui, app: *App, pal: *const Pal, W: f32) void {
         if (on) look.box(ui, .{ .x = x + pad, .y = bar_height - 2, .w = w - 2 * pad, .h = 2 }, .{ .radius = 1, .fill = pal.hot });
         x += w + 3;
     }
-    const r: Rect = .{ .x = W - edgeOf(W) - 25, .y = mid - 14, .w = 31, .h = 28 };
+    const where: zui.ui.WindowButtons = .{ .width = W };
+    if (ui.windowButtons(where, .{ .ink = pal.sub, .lit = pal.ink, .plate = pal.fade, .active = app.window.active, .maximized = app.window.maximized })) |which| app.button_asked = which;
+    const r: Rect = .{ .x = W - where.room() - look.tools_gap - 31, .y = mid - 14, .w = 31, .h = 28 };
     const h = ui.handle("Options", r);
     if (look.clicked(ui, h, r)) {
         app.menu = if (app.menu == .options) null else .options;

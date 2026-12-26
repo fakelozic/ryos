@@ -309,6 +309,8 @@ const Window = struct {
         const states = self.toplevel.states;
         if (states.activated != self.activated) {
             self.activated = states.activated;
+            self.ui.active = states.activated;
+            self.ui.dirty = true;
             self.ui.request(.{ .focused = states.activated });
         }
         if (states.suspended != self.suspended) {
@@ -354,6 +356,14 @@ const Window = struct {
         for (f.buttons()) |b| if (b.code == left_button) {
             if (b.pressed) self.ui.press(x, y) else self.ui.release(x, y);
         };
+        if (self.ui.minimize_asked) {
+            self.ui.minimize_asked = false;
+            self.toplevel.minimize() catch {};
+        }
+        if (self.ui.away_asked) {
+            self.ui.away_asked = false;
+            return self.closeWindow(.closed);
+        }
         if (f.scroll.dy != 0 or f.scroll.steps120[1] != 0) self.ui.wheel(x, y, f.scroll.dy, f.scroll.steps120[1]);
         self.setCursor();
     }

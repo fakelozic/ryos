@@ -5,6 +5,7 @@
 //! The Timer pill and drawer are lull's own, in the same style. The colours are in look.zig.
 
 const std = @import("std");
+const zui = @import("zui");
 const link = @import("../link.zig");
 const view = @import("view.zig");
 const timecode = @import("../timecode.zig");
@@ -41,7 +42,7 @@ const focus_width: f32 = 2;
 
 pub const width: f32 = 360;
 pub const height: f32 = 470;
-const mark_top: f32 = 22;
+const mark_top: f32 = 7;
 pub const ring_left: f32 = (width - ring_size) / 2;
 pub const ring_top: f32 = 18;
 pub const ring_size: f32 = 300;
@@ -84,10 +85,14 @@ const sheet_rows: usize = 4;
 const pitch: f32 = row_height + s1;
 
 // ---- the timer ----
-/// The pill sits at the top right, level with "lull", its chevron above the Sounds one.
+/// The pill sits at the top right, level with "lull" and with the window's own buttons, before those.
 const pill_w: f32 = 104;
-const pill_x: f32 = width - s3 - pill_w;
-const pill_y: f32 = 11;
+const pill_x: f32 = width - own.room() - s2 - pill_w;
+const pill_y: f32 = 2;
+const pill_h: f32 = 32;
+/// The window has one size.
+const own: zui.ui.WindowButtons = .{ .width = width, .can_grow = false };
+const WindowButton = zui.ui.window_buttons.Button;
 const pill_line: f32 = 28;
 const square: f32 = 7;
 /// The drawer covers what the Sounds sheet does at its tallest.
@@ -174,6 +179,8 @@ pub const Hit = union(enum) {
     link,
     pause,
     stop,
+    /// Minimize or close.
+    window: WindowButton,
 
     fn eql(a: Hit, b: Hit) bool {
         return std.meta.eql(a, b);
@@ -317,6 +324,9 @@ pub const Ui = struct {
     move_asked: bool = false,
     /// Escape with nothing left to close: the window should go away.
     away_asked: bool = false,
+    minimize_asked: bool = false,
+    /// The window is the one in use.
+    active: bool = true,
     /// The list shown when a row was pressed. A row of a list that has since been replaced is not
     /// the row under the pointer any more, so its release is no click.
     pressed_list: u64 = 0,
@@ -685,8 +695,9 @@ pub const Ui = struct {
     // ---- pointer ----
 
     pub fn hitAt(self: *const Ui, x: f32, y: f32) Hit {
+        if (own.under(x, y)) |which| return .{ .window = which };
         if (self.drawer_open) {
-            if (inside(x, y, pill_x, pill_y, pill_w, hit)) return .timer;
+            if (inside(x, y, pill_x, pill_y, pill_w, pill_h)) return .timer;
             if (!inside(x, y, drawer_x, drawer_top, drawer_w, drawer_h)) return .backdrop;
             if (self.running()) {
                 if (inside(x, y, pane_x, button_top, button_w, hit)) return .pause;
@@ -718,7 +729,7 @@ pub const Ui = struct {
             }
             return .sheet;
         }
-        if (inside(x, y, pill_x, pill_y, pill_w, hit)) return .timer;
+        if (inside(x, y, pill_x, pill_y, pill_w, pill_h)) return .timer;
         if (x >= sounds_x and x < sounds_x + sounds_width and y >= sounds_top and y < sounds_top + hit) return .sounds;
         if (self.panelOpen()) {
             if (inside(x, y, panel_x, panel_y, panel_w, panel_h))
@@ -842,6 +853,9 @@ pub const Ui = struct {
             .start => |row| if (where.eql(.{ .start = row }) and !self.running()) self.startRow(row),
             .link => if (where.eql(.link)) self.toggleLink(),
             .pause => if (where.eql(.pause)) self.pauseOrResume(),
+            .window => |which| if (where.eql(.{ .window = which })) {
+                if (which == .close) self.away_asked = true else self.minimize_asked = true;
+            },
             .stop => if (where.eql(.stop) and self.running()) self.request(.timer_stop),
             else => {},
         }
@@ -1048,6 +1062,7 @@ pub const Ui = struct {
         self.drawPlay(c);
         self.drawSpeaker(c);
         self.drawPill(c, fonts);
+        self.drawWindowButtons(c);
         if (self.panelOpen()) self.drawPanel(c);
         if (self.drawer_open) self.drawDrawer(c, fonts);
         if (self.sheet_open) self.drawSheet(c, fonts);
@@ -1061,31 +1076,39 @@ pub const Ui = struct {
 
     /// "Timer ▾" when idle, the time left when one runs.
     fn drawPill(self: *const Ui, c: *Canvas, fonts: *const Fonts) void {
-        if (self.keyboard and self.focus == .timer) c.box(pill_x, pill_y, pill_w, hit, radius_small, self.pal.ink, focus_width);
+        if (self.keyboard and self.focus == .timer) c.box(pill_x, pill_y, pill_w, pill_h, radius_small, self.pal.ink, focus_width);
         const lit = self.hover.eql(.timer) or self.drawer_open;
         const colour = if (lit) self.pal.ink else self.pal.quiet;
         const ax = pill_x + pill_w - s3 - 10;
-        drawChevron(c, ax, pill_y + (hit - 6) / 2, self.drawer_open, colour);
+        drawChevron(c, ax, pill_y + (pill_h - 6) / 2, self.drawer_open, colour);
         switch (self.timer) {
             .off => {
                 const tw = Canvas.measure(fonts, .body, label_size, 0, "Timer");
                 const lh = Canvas.lineHeight(fonts, .body, label_size);
                 const tx = ax - 2 * s2 - tw;
-                _ = c.text(fonts, .body, label_size, tx, pill_y + (hit - lh) / 2, colour, "Timer", null, 0);
-                c.box(tx - s2 - square, pill_y + (hit - square) / 2, square, square, 1.5, self.pal.quiet, 0);
+                _ = c.text(fonts, .body, label_size, tx, pill_y + (pill_h - lh) / 2, colour, "Timer", null, 0);
+                c.box(tx - s2 - square, pill_y + (pill_h - square) / 2, square, square, 1.5, self.pal.quiet, 0);
             },
             .on => |t| {
                 const tint = phaseColour(self.pal, t);
-                const line_y = pill_y + (hit - pill_line) / 2;
+                const line_y = pill_y + (pill_h - pill_line) / 2;
                 c.box(pill_x + s1, line_y, pill_w - 2 * s1, pill_line, pill_line / 2, tint.mix(self.pal.ground, if (lit) 0.2 else 0.5), 1.5);
                 var buf: [16]u8 = undefined;
                 const time = clockText(&buf, t.seconds);
                 const tw = Canvas.measure(fonts, .figures, label_size, 0, time);
                 const lh = Canvas.lineHeight(fonts, .figures, label_size);
                 const tx = ax - s2 - tw;
-                _ = c.text(fonts, .figures, label_size, tx, pill_y + (hit - lh) / 2, self.pal.ink, time, null, 0);
-                c.box(tx - s2 - square, pill_y + (hit - square) / 2, square, square, 1.5, tint, 0);
+                _ = c.text(fonts, .figures, label_size, tx, pill_y + (pill_h - lh) / 2, self.pal.ink, time, null, 0);
+                c.box(tx - s2 - square, pill_y + (pill_h - square) / 2, square, square, 1.5, tint, 0);
             },
+        }
+    }
+
+    fn drawWindowButtons(self: *const Ui, c: *Canvas) void {
+        for (std.enums.values(WindowButton)) |which| {
+            const r = own.at(which) orelse continue;
+            const over: f32 = if (self.hover.eql(.{ .window = which })) 1 else 0;
+            zui.ui.window_buttons.draw(c.target(), which, r, .{ .ink = self.pal.quiet.color(), .lit = self.pal.ink.color(), .plate = self.pal.field_hover.color(), .active = self.active, .over = over }) catch {};
         }
     }
 
@@ -1202,7 +1225,7 @@ pub const Ui = struct {
 
     /// What the timer's seconds paint: the pill, and the drawer while it is open.
     pub fn timerArea(self: *const Ui, c: *const Canvas) Rect {
-        var area = c.cover(pill_x, pill_y, pill_w, hit, 1);
+        var area = c.cover(pill_x, pill_y, pill_w, pill_h, 1);
         if (self.drawer_open) area = area.join(c.cover(drawer_x, drawer_top, drawer_w, drawer_h, 1));
         return area;
     }
@@ -1631,7 +1654,7 @@ test "a click on the ring plays or pauses" {
     try testing.expectEqual(@as(usize, 0), taken(&ui, &buf).len);
     // The square's corner isn't the ring; the Timer pill over its edge is the pill's.
     try testing.expect(ui.hitAt(74, 22).eql(.none));
-    try testing.expect(ui.hitAt(pill_x + 4, pill_y + 30).eql(.timer));
+    try testing.expect(ui.hitAt(pill_x + 4, pill_y + 20).eql(.timer));
     // With the Sounds list or the Timer drawer open, a click on the ring only closes it.
     for ([_]bool{ true, false }) |sheet| {
         if (sheet) ui.showSheet(true) else ui.showDrawer(true);
@@ -1810,9 +1833,9 @@ test "the pill opens the drawer, and the drawer and the Sounds sheet never both 
     var ui = rainUi(.paused);
     var buf: [8]link.Request = undefined;
     // Level with "lull", at the top right.
-    try testing.expect(ui.hitAt(300, 33).eql(.timer));
-    try testing.expectEqual(Cursor.pointer, ui.cursorAt(300, 33));
-    click(&ui, 300, 33);
+    try testing.expect(ui.hitAt(230, 18).eql(.timer));
+    try testing.expectEqual(Cursor.pointer, ui.cursorAt(230, 18));
+    click(&ui, 230, 18);
     try testing.expect(ui.drawer_open);
     // Outside it, a press only closes it.
     click(&ui, 52, 414);
@@ -1948,7 +1971,7 @@ test "a second of the timer redraws the pill, not the window" {
     defer painter.deinit();
     const c: Canvas = .init(&pixels, test_w, test_h, .one, &painter.renderer);
     const area = ui.timerArea(&c);
-    try testing.expect(area.x0 >= 230 and area.y1 <= 60);
+    try testing.expect(area.x0 >= pill_x - 2 and area.y1 <= 60);
 }
 
 test "tab walks the drawer's fields and Plays in reading order" {

@@ -83,6 +83,9 @@ pub const Pal = struct {
     }
 };
 
+/// Between an app's own tools in the title bar and the window's three buttons.
+pub const tools_gap = 8;
+
 pub const Side = enum { left, middle, right };
 
 /// Letters a little closer than the font has them, as in the design.

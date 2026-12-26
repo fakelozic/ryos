@@ -254,6 +254,12 @@ const Main = struct {
             m.rounded = round;
             m.ui.invalidate();
         }
+        // Its buttons are paler while another window is in use.
+        const look = .{ m.window.states.activated, m.window.states.maximized };
+        if (look[0] != m.app.window.active or look[1] != m.app.window.maximized) {
+            m.app.window = .{ .active = look[0], .maximized = look[1] };
+            m.ui.refresh();
+        }
         // While the keys change mode the view asks for a width each frame; the window takes it,
         // and the view is built again at it before anything is drawn.
         for (0..2) |_| {
@@ -279,6 +285,14 @@ const Main = struct {
             // The height stays as the person left it.
             const want: u32 = @intFromFloat(@round(w * z));
             if (!m.window.resizeTo(.{ want, m.window.windowSize()[1] })) break;
+        }
+        if (m.app.button_asked) |which| {
+            m.app.button_asked = null;
+            switch (which) {
+                .minimize => try m.window.minimize(),
+                .maximize => try m.window.setMaximized(!m.window.states.maximized),
+                .close => return loop.stop(),
+            }
         }
         if (m.app.move_asked) {
             m.app.move_asked = false;

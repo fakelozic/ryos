@@ -60,9 +60,9 @@ The play button and the seek bar share one row, with the speaker at its end. Poi
 
 The title and the name are Barlow Condensed (bundled). Everything else is Inter from your system, with even-width digits so the times don't shift as they count, and SemiBold for the `~/Music/lull` folder under the Sounds list. Without Inter, lull uses Noto Sans or DejaVu Sans.
 
-The window has no title bar: hold any empty part of it, or the ring, and pull to move it. A click on the ring still plays or pauses.
+The window has no title bar, only minimize and close at its top right. Hold any empty part of it, or the ring, and pull to move it. A click on the ring still plays or pauses.
 
-Putting the window away (Escape, Ctrl+W, or a click on the tray icon) keeps lull in the tray, playing or paused. So does closing the terminal it was started from.
+Putting the window away (Escape, Ctrl+W, its close button, or a click on the tray icon) keeps lull in the tray, playing or paused. So does closing the terminal it was started from.
 Running `lull` again brings it back (`--play`, `--at`, `--timer`, `--focus` and a file in ~/Music/lull pass through). It always starts paused.
 
 | Tray | Does |

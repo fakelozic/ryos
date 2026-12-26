@@ -29,7 +29,7 @@ fn mode(r: *Room, name: []const u8, m: u32) !void {
     _ = try fs.ok(linux.fchmodat(linux.AT.FDCWD, try r.at(name), m));
 }
 fn findPlaces(r: *Room) !void {
-    r.b.app.places = try places.all(r.b.arena.allocator(), r.home, r.home, &.{});
+    r.b.app.places = try places.all(r.b.arena.allocator(), r.home, r.home, &.{}, &.{});
     r.b.app.reload();
 }
 fn paint(b: *bench.Bench) !void {

@@ -47,7 +47,7 @@ pub const Room = struct {
             .home = home,
             .data = &.{"/usr/share"},
             .config = &.{"/etc/xdg"},
-            .places = try places.all(r.arena.allocator(), home, home, &.{}),
+            .places = try places.all(r.arena.allocator(), home, home, &.{}, &.{}),
             .bell = try .open(),
             .scaled = .{ .gpa = gpa },
             .frame = .init(gpa),

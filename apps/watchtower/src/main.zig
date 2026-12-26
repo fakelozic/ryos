@@ -315,6 +315,12 @@ const Main = struct {
         if (s.entered_len > 0) if (m.display.output(s.entered[0])) |o| {
             m.app.screen = .{ @intCast(@max(0, o.mode[0])), @intCast(@max(0, o.mode[1])) };
         };
+        // Its buttons are paler while another window is in use.
+        const shown: app_mod.Window = .{ .active = m.window.states.activated, .maximized = m.window.states.maximized };
+        if (!std.meta.eql(shown, m.app.window)) {
+            m.app.window = shown;
+            m.ui.refresh();
+        }
         const size = m.window.size();
         const fresh = size[0] != m.built[0] or size[1] != m.built[1] or scale.per120 != m.built[2];
         const ready = s.configured and size[0] > 0 and size[1] > 0 and !m.window.states.suspended and !s.waiting();
@@ -372,9 +378,16 @@ const Main = struct {
             m.app.move_asked = false;
             try m.window.move(m.seat.id, m.seat.lastSerial());
         }
-        if (m.app.maximize_asked) {
-            m.app.maximize_asked = false;
-            try m.window.setMaximized(!m.window.states.maximized);
+        if (m.app.button_asked) |which| {
+            m.app.button_asked = null;
+            switch (which) {
+                .minimize => try m.window.minimize(),
+                .maximize => try m.window.setMaximized(!m.window.states.maximized),
+                .close => {
+                    m.closing = true;
+                    return loop.stop();
+                },
+            }
         }
         s.animate(m.ui.animating);
         if (!m.undrawn and m.window.wantsFrame()) if (try begin(&m.window, loop, now)) |frame| {

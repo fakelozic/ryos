@@ -113,7 +113,7 @@ pub const Canvas = struct {
         return .{ .inner = inner, .renderer = renderer, .clip = .whole(inner.width, inner.height) };
     }
 
-    fn target(c: *Canvas) *draw.Canvas {
+    pub fn target(c: *Canvas) *draw.Canvas {
         c.inner.clip = c.clip;
         return &c.inner;
     }

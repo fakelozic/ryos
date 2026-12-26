@@ -56,6 +56,9 @@ pub const most_found = 6;
 /// Offered before anything is typed: Sydney, Dubai, Berlin, São Paulo, Singapore, Paris, Nairobi, Seoul, London, New York, Tokyo, Mumbai.
 const offered = [_]u32{ 2147714, 292223, 2950159, 3448439, 1880252, 2988507, 184745, 1835848, 2643743, 5128581, 1850147, 1275339 };
 
+/// What the title bar shows of the window's state.
+pub const Window = struct { active: bool = true, maximized: bool = false };
+
 pub const App = struct {
     gpa: std.mem.Allocator,
     store: state_mod.Store,
@@ -98,6 +101,8 @@ pub const App = struct {
 
     /// For `main.zig` to do.
     move_asked: bool = false,
+    button_asked: ?zui.ui.window_buttons.Button = null,
+    window: Window = .{},
     /// What rings has changed.
     rings_changed: bool = false,
     try_asked: bool = false,

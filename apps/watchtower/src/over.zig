@@ -98,7 +98,7 @@ fn menu(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
             l.appendAssumeCapacity(.{ .act = .{ .words = "Blue and orange", .do = .{ .warm = .orange }, .on = pal.warm == .orange } });
             l.appendAssumeCapacity(.{ .act = .{ .words = "Blue and pink", .do = .{ .warm = .pink }, .on = pal.warm == .pink } });
             y = view_mod.bar_height - 2;
-            right -= 65;
+            right = view_mod.toolsEnd(W) - 70;
         },
         .more => {
             for ([_]Line{
@@ -112,7 +112,7 @@ fn menu(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
             l.appendAssumeCapacity(.rule);
             l.appendAssumeCapacity(.recording);
             y = view_mod.bar_height - 2;
-            right += 5;
+            right = view_mod.toolsEnd(W);
         },
         .columns => {
             l.appendAssumeCapacity(.{ .act = .{ .words = "Compact rows", .do = .compact, .on = app.settings.compact } });

@@ -45,7 +45,7 @@ const Window = struct {
             .clip = try .init(gpa, &w.other.conn, &w.other.globals, w.other.seat.id),
             .types = &b.types,
             .data = &.{},
-            .config = &.{},
+            .config = &.{"/nowhere"},
             .exe = "",
             .look = .{},
             .thumbs = undefined,
@@ -214,6 +214,9 @@ fn hiddenNote(how: enum { suspended, withheld }) !void {
     try w.init();
     defer w.deinit();
     const app = &w.m.app;
+    // In use, as it is again at the end: its own buttons are paler while it isn't.
+    try w.state(State.activated);
+    try w.pass();
     const bare = w.picture();
 
     if (how == .withheld) try w.callbacks(.held);

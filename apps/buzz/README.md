@@ -30,6 +30,10 @@ instead of running it.
 
 Click a file or folder once to select it, and twice to open it. In the sidebar and the path, one click is enough.
 
+Right-click a folder and choose **Pin** to keep it in the sidebar, or **Unpin** to take it out again. RyOS shows the
+pinned folders in its app menu too. They are the bookmarks of GTK apps (`~/.config/gtk-3.0/bookmarks`), so you also
+find them in the windows for opening and saving of other apps.
+
 ## Inspect files and folders
 
 Select one or more items and press **Alt+Enter**. With nothing selected in a regular

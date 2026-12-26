@@ -223,6 +223,9 @@ const Minute = struct {
 };
 pub const minute = 60;
 
+/// What the title bar shows of the window's state.
+pub const Window = struct { active: bool = true, maximized: bool = false };
+
 pub const App = struct {
     gpa: std.mem.Allocator,
     model: Model,
@@ -336,7 +339,8 @@ pub const App = struct {
     twelve: bool = false,
     bg: zui.draw.Color = .black,
     move_asked: bool = false,
-    maximize_asked: bool = false,
+    button_asked: ?zui.ui.window_buttons.Button = null,
+    window: Window = .{},
     /// The empty paper is pressed, and the window hasn't moved yet.
     paper_held: bool = false,
     /// The last press on the top bar, for a double one.

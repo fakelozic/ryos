@@ -923,7 +923,7 @@ fn menuColumns(p: *Play) !void {
     away(p);
 }
 fn menuMore(p: *Play) !void {
-    try p.click(p.width() - view_mod.edgeOf(p.width()) + 5 - 15, top / 2);
+    try p.click(view_mod.toolsEnd(p.width()) - 15, top / 2);
 }
 fn recording(p: *Play, s: keeping.Switch) !void {
     p.app.recording = s;
@@ -2889,16 +2889,16 @@ test "the top bar: two quick presses ask for the whole screen, a drag moves the 
     const p = &r.p;
     const x = p.width() / 2;
     try p.click(x, 4);
-    try testing.expect(!app.move_asked and !app.maximize_asked);
+    try testing.expect(!app.move_asked and app.button_asked == null);
     try p.click(x, 4);
-    try testing.expect(!app.move_asked and app.maximize_asked);
-    app.maximize_asked = false;
+    try testing.expect(!app.move_asked and app.button_asked == .maximize);
+    app.button_asked = null;
     // The third is a first one again, and slow ones are two single ones.
     try p.click(x, 4);
-    try testing.expect(!app.maximize_asked);
+    try testing.expect(app.button_asked == null);
     p.h.advance(ms(700));
     try p.click(x, 4);
-    try testing.expect(!app.maximize_asked);
+    try testing.expect(app.button_asked == null);
     p.h.advance(ms(700));
     p.h.press(x, 4);
     try p.frame();
@@ -2912,7 +2912,7 @@ test "the top bar: two quick presses ask for the whole screen, a drag moves the 
     p.h.release(x + 9, 5);
     try p.frame();
     try p.click(x + 9, 5);
-    try testing.expect(!app.maximize_asked and !app.move_asked);
+    try testing.expect(app.button_asked == null and !app.move_asked);
 }
 
 test "paste: into the search of either page, and copied or cut from it" {

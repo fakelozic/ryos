@@ -67,6 +67,8 @@ pub const Layout = struct {
     new_folder: ?Rect,
     tools_rule: ?f32,
     more: Rect,
+    /// Minimize, maximize and close.
+    window: zui.ui.WindowButtons,
 
     // ── Between the bars ──
     /// The places, or the folder above; its last pixel is a line.
@@ -245,7 +247,7 @@ pub const Layout = struct {
     }
 };
 
-pub const Group = enum { mine, folders, work, disks };
+pub const Group = enum { mine, pinned, folders, work, disks };
 
 /// From the pane's side to a row's.
 const side_inset = 7;
@@ -268,7 +270,7 @@ pub fn of(a: Ask) Layout {
     const columns = a.panes == .columns;
     const view: View = if (columns) .list else a.view;
 
-    // The same in every app: the window's buttons will go here.
+    // The same in every app.
     const top = 36;
     const foot = at(wide, .{ 36, 35, 35, 36, 36 });
     const rail = at(wide, .{ 192, 161, 144, 120, 105 });
@@ -293,7 +295,8 @@ pub fn of(a: Ask) Layout {
     const toggle: Rect = .{ .x = x, .y = y, .w = button, .h = button };
     x += button + step;
     if (!small) x += 1 + step;
-    var end = w - at(wide, .{ 10, 8, 8, 5, 5 }) - button;
+    const own: zui.ui.WindowButtons = .{ .width = w, .high = top };
+    var end = w - own.room() - at(wide, .{ 6, 5, 5, 3, 0 }) - button;
     const more: Rect = .{ .x = end, .y = y, .w = button, .h = button };
     var tools_rule: ?f32 = null;
     if (wide == .full or wide == .w800) {
@@ -354,6 +357,7 @@ pub fn of(a: Ask) Layout {
         .new_folder = new_folder,
         .tools_rule = tools_rule,
         .more = more,
+        .window = own,
         .side = .{ .y = mid.y, .w = side_w, .h = mid.h },
         .pane = pane,
         .headings = .{ .x = pane.x, .y = pane.y, .w = pane.w, .h = heading },

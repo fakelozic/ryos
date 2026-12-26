@@ -37,6 +37,8 @@ const caption_stays = 1500 * ms;
 /// How wide the strip at each side is that a click turns the page in.
 const side_width = 64;
 
+const WindowButton = zui.ui.window_buttons.Button;
+
 pub const App = struct {
     display: *surface.Display,
     seat: *input.Seat,
@@ -87,6 +89,11 @@ pub const App = struct {
     caption: Anim = .at(0),
     caption_until: u64 = 0,
     sides: [2]Anim = .{ .at(0), .at(0) },
+    /// Minimize, maximize and close: there while the pointer moves over the picture. The one it is on is lit.
+    own: Anim = .at(0),
+    own_lit: ?WindowButton = null,
+    own_shown: struct { active: bool = true, maximized: bool = false } = .{},
+    own_held: ?WindowButton = null,
 
     // The pointer, in logical pixels.
     pointer: ?[2]f32 = null,
@@ -168,7 +175,8 @@ pub const App = struct {
         if (f.cancelled) app.press = null;
         if (f.scroll.any()) app.wheel(&f.scroll);
         if (f.pressed(input.pointer.button.left)) {
-            app.press = .{ .at = .{ f.x, f.y }, .last = .{ f.x, f.y }, .serial = app.seat.last_press_serial };
+            app.own_held = app.ownUnder(.{ f.x, f.y });
+            if (app.own_held == null) app.press = .{ .at = .{ f.x, f.y }, .last = .{ f.x, f.y }, .serial = app.seat.last_press_serial };
         }
         if (f.pressed(input.pointer.button.side) or f.pressed(input.pointer.button.back)) app.go(-1);
         if (f.pressed(input.pointer.button.extra) or f.pressed(input.pointer.button.forward)) app.go(1);
@@ -189,7 +197,14 @@ pub const App = struct {
                 }
             }
         };
-        if (f.released(input.pointer.button.left)) {
+        if (f.released(input.pointer.button.left) or f.cancelled) {
+            const held = app.own_held;
+            app.own_held = null;
+            if (held) |which| if (!f.cancelled and app.ownUnder(.{ f.x, f.y }) == which) switch (which) {
+                .minimize => try app.window.minimize(),
+                .maximize => if (app.window.states.fullscreen) try app.window.setFullscreen(false) else try app.window.setMaximized(!app.window.states.maximized),
+                .close => app.closing = true,
+            };
             if (app.press) |press| if (!press.moved) app.click(press.at, now);
             app.press = null;
         }
@@ -423,7 +438,7 @@ pub const App = struct {
 
     /// Which side of the window a click there turns the page: 0 left, 1 right.
     fn sideAt(app: *const App, at: [2]f32) ?usize {
-        if (app.files.paths.items.len < 2 or app.roams()) return null;
+        if (app.files.paths.items.len < 2 or app.roams() or app.ownUnder(at) != null) return null;
         const w: f32 = @floatFromInt(app.window.size()[0]);
         const wide = @min(side_width, w / 4);
         return if (at[0] < wide) 0 else if (at[0] >= w - wide) 1 else null;
@@ -438,6 +453,35 @@ pub const App = struct {
             a.set(to, at, 120 * ms);
             app.window.surface.damageRect(app.sideRect(i).cover(app.scale, 2));
         }
+    }
+
+    // ── The window's own buttons ──
+
+    fn ownAt(app: *const App) zui.ui.WindowButtons {
+        return .{ .width = @floatFromInt(app.window.size()[0]) };
+    }
+    fn ownUnder(app: *const App, at: [2]f32) ?WindowButton {
+        return if (app.pointed or app.own.to == 1) app.ownAt().under(at[0], at[1]) else null;
+    }
+    fn damageOwn(app: *App) void {
+        const b = app.ownAt();
+        app.window.surface.damageRect((draw.Rect{ .x = b.width - b.room() - 4, .y = 0, .w = b.room() + 4, .h = b.high }).cover(app.scale, 1));
+    }
+    /// They come with the pointer and go once it rests, but never from under it.
+    fn followOwn(app: *App, at: u64) void {
+        const lit = if (app.pointer) |p| app.ownUnder(p) else null;
+        const to: f32 = if (app.pointer != null and app.pointed and (at < app.pointer_rests or lit != null)) 1 else 0;
+        const states = app.window.states;
+        const same = app.own_shown.active == states.activated and app.own_shown.maximized == states.maximized;
+        if (app.own.to == to and app.own_lit == lit and same) return;
+        if (app.own.to != to) app.own.set(to, at, 120 * ms);
+        app.own_lit = lit;
+        app.own_shown = .{ .active = states.activated, .maximized = states.maximized };
+        app.damageOwn();
+    }
+    fn drawOwn(app: *App, canvas: *draw.Canvas, at: u64) void {
+        const k = app.own.value(at);
+        if (k > 0.004) ownPlate(canvas, app.ownAt(), k, app.own_lit, app.own_shown.active, app.own_shown.maximized);
     }
 
     fn sideRect(app: *const App, i: usize) draw.Rect {
@@ -492,7 +536,8 @@ pub const App = struct {
         } else if (app.caption_until == std.math.maxInt(u64)) app.tell();
         // A key can change what the pointer would do; the same shape again sends nothing.
         try app.cursor(at);
-        if (app.window.states.fullscreen and app.pointer != null and at < app.pointer_rests) loop.wakeAt(app.pointer_rests);
+        app.followOwn(at);
+        if (app.pointer != null and at < app.pointer_rests) loop.wakeAt(app.pointer_rests);
 
         // The corners come or go: everything again, cut to the new shape. The opaque region
         // follows the size, the states and the scale too.
@@ -502,6 +547,7 @@ pub const App = struct {
         if (app.zoom.moving(at)) app.base_is = .stale;
         if (app.zoom.moving(at) or app.fade.moving(at)) s.damageAll();
         if (app.caption.moving(at)) app.damageCaption();
+        if (app.own.moving(at)) app.damageOwn();
         for (app.sides, 0..) |a, i| if (a.moving(at)) s.damageRect(app.sideRect(i).cover(app.scale, 2));
 
         if (app.window.wantsFrame()) if (try app.window.begin()) |frame| {
@@ -511,6 +557,7 @@ pub const App = struct {
             if (app.zoom.moving(at)) app.moved(at);
             if (app.fade.moving(at)) s.damageAll();
             if (app.caption.moving(at)) app.damageCaption();
+            if (app.own.moving(at)) app.damageOwn();
             for (app.sides, 0..) |a, i| if (a.moving(at)) s.damageRect(app.sideRect(i).cover(app.scale, 2));
         };
         loop.wakeAt(app.seat.deadline());
@@ -555,6 +602,7 @@ pub const App = struct {
             canvas.clip = r;
             app.drawSides(&canvas, at);
             app.drawCaption(&canvas, at);
+            app.drawOwn(&canvas, at);
         }
         canvas.clip = canvas.whole();
         app.chrome.finish(&app.window, frame.pixels, frame.width, frame.height, frame.scale, frame.redraw.items());
@@ -643,6 +691,15 @@ pub const App = struct {
         captionPlate(canvas, app.renderer, app.fonts, .{ @floatFromInt(size[0]), @floatFromInt(size[1]) }, app.name(), app.captionData(&buf), k);
     }
 };
+
+/// Minimize, maximize and close on a dark plate of their own, readable over every picture, `k` of the way in.
+pub fn ownPlate(canvas: *draw.Canvas, where: zui.ui.WindowButtons, k: f32, lit: ?WindowButton, active: bool, maximized: bool) void {
+    const first = where.at(.minimize).?;
+    const last = where.at(.close).?;
+    canvas.box(.{ .x = first.x - 2, .y = first.y - 2, .w = last.right() - first.x + 4, .h = first.h + 4 }, .{ .radius = caption_radius, .fill = ink.withAlpha(0.6 * k) });
+    for (std.enums.values(WindowButton)) |which|
+        zui.ui.window_buttons.draw(canvas, which, where.at(which).?, .{ .ink = paper.withAlpha(0.92 * k), .lit = paper.withAlpha(k), .plate = paper.withAlpha(0.16 * k), .active = active, .maximized = maximized, .over = if (lit == which) 1 else 0 }) catch {};
+}
 
 /// How far the caption sits from the window's left and bottom edges, in logical px.
 pub const caption_inset = 10;

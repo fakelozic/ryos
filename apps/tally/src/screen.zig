@@ -330,6 +330,9 @@ pub const App = struct {
     bg: Color = .black,
     /// A press on the window's empty parts: the window should move with the pointer.
     move_asked: bool = false,
+    button_asked: ?zui.ui.window_buttons.Button = null,
+    /// What the window's own buttons show: it is the one in use, and as big as the screen.
+    window: struct { active: bool = true, maximized: bool = false } = .{},
     /// Escape on an empty sum: the window should close.
     close_asked: bool = false,
     /// A click on the answer: the window should put it on the clipboard (`copyText`), then set
@@ -574,11 +577,12 @@ pub const Geo = struct {
     pub fn at(win_size: [2]u32, head_line: f32, sci: f32, going: bool) Geo {
         const win: Rect = .{ .w = @floatFromInt(win_size[0]), .h = @floatFromInt(win_size[1]) };
         const tape: Rect = .{ .w = @min(tape_w, win.w), .h = win.h };
-        const head_y: f32 = 18;
+        // On the middle of the title bar, with the window's own buttons.
+        const head_y: f32 = (zui.ui.WindowButtons.bar - head_line) / 2;
         const foot_h: f32 = 8 + 26;
         const foot: Rect = .{ .x = tape.x + 12, .y = win.h - 12 - foot_h, .w = tape.w - 24, .h = foot_h };
         const list_y = head_y + head_line + 6;
-        const head_mid = @floor(head_y + head_line / 2);
+        const head_mid: f32 = zui.ui.WindowButtons.bar / 2;
         const main: Rect = .{ .x = tape.right(), .w = @max(win.w - tape.right(), 0), .h = win.h };
         // The keys at their own size, smaller only where the window can't fit them (with the
         // display at its least). They sit at the bottom right, under the sum's end, and the
@@ -766,6 +770,7 @@ pub fn view(ui: *Ui, app: *App, env: Env) void {
     const sw = switchRects(ui, g);
     display(ui, app, g, &pal, sw[0]);
     modeSwitch(ui, app, g, &pal, sw);
+    if (ui.windowButtons(.{ .width = g.win.w }, .{ .ink = pal.muted, .lit = pal.ink, .plate = faded(pal.ink, 0.08), .active = app.window.active, .maximized = app.window.maximized })) |which| app.button_asked = which;
     keypad(ui, app, g, &pal);
     toast(ui, app, g, &pal);
     card(ui, app, env, g, &pal, &looks);
@@ -1312,7 +1317,8 @@ fn display(ui: *Ui, app: *App, g: Geo, pal: *const theme.Palette, avoid: Rect) v
     }
     const copied_a = copiedNow(ui, app, answer);
     app.note = if (!answer) .none else if (app.copied_at != null or copied_a > 0) .copied else if (on_answer) .hint else .none;
-    const rows_area: Rect = .{ .x = g.disp.x, .y = g.disp.y, .w = g.disp.w, .h = @max(expr_bottom - expr_line - g.disp.y, 0) };
+    const rows_y: f32 = zui.ui.WindowButtons.bar;
+    const rows_area: Rect = .{ .x = g.disp.x, .y = rows_y, .w = g.disp.w, .h = @max(expr_bottom - expr_line - rows_y, 0) };
 
     // The = move.
     var tape_p: f32 = 1;

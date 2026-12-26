@@ -31,6 +31,7 @@ const outlines = .{
     .home = "M2.25 11.25L12 3l9.75 8.25M5.25 9v9a2.25 2.25 0 0 0 2.25 2.25h9a2.25 2.25 0 0 0 2.25-2.25V9M9.75 20.25v-6h4.5v6",
     .recent = "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6.8V12l3.3 2.1",
     .star = "M11.55 3.05h.9l2.55 6h6.75l-4.8 4.8 1.65 7.2L12 17.6 5.4 21.05l1.65-7.2-4.8-4.8h6.75z",
+    .pin = "M7.8 3h8.4l-1.200 6.600 3.360 3.360a.84.84 0 0 1-.6 1.440H6.240a.84.84 0 0 1-.6-1.440L9 9.600ZM12 14.400v6.600",
     .desktop = "M4.5 3.75h15a2.25 2.25 0 0 1 2.25 2.25v7.5a2.25 2.25 0 0 1-2.25 2.25h-15a2.25 2.25 0 0 1-2.25-2.25V6a2.25 2.25 0 0 1 2.25-2.25M12 15.75v4.5M8.25 20.25h7.5",
     .documents = "M12.75 2.25H7.5a2.25 2.25 0 0 0-2.25 2.25v15a2.25 2.25 0 0 0 2.25 2.25h9a2.25 2.25 0 0 0 2.25-2.25V8.25zM12.75 2.25v6h6M9.4 12.75h5.2M9.4 17.25h5.2",
     .downloads = "M11.25 3v11.6M6 9.75L11.25 15l5.25-5.25M2.25 15.75V18a2.25 2.25 0 0 0 2.25 2.25H18a2.25 2.25 0 0 0 2.25-2.25v-2.25",
@@ -106,7 +107,7 @@ pub fn stroke(canvas: *draw.Canvas, n: Name, box: draw.Rect, color: draw.Color) 
 /// words. Round and slanted ones have grey beside them whatever they are, and would only get fainter.
 fn sharpness(n: Name, thick: f32) f32 {
     return switch (n) {
-        .back, .forward, .expand, .close, .search, .recent, .star, .code, .edit, .show, .restore, .check, .cut, .info, .person, .people, .globe, .link => 0.5,
+        .back, .forward, .expand, .close, .search, .recent, .star, .pin, .code, .edit, .show, .restore, .check, .cut, .info, .person, .people, .globe, .link => 0.5,
         else => if (@max(1, @round(thick)) < 0.8 * thick) 0.75 else 1,
     };
 }

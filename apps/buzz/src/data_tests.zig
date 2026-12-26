@@ -19,6 +19,7 @@ test {
     _ = @import("counts.zig");
     _ = @import("recent.zig");
     _ = @import("starred.zig");
+    _ = @import("pinned.zig");
     _ = @import("details.zig");
 }
 

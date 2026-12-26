@@ -49,7 +49,7 @@ pub const Bench = struct {
         b.fake = .{};
         b.arena = .init(gpa);
         b.app = .{ .gpa = gpa, .fonts = &b.fonts, .renderer = &b.renderer, .icons = &b.icons, .scaled = .{ .gpa = gpa }, .types = &b.types, .trash = &b.trash, .worker = &b.worker, .extras = .{ .gpa = gpa, .fake = &b.fake }, .home = home, .listing = .{ .arena = .init(gpa), .path = "" }, .now = 1 };
-        b.app.places = try places.all(b.arena.allocator(), home, home, &.{});
+        b.app.places = try places.all(b.arena.allocator(), home, home, &.{}, &.{});
         b.app.go(path, .new);
     }
     pub fn deinit(b: *Bench) void {

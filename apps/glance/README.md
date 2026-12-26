@@ -31,6 +31,7 @@ The `libjpeg-turbo` package alone lacks the TurboJPEG library Glance uses.
 | Toggle fullscreen | F, F11 or Enter |
 | Keep the caption visible | I |
 | Leave fullscreen | Esc |
+| Minimize, maximize or close | The buttons at the top right, there while the mouse moves |
 | Close | Q, Ctrl+W or Esc outside fullscreen |
 
 With libxkbcommon installed, the zoom keys follow your keyboard layout. Otherwise,

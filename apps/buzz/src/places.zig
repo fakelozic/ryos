@@ -4,6 +4,7 @@
 const std = @import("std");
 const fs = @import("fs.zig");
 const list = @import("list.zig");
+const Pin = @import("pinned.zig").Pin;
 const trash_mod = @import("trash.zig");
 const Group = @import("layout.zig").Group;
 const Symbol = @import("symbols.zig").Name;
@@ -24,7 +25,9 @@ pub const Place = struct {
 pub const Id = struct { dev: u64, ino: u64 };
 
 /// The most places there can be; more disks than this are left out.
-pub const most = 32;
+pub const most = 48;
+/// And so many of them are pinned ones.
+const most_pins = 16;
 
 /// Which folder `path` really is; null when there is none.
 pub fn idOf(path: []const u8) ?Id {
@@ -44,8 +47,8 @@ pub fn find(places: []const Place, path: []const u8) ?usize {
 }
 
 /// All of them, for the person whose home and config folder these are. `mounts` are the folders
-/// disks are mounted on.
-pub fn all(a: std.mem.Allocator, home: []const u8, config: []const u8, mounts: []const [:0]const u8) error{OutOfMemory}![]const Place {
+/// disks are mounted on, `pins` the folders that are pinned.
+pub fn all(a: std.mem.Allocator, home: []const u8, config: []const u8, mounts: []const [:0]const u8, pins: []const Pin) error{OutOfMemory}![]const Place {
     var out: std.ArrayList(Place) = .empty;
     try out.append(a, .{ .name = "Home", .path = home, .symbol = .home, .group = .mine, .icon = &.{ "user-home", "folder-home", "folder" }, .id = idOf(home) });
     try out.append(a, .{ .name = "Recent", .path = list.recent_path, .symbol = .recent, .group = .mine });
@@ -78,6 +81,21 @@ pub fn all(a: std.mem.Allocator, home: []const u8, config: []const u8, mounts: [
             break;
         }
     }
+    // One that has a place already needs no second one.
+    var pinned: std.ArrayList(Place) = .empty;
+    for (pins) |p| {
+        if (pinned.items.len == most_pins) break;
+        const n = out.items.len;
+        try add(a, &out, p.path, .folder, .pinned, &.{"folder"});
+        if (out.items.len == n) continue;
+        var one = out.pop().?;
+        one.name = p.name;
+        const twice = for (pinned.items) |q| {
+            if (std.meta.eql(q.id, one.id)) break true;
+        } else false;
+        if (!twice) try pinned.append(a, one);
+    }
+    try out.insertSlice(a, 3, pinned.items);
     try out.append(a, .{ .name = "Trash", .path = list.trash_path, .symbol = .trash, .group = .work });
     for (mounts) |m| if (out.items.len + 1 < most) for ([_][]const u8{ "/run/media/", "/media/", "/mnt/" }) |p| if (std.mem.startsWith(u8, m, p)) try add(a, &out, m, .disk, .disks, &.{"folder"});
     try out.append(a, .{ .name = "Local Disk", .path = "/", .symbol = .disk, .group = .disks, .id = idOf("/") });

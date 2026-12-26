@@ -29,7 +29,7 @@ fn folder(r: *Room, name: []const u8) !void {
 }
 /// Finds the places again, after folders were made.
 fn findPlaces(r: *Room) !void {
-    r.b.app.places = try places.all(r.b.arena.allocator(), r.home, r.home, &.{});
+    r.b.app.places = try places.all(r.b.arena.allocator(), r.home, r.home, &.{}, &.{});
     r.b.app.reload();
 }
 fn at(r: *Room, name: []const u8) !void {
@@ -626,12 +626,12 @@ test "a long path folds up, and the menu has what was left out" {
     try folder(&r, "docs/deep/deeper still/and the last one of them");
     b.app.size = .{ 655, 460 };
     b.app.go(try r.at("docs/deep/deeper still/and the last one of them"), .new);
-    const fold = draw_mod.find(&b.app, .{ .fold = 2 }) orelse return error.TestUnexpectedResult;
+    const fold = draw_mod.find(&b.app, .{ .fold = 3 }) orelse return error.TestUnexpectedResult;
     try expectEqual(null, draw_mod.find(&b.app, .{ .go = try r.at("docs") }));
     b.press(left, fold.x + 5, fold.y + 5);
     // Not the root and not the last ones: those are in the bar.
-    try expectEqual(2, b.app.menu.?.lines.len);
-    try expect(has(b, "docs") and has(b, "deep"));
+    try expectEqual(3, b.app.menu.?.lines.len);
+    try expect(has(b, "docs") and has(b, "deep") and has(b, "deeper still"));
     _ = try choose(b, "docs");
     try at(&r, "docs");
     // One step up by the path.
@@ -734,7 +734,7 @@ test "the places: what there is, in its order, each folder once" {
     try r.file("user-dirs.dirs", "# x\nXDG_PICTURES_DIR=\"$HOME/Bilder/\"\nXDG_MUSIC_DIR=\"$HOME\"\nXDG_DOCUMENTS_DIR=\"/nowhere/at all\"\n");
     var names: std.ArrayList(u8) = .empty;
     const mounts = [_][:0]const u8{ "/", "/proc", "/boot", try r.at("disk") };
-    const all = try places.all(a, r.home, r.home, &mounts);
+    const all = try places.all(a, r.home, r.home, &mounts, &.{});
     for (all, 0..) |p, i| {
         if (i > 0) try names.appendSlice(a, if (all[i - 1].group == p.group) ", " else " | ");
         try names.appendSlice(a, p.name);
@@ -745,6 +745,57 @@ test "the places: what there is, in its order, each folder once" {
     try expectEqual(null, places.find(all, try r.at("disk")));
     try expectEqual(4, places.find(all, try r.at("Desktop/../Bilder")));
     try expectEqual(all.len - 1, places.find(all, "/"));
+    // Pinned folders under a line of their own: not those that have a place, none twice, and none that is gone.
+    const pins = [_]@import("pinned.zig").Pin{ .{ .path = try r.at("docs"), .name = "Papers" }, .{ .path = try r.at("Desktop"), .name = "Desktop" }, .{ .path = try r.at("docs/../docs"), .name = "docs" }, .{ .path = "/nowhere/at all", .name = "gone" }, .{ .path = try r.at("disk"), .name = "disk" } };
+    const with = try places.all(a, r.home, r.home, &.{}, &pins);
+    try expectEqual(all.len + 2, with.len);
+    try expectEqualStrings("Papers", with[3].name);
+    try expectEqualStrings("disk", with[4].name);
+    try expect(with[3].group == .pinned and with[4].group == .pinned and with[5].group == .folders);
+}
+
+test "a folder is pinned from its line, from inside it, and unpinned at the side" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    b.app.go(r.home, .new);
+    b.app.pickName("docs");
+    b.app.fileMenu(&.{}, b.row(1));
+    _ = try choose(b, "Pin");
+    try expect(b.app.extras.isPinned(try r.at("docs")) and b.app.places_old);
+    b.app.fileMenu(&.{}, b.row(1));
+    try expect(has(b, "Unpin"));
+    b.app.closeMenu();
+    // Only folders can be.
+    b.app.go(try r.at("docs"), .new);
+    b.app.pickName("notes.txt");
+    b.app.fileMenu(&.{}, b.row(1));
+    try expect(!has(b, "Pin") and !has(b, "Unpin"));
+    b.app.closeMenu();
+    b.app.pickNone();
+    b.app.fileMenu(&.{}, .{ 300, 300 });
+    try expect(has(b, "Unpin"));
+    b.app.closeMenu();
+    const all = try places.all(r.arena.allocator(), r.home, r.home, &.{}, &.{.{ .path = try r.at("docs"), .name = "docs" }});
+    b.app.go(r.home, .new);
+    b.app.places = all;
+    b.app.place = places.find(all, b.app.listing.path);
+    try expect(all[3].group == .pinned);
+    const side = draw_mod.find(&b.app, .{ .go = all[3].path }).?;
+    _ = b.click(right, side.x + 30, side.y + 10);
+    _ = try choose(b, "Unpin");
+    try expect(!b.app.extras.isPinned(try r.at("docs")));
+    // Home is always near.
+    // Home is in the path at the top too.
+    var buttons: draw_mod.Buttons = .{};
+    const l = b.app.layout();
+    draw_mod.buttons(&b.app, &l, &buttons);
+    const near = for (buttons.all()) |x| {
+        if (x.how == .place and std.mem.eql(u8, x.act.go, all[0].path)) break x.r;
+    } else return error.TestUnexpectedResult;
+    _ = b.click(right, near.x + 30, near.y + 10);
+    try expect(has(b, "Open") and !has(b, "Unpin") and !has(b, "Pin"));
 }
 
 test "a bar's corner is never cut by the window's" {
@@ -1392,6 +1443,8 @@ test "every button that is only a symbol says what it does, near it and inside t
         var all: draw_mod.Buttons = .{};
         draw_mod.buttons(app, &l, &all);
         for (all.all()) |x| {
+            // The window's own are the same everywhere, and say nothing.
+            if (x.how == .window) continue;
             const says = draw_mod.tipOf(app, &x) orelse {
                 // Its own words, or a picture.
                 try expect(x.words.len > 0 or x.how == .picture);

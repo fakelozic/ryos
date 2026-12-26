@@ -45,6 +45,7 @@ pub fn main(init: std.process.Init) !void {
         defer gpa.free(px);
         picture(px, w, h);
         var canvas: draw.Canvas = .init(px, w, h, .argb8888, sc.scale);
+        if (shot.caption != null) glance.ownPlate(&canvas, .{ .width = logical[0] }, 1, .maximize, true, false);
         if (shot.caption) |name| glance.captionPlate(&canvas, &renderer, &fonts, logical, name, "3/12  6000\u{d7}4000", 1);
         chrome.cutCorners(px, w, h, sc.scale, size, &.{draw.DeviceRect.whole(w, h)});
         const rgba = try draw.golden.toRgba(gpa, &canvas);

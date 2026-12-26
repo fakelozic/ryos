@@ -68,6 +68,8 @@ pub const Target = union(enum) {
     font,
     kind,
     zen,
+    /// Minimize, maximize or close.
+    window: WindowButton,
     /// A line of the menu, picker, list or question that is up.
     item: u32,
     field,
@@ -76,6 +78,9 @@ pub const Target = union(enum) {
     /// Outside it.
     outside,
 };
+
+const window_buttons = zui.ui.window_buttons;
+const WindowButton = window_buttons.Button;
 
 const Zone = struct { target: Target, rect: Rect };
 
@@ -123,6 +128,9 @@ pub const Scene = struct {
     tip: []const u8 = "",
     /// The window's scale: Glow's light is painted for it.
     scale: draw.Scale = .one,
+    /// The window is the one in use, and as big as the screen.
+    active: bool = true,
+    maximized: bool = false,
 };
 
 /// What lies over the window.
@@ -398,8 +406,16 @@ fn paintBar(p: *const Pen) !void {
     const left = m.main_x + if (m.side_w > 0 and !thin) @as(f32, 0) else m.inset;
     const panel_w = try p.button(.panel, .panel, left, y, pad);
 
-    // From the right: more, theme, search.
-    var right = m.width - m.inset - icon_w;
+    // From the right: the window's three, more, theme, search.
+    const own: zui.ui.WindowButtons = .{ .width = m.width, .high = m.bar_h };
+    for (std.enums.values(WindowButton), 10..) |which, i| {
+        const r = own.at(which) orelse continue;
+        try element(p.list, .bar, i);
+        try window_buttons.draw(p.list, which, r, .{ .ink = t.muted, .lit = t.accent, .plate = t.picked, .active = p.scene.active, .maximized = p.scene.maximized, .over = if (p.hot(.{ .window = which })) 1 else 0 });
+        try p.s.zone(.{ .window = which }, own.reach(which).?);
+    }
+    var right = m.width - own.room() - metrics.tools_gap - icon_w;
+    try element(p.list, .bar, 3);
     _ = try p.button(.menu, .more, right, y, pad);
     {
         const size = 0.95 * m.small;
@@ -440,12 +456,12 @@ fn paintBar(p: *const Pen) !void {
     if (p.s.show_tab) {
         var x: f32 = 0;
         for (p.scene.tabs, 0..) |*tab, i| {
-            const own = tabWidth(p, tab, i);
+            const each = tabWidth(p, tab, i);
             if (i == p.scene.front) {
-                if (x + own > p.s.tabs_x + room) p.s.tabs_x = x + own - room;
+                if (x + each > p.s.tabs_x + room) p.s.tabs_x = x + each - room;
                 if (x < p.s.tabs_x) p.s.tabs_x = x;
             }
-            if (own > 0) x += own + gap;
+            if (each > 0) x += each + gap;
         }
         p.s.show_tab = false;
     }
@@ -453,11 +469,11 @@ fn paintBar(p: *const Pen) !void {
     const clip: Rect = .{ .x = from, .y = 0, .w = w, .h = m.bar_h };
     var x = from - p.s.tabs_x;
     for (p.scene.tabs, 0..) |*tab, i| {
-        const own = tabWidth(p, tab, i);
-        if (own == 0) continue;
-        defer x += own + gap;
-        if (x + own <= clip.x or x >= clip.right()) continue;
-        try paintTab(p, tab, i, .{ .x = x, .y = y, .w = own, .h = m.slot }, clip);
+        const each = tabWidth(p, tab, i);
+        if (each == 0) continue;
+        defer x += each + gap;
+        if (x + each <= clip.x or x >= clip.right()) continue;
+        try paintTab(p, tab, i, .{ .x = x, .y = y, .w = each, .h = m.slot }, clip);
     }
     if (!thin) {
         try element(p.list, .bar, 2);
@@ -478,7 +494,8 @@ fn tabsWidth(p: *const Pen, gap: f32) f32 {
 fn tabWidth(p: *const Pen, tab: *const Tab, i: usize) f32 {
     const m = p.m;
     if (m.width <= 800 and i != p.scene.front) return 0;
-    const most = (if (m.width <= metrics.narrow) @as(f32, 0.47) else 0.3) * m.width;
+    const buttons = (zui.ui.WindowButtons{ .width = m.width }).room();
+    const most = if (m.width <= metrics.narrow) 0.47 * (m.width - buttons) else 0.3 * m.width;
     return @min(2 * m.tab_pad + 2 * m.tab_icon + m.tab_gap_in + m.tab_gap + p.width(regular, m.small, tab.name), most);
 }
 

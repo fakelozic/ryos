@@ -25,6 +25,7 @@ const places_mod = @import("places.zig");
 const Counts = @import("counts.zig").Counts;
 const Kept = @import("kept.zig").Kept;
 const Starred = @import("starred.zig").Starred;
+const Pinned = @import("pinned.zig").Pinned;
 const thumbs_mod = @import("thumbs.zig");
 const Thumbs = thumbs_mod.Thumbs;
 const trash_mod = @import("trash.zig");
@@ -113,6 +114,7 @@ pub const Main = struct {
     look_at: u64 = 0,
     /// Disks came or went: the places are to be found again.
     other_disks: bool = false,
+    was_active: bool = false,
     bell: usize = 0,
     news: usize = 0,
     look: look.Watch,
@@ -412,6 +414,7 @@ pub const Main = struct {
             .close => m.closing = true,
             .drag => try m.window.move(m.seat.id, m.seat.lastSerial()),
             .maximize => try m.window.setMaximized(!m.window.states.maximized),
+            .minimize => try m.window.minimize(),
             .copy, .cut => {
                 const paths = try m.app.pickedPaths(a);
                 if (paths.len == 0) return;
@@ -775,7 +778,7 @@ pub const Main = struct {
     fn findPlaces(m: *Main) void {
         var arena: std.heap.ArenaAllocator = .init(m.gpa);
         const a = arena.allocator();
-        const all = places_mod.all(a, m.app.home, m.config[0], trash_mod.mounts(a) catch &.{}) catch return arena.deinit();
+        const all = places_mod.all(a, m.app.home, m.config[0], trash_mod.mounts(a) catch &.{}, m.app.extras.pinned(a)) catch return arena.deinit();
         m.app.closeMenu(); // it may list them
         m.app.places = all;
         m.places.deinit();
@@ -812,9 +815,19 @@ pub const Main = struct {
         if (m.mounts) |i| if (loop.ready(i) != 0) {
             m.other_disks = true;
         };
+        // Another app may have pinned something meanwhile.
+        const active = m.window.states.activated;
+        if (active and !m.was_active and m.app.extras.pinsChanged()) m.app.places_old = true;
+        m.was_active = active;
+        const shown: app_mod.App.WindowNow = .{ .active = active, .maximized = m.window.states.maximized };
+        if (!std.meta.eql(shown, m.app.window)) {
+            m.app.window = shown;
+            m.app.dirty = true;
+        }
         // They move the places about, which must not happen under what is held.
-        if (m.other_disks and !m.app.holding()) {
+        if ((m.other_disks or m.app.places_old) and !m.app.holding()) {
             m.other_disks = false;
+            m.app.places_old = false;
             m.findPlaces();
         }
         if (loop.ready(m.news) != 0) {
@@ -1067,7 +1080,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
             .fonts = &fonts,
             .renderer = &renderer,
             .thumbs = &thumbs,
-            .places = try places_mod.all(a, home, config[0], &.{}),
+            .places = try places_mod.all(a, home, config[0], &.{}, &.{}),
             .zoom = if (zoom) |z| zoom_mod.parse(z) orelse 1 else 1,
         }, paths.items);
     }
@@ -1084,6 +1097,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     defer counts.deinit();
     var starred: Starred = .init(gpa, env);
     defer starred.deinit();
+    var pins: Pinned = .init(gpa, env);
+    defer pins.deinit();
 
     var display: surface.Display = undefined;
     try display.init(env);
@@ -1105,7 +1120,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
             .trash = &trash,
             .worker = &worker,
             .home = home,
-            .extras = .{ .gpa = gpa, .env = env, .thumbs = &thumbs, .counts = &counts, .stars = &starred },
+            .extras = .{ .gpa = gpa, .env = env, .thumbs = &thumbs, .counts = &counts, .stars = &starred, .pins = &pins },
             .listing = .{ .arena = .init(gpa), .path = "" },
         },
         .display = &display,

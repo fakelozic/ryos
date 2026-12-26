@@ -9,6 +9,8 @@ const list = @import("list.zig");
 const recent = @import("recent.zig");
 const Counts = @import("counts.zig").Counts;
 const Starred = @import("starred.zig").Starred;
+const Pinned = @import("pinned.zig").Pinned;
+const Pin = @import("pinned.zig").Pin;
 const Thumbs = @import("thumbs.zig").Thumbs;
 
 const sys = zui.os.sys;
@@ -28,6 +30,7 @@ pub const Fake = struct {
     recents: []const list.Entry = &.{},
     /// Whole paths.
     starred: std.StringArrayHashMapUnmanaged(void) = .empty,
+    pinned: std.StringArrayHashMapUnmanaged(void) = .empty,
     space: ?Space = null,
     /// How many pictures were asked for since `begin`, and how large the largest.
     asked: usize = 0,
@@ -41,6 +44,8 @@ pub const Fake = struct {
         f.kinds.deinit(gpa);
         for (f.starred.keys()) |k| gpa.free(k);
         f.starred.deinit(gpa);
+        for (f.pinned.keys()) |k| gpa.free(k);
+        f.pinned.deinit(gpa);
     }
 };
 
@@ -50,6 +55,7 @@ pub const Extras = struct {
     thumbs: *Thumbs = undefined,
     counts: *Counts = undefined,
     stars: *Starred = undefined,
+    pins: *Pinned = undefined,
     fake: ?*Fake = null,
 
     /// Before drawing, and after.
@@ -113,6 +119,27 @@ pub const Extras = struct {
         return out.items;
     }
 
+    pub fn isPinned(x: Extras, path: []const u8) bool {
+        return if (x.fake) |f| f.pinned.contains(path) else x.pins.has(path);
+    }
+    pub fn pin(x: Extras, path: []const u8, on: bool) void {
+        const f = x.fake orelse return x.pins.set(path, on);
+        if (on and !f.pinned.contains(path)) {
+            f.pinned.put(x.gpa, x.gpa.dupe(u8, path) catch return, {}) catch {};
+        } else if (!on) if (f.pinned.fetchOrderedRemove(path)) |kv| x.gpa.free(kv.key);
+    }
+
+    pub fn pinned(x: Extras, a: std.mem.Allocator) []const Pin {
+        const f = x.fake orelse return x.pins.all(a) catch &.{};
+        var out: std.ArrayList(Pin) = .empty;
+        for (f.pinned.keys()) |k| out.append(a, .{ .path = a.dupeSentinel(u8, k, 0) catch break, .name = std.fs.path.basenamePosix(k) }) catch break;
+        return out.items;
+    }
+    /// Another app may have pinned something. True if so.
+    pub fn pinsChanged(x: Extras) bool {
+        return x.fake == null and x.pins.reload();
+    }
+
     pub fn isStarred(x: Extras, path: []const u8) bool {
         return if (x.fake) |f| f.starred.contains(path) else x.stars.has(path);
     }
@@ -124,7 +151,10 @@ pub const Extras = struct {
     }
     /// Buzz moved or renamed something.
     pub fn moved(x: Extras, from: []const u8, to: []const u8) void {
-        if (x.fake == null) return x.stars.moved(from, to);
+        if (x.fake == null) {
+            x.stars.moved(from, to);
+            return x.pins.moved(from, to);
+        }
         if (!x.isStarred(from)) return;
         x.star(from, false);
         x.star(to, true);

@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const zui = @import("zui");
+const window_buttons = zui.ui.window_buttons;
 const app_mod = @import("app.zig");
 const fs = @import("fs.zig");
 const drag_mod = @import("drag.zig");
@@ -115,8 +116,8 @@ pub const Button = struct {
     r: Rect,
     act: Act,
     /// How it is drawn: in the bar, in the path, a place, a folder beside this one, a heading, in
-    /// the bottom bar, a word there, or a picture in the preview.
-    how: enum { tool, crumb, place, beside, heading, small, word, accept, picture, slider },
+    /// the bottom bar, a word there, a picture in the preview, or one of the window's own.
+    how: enum { tool, crumb, place, beside, heading, small, word, accept, picture, slider, window },
     symbol: ?Symbol = null,
     size: f32 = 16,
     words: []const u8 = "",
@@ -214,6 +215,10 @@ fn paintButton(p: Pen, b: Button, lit: bool, open: bool, into: bool) void {
         .tool => {
             if (if (b.on) c.picked else over) |fill| p.plate(b.r.inset(layout_mod.plate), 4, fill);
             p.symbol(b.symbol.?, b.r, b.size, (if (b.on) c.hot else if (lit) c.ink else c.label).withAlpha(dim));
+        },
+        .window => {
+            const which = b.act.win;
+            window_buttons.draw(p.canvas, which, p.l.window.at(which).?, .{ .ink = c.label, .lit = c.ink, .plate = c.hover, .active = p.app.window.active, .maximized = p.app.window.maximized, .over = if (lit) 1 else 0 }) catch {};
         },
         .crumb => {
             if (into) p.target(b.r.inset(layout_mod.plate), 4) else if (over) |fill| p.plate(b.r.inset(layout_mod.plate), 4, fill);
@@ -358,6 +363,7 @@ fn barButtons(app: *const App, l: *const Layout, out: *Buttons) void {
     }
     if (l.new_folder) |r| out.add(.{ .r = r, .act = .folder, .how = .tool, .symbol = .new_folder });
     out.add(.{ .r = l.more, .act = .more, .how = .tool, .symbol = .more });
+    for (std.enums.values(window_buttons.Button)) |which| if (l.window.reach(which)) |r| out.add(.{ .r = r, .act = .{ .win = which }, .how = .window });
 }
 
 /// The path or as much of it as fits: all; or its root, "…" for the folders left out, and the last

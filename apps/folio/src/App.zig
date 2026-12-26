@@ -278,6 +278,8 @@ quit: bool = false,
 changed: bool = true,
 /// The window's scale, and what the text still has to scroll: less than a device pixel.
 scale: draw.Scale = .one,
+active: bool = true,
+maximized: bool = false,
 scroll_rest: f32 = 0,
 clip: ?Clip = null,
 /// A paste whose text is on its way.
@@ -543,6 +545,8 @@ pub fn paint(a: *App, list: *draw.List) !void {
     const address = if (t.reading and a.over == .none) if (a.over_link orelse a.reader.focus) |k| a.reader.linkTo(k) else "" else "";
     const scene: Shell.Scene = .{
         .theme = a.view.theme,
+        .active = a.active,
+        .maximized = a.maximized,
         .home = if (a.tree) |*tree| a.shortPath(tree.root, &home_buf) else "Open folder\u{2026}",
         .tree = if (a.tree) |*tree| tree else null,
         .current = if (a.tree) |*tree| tree.inside(t.full) orelse "" else "",
@@ -1486,7 +1490,14 @@ const help = [_][2][]const u8{
 // ── Pointer ──
 
 /// What a press asks of the window.
-pub const Press = enum { none, move, maximize };
+pub const Press = union(enum) {
+    none,
+    move,
+    maximize,
+    /// One of the window's own buttons, which works once it is let go of there.
+    button: WindowButton,
+};
+const WindowButton = zui.ui.window_buttons.Button;
 
 /// A selection being dragged.
 const Drag = struct {
@@ -1544,6 +1555,7 @@ pub fn press(a: *App, x: f32, y: f32, how: How) Press {
         .font => a.openFonts(),
         .kind => reading.toggle(a),
         .zen => a.toggleFocus(),
+        .window => |which| return .{ .button = which },
         .tab => |id| _ = a.bring(id),
         .tab_close => |id| a.closeTab(id),
         .row => |r| files.clickRow(a, r.version, r.index),
@@ -1616,6 +1628,19 @@ fn selectToPointer(a: *App) void {
         a.tab.ed.dragTo(at);
     } else a.tab.ed.dragTo(at);
     if (before[0] != a.tab.ed.cursor or !std.meta.eql(before[1], a.tab.ed.anchor)) a.after(false);
+}
+
+/// Whether one of the window's own buttons is at a point.
+pub fn onButton(a: *const App, which: WindowButton, x: f32, y: f32) bool {
+    return std.meta.eql(a.target(x, y), Shell.Target{ .window = which });
+}
+
+/// What the window looks like now: it is in use, and as big as the screen.
+pub fn windowIs(a: *App, active: bool, maximized: bool) void {
+    if (a.active == active and a.maximized == maximized) return;
+    a.active = active;
+    a.maximized = maximized;
+    a.changed = true;
 }
 
 /// The button came up, or the drag was taken away.

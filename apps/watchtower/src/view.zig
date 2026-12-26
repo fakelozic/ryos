@@ -22,7 +22,7 @@ const style = look.style;
 pub const start_size: [2]u32 = .{ 980, 1000 };
 pub const min_size: [2]u32 = .{ 620, 680 };
 
-/// The same in every app: the window's buttons will go here.
+/// The same in every app.
 pub const bar_height = 36;
 
 /// The room at the sides.
@@ -39,7 +39,7 @@ fn hold(app: *App, d: zui.ui.Drag, now: u64) void {
             app.typing = false;
             const at = if (d.timed) d.at else now;
             const again = if (app.bar_press) |b| at -| b.at < 400 * std.time.ns_per_ms and @abs(d.x - b.x) <= far and @abs(d.y - b.y) <= far else false;
-            if (again) app.maximize_asked = true;
+            if (again) app.button_asked = .maximize;
             app.bar_press = if (!again and d.y < bar_height) .{ .at = at, .x = d.x, .y = d.y } else null;
             app.paper_held = !again;
         },
@@ -80,6 +80,11 @@ pub fn view(ui: *Ui, app: *App) void {
     over.view(ui, app, &pal, W, H);
 }
 
+/// Where the app's own tools in the bar end: the window's three buttons are after them.
+pub fn toolsEnd(W: f32) f32 {
+    return W - (zui.ui.WindowButtons{ .width = W }).room() - 8;
+}
+
 fn bar(ui: *Ui, app: *App, pal: *const Pal, W: f32) void {
     const edge = edgeOf(W) - 5;
     const mid: f32 = bar_height / 2;
@@ -89,7 +94,7 @@ fn bar(ui: *Ui, app: *App, pal: *const Pal, W: f32) void {
     var x = edge + 22 + 14;
     for (std.enums.values(app_mod.Page)) |p| {
         const s = style(.medium, 13);
-        const pad: f32 = if (W < 700) 7 else if (W < 805) 9 else 11;
+        const pad: f32 = if (W < 785) 7 else if (W < 890) 9 else 11;
         const w = @ceil(look.wide(ui, s, p.title())) + 2 * pad;
         const r: Rect = .{ .x = x, .y = mid - 14, .w = w, .h = 28 };
         const h = look.press(ui, pal, p.title(), r, 6);
@@ -102,7 +107,9 @@ fn bar(ui: *Ui, app: *App, pal: *const Pal, W: f32) void {
         if (on) look.box(ui, .{ .x = x + pad, .y = bar_height - 2, .w = w - 2 * pad, .h = 2 }, .{ .radius = 1, .fill = pal.hot });
         x += w + 4;
     }
-    const at = W - edge - 31;
+    const where: zui.ui.WindowButtons = .{ .width = W };
+    if (ui.windowButtons(where, .{ .ink = pal.sub, .lit = pal.ink, .plate = pal.fade, .active = app.window.active, .maximized = app.window.maximized })) |which| app.button_asked = which;
+    const at = toolsEnd(W) - 31;
     const more: Rect = .{ .x = at, .y = mid - 14, .w = 31, .h = 28 };
     const m = look.press(ui, pal, "Options", more, 6);
     if (m.hit) app.menu = if (app.menu != null and app.menu.? == .more) null else .more;

@@ -110,6 +110,8 @@ last_press: ?struct { time: u32, x: f32, y: f32, count: u8 } = null,
 /// The top bar is held: the window moves once the pointer does. At once would take the second press
 /// of a double click away from us.
 held_bar: ?struct { serial: u32, x: f32, y: f32 } = null,
+/// One of the window's own buttons is held down.
+held_button: ?zui.ui.window_buttons.Button = null,
 
 pub const Options = struct {
     size: [2]u32 = first_size,
@@ -290,8 +292,15 @@ fn pointer(w: *Window, f: *const input.pointer.Frame) !void {
         if (b.code == input.pointer.button.middle and b.pressed and w.edge == 0) w.app.pressMiddle(b.x, b.y);
         if (b.code != input.pointer.button.left) continue;
         w.held_bar = null;
+        const held = w.held_button;
+        w.held_button = null;
         if (!b.pressed) {
             w.app.release();
+            if (held) |which| if (w.app.onButton(which, b.x, b.y)) switch (which) {
+                .minimize => try w.toplevel.minimize(),
+                .maximize => try w.toplevel.setMaximized(!w.toplevel.states.maximized),
+                .close => w.app.closeAsked(),
+            };
             continue;
         }
         if (w.edge != 0) return w.toplevel.resize(w.seat.id, b.serial, w.edge);
@@ -299,10 +308,12 @@ fn pointer(w: *Window, f: *const input.pointer.Frame) !void {
             .none => {},
             .move => w.held_bar = .{ .serial = b.serial, .x = b.x, .y = b.y },
             .maximize => try w.toplevel.setMaximized(!w.toplevel.states.maximized),
+            .button => |which| w.held_button = which,
         }
     }
     if (f.cancelled) {
         w.held_bar = null;
+        w.held_button = null;
         w.app.dropPress();
     }
     if (w.held_bar) |h| if (f.moved and (@abs(f.x - h.x) > multi_px or @abs(f.y - h.y) > multi_px)) {
@@ -363,6 +374,7 @@ pub fn update(w: *Window, loop: *surface.Loop) !void {
     w.retitle() catch {};
     const s = &w.toplevel.surface;
     _ = s.check(now);
+    w.app.windowIs(w.toplevel.states.activated, w.toplevel.states.maximized);
     if (w.drawFrame()) |_| {
         w.failing_since = null;
     } else |err| {

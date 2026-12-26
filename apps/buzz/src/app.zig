@@ -35,7 +35,9 @@ const edge_px = 8;
 
 /// What the window has to do after an event. `menu`: look up what can open the files picked, then
 /// `fileMenu` at the pointer.
-pub const Want = enum { nothing, close, copy, cut, paste, open, open_with, terminal, window, details, copy_path, copy_text, cut_text, menu, choose, drag, maximize };
+pub const Want = enum { nothing, close, copy, cut, paste, open, open_with, terminal, window, details, copy_path, copy_text, cut_text, menu, choose, drag, maximize, minimize };
+
+const WindowButton = zui.ui.window_buttons.Button;
 
 /// What a click on a menu line or a button does.
 pub const Act = union(enum) {
@@ -58,6 +60,10 @@ pub const Act = union(enum) {
     erase,
     empty,
     star: bool,
+    /// Pins what is picked, or the folder.
+    pin: bool,
+    /// The same for one of the places.
+    pin_place: struct { path: []const u8, on: bool },
     /// Shows the folder that a file in recent or starred is in.
     reveal,
     hidden,
@@ -80,6 +86,8 @@ pub const Act = union(enum) {
     search,
     /// Opens a menu under its button.
     more,
+    /// Minimize, maximize or close the window. It works once it is let go of there.
+    win: WindowButton,
     places,
     sorting,
     filters,
@@ -195,6 +203,9 @@ pub const Pressed = struct {
 };
 
 pub const App = struct {
+    /// What the bar shows of the window: it is the one in use, and as big as the screen.
+    pub const WindowNow = struct { active: bool = true, maximized: bool = false };
+
     gpa: std.mem.Allocator,
     fonts: *const text.Fonts,
     renderer: *text.Renderer,
@@ -207,6 +218,8 @@ pub const App = struct {
     extras: Extras,
     /// What the side pane lists.
     places: []const places_mod.Place = &.{},
+    /// They have to be looked up again.
+    places_old: bool = false,
     size: [2]f32 = .{ 958, 600 },
     look: look_mod.Look = .{},
     /// Glow's light at the foot of the side; null until it is first shown.
@@ -293,6 +306,9 @@ pub const App = struct {
     mods: input.Mods = .{},
     last_click: struct { row: usize = 0, when: u64 = 0, at: [2]f32 = .{ 0, 0 } } = .{},
     /// The left button is down here: on an item, or on the bar.
+    /// One of the window's own buttons is held down.
+    held_button: ?WindowButton = null,
+    window: WindowNow = .{},
     held: ?struct { on: union(enum) { item: Pressed, bar }, at: [2]f32, when: u64 = 0 } = null,
     /// Files being dragged. While there are any the list stands still (`holding`).
     drag: ?drag_mod.Drag = null,
@@ -665,7 +681,7 @@ pub const App = struct {
         return w.buf[0 .. w.len orelse return null];
     }
 
-    fn pickNone(app: *App) void {
+    pub fn pickNone(app: *App) void {
         for (app.listing.items) |*i| i.picked = false;
         app.dirty = true;
     }
@@ -874,6 +890,16 @@ pub const App = struct {
                 for (app.pickedPaths(arena.allocator()) catch return .nothing) |p| app.extras.star(p, on);
                 if (std.mem.eql(u8, app.listing.path, list.starred_path)) app.reload();
             },
+            .pin => |on| {
+                var arena: std.heap.ArenaAllocator = .init(app.gpa);
+                defer arena.deinit();
+                if (app.picked() == 0) app.extras.pin(app.listing.path, on) else for (app.pickedPaths(arena.allocator()) catch return .nothing) |p| app.extras.pin(p, on);
+                app.places_old = true;
+            },
+            .pin_place => |p| {
+                app.extras.pin(p.path, p.on);
+                app.places_old = true;
+            },
             .reveal => {
                 const i = app.looked() orelse return .nothing;
                 const path = app.gpa.dupe(u8, i.full orelse return .nothing) catch return .nothing;
@@ -936,6 +962,8 @@ pub const App = struct {
             .art, .openers => unreachable, // `mouse`, `choose`
             .more, .places, .sorting, .filters, .fold => unreachable, // menus: `press`
             .close_peek => app.peek = false,
+            // Once it is let go of (`mouse`).
+            .win => {},
             .undo => app.takeBack(),
             .stop => app.worker.stop(),
             .answer => |n| return app.answer(n),
@@ -1152,7 +1180,10 @@ pub const App = struct {
                 app.reload();
                 continue;
             }
-            for (r.steps) |s| if (s == .moved) app.extras.moved(s.moved.from, s.moved.to);
+            for (r.steps) |s| if (s == .moved) {
+                app.extras.moved(s.moved.from, s.moved.to);
+                app.places_old = true;
+            };
             for ([_]*std.ArrayList(Kept){ &app.undo, &app.redo }) |l| for (l.items) |*k| jobs.Step.follow(k.r.steps, r.steps);
             if (r.places.len > 0) {
                 app.dropComing();
@@ -1670,6 +1701,10 @@ pub const App = struct {
             app.go(p, .new);
             return .nothing;
         }
+        if (a == .pin_place) {
+            defer app.closeMenu();
+            return app.act(a);
+        }
         app.closeMenu();
         return app.act(a);
     }
@@ -1750,6 +1785,12 @@ pub const App = struct {
             if (!app.extras.isStarred(p)) break false;
         } else true;
         try l.append(a, .{ .words = if (starred) "Remove star" else "Star", .act = .{ .star = !starred }, .symbol = .star });
+        if (app.foldersOnly()) {
+            const pinned = for (try app.pickedPaths(a)) |p| {
+                if (!app.extras.isPinned(p)) break false;
+            } else true;
+            try l.append(a, pinLine(.{ .pin = !pinned }, pinned));
+        }
         const cut = l.items.len;
         try l.append(a, app.line(.cut, .cut));
         l.items[cut].gap = true;
@@ -1762,6 +1803,35 @@ pub const App = struct {
             try l.append(a, app.line(.details, .info));
             l.items[l.items.len - 1].gap = true;
         }
+    }
+
+    fn pinLine(act_: Act, pinned: bool) Line {
+        return .{ .words = if (pinned) "Unpin" else "Pin", .act = act_, .symbol = .pin };
+    }
+    /// Also one that stands at the side by itself: the app menu shows the pinned ones too. But home and the whole disk
+    /// are always near.
+    fn pinnable(app: *const App, path: []const u8) bool {
+        return !list.isVirtual(path) and path.len > 1 and !std.mem.eql(u8, path, app.home);
+    }
+    /// All that is picked are folders.
+    fn foldersOnly(app: *const App) bool {
+        for (app.listing.items) |*i| if (i.picked and !i.folder) return false;
+        return app.picked() > 0;
+    }
+
+    /// The menu of a place at the side.
+    fn placeMenu(app: *App, path: []const u8, at: [2]f32) void {
+        const p = for (app.places) |p| {
+            if (std.mem.eql(u8, p.path, path)) break p;
+        } else return;
+        var arena: std.heap.ArenaAllocator = .init(app.gpa);
+        const a = arena.allocator();
+        var l: std.ArrayList(Line) = .empty;
+        const mine = a.dupe(u8, path) catch return arena.deinit();
+        l.append(a, .{ .words = "Open", .act = .{ .go = mine }, .symbol = p.symbol }) catch return arena.deinit();
+        const pinned = app.extras.isPinned(path);
+        if (app.pinnable(path)) l.append(a, pinLine(.{ .pin_place = .{ .path = mine, .on = !pinned } }, pinned)) catch return arena.deinit();
+        app.openMenu(arena, l.items, &.{}, .{ .x = at[0], .y = at[1] });
     }
 
     /// Whether there is a file or folder here to give the details of.
@@ -1779,6 +1849,10 @@ pub const App = struct {
         if (app.choosing == null) {
             const gap = l.items.len > from;
             if (!app.isVirtual()) try l.append(a, .{ .words = "Open a terminal here", .act = .terminal, .symbol = .terminal, .gap = gap });
+            if (app.pinnable(app.listing.path) and app.picked() == 0) {
+                const pinned = app.extras.isPinned(app.listing.path);
+                try l.append(a, pinLine(.{ .pin = !pinned }, pinned));
+            }
             try l.append(a, .{ .words = "New window", .act = .window, .symbol = .window, .hint = "Ctrl N" });
         }
         if (app.told() and app.picked() == 0) {
@@ -1941,6 +2015,18 @@ pub const App = struct {
             };
         }
         const p = app.pointer orelse return .nothing;
+        if (app.held_button) |which| {
+            if (!f.released(b.left) and !f.cancelled) return .nothing;
+            app.held_button = null;
+            app.dirty = true;
+            const hit = draw_mod.hit(app, p) orelse return .nothing;
+            if (f.cancelled or !std.meta.eql(hit.act, Act{ .win = which })) return .nothing;
+            return switch (which) {
+                .minimize => .minimize,
+                .maximize => .maximize,
+                .close => .close,
+            };
+        }
         if (app.held) |*h| {
             if (h.on == .bar) {
                 if (@max(@abs(p[0] - h.at[0]), @abs(p[1] - h.at[1])) > still_px) {
@@ -2016,8 +2102,13 @@ pub const App = struct {
         if (app.editing == .name) app.typed() else app.stopEditing();
         if (app.choosing) |*c| c.typing = false;
         if (draw_mod.hit(app, p)) |hit| {
+            if (right and hit.how == .place and hit.act == .go) {
+                app.placeMenu(hit.act.go, p);
+                return .nothing;
+            }
             if (!left or hit.off) return .nothing;
             switch (hit.act) {
+                .win => |which| app.held_button = which,
                 .more, .places, .sorting, .filters, .fold => app.press(hit.act, hit.r),
                 .art => {
                     app.sliding = hit.r;
