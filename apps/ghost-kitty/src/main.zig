@@ -59,7 +59,12 @@ const Main = struct {
     rounded: ?bool = null,
     active: bool = false,
     changed: bool = true,
+    /// When it was started, if that is to be told.
+    trace: ?u64 = null,
     closing: bool = false,
+    /// The window has been seen; before that it waits for the prompt.
+    shown: bool = false,
+    glass: ?bool = null,
     // The mouse.
     edge: u32 = 0,
     at: [2]f32 = .{ 0, 0 },
@@ -408,7 +413,7 @@ const Main = struct {
         try m.pasting(loop, now);
         try m.listen(loop);
         if (m.closing) return loop.stop();
-        try m.frame(now);
+        try m.frame(loop, now);
         loop.wakeAt(m.window.surface.deadline());
         loop.wakeAt(m.seat.deadline());
     }
@@ -444,7 +449,7 @@ const Main = struct {
         }
     }
 
-    fn frame(m: *Main, now: u64) !void {
+    fn frame(m: *Main, loop: *surface.Loop, now: u64) !void {
         _ = m.window.surface.check(now);
         const s = &m.window.surface;
         const scale = s.wanted();
@@ -458,17 +463,32 @@ const Main = struct {
             m.active = m.window.states.activated;
             m.changed = true;
         }
+        if (try m.chrome.blur(&m.window)) s.damageAll();
+        const glass = m.chrome.glassy(&m.window);
+        try m.chrome.markOpaque(&m.window, !glass);
+        if (m.glass != glass) {
+            m.glass = glass;
+            s.damageAll();
+        }
         const fresh = size[0] != m.built[0] or size[1] != m.built[1] or scale.per120 != m.built[2];
         const ready = s.configured and size[0] > 0 and size[1] > 0 and !m.window.states.suspended and !s.waiting();
-        if (ready and (fresh or m.changed)) {
-            if (fresh) {
-                m.grid = m.look.grid(size);
-                for (m.tabs.items) |t| t.resize(m.grid);
-                m.damage.invalidate();
-                s.damageAll();
-                m.built = .{ size[0], size[1], scale.per120 };
-            }
-            const t = m.tab();
+        if (ready and fresh) {
+            m.grid = m.look.grid(size);
+            for (m.tabs.items) |t| t.resize(m.grid);
+            m.damage.invalidate();
+            s.damageAll();
+            m.built = .{ size[0], size[1], scale.per120 };
+            m.changed = true;
+        }
+        const t = m.tab();
+        if (!t.settled) {
+            if (t.settle(now)) |at| {
+                loop.wakeAt(at);
+                // The window comes with its prompt in it. A new tab is there at once, and empty until then.
+                if (!m.shown) return;
+            } else m.changed = true;
+        }
+        if (ready and m.changed) {
             try t.state.update(m.gpa, &t.t);
             try m.look.paint(&m.list, size, &.{ .tabs = m.tabs.items, .front = m.front, .over = m.over, .menu = m.menu, .active = m.active, .maximized = m.window.states.maximized });
             const device = try s.bufferSize();
@@ -479,12 +499,20 @@ const Main = struct {
         if (m.window.wantsFrame()) if (try m.window.begin()) |fr| {
             var canvas = fr.canvas();
             const redraw = fr.redraw.items();
-            draw.replay(&canvas, &m.list, redraw, .{ .background = .hex(0x181b1d), .text = m.renderer.textRenderer() });
+            draw.replay(&canvas, &m.list, redraw, .{ .background = look_mod.background(glass), .text = m.renderer.textRenderer() });
             m.chrome.finish(&m.window, fr.pixels, fr.width, fr.height, fr.scale, redraw);
             try m.window.present(&fr);
+            if (!m.shown) {
+                m.shown = true;
+                if (m.trace) |from| std.debug.print("ghost-kitty: shown after {d:.1} ms, its program started at {d:.1}\n", .{ ms(sys.monoNs() - from), ms(t.born - from) });
+            }
         };
     }
 };
+
+fn ms(ns: u64) f64 {
+    return @as(f64, @floatFromInt(ns)) / 1e6;
+}
 
 fn modsOf(m: input.Mods) vt.input.KeyMods {
     return .{ .shift = m.shift, .ctrl = m.ctrl, .alt = m.alt, .super = m.super, .caps_lock = m.caps_lock, .num_lock = m.num_lock };
@@ -531,6 +559,7 @@ fn keyOf(k: input.Key) vt.input.Key {
 const usage = "Usage: ghost-kitty [-e PROGRAM ARG...]\nA terminal. This is an experiment.\n";
 
 pub fn main(init: std.process.Init) !void {
+    const began = sys.monoNs();
     const gpa = std.heap.c_allocator;
     const env: sys.Environ = .of(init.minimal.environ);
     const args = try init.minimal.args.toSlice(init.arena.allocator());
@@ -543,6 +572,15 @@ pub fn main(init: std.process.Init) !void {
         const shell = env.get("SHELL") orelse "";
         argv[0] = if (shell.len == 0) "/bin/sh" else (try init.arena.allocator().dupeSentinel(u8, shell, 0)).ptr;
     } else return sys.writeAll(2, usage);
+
+    // For the programs in it; what another terminal said of itself isn't true here.
+    _ = setenv("TERM", "xterm-256color", 1);
+    _ = setenv("COLORTERM", "truecolor", 1);
+    _ = setenv("TERM_PROGRAM", "ghost-kitty", 1);
+    for ([_][*:0]const u8{ "TERM_PROGRAM_VERSION", "GHOSTTY_RESOURCES_DIR", "KITTY_WINDOW_ID", "KONSOLE_VERSION" }) |old| _ = unsetenv(old);
+    // The shell before everything else: it takes longest, and gets ready while the fonts are found and the
+    // window is made. It hears of its true size long before it asks.
+    const first: *Tab = try .open(gpa, init.io, 1, argv, null, .{ .cols = 98, .rows = 25, .w = 9, .h = 20 }, look_mod.colors());
 
     var fonts: text.Fonts = .{};
     const loaded = try text.desktop.load(&fonts, env, &look_mod.roles, text.desktop.limit_ns);
@@ -558,13 +596,9 @@ pub fn main(init: std.process.Init) !void {
     var seat: input.Seat = undefined;
     try seat.init(&display.conn, &display.globals, .{ .keymap = .on_focus });
     defer seat.deinit();
-    // For the programs in it; what another terminal said of itself isn't true here.
-    _ = setenv("TERM", "xterm-256color", 1);
-    _ = setenv("COLORTERM", "truecolor", 1);
-    _ = setenv("TERM_PROGRAM", "ghost-kitty", 1);
-    for ([_][*:0]const u8{ "TERM_PROGRAM_VERSION", "GHOSTTY_RESOURCES_DIR", "KITTY_WINDOW_ID", "KONSOLE_VERSION" }) |old| _ = unsetenv(old);
 
     var m: Main = .{
+        .trace = if (env.get("GHOST_KITTY_TRACE") != null) began else null,
         .gpa = gpa,
         .io = init.io,
         .argv = argv,
@@ -587,7 +621,9 @@ pub fn main(init: std.process.Init) !void {
     }
     const start: [2]u32 = .{ 900, 560 };
     m.grid = m.look.grid(start);
-    try m.open();
+    first.resize(m.grid);
+    try m.tabs.append(gpa, first);
+    m.next_id = 2;
     try m.window.init(&display, .{ .title = "ghost-kitty", .app_id = "ghost-kitty", .size = start, .min_size = .{ 320, 160 }, .decorations = .client, .surface = .{ .format = .argb8888 } });
     defer m.window.deinit();
     var loop: surface.Loop = .init(&display.conn);

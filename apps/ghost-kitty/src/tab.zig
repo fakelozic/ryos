@@ -19,6 +19,14 @@ const most_kept = 10_000_000;
 /// The most taken from one program before the window is looked after again.
 const most_at_once = 1 << 20;
 
+/// A prompt is whole once its shell reads keys itself and has said nothing for so long. zsh, bash and fish do
+/// (all programs that edit what is typed), and that moment is exact: no guess at how long a shell takes.
+const pause_ns = 3 * std.time.ns_per_ms;
+/// Others never say so: they had their say after this.
+const long_pause_ns = 60 * std.time.ns_per_ms;
+/// And nobody waits longer than this for a slow one.
+const patience_ns = 300 * std.time.ns_per_ms;
+
 /// A window's size in letters, and one letter's in pixels.
 pub const Grid = struct { cols: u16, rows: u16, w: u16, h: u16 };
 
@@ -37,6 +45,12 @@ pub const Tab = struct {
     slot: ?usize = null,
     /// Where the slot waits for room to write too.
     writing: bool = false,
+    /// When it was started, and when it last printed something.
+    born: u64,
+    said: u64 = 0,
+    /// What it prints at its start is there. Until then nothing of it is shown: a prompt that fills in
+    /// while one looks is unrest.
+    settled: bool = false,
     /// It is to be closed.
     closing: bool = false,
 
@@ -56,7 +70,7 @@ pub const Tab = struct {
         }
         _ = linux.fcntl(fd, linux.F.SETFD, linux.FD_CLOEXEC);
         try sys.setNonblocking(fd, true);
-        tab.* = .{ .id = id, .gpa = gpa, .fd = fd, .pid = pid, .name = std.fs.path.basename(std.mem.span(argv[0].?)), .t = t, .stream = undefined };
+        tab.* = .{ .id = id, .gpa = gpa, .fd = fd, .pid = pid, .name = std.fs.path.basename(std.mem.span(argv[0].?)), .t = t, .stream = undefined, .born = sys.monoNs() };
         tab.stream = tab.t.vtStream();
         tab.stream.handler.effects.write_pty = answer;
         return tab;
@@ -95,8 +109,26 @@ pub const Tab = struct {
             if (n == 0) return false;
             tab.stream.nextSlice(buf[0..n]);
             all += n;
+            tab.said = sys.monoNs();
         }
         return true;
+    }
+
+    /// Null once what it prints at its start is there; else when to ask again.
+    pub fn settle(tab: *Tab, now: u64) ?u64 {
+        if (tab.settled) return null;
+        const end = tab.born + patience_ns;
+        const at = if (tab.said == 0) end else @min(end, tab.said + @as(u64, if (tab.reads()) pause_ns else long_pause_ns));
+        if (now < at) return at;
+        tab.settled = true;
+        return null;
+    }
+
+    /// Whether the program takes each key by itself instead of whole lines.
+    fn reads(tab: *const Tab) bool {
+        var mode: linux.termios = undefined;
+        _ = sys.check(linux.tcgetattr(tab.fd, &mode)) catch return false;
+        return !mode.lflag.ICANON;
     }
 
     fn answer(h: *vt.TerminalStream.Handler, bytes: []const u8) void {

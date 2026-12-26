@@ -17,7 +17,11 @@ const WindowButtons = zui.ui.WindowButtons;
 pub const WindowButton = window_buttons.Button;
 
 // Folio's Glow colours.
-const strip: Color = .hex(0x1d2123);
+/// Over the background: just enough to tell the bar from the letters.
+const strip: Color = Color.white.withAlpha(0.016);
+/// With the desktop blurred behind it the window is a little see-through. Even over a white one every
+/// colour below keeps a contrast of 4.5 (but the grey, which hasn't got it without glass either).
+const solid = 0.85;
 const ink: Color = .hex(0xdfe3e5);
 const muted: Color = .hex(0xb5bcc1);
 const faint: Color = .hex(0x858d93);
@@ -38,7 +42,7 @@ pub const roles = [_]text.desktop.Role{ .{ .kind = .mono }, .{ .kind = .mono, .w
 /// The sixteen colours programs name, calm enough to stand beside the others.
 const named = [16]u24{
     0x343b3f, 0xff8888, 0x62d5ac, 0xe8c07a, 0x8f9fff, 0xd99be6, 0x74c7d9, 0xcdd2d5,
-    0x6f787e, 0xffa8a8, 0x8be5c5, 0xf3d6a0, 0xb0bbff, 0xe8bdf1, 0xa2dcea, 0xf3f5f6,
+    0x8a9298, 0xffa8a8, 0x8be5c5, 0xf3d6a0, 0xb0bbff, 0xe8bdf1, 0xa2dcea, 0xf3f5f6,
 };
 
 fn rgb(c: u24) vt.color.RGB {
@@ -46,6 +50,11 @@ fn rgb(c: u24) vt.color.RGB {
 }
 fn color(c: vt.color.RGB) Color {
     return .hex(@as(u24, c.r) << 16 | @as(u24, c.g) << 8 | c.b);
+}
+
+/// What lies behind everything.
+pub fn background(glass: bool) Color {
+    return glow.bg.withAlpha(if (glass) solid else 1);
 }
 
 pub fn colors() vt.Terminal.Colors {
@@ -78,6 +87,7 @@ pub const Look = struct {
     /// One letter's size, whole pixels.
     w: f32,
     h: f32,
+    menu_w: f32,
     size: [2]f32 = .{ 0, 0 },
     tabs: usize = 0,
     /// Each tab's right edge.
@@ -91,8 +101,14 @@ pub const Look = struct {
     const plus_w = 1.26 * small + 16;
 
     pub fn init(fonts: *const text.Fonts) Look {
+        var words = [_]f32{ 0, 0 };
+        for (menu_rows) |row| for (&words, row) |*most, word| {
+            most.* = @max(most.*, @ceil(text.measure(fonts, .{ .face = @backingInt(Face.sans), .size = small }, word)));
+        };
         return .{
             .fonts = fonts,
+            // As wide as its words.
+            .menu_w = words[0] + 22 + words[1] + 2 * 10 + 2 * 5,
             .w = @ceil(text.measure(fonts, .{ .size = letters }, "M")),
             // Without a gap, so that lines drawn with letters meet.
             .h = @ceil(fonts.get(0).lineHeight(letters)),
@@ -116,7 +132,7 @@ pub const Look = struct {
     }
 
     pub fn menuBox(l: *const Look, at: [2]f32) Rect {
-        const w = 220;
+        const w = l.menu_w;
         const h = 2 * menu_row + 10;
         return .{ .x = @max(@min(@round(at[0]), l.size[0] - w - 6), 0), .y = @max(@min(@round(at[1]), l.size[1] - h - 6), 0), .w = w, .h = h };
     }
@@ -199,22 +215,22 @@ pub const Look = struct {
         try svg(list, "M12 5v14M5 12h14", r.x + 8, r, 1.26 * small, if (s.over == .plus) glow.hot else muted);
     }
 
+    const menu_rows = [_][2][]const u8{ .{ "Copy", "Ctrl Shift C" }, .{ "Paste", "Ctrl Shift V" } };
+
     fn paintMenu(l: *const Look, list: *draw.List, at: [2]f32, over: Hit, can_copy: bool) !void {
         const box = l.menuBox(at);
         try list.element(key(.menu, 0));
         try list.box(box, .{ .radius = 11, .exponent = curve, .fill = glow.pop, .border = .{ .width = 1, .color = .hex(0x3a4044) } }, .{ .dy = 8, .blur = 24, .color = Color.black.withAlpha(0.4) });
-        const rows = [_]struct { []const u8, []const u8, bool, bool }{
-            .{ "Copy", "Ctrl Shift C", can_copy, over == .copy },
-            .{ "Paste", "Ctrl Shift V", true, over == .paste },
-        };
-        for (rows, 0..) |row, i| {
+        const can = [_]bool{ can_copy, true };
+        const under = [_]bool{ over == .copy, over == .paste };
+        for (menu_rows, can, under, 0..) |row, able, here, i| {
             const r: Rect = .{ .x = box.x + 5, .y = box.y + 5 + menu_row * @as(f32, @floatFromInt(i)), .w = box.w - 10, .h = menu_row };
-            const on = row[2] and row[3];
+            const on = able and here;
             try list.element(key(.menu, i + 1));
             if (on) try curved(list, r, 5, picked);
-            _ = try l.put(list, r.x + 11, r, if (!row[2]) faint.fade(0.7) else if (on) glow.hot else ink, row[0], null);
+            _ = try l.put(list, r.x + 10, r, if (!able) faint.fade(0.7) else if (on) glow.hot else ink, row[0], null);
             const w = text.measure(l.fonts, .{ .face = @backingInt(Face.sans), .size = small }, row[1]);
-            _ = try l.put(list, r.right() - 11 - w, r, faint, row[1], null);
+            _ = try l.put(list, r.right() - 10 - w, r, faint, row[1], null);
         }
     }
 
@@ -228,6 +244,7 @@ pub const Look = struct {
     // ── The letters ──
 
     fn paintLetters(l: *const Look, list: *draw.List, tab: *Tab, active: bool) !void {
+        if (!tab.settled) return;
         const s = &tab.state;
         const left = pad;
         const back = color(s.colors.background);

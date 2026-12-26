@@ -9,6 +9,10 @@ done at all with what we have. For every day, use [Ghostty](https://ghostty.org)
 
 ## What it does
 
+- The window comes with its prompt already in it. The shell is started before anything else, and the
+  window waits for the moment it begins to read keys (at most 0.3 s).
+- Where the desktop can blur, what is behind shines through a little. Every colour but the grey stays
+  readable even over a white window. Elsewhere it is solid.
 - Tabs: `+` or Ctrl+Shift+T opens one in the folder of the tab in front, × or a middle click or
   Ctrl+Shift+W closes it, Ctrl+Tab goes to the next.
 - Selecting with the mouse: a drag, two clicks for a word, three for a line.
