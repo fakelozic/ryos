@@ -31,11 +31,13 @@ fn chosen(gpa: std.mem.Allocator, env: sys.Environ) !?u32 {
 fn inFile(a: std.mem.Allocator, text: []const u8) !?u32 {
     // Only this one entry of a file that is another program's.
     const File = struct { sounds: struct { loud: struct { alarm: ?u32 = null } = .{} } = .{} };
+    const source = try a.dupeSentinel(u8, text, 0);
+    if (!zui.os.zon.readable(source)) return error.Broken;
     var diagnostics: std.zon.parse.Diagnostics = undefined;
     const file = try std.zon.parse.fromSlice(File, .{
         .gpa = a,
         .arena = a,
-        .source = try a.dupeSentinel(u8, text, 0),
+        .source = source,
         .diagnostics = &diagnostics,
         .ignore_unknown_fields = true,
     });

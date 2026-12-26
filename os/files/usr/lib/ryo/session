@@ -1,12 +1,62 @@
 #!/bin/sh
 # Ryokenstein, for whoever just logged in on this text screen. It ends when they log out.
-[ -r /etc/profile ] && . /etc/profile
-[ -r "$HOME/.profile" ] && . "$HOME/.profile"
+#
+# If it crashes right after its start it is started again, and if it does so twice, without what it keeps of this
+# person: their settings and where their windows were. Otherwise something wrong in there would keep them out for good.
+# Those files are put aside, not deleted, and "session tell" says so on the desktop.
+if [ "$1" != tell ]; then
+	[ -r /etc/profile ] && . /etc/profile
+	[ -r "$HOME/.profile" ] && . "$HOME/.profile"
+fi
+state=${XDG_STATE_HOME:-$HOME/.local/state}/ryo
+config=${XDG_CONFIG_HOME:-$HOME/.config}/ryo
+told=$state/fresh-settings
+right_after=30
+
+if [ "$1" = tell ]; then
+	[ -e "$told" ] || exit 0
+	for _ in $(seq 30); do
+		if gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \
+			--method org.freedesktop.Notifications.Notify RyOS 0 ryo-settings "RyOS started with fresh settings" \
+			"It crashed twice with yours. They are kept in .config/ryo as settings.broken.zon." '[]' '{}' 0 >/dev/null 2>&1; then
+			rm -f "$told"
+			exit 0
+		fi
+		sleep 1
+	done
+	exit 1
+fi
+
+# Seconds since the computer started: a clock that is set in between doesn't matter.
+now() {
+	read -r up _ </proc/uptime
+	echo "${up%.*}"
+}
+aside() {
+	[ ! -e "$1.zon" ] || mv -f --backup=numbered "$1.zon" "$1.broken.zon"
+}
+
 export XDG_CURRENT_DESKTOP=Ryokenstein XDG_SESSION_DESKTOP=ryokenstein XDG_SESSION_TYPE=wayland
-# What it and the apps say goes into the journal (journalctl -t ryokenstein), not onto the text screen behind it.
-/usr/bin/systemd-cat --identifier=ryokenstein /usr/bin/ryo-cage --screen --parts /usr/lib/ryo/parts/ryo-start --panel /usr/lib/ryo/panel --lock /usr/bin/ryo-lock
-code=$?
-# What was started for this session ends with it.
-systemctl --user stop ryo-session.target
-systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE
+for try in 1 2 3; do
+	began=$(now)
+	# What it and the apps say goes into the journal (journalctl -t ryokenstein), not onto the text screen behind it.
+	/usr/bin/systemd-cat --identifier=ryokenstein /usr/bin/ryo-cage --screen --parts /usr/lib/ryo/parts/ryo-start --panel /usr/lib/ryo/panel --lock /usr/bin/ryo-lock
+	code=$?
+	# What was started for this session ends with it.
+	systemctl --user stop ryo-session.target
+	systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE
+	# Ended by a mistake of its own, not by somebody else: ILL, TRAP, ABRT, BUS, FPE, SEGV.
+	case $code in
+	132 | 133 | 134 | 135 | 136 | 139) ;;
+	*) break ;;
+	esac
+	[ $(($(now) - began)) -lt $right_after ] || break
+	if [ "$try" = 2 ]; then
+		echo "RyOS crashed twice right after its start, and starts with fresh settings" | systemd-cat --identifier=ryokenstein --priority=err
+		aside "$config/settings"
+		aside "$state/places"
+		mkdir -p "$state"
+		: >"$told"
+	fi
+done
 exit $code

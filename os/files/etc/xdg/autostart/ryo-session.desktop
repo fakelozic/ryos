@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=RyOS says when it started with fresh settings
+Exec=/usr/lib/ryo/session tell
+OnlyShowIn=Ryokenstein;
+NoDisplay=true
