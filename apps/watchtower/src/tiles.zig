@@ -24,8 +24,8 @@ const style = look.style;
 const nan = std.math.nan(f32);
 
 pub const gap = 10;
-pub const no_card = "There is no graphics card here that Watchtower can read.";
-pub const no_disk = "There is no disk here that Watchtower can read.";
+pub const no_card = "There is no graphics card here that can be read.";
+pub const no_disk = "There is no disk here that can be read.";
 const radius = 10;
 const seconds = app_mod.minute;
 

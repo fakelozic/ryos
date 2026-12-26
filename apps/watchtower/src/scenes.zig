@@ -2450,7 +2450,7 @@ test "inspect gives another priority, but only what Linux would allow" {
     try testing.expectEqual(@as(?i8, 10), r.app.learnt().?.nice);
     try testing.expectEqualStrings("Films has priority 10 now", r.app.note);
     r.app.changed(r.app.change.?, .{ .refused = 1 });
-    try testing.expectEqualStrings("Linux didn’t let Watchtower change Films.", r.app.note);
+    try testing.expectEqualStrings("Linux didn’t let System Monitor change Films.", r.app.note);
     // With admin rights all of them.
     r.p.teller.lowest = -20;
     try r.p.second();
@@ -2674,7 +2674,7 @@ test "services: a no from Linux, one that fails, one that takes long, and one th
     const app = &r.app;
     services.served(app, .refused, r.h.now);
     try testing.expect(app.services.doing == null);
-    try testing.expectEqualStrings("Linux didn’t let Watchtower stop printing.", app.note);
+    try testing.expectEqualStrings("Linux didn’t let System Monitor stop printing.", app.note);
     const sound = units.Order.of(&.{ .name = "sound", .state = .running, .mine = true }, false).?;
     services.begin(app, sound);
     services.served(app, .failed, r.h.now);

@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const Warm = @import("look.zig").Warm;
+const Pal = @import("look.zig").Pal;
 
 /// The most steps across.
 pub const most = 128;
@@ -37,8 +38,14 @@ pub const Picture = struct {
 
 const Ink = struct { paper: [3]f32, blue: [3]f32, deep: [3]f32, dark: f32, low: f32 };
 
-const light_ink: Ink = .{ .paper = .{ 241, 243, 248 }, .blue = .{ 38, 57, 215 }, .deep = .{ 13, 15, 62 }, .dark = 0.9, .low = 0.56 };
-const dark_ink: Ink = .{ .paper = .{ 16, 17, 22 }, .blue = .{ 56, 75, 255 }, .deep = .{ 18, 13, 70 }, .dark = 0.64, .low = 0.22 };
+/// What it lies on: the window itself.
+fn windowPaper(light: bool) [3]f32 {
+    const c = Pal.of(light, .orange).bg;
+    return .{ @round(c.r * 255), @round(c.g * 255), @round(c.b * 255) };
+}
+
+const light_ink: Ink = .{ .paper = windowPaper(true), .blue = .{ 38, 57, 215 }, .deep = .{ 13, 15, 62 }, .dark = 0.9, .low = 0.56 };
+const dark_ink: Ink = .{ .paper = windowPaper(false), .blue = .{ 56, 75, 255 }, .deep = .{ 18, 13, 70 }, .dark = 0.64, .low = 0.22 };
 
 fn warmInk(pic: *const Picture) [3]f32 {
     return switch (pic.warm) {
@@ -395,7 +402,7 @@ test "every size and every number of steps paints, and the paper is kept where n
     for ([_][3]u32{ .{ 980, 280, 60 }, .{ 641, 262, 100 }, .{ 1520, 524, 120 }, .{ 57, 90, 2 }, .{ 200, 150, 1 } }, 0..) |s, i| {
         const pic: Picture = .{ .width = s[0], .height = s[1], .scale = if (i == 2) 2 else 1, .light = i % 2 == 0, .side = 18, .steps = s[2], .all = @splat(1), .one = @splat(0.4), .until = if (i == 1) 0.4 else null };
         try p.paint(&pic);
-        const paper: u32 = if (pic.light) 0xfff1f3f8 else 0xff101116;
+        const paper: u32 = pack3(windowPaper(pic.light));
         for (p.pixels) |v| try testing.expectEqual(@as(u32, 0xff), v >> 24);
         try testing.expectEqual(paper, p.pixels[0]);
         try testing.expectEqual(paper, p.pixels[p.pixels.len - 1]);
@@ -421,7 +428,7 @@ test "a timer runs out: the kept colours give what painting it anew gives, and p
         try anew.paint(&pic);
         try testing.expectEqualSlices(u32, anew.pixels, kept.pixels);
         const x: usize = @trunc(37.5 + 536 * (u + 0.1));
-        if (u < 0.9) for (0..200) |y| for (kept.pixels[y * 611 ..][x..611]) |v| try testing.expectEqual(0xff101116, v);
+        if (u < 0.9) for (0..200) |y| for (kept.pixels[y * 611 ..][x..611]) |v| try testing.expectEqual(pack3(windowPaper(false)), v);
     }
 }
 

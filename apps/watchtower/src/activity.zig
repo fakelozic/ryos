@@ -237,7 +237,7 @@ fn picture(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, r: Rec
             look.element(ui, "unknown");
             // What is known now can be read, only not then.
             const then = !std.math.isNan(m.total(app.metric, m.now));
-            _ = put(ui, style(.text, 13), if (then) "This wasn’t recorded then" else if (app.metric == .gpu) "Watchtower can’t read a graphics card on this PC" else "This can’t be read on this PC", r.w / 2, r.y + r.h / 2 + 24, .middle, r.w - 2 * edge, pal.sub);
+            _ = put(ui, style(.text, 13), if (then) "This wasn’t recorded then" else if (app.metric == .gpu) "There is no graphics card here that can be read" else "This can’t be read on this PC", r.w / 2, r.y + r.h / 2 + 24, .middle, r.w - 2 * edge, pal.sub);
         }
         return null;
     }

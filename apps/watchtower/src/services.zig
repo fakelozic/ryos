@@ -231,7 +231,7 @@ pub fn served(app: *App, came: units.Outcome, now: u64) void {
             app.again_asked = true;
             return;
         } else app.say(4, "{s} was told to {s}", .{ o.name(), if (o.start) "start" else "stop" }),
-        .refused => app.say(6, "Linux didn’t let Watchtower {s} {s}.", .{ if (o.start) "start" else "stop", o.name() }),
+        .refused => app.say(6, "Linux didn’t let System Monitor {s} {s}.", .{ if (o.start) "start" else "stop", o.name() }),
         .failed => app.say(6, "{s} couldn’t be {s}.", .{ o.name(), if (o.start) "started" else "stopped" }),
     }
     l.doing = null;

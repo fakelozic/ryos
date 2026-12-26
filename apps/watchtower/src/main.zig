@@ -231,7 +231,7 @@ const Main = struct {
         }
         if (!told) {
             m.app.ending = null;
-            m.app.say(6, "Linux didn’t let Watchtower close {s}.", .{item.name});
+            m.app.say(6, "Linux didn’t let System Monitor close {s}.", .{item.name});
         }
         m.ui.refresh();
     }
@@ -504,7 +504,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     defer m.dark.deinit();
     app.dark = m.dark.dark;
     try m.window.init(&display, .{
-        .title = "Watchtower",
+        .title = "System Monitor",
         .app_id = "watchtower",
         .size = view.start_size,
         .min_size = view.min_size,

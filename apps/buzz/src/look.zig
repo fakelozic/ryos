@@ -62,19 +62,19 @@ pub const Palette = struct {
 /// The Glow look's, as in Tally and Watchtower. Grey words are a step clearer than there in the dark: here
 /// they are most of what is read.
 pub const dark: Palette = palette(&glow.dark, .{
-    .rail = .hex(0x14151b),
-    .secondary = .hex(0xb1b5c6),
-    .faint = .hex(0xa1a5b6),
+    .rail = .hex(0x1d2123),
+    .secondary = .hex(0xb5bcc1),
+    .faint = .hex(0xaab1b6),
     .button = alpha(0xffffff, 0x18),
     .shadow = alpha(0x050508, 0x52),
 });
 
 pub const light: Palette = palette(&glow.light, .{
-    .rail = .hex(0xe9ecf3),
-    .secondary = .hex(0x555b6c),
-    .faint = .hex(0x5d6476),
-    .button = alpha(0x101632, 0x16),
-    .shadow = alpha(0x101632, 0x24),
+    .rail = .hex(0xe9eced),
+    .secondary = .hex(0x535a60),
+    .faint = .hex(0x5b6369),
+    .button = alpha(0x14181a, 0x16),
+    .shadow = alpha(0x14181a, 0x24),
 });
 
 fn palette(c: *const glow.Colors, own: struct { rail: Color, secondary: Color, faint: Color, button: Color, shadow: Color }) Palette {

@@ -357,7 +357,7 @@ fn unlock(ui: *Ui, app: *App, pal: *const Pal, r: Rect) void {
         _ = put(ui, st, w, x + 15, y, .left, r.w - 59, pal.txt);
         y += 23;
     }
-    _ = look.wrapped(ui, st, "Watchtower can then only read, and only until you close it.", x, y + 8, r.w - 44, 19, 2, pal.sub);
+    _ = look.wrapped(ui, st, "System Monitor can then only read, and only until you close it.", x, y + 8, r.w - 44, 19, 2, pal.sub);
     answer(ui, app, pal, r, "Enter password", pal.txt);
 }
 

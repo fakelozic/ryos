@@ -34,7 +34,7 @@ HOME_URL=https://github.com/fakelozic/ryos
 ANSI_COLOR="38;2;255;128;69"
 P
 cp -r "$here/files/." "$out/desktop"
-for f in ryo-cage ryo-panel ryo-settings ryo-lock ryo-password ryo-passwd ryo-greet ryo-cast ryo-ask ryo-part; do install -m755 "$root/out/real/$f" "$out/desktop/usr/bin"; done
+for f in ryo-cage ryo-panel ryo-settings ryo-lock ryo-board ryo-password ryo-passwd ryo-greet ryo-cast ryo-ask ryo-part; do install -m755 "$root/out/real/$f" "$out/desktop/usr/bin"; done
 install -Dm755 -t "$out/desktop/usr/lib/ryo/parts" "$root"/out/real/parts/ryo-*
 cp "$root/out/real/ryo-settings.desktop" "$out/desktop/usr/share/applications"
 # The desktop's own signs, and Flick, its pointer.

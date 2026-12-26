@@ -578,7 +578,7 @@ const Body = struct {
         if (free) kept(b, refused);
         if (!holdable) {
             b.y += 12;
-            _ = put(b.ui, style(.text, 13), "Watchtower can’t suspend itself.", b.right, b.y + 9, .right, null, pal.sub);
+            _ = put(b.ui, style(.text, 13), "System Monitor can’t suspend itself.", b.right, b.y + 9, .right, null, pal.sub);
             b.y += 18;
         }
     }

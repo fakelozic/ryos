@@ -8,6 +8,7 @@
 const std = @import("std");
 const Color = @import("zui").draw.Color;
 const Warm = @import("look.zig").Warm;
+const Pal = @import("look.zig").Pal;
 
 /// The most steps across.
 pub const most = 128;
@@ -51,8 +52,14 @@ pub const Picture = struct {
 
 const Ink = struct { paper: [3]f32, blue: [3]f32, deep: [3]f32, dark: f32, low: f32 };
 
-const light_ink: Ink = .{ .paper = .{ 241, 243, 248 }, .blue = .{ 38, 57, 215 }, .deep = .{ 13, 15, 62 }, .dark = 0.9, .low = 0.56 };
-const dark_ink: Ink = .{ .paper = .{ 16, 17, 22 }, .blue = .{ 56, 75, 255 }, .deep = .{ 18, 13, 70 }, .dark = 0.64, .low = 0.22 };
+/// What it lies on: the window itself.
+fn windowPaper(light: bool) [3]f32 {
+    const c = Pal.of(light, .orange).bg;
+    return .{ @round(c.r * 255), @round(c.g * 255), @round(c.b * 255) };
+}
+
+const light_ink: Ink = .{ .paper = windowPaper(true), .blue = .{ 38, 57, 215 }, .deep = .{ 13, 15, 62 }, .dark = 0.9, .low = 0.56 };
+const dark_ink: Ink = .{ .paper = windowPaper(false), .blue = .{ 56, 75, 255 }, .deep = .{ 18, 13, 70 }, .dark = 0.64, .low = 0.22 };
 
 fn inkOf(pic: *const Picture) Ink {
     var ink = if (pic.light) light_ink else dark_ink;
@@ -484,7 +491,7 @@ test "every size and every number of steps paints, and the paper is kept where n
     for ([_][3]u32{ .{ 980, 280, 60 }, .{ 641, 262, 100 }, .{ 1520, 524, 120 }, .{ 57, 90, 2 }, .{ 200, 150, 1 } }, 0..) |s, i| {
         const pic: Picture = .{ .width = s[0], .height = s[1], .scale = if (i == 2) 2 else 1, .light = i % 2 == 0, .side = 18, .steps = s[2], .all = @splat(1), .one = @splat(0.4), .shift = 5, .blank = s[2] / 3 };
         try p.paint(&pic);
-        const paper: u32 = if (pic.light) 0xfff1f3f8 else 0xff101116;
+        const paper: u32 = pack3(windowPaper(pic.light));
         for (p.pixels) |v| try testing.expectEqual(@as(u32, 0xff), v >> 24);
         try testing.expectEqual(paper, p.pixels[0]);
         try testing.expectEqual(paper, p.pixels[p.pixels.len - 1]);
@@ -526,7 +533,7 @@ test "where nothing is known there is paper, and a little away from there all is
     for (pic.all[25..35]) |*v| v.* = std.math.nan(f32);
     for (pic.all[57..60]) |*v| v.* = std.math.nan(f32);
     try with.paint(&pic);
-    const paper: u32 = 0xff101116;
+    const paper = pack3(windowPaper(false));
     const w = pic.width;
     // A step is ten wide, and the first one begins at 38.
     for (0..pic.height) |y| for (0..w) |x| {
@@ -549,7 +556,7 @@ test "a small one on another paper, and one that hangs is the same turned over" 
     defer up.deinit();
     var down: Painter = .{ .gpa = testing.allocator };
     defer down.deinit();
-    const flat: Color = .hex(0x1a1c24);
+    const flat: Color = .hex(0x202427);
     var pic: Picture = .{ .width = 301, .height = 74, .scale = 1.25, .light = false, .side = 3, .base = 8, .top = 6, .fine = 0.45, .paper = flat, .all = @splat(0.3) };
     try up.paint(&pic);
     var lit: usize = 0;

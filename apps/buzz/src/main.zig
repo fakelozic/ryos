@@ -515,7 +515,7 @@ pub const Main = struct {
         return switch (kind) {
             .files => .uris,
             .uris => .text,
-            .text, .kde_cut, .transfer => null,
+            .text, .kde_cut, .transfer, .png, .jpeg => null,
         };
     }
 
@@ -555,8 +555,8 @@ pub const Main = struct {
                 if (try m.land(.uris, p.uris.?.got.items, std.mem.startsWith(u8, got, "1"))) return m.endPaste();
                 p.kind = .uris;
             },
-            // Only apps in a sandbox need it.
-            .transfer => unreachable,
+            // Only apps in a sandbox need the first; Files never asks for pictures.
+            .transfer, .png, .jpeg => unreachable,
         }
         r.deinit();
         p.reading = null;

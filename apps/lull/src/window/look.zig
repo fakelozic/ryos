@@ -30,8 +30,8 @@ pub const Palette = struct {
     paused: Colour,
 };
 
-pub const dark: Palette = of(&glow.dark, .{ .quiet = .hex(0xb1b5c6), .lit = .hex(0xffffff), .paused = .hex(0xc9cbd7) });
-pub const light: Palette = of(&glow.light, .{ .quiet = .hex(0x5d6476), .lit = .hex(0x000000), .paused = .hex(0x5d6476) });
+pub const dark: Palette = of(&glow.dark, .{ .quiet = .hex(0xb5bcc1), .lit = .hex(0xffffff), .paused = .hex(0xcdd2d5) });
+pub const light: Palette = of(&glow.light, .{ .quiet = .hex(0x5b6369), .lit = .hex(0x000000), .paused = .hex(0x5b6369) });
 
 fn of(c: *const glow.Colors, own: struct { quiet: Colour, lit: Colour, paused: Colour }) Palette {
     const pop: Colour = .of(c.pop);

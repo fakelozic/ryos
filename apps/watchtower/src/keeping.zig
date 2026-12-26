@@ -77,7 +77,7 @@ pub const Switch = struct {
             if (s.is) |i| if (!i.running and i.at_login) return .{ "It was stopped. It starts again when you log in.", false };
             if (s.is) |i| if (i.running and !i.at_login) return .{ "It runs now, but won’t start again when you log in.", false };
         }
-        return .{ "The graphs are already filled when you open Watchtower. Keeps the last hour in memory, never on the disk.", false };
+        return .{ "The graphs are already filled when you open it. Keeps the last hour in memory, never on the disk.", false };
     }
     /// What is to be done now, if anything. `open`: the menu shows it.
     pub fn next(s: *Switch, open: bool, now: u64) ?Job {

@@ -1134,7 +1134,7 @@ pub const App = struct {
     pub fn changed(app: *App, c: Change, done: stop.Done) void {
         const i = app.model.byId(c.id) orelse return;
         if (done.did == 0) {
-            if (done.refused > 0) app.say(6, "Linux didn’t let Watchtower change {s}.", .{i.name});
+            if (done.refused > 0) app.say(6, "Linux didn’t let System Monitor change {s}.", .{i.name});
             return;
         }
         switch (c.what) {
@@ -1215,7 +1215,7 @@ pub const App = struct {
         const was = app.rights;
         app.rights = to;
         switch (to) {
-            .on => app.say(4, "Unlocked until you close Watchtower", .{}),
+            .on => app.say(4, "Unlocked until you close System Monitor", .{}),
             .refused => app.say(5, "Still locked: no password was given", .{}),
             .missing => app.say(6, "This PC has no way to ask for your password (pkexec)", .{}),
             .off => if (was == .on) app.say(5, "Locked again: the helper has stopped", .{}),

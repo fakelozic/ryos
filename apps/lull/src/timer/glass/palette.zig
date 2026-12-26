@@ -31,18 +31,18 @@ pub const Palette = struct {
     accent: Colour,
 };
 
-const ink: u24 = 0x101116;
-const pale: u24 = 0xf4f5fb;
+const ink: u24 = 0x181b1d;
+const pale: u24 = 0xf3f5f6;
 
 /// The colours for a state: the window's (window/look.zig), a focus orange and a break blue. Without
 /// blur the body is nearly solid, so the time still reads.
 pub fn palette(look: Look, phase: Phase, paused: bool, frosted: bool) Palette {
     const smoked = look == .smoked;
     const accent: u24 = if (paused)
-        (if (smoked) 0xc9cbd7 else 0x5d6476)
+        (if (smoked) 0xcdd2d5 else 0x5b6369)
     else switch (phase) {
         .focus => if (smoked) 0xff8045 else 0xd0440f,
-        .rest => if (smoked) 0x8697ff else 0x364ddc,
+        .rest => if (smoked) 0x8f9fff else 0x364ddc,
     };
     return if (smoked) .{
         .body = .init(ink, if (frosted) 0.50 else 0.88),
@@ -52,8 +52,8 @@ pub fn palette(look: Look, phase: Phase, paused: bool, frosted: bool) Palette {
         .border_width = 1.0,
         .accent = .init(accent, 1.0),
     } else .{
-        .body = .init(0xf1f3f8, if (frosted) 0.45 else 0.88),
-        .text = .init(0x151720, 1.0),
+        .body = .init(0xf2f4f5, if (frosted) 0.45 else 0.88),
+        .text = .init(0x1a1e20, 1.0),
         .outline = null,
         .border = .init(0xffffff, 0.24),
         .border_width = 1.0,
