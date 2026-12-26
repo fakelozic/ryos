@@ -15,7 +15,9 @@ apps=$here/out/apps/bin
 new='[yz]mm|\s(v[a-z0-9]+|gf2p8[a-z]+|shlx|shrx|sarx|rorx|andn|bzhi|pdep|pext|mulx|movbe|lzcnt|sha256[a-z0-9]+|aesenc)\s'
 for f in "$root"/out/real/ryo-* "$root"/out/real/parts/ryo-* "$apps"/*; do
   file -bL "$f" | grep -q ^ELF || continue
-  if objdump -d --no-show-raw-insn "$f" | grep -qE "$new"; then
+  # Ghostty's library reads pictures with wuffs, which asks the processor before it uses these: they may be there. Their
+  # names are only in a program that isn't stripped (apps.sh).
+  if objdump -d --no-show-raw-insn "$f" | awk '/^[0-9a-f]+ </ { asks = /<wuffs_[a-z0-9_]*_(x86_avx2|bmi2)>/ } !asks' | grep -qE "$new"; then
     echo "$f is only for processors like this one's: build it with ready.sh or apps.sh" >&2
     exit 1
   fi
@@ -62,6 +64,10 @@ for a in buzz folio glance lull noon scout tally watchtower; do
   sed "s|\"\?$HOME/.local/bin/\([a-z]*\)\"\?|\1|" "$share/applications/$a.desktop" >"$out/apps/usr/share/applications/$a.desktop"
   (cd "$share/icons" && cp --parents hicolor/scalable/apps/"$a".svg "$out/apps/usr/share/icons")
 done
+# The terminal: its entry and its icon as they lie beside it.
+install -sm755 "$apps/ghost-kitty" "$out/apps/usr/bin"
+install -Dm644 -t "$out/apps/usr/share/applications" "$here/../apps/ghost-kitty/packaging/ghost-kitty.desktop"
+install -Dm644 -t "$out/apps/usr/share/icons/hicolor/scalable/apps" "$here/../apps/ghost-kitty/packaging/ghost-kitty.svg"
 # Search asks a program of its own, beside it.
 install -m755 "$apps/scout-engine" "$out/apps/usr/bin"
 cp -r "$share/icons/Ember" "$out/icons/usr/share/icons"

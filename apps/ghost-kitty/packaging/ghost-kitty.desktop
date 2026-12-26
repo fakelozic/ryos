@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=ghost-kitty (experiment)
+Name=Ghost Kitty
 GenericName=Terminal
-Comment=The terminal RyOS is to get, a first try
+Comment=Run commands
 Exec=ghost-kitty
 Icon=ghost-kitty
 Terminal=false

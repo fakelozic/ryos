@@ -253,7 +253,7 @@ pub fn fromUri(a: std.mem.Allocator, s: []const u8) !?[:0]u8 {
 }
 
 /// Terminals, and how each is told to run something.
-const terminals = [_][2][]const u8{ .{ "xdg-terminal-exec", "" }, .{ "ghostty", "-e" }, .{ "foot", "" }, .{ "kitty", "" }, .{ "alacritty", "-e" }, .{ "konsole", "-e" }, .{ "gnome-terminal", "--" }, .{ "xterm", "-e" } };
+const terminals = [_][2][]const u8{ .{ "xdg-terminal-exec", "" }, .{ "ghost-kitty", "-e" }, .{ "ghostty", "-e" }, .{ "foot", "" }, .{ "kitty", "" }, .{ "alacritty", "-e" }, .{ "konsole", "-e" }, .{ "gnome-terminal", "--" }, .{ "xterm", "-e" } };
 
 /// Starts `argv`, in a terminal if it needs one, in the folder `in`. False: it can't be started.
 pub fn start(a: std.mem.Allocator, env: sys.Environ, argv: []const [:0]const u8, terminal: bool, in: ?[:0]const u8) bool {

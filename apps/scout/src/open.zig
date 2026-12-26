@@ -9,7 +9,7 @@ const spawn = zui.os.spawn;
 const linux = std.os.linux;
 
 /// Terminals, and how each is told to run something.
-const terminals = [_][2][]const u8{ .{ "xdg-terminal-exec", "" }, .{ "ghostty", "-e" }, .{ "foot", "" }, .{ "kitty", "" }, .{ "alacritty", "-e" }, .{ "konsole", "-e" }, .{ "gnome-terminal", "--" }, .{ "xterm", "-e" } };
+const terminals = [_][2][]const u8{ .{ "xdg-terminal-exec", "" }, .{ "ghost-kitty", "-e" }, .{ "ghostty", "-e" }, .{ "foot", "" }, .{ "kitty", "" }, .{ "alacritty", "-e" }, .{ "konsole", "-e" }, .{ "gnome-terminal", "--" }, .{ "xterm", "-e" } };
 
 /// `token` lets the new window come to the front.
 pub fn app(gpa: std.mem.Allocator, env: sys.Environ, desktop_file: []const u8, token: []const u8) bool {
