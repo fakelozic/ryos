@@ -1,0 +1,50 @@
+RyOS @VERSION@ - an early version to try
+
+RyOS is a Linux system of its own. It runs in a window on your PC, in a
+program called VirtualBox. Your Windows and your files stay as they are.
+
+
+THE EASY WAY
+
+1. Unpack this folder to a normal place, for example Documents\RyOS.
+2. Open PROMPT.txt and copy everything in it.
+3. Paste it into an assistant that can run commands on your PC, for example
+   Codex, and open it in this folder. It does the rest and asks you when it
+   needs you.
+
+
+BY HAND
+
+1. Install VirtualBox 7.2 or newer: https://www.virtualbox.org
+2. Double-click RyOS.ova, then "Finish". This takes a few minutes.
+3. Choose RyOS in the list, then "Start".
+
+
+LOGGING IN
+
+    User:      ryo
+    Password:  ryo
+
+Make the window as big as you want it BEFORE you log in. RyOS takes the size
+the window has at that moment. For full screen: Right Ctrl + F. The same keys
+bring you back to Windows.
+
+
+VirtualBox may show hints at the right side. Close them with the small x.
+
+
+FIRST THINGS TO TRY
+
+- The Windows key opens all apps. Windows key + Space opens Search.
+- Settings is the gear in the dock at the bottom.
+- To turn it off, use the power button at the top left. Once you are
+  logged in, closing the window works too: choose "Send the shutdown signal".
+
+
+GOOD TO KNOW
+
+- It is an early version. Don't keep anything in it that you can't lose.
+- In this window RyOS can't use your graphics card, so games and big videos
+  are slow. On a PC of its own it uses the card.
+- To get rid of it: right-click RyOS in VirtualBox, "Remove", "Delete all
+  files".

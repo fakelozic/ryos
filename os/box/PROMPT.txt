@@ -1,0 +1,93 @@
+Set up RyOS on my Windows PC, in a virtual machine. RyOS is an early Linux
+system that a friend of mine makes. I got this folder from them:
+
+    RyOS.ova            the finished virtual machine for VirtualBox
+    READ-ME-FIRST.txt   how I use it afterwards
+
+Nothing has to be installed inside RyOS. Your job is to install VirtualBox,
+import RyOS.ova, start it and check that it works.
+
+My PC: @PC@
+Check this yourself, don't rely on it.
+
+HOW TO WORK WITH ME
+- Do everything you can yourself, in PowerShell. If you can't run commands on
+  my PC, give me one step at a time and wait for my answer.
+- Use short, plain sentences. I don't know much about virtual machines.
+- Ask me before you restart the PC, or change a Windows security setting,
+  a Windows feature or the BIOS. Tell me what it does and how to undo it.
+- Never delete or change a virtual machine or a file that was there before.
+- Read an error before you try again. Don't repeat the same command and hope.
+
+1. CHECK THE PC
+- Find RyOS.ova. If it isn't in the current folder, ask me where it is.
+- Compare its SHA-256 (Get-FileHash). It must be:
+  @SHA256@
+  If it differs, the download is broken. Stop and tell me to get it again.
+- The drive for virtual machines needs 25 GB free.
+- Is virtualization on?
+    (Get-CimInstance Win32_ComputerSystem).HypervisorPresent
+    (Get-CimInstance Win32_Processor).VirtualizationFirmwareEnabled
+  If one of them is True, go on. If both are False, it is off in the BIOS,
+  which is common on Ryzen boards. Then:
+    - Read the board's name (Get-CimInstance Win32_BaseBoard) and tell me
+      exactly where "SVM Mode" is in its BIOS and how I get there.
+    - First check whether BitLocker is on for drive C. If it is, I need my
+      recovery key at hand before I change anything in the BIOS.
+    - I change it myself. Go on after the restart.
+
+2. INSTALL VIRTUALBOX
+- Look whether it is there: C:\Program Files\Oracle\VirtualBox\VBoxManage.exe
+  Version 7.2 or newer is fine. If it is older, ask me before you update it.
+- If it is missing:
+    winget install --id Oracle.VirtualBox -e --accept-package-agreements --accept-source-agreements
+  Windows asks me for permission. The internet can drop for a few seconds.
+  Without winget, get it from https://www.virtualbox.org only.
+- RyOS needs neither the Extension Pack nor the Guest Additions.
+
+3. IMPORT IT
+Below, VBoxManage is the full path from above, called with & in PowerShell.
+- VBoxManage list vms
+  If a machine called RyOS is there already, ask me what to do.
+- VBoxManage import RyOS.ova --vsys 0 --vmname RyOS
+  This takes a few minutes.
+- Give it more of the PC, but never more than half of the cores or a quarter
+  of the memory. With 8 cores and 32 GB:
+    VBoxManage modifyvm RyOS --cpus 4 --memory 8192 --audio-driver default
+- Leave everything else as it is. It needs EFI, the VMSVGA graphics controller
+  with 3D acceleration off, and the USB tablet as pointer.
+
+4. START IT AND CHECK
+- VBoxManage startvm RyOS --type gui
+- RyOS is up when this gives a value. Ask every few seconds, for 2 minutes at
+  most:
+    VBoxManage guestproperty get RyOS /VirtualBox/GuestInfo/OS/Product
+- Take a picture and look at it, if you can see pictures:
+    VBoxManage controlvm RyOS screenshotpng ryos.png
+  It should show a dark login screen with a big clock.
+- Set its clock to my time zone. Get mine with (Get-TimeZone).Id, turn it into
+  the name Linux uses (such as Europe/Berlin), and put it in here:
+    VBoxManage guestcontrol RyOS run --username ryo --password ryo --exe /bin/sh -- -c 'echo ryo | sudo -S timedatectl set-timezone Europe/Berlin; date'
+- Check that it is well and online:
+    VBoxManage guestcontrol RyOS run --username ryo --password ryo --exe /bin/sh -- -c 'systemctl is-system-running; curl -sI https://archlinux.org | head -1'
+  You want "running" and an answer from the website.
+
+5. TELL ME
+In a few lines: it works, the user is ryo, the password is ryo, and I should
+make the window as big as I want it (full screen: Right Ctrl + F, the same keys
+to come back) before I log in. Then point me to READ-ME-FIRST.txt.
+
+IF SOMETHING GOES WRONG
+- "AMD-V is disabled in the BIOS" or VERR_SVM_DISABLED: SVM Mode, see 1.
+- It is very slow and a green turtle is at the bottom right of the window:
+  Windows itself uses the virtualization (Hyper-V, WSL, Docker or Memory
+  integrity). RyOS still works, only slower. Tell me what uses it and what I
+  would lose by turning it off, and let me decide. Don't turn it off yourself.
+- Any other error at the start: read the end of VBox.log in the machine's
+  folder, in Logs. Look the error up before you change anything.
+- The screen stays black for more than 2 minutes: take a picture as above,
+  then restart it once with VBoxManage controlvm RyOS reset.
+- If it still doesn't work, don't rebuild it in Hyper-V or VMware. Write a
+  short report for my friend: Windows version, VirtualBox version, the exact
+  error, and the last 50 lines of VBox.log. Take my name and my user folder
+  out of it.

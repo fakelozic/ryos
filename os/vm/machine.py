@@ -2,7 +2,8 @@
 """RyOS on Arch, in a virtual machine nobody sees or hears, except with "window". Everything lands in out, or where RYO_VM says.
 In its window it has this computer's sound, and all keys go to it while the mouse is over it: Super and Alt+Tab too.
 
-  machine.py install          an empty disk, Arch's own installation system (out/arch.iso), os/install.sh
+  machine.py install [SCRIPT] an empty disk, Arch's own installation system (out/arch.iso), os/install.sh
+                              SCRIPT: what is done in it instead of vm/install.sh
   machine.py start [gl]       start what was installed; gl: with the graphics card
   machine.py window           the same in a window, with the graphics card, to use it by hand
   machine.py stick FILE [gl]  start a stick (FILE is what os/live/write.sh wrote on) in a computer without a disk; "do" works
@@ -51,7 +52,7 @@ def qemu(*more, gl=False, wait=False, window=False, stick=None):
     return p.wait() if wait else p
 
 
-def install():
+def install(script):
     shutil.rmtree(www, ignore_errors=True)
     os.makedirs(www)
     sh(f"{os.path.dirname(here)}/pack.sh", f"{out}/ryo")
@@ -60,7 +61,7 @@ def install():
         sh("ssh-keygen", "-qt", "ed25519", "-N", "", "-C", "test machine", "-f", key)
     shutil.copy(f"{key}.pub", f"{www}/key.pub")
     shutil.copy(f"{os.path.dirname(here)}/install.sh", f"{www}/os-install.sh")
-    shutil.copy(f"{here}/install.sh", www)
+    shutil.copy(script, f"{www}/install.sh")
     with open(f"{www}/zone", "w") as f:
         f.write(os.path.realpath("/etc/localtime").split("/zoneinfo/", 1)[-1])
     handler = lambda *a: http.server.SimpleHTTPRequestHandler(*a, directory=www)
@@ -158,7 +159,7 @@ class Hands:
 def main():
     what, more = sys.argv[1], sys.argv[2:]
     if what == "install":
-        install()
+        install(more[0] if more else f"{here}/install.sh")
     elif what == "stick":
         shutil.copy("/usr/share/edk2/ovmf/OVMF_VARS_4M.qcow2", vars_)
         qemu(gl="gl" in more, stick=os.path.realpath(more[0]))

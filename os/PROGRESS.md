@@ -28,6 +28,23 @@ It lives in memory and opens no drive of the PC by itself. Whoever starts it is 
 part of its own, `RYOS_LOGS`: the journal, every crash, which PC it was, and each minute what the programs use. A hard cut
 loses at most the last five seconds of it (measured).
 
+## For somebody else, in VirtualBox (2026-12-26)
+
+`os/box/` makes a folder to give away: `RyOS.ova`, which VirtualBox opens with a double click, a letter, and a prompt for the
+assistant that sets it up on the other computer.
+
+    RYO_VM=FOLDER os/vm/machine.py install os/box/install.sh    # FOLDER needs arch.iso, as for the test machine
+    os/box/make.py FOLDER/ryos.qcow2 GIFT                       # the disk must never have been started
+
+It has no way in for us, no photos, UTC as its time zone and a name of its own at the first start. Tried in VirtualBox 7.2.24
+under Arch, by following the prompt: import, start, the time zone from outside, every app, the internet, copying into it, and
+the size of the window at login. Not tried: a computer with Windows, sound, and copying out of it.
+
+- VirtualBox's own start of its helpers takes RyOS for X11, because X11 apps can run in it. Then nothing that is copied outside
+  arrives. The person's own autostart file says `--session-type wayland`.
+- Asleep, no key wakes it, only the power button. So it can't sleep, and that button turns it off.
+- The start image holds only the drivers of the machine it is made in: `box.conf` adds the disks of other virtual machines.
+
 ## What broke, and is fixed
 
 | What | Why |
