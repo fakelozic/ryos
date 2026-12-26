@@ -77,7 +77,8 @@ pub const App = struct {
     state: enum { fine, first_time, broken } = .fine,
     /// What went wrong, in words.
     said: []const u8 = "",
-    dark: bool = true,
+    /// How the desktop looks.
+    desk: zui.dbus.look.Look = .{},
     /// It stands on the desktop by itself, with a shadow; or it is a window's whole inside.
     floats: bool = true,
     /// Seconds since 1970.

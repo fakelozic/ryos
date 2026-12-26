@@ -8,7 +8,6 @@ const build_options = @import("build_options");
 const view = @import("view.zig");
 const app_mod = @import("app.zig");
 const engine_mod = @import("engine.zig");
-const dark_mod = @import("dark.zig");
 const fonts_mod = @import("fonts.zig");
 const open = @import("open.zig");
 const Icons = @import("icons.zig").Icons;
@@ -57,8 +56,8 @@ const Main = struct {
     clipboard_slot: usize = 0,
     pasted: ?input.clipboard.Reading = null,
     paste_slot: ?usize = null,
-    dark: dark_mod.Watch,
-    dark_slot: ?usize = null,
+    desk: zui.dbus.look.Follow,
+    desk_slot: ?usize = null,
     /// Another `scout` was started: that means close.
     door_slot: ?usize = null,
     icons_slot: ?usize = null,
@@ -301,8 +300,8 @@ const Main = struct {
             loop.wakeAt(t + away_ns);
         }
         app.now = @intCast(sys.wallNs() / std.time.ns_per_s);
-        if (m.dark_slot) |i| if (loop.ready(i) != 0 and m.dark.again()) {
-            app.dark = m.dark.dark;
+        if (m.desk_slot) |i| if (loop.ready(i) != 0 and m.desk.again()) {
+            app.desk = m.desk.now;
             m.ui.refresh();
         };
         if (m.icons_slot) |i| if (loop.ready(i) != 0 and app.icons.?.take()) m.ui.refresh();
@@ -393,6 +392,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     // It gets going while the fonts are read and the desktop answers.
     if (engine.start()) engine.ask(app.question().?) else |_| {}
 
+    const desk: zui.dbus.look.Follow = .init(gpa, env);
     var fonts: text.Fonts = .{};
     const loaded = try fonts_mod.desktop(&fonts, env);
     fonts.emoji = text.desktop.emoji(env);
@@ -419,15 +419,17 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .app = &app,
         .engine = &engine,
         .clipboard = try .init(gpa, &display.conn, &display.globals, seat.id),
-        .dark = .init(env),
+        .desk = desk,
         .late_fonts = loaded.late,
     };
     defer m.ui.deinit();
     defer m.clipboard.deinit();
     defer m.dropPaste();
-    defer m.dark.deinit();
+    defer m.desk.deinit();
+    // Asked for before the fonts were: by now it has come.
+    m.desk.settle(zui.dbus.look.limit_ns);
     defer m.token.deinit(gpa);
-    app.dark = m.dark.dark;
+    app.desk = m.desk.now;
     app.floats = m.floats;
     const inside = view.size;
     const margin = view.margin;
@@ -451,7 +453,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     defer if (m.floats) m.layer.deinit() else m.window.deinit();
     var loop: surface.Loop = .init(&display.conn);
     m.clipboard_slot = try loop.add(m.clipboard.fd, POLL.IN);
-    if (m.dark.fd >= 0) m.dark_slot = try loop.add(m.dark.fd, POLL.IN);
+    if (m.desk.fd >= 0) m.desk_slot = try loop.add(m.desk.fd, POLL.IN);
     if (listening >= 0) m.door_slot = try loop.add(listening, POLL.IN);
     if (icons) |*i| m.icons_slot = try loop.add(i.fd(), POLL.IN);
     if (engine.fd >= 0) m.engine_slot = try loop.add(engine.fd, POLL.IN);
@@ -462,7 +464,6 @@ test {
     _ = @import("glow.zig");
     _ = @import("words.zig");
     _ = @import("symbols.zig");
-    _ = @import("dark.zig");
     _ = @import("types.zig");
     _ = @import("icons.zig");
     _ = @import("icon_theme.zig");

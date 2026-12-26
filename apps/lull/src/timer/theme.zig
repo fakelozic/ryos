@@ -1,7 +1,10 @@
-//! Whether the desktop is dark or light, live. The glass follows it. Taken from the Zig tomat.
+//! Whether the desktop is dark or light, live, and in RyOS its colours. The glass and the window follow it.
+//! KDE's part is taken from the Zig tomat.
 
 const std = @import("std");
-const sys = @import("zui").os.sys;
+const zui = @import("zui");
+const sys = zui.os.sys;
+const Accent = zui.draw.glow.Accent;
 const linux = std.os.linux;
 
 pub const Look = enum {
@@ -10,6 +13,66 @@ pub const Look = enum {
     /// For a light desktop.
     light,
 };
+
+/// The desktop, whichever it is: RyOS says it over the portal, KDE in its colour file.
+pub const Desk = struct {
+    look: Look = .light,
+    /// RyOS's own colours, or null for lull's.
+    accent: ?Accent = null,
+    /// The desktop's config folder, and its watch. Away from RyOS.
+    config: ?sys.Path = null,
+    file: Watch = .{ .fd = null },
+    ryos: ?zui.dbus.look.Follow = null,
+
+    /// In RyOS it waits for the first answer, for a moment at most.
+    pub fn init(gpa: std.mem.Allocator, env: sys.Environ, config: ?sys.Path) Desk {
+        var d: Desk = .{ .config = config };
+        if (zui.dbus.look.isOurs(env)) {
+            d.ryos = .init(gpa, env);
+            d.ryos.?.settle(zui.dbus.look.limit_ns);
+        } else if (config) |folder| {
+            // Watched first, so a change made while reading is still seen.
+            d.file = .init(folder.slice());
+        }
+        d.read();
+        return d;
+    }
+
+    pub fn deinit(d: *Desk) void {
+        if (d.ryos) |*r| r.deinit();
+        d.file.deinit();
+        d.* = .{};
+    }
+
+    /// Readable when there may be news. -1: there never is any.
+    pub fn fd(d: *const Desk) sys.fd_t {
+        return if (d.ryos) |r| r.fd else d.file.fd orelse -1;
+    }
+
+    /// Takes the news. True if it looks different now.
+    pub fn changed(d: *Desk) bool {
+        if (if (d.ryos) |*r| !r.again() else !d.file.changed()) return false;
+        const look, const accent = .{ d.look, d.accent };
+        d.read();
+        return look != d.look or !std.meta.eql(accent, d.accent);
+    }
+
+    fn read(d: *Desk) void {
+        if (d.ryos) |r| {
+            d.look = if (r.now.dark) .smoked else .light;
+            d.accent = if (r.now.colors) |c| .from(c) else null;
+        } else if (d.config) |folder| d.look = current(folder.slice());
+    }
+};
+
+/// A focus and a break, 0xRRGGBB: an orange and a blue, or RyOS's two colours. Where it has only one the focus
+/// has that, and the break the one of ours that is less like it.
+pub fn phases(look: Look, accent: ?Accent) [2]u24 {
+    const orange: u24, const blue: u24 = if (look == .smoked) .{ 0xff8045, 0x8f9fff } else .{ 0xd0440f, 0x364ddc };
+    const a = accent orelse return .{ orange, blue };
+    if (a.hot != a.cool) return .{ a.hot, a.cool };
+    return .{ a.hot, if (a.hot & 0xff > a.hot >> 16) orange else blue };
+}
 
 /// No real colour file comes near this. It bounds what a bad one can cost.
 const limit = 1024 * 1024;
@@ -136,6 +199,31 @@ pub const Watch = struct {
 };
 
 const testing = std.testing;
+
+test "a focus and a break never look the same" {
+    const one: Accent = .{ .hot = 0x2a679f, .hot_ink = 0xffffff, .cool = 0x2a679f, .blue = 0, .deep = 0, .warm = 0 };
+    try testing.expectEqual([2]u24{ 0x2a679f, 0xd0440f }, phases(.light, one));
+    var other = one;
+    other.hot = 0xffa066;
+    other.cool = 0xffa066;
+    try testing.expectEqual([2]u24{ 0xffa066, 0x8f9fff }, phases(.smoked, other));
+    // Two colours are taken as they are.
+    other.cool = 0x9caaff;
+    try testing.expectEqual([2]u24{ 0xffa066, 0x9caaff }, phases(.smoked, other));
+}
+
+test "the desktop's colour file is followed" {
+    const pf = zui.os.private_file;
+    const folder = try pf.testing_dir.make("desk");
+    defer pf.testing_dir.removeTree(folder.slice()) catch {};
+    var desk: Desk = .init(testing.allocator, .empty, folder);
+    defer desk.deinit();
+    try testing.expectEqual(Look.light, desk.look);
+    try pf.replace((try sys.Path.join(&.{ folder.slice(), "kdeglobals" })).slice(), "[Colors:Window]\nBackgroundNormal=20,20,20\n");
+    try testing.expect(desk.changed());
+    try testing.expectEqual(Look.smoked, desk.look);
+    try testing.expect(!desk.changed());
+}
 
 fn file(buf: []u8, value: []const u8) []const u8 {
     return std.fmt.bufPrint(buf, "[Colors:Window]\nBackgroundNormal={s}\n", .{value}) catch unreachable;

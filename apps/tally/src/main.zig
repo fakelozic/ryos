@@ -11,7 +11,6 @@ const std = @import("std");
 const zui = @import("zui");
 const screen = @import("screen.zig");
 const history = @import("history.zig");
-const dark_mod = @import("dark.zig");
 const shared_mod = @import("shared.zig");
 const fonts_mod = @import("fonts.zig");
 const engine = @import("engine.zig");
@@ -40,7 +39,7 @@ const Main = struct {
     ui: Ui,
     renderer: text.Renderer,
     app: *screen.App,
-    dark: dark_mod.Watch,
+    desk: zui.dbus.look.Follow,
     /// The dark watch's place in the loop.
     watched: ?usize = null,
     /// The data folder's watch, for another window's saves (`shared.zig`), and its place in the
@@ -238,7 +237,7 @@ const Main = struct {
     pub fn update(m: *Main, loop: *surface.Loop) !void {
         if (m.closing or m.app.close_asked) return loop.stop();
         const now = sys.monoNs();
-        if (m.watched) |i| if (loop.ready(i) != 0 and m.dark.again()) m.ui.refresh();
+        if (m.watched) |i| if (loop.ready(i) != 0 and m.desk.again()) m.ui.refresh();
         if (m.shared_slot) |i| if (loop.ready(i) != 0 and m.shared.again(m.app)) m.ui.refresh();
         m.pasteStep(loop, now);
         m.clip.step(now);
@@ -324,7 +323,8 @@ const Main = struct {
     }
 
     fn build(m: *Main, size: [2]u32, scale: draw.Scale, now: u64) !void {
-        const env: screen.Env = .{ .dark = m.dark.dark };
+        const look = &m.desk.now;
+        const env: screen.Env = .{ .dark = look.dark, .own = if (look.colors) |c| .from(c) else null };
         for (0..m.ui.buildLimit()) |_| {
             m.ui.beginFrame(.{ .size = size, .scale = scale, .now = now });
             screen.view(&m.ui, m.app, env);
@@ -360,6 +360,7 @@ fn scaled(v: [2]u32, zoom: f32) [2]u32 {
 pub fn main(init: std.process.Init.Minimal) !void {
     const gpa = std.heap.c_allocator;
     const env: sys.Environ = .of(init.environ);
+    const desk: zui.dbus.look.Follow = .init(gpa, env);
     var fonts: text.Fonts = .{};
     const loaded = try fonts_mod.desktop(&fonts, env);
     var cache: text.GlyphCache = try .init(gpa, .{});
@@ -390,12 +391,14 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .ui = .init(gpa, .{ .fonts = &fonts, .theme = &zui.ui.Theme.dark }),
         .renderer = .{ .fonts = &fonts, .cache = &cache },
         .app = &app,
-        .dark = .init(env),
+        .desk = desk,
         .late_fonts = loaded.late,
     };
     defer m.clip.deinit();
     defer m.ui.deinit();
-    defer m.dark.deinit();
+    defer m.desk.deinit();
+    // Asked for before the fonts were: by now it has come.
+    m.desk.settle(zui.dbus.look.limit_ns);
     defer m.stopPaste();
     m.shared = .init(app.data_dir);
     defer m.shared.deinit();
@@ -413,7 +416,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     defer m.window.deinit();
     m.least = scaled(screen.least(), z);
     var loop: surface.Loop = .init(&display.conn);
-    if (m.dark.fd >= 0) m.watched = try loop.add(m.dark.fd, std.os.linux.POLL.IN);
+    if (m.desk.fd >= 0) m.watched = try loop.add(m.desk.fd, std.os.linux.POLL.IN);
     if (m.shared.fd >= 0) m.shared_slot = try loop.add(m.shared.fd, std.os.linux.POLL.IN);
     // Readable when an app that is taking what was copied can take more.
     _ = try loop.add(m.clip.fd, std.os.linux.POLL.IN);
@@ -425,7 +428,6 @@ pub fn main(init: std.process.Init.Minimal) !void {
 }
 
 test {
-    _ = dark_mod;
     _ = shared_mod;
     _ = engine;
     _ = history;

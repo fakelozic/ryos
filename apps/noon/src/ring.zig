@@ -9,7 +9,6 @@ const alarm_mod = @import("alarm.zig");
 const app_mod = @import("app.zig");
 const words = @import("words.zig");
 const civil = @import("civil.zig");
-const dark_mod = @import("dark.zig");
 const fonts_mod = @import("fonts.zig");
 const card_mod = @import("card.zig");
 const Schedule = @import("schedule.zig").Schedule;
@@ -166,7 +165,7 @@ const Ring = struct {
         c.stop = "Stop";
         c.later = "";
         c.light = !app.isDark();
-        c.warm = app.state().warm;
+        c.tint = app.tint();
         const clock = struct {
             fn f(a: *const app_mod.App, t: i64, buf: []u8) []const u8 {
                 const m = civil.secondOf(a.home.local(t)) / 60;
@@ -486,9 +485,11 @@ pub fn main(gpa: std.mem.Allocator, env: sys.Environ, folder: ?sys.Path, program
     app.wall = wallMs();
     _ = app.findHome();
     app.desk_twelve = words.twelveHours();
-    var dark: dark_mod.Watch = .init(env);
-    defer dark.deinit();
-    app.desk_dark = dark.dark;
+    var desk: zui.dbus.look.Follow = .init(gpa, env);
+    defer desk.deinit();
+    desk.settle(zui.dbus.look.limit_ns);
+    app.desk = desk.now;
+    app.ours = desk.ours;
     var schedule: Schedule = .init(gpa, env, program);
     defer schedule.deinit();
 

@@ -1,7 +1,7 @@
 //! The glass: a small frosted timer that floats above every window.
 //!
 //! Clicks pass through it. While it is movable it can be dragged, and it remembers where it was
-//! left. It never takes keyboard focus. It follows KDE between smoked (dark) and light, live.
+//! left. It never takes keyboard focus. It follows the desktop between smoked (dark) and light, live.
 //!
 //! There are two surfaces. The **pill** is what you see, and no click ever lands on it. While the
 //! glass is movable there is also a **catcher**: an invisible surface over the whole monitor that
@@ -76,7 +76,6 @@ pub const Glass = struct {
     painter: paint.Painter,
 
     showing: Showing,
-    look: theme.Look,
     movable: bool = false,
     blur: bool = false,
     /// The output the pill is on, once known.
@@ -97,8 +96,7 @@ pub const Glass = struct {
     file: sys.Path,
     drag: ?Drag = null,
     reopen: ?u64 = null,
-    watch: theme.Watch,
-    config: sys.Path,
+    desk: theme.Desk,
     /// The socket is full: the rest waits for room (poll for POLLOUT).
     blocked: bool = false,
 
@@ -111,10 +109,8 @@ pub const Glass = struct {
             .seat = undefined,
             .painter = undefined,
             .showing = showing,
-            .look = .light,
             .file = files.position,
-            .watch = .{ .fd = null },
-            .config = files.config,
+            .desk = .{},
         };
         // Until it says otherwise the connection is closed, so a failure to connect has no words.
         self.display.conn = .{ .fd = -1 };
@@ -127,10 +123,8 @@ pub const Glass = struct {
         errdefer self.seat.deinit();
         try self.painter.init(gpa);
         errdefer self.painter.deinit();
-        // Watch first, so a change made while reading is still seen.
-        self.watch = .init(files.config.slice());
-        errdefer self.watch.deinit();
-        self.look = theme.current(files.config.slice());
+        self.desk = .init(gpa, config.env, files.config);
+        errdefer self.desk.deinit();
         self.spot = place.Spot.load(self.file.z());
         errdefer self.dropSurfaces();
         // The pill, its first configure, and the first frame.
@@ -146,7 +140,7 @@ pub const Glass = struct {
         self.dropSurfaces();
         self.seat.deinit();
         self.painter.deinit();
-        self.watch.deinit();
+        self.desk.deinit();
         self.display.deinit();
         gpa.destroy(self);
     }
@@ -166,9 +160,9 @@ pub const Glass = struct {
         return self.display.conn.fd;
     }
 
-    /// The colour folder's watch, for main's poll, or -1.
+    /// Where the desktop says its colours changed, for main's poll, or -1.
     pub fn themeFd(self: *const Glass) sys.fd_t {
-        return self.watch.fd orelse -1;
+        return self.desk.fd();
     }
 
     pub fn show(self: *Glass, showing: Showing) void {
@@ -196,7 +190,7 @@ pub const Glass = struct {
 
     /// The desktop's colours may have changed: follow them.
     pub fn themeChanged(self: *Glass) void {
-        if (self.watch.changed()) self.look = theme.current(self.config.slice());
+        _ = self.desk.changed();
     }
 
     /// Sends what is waiting. Sets `blocked` when the socket is full and the rest must wait for room.
@@ -326,7 +320,8 @@ pub const Glass = struct {
                 if (self.drag) |*d| d.sent = now;
             }
         }
-        const face: Face = .init(self.showing.phase, self.showing.paused, self.showing.left, self.look, self.blur, pill.surface.wanted().per120);
+        var face: Face = .init(self.showing.phase, self.showing.paused, self.showing.left, self.desk.look, self.blur, pill.surface.wanted().per120);
+        face.accent = self.desk.accent;
         if (if (self.drawn) |drawn| !drawn.eql(face) else true) pill.surface.damageAll();
         // With a frame still on its way, its callback brings us back here.
         if (pill.wantsFrame()) if (try pill.begin()) |frame| {

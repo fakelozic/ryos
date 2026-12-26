@@ -321,6 +321,8 @@ fn crumbPad(l: *const Layout) f32 {
 /// The folders on the way to this one, from home or from the disk it is on.
 pub fn trail(app: *const App, buf: *[max_crumbs]Crumb) []Crumb {
     const path = app.listing.path;
+    // Not one folder could be opened, not even "/".
+    if (path.len == 0) return buf[0..0];
     var from: usize = 1;
     buf[0] = .{ .words = "Local Disk", .end = 1 };
     if (app.isVirtual()) {
@@ -599,7 +601,7 @@ fn sideLight(p: Pen) void {
     const high = glow.Picture.tall * size;
     const box = (Rect{ .x = l.side.x, .y = l.side.bottom() - high, .w = l.side.w, .h = high }).snapped(p.canvas.scale);
     const d = box.snap(p.canvas.scale);
-    painter.want(.{ .width = d.width(), .height = d.height(), .scale = p.canvas.scale.factor(), .dark = p.app.look.dark, .size = size }) catch return;
+    painter.want(.{ .width = d.width(), .height = d.height(), .scale = p.canvas.scale.factor(), .dark = p.app.look.dark, .accent = look.accent(p.app.look), .size = size }) catch return;
     p.canvas.image(box, 0, 2, painter.image(), seen);
     for (disks..groups.len) |i| p.plate(rowPlate(l.placeAt(groups, i)), 5, p.c.solid);
 }
@@ -884,7 +886,8 @@ fn title_h(l: *const Layout) f32 {
 pub fn infoDeepest(app: *App, l: *const Layout) f32 {
     var none: [1]u32 = .{0};
     var canvas: draw.Canvas = .init(&none, 1, 1, .argb8888, .one);
-    const p: Pen = .{ .app = app, .canvas = &canvas, .c = app.look.colors(), .l = l };
+    const colors = look.colors(app.look);
+    const p: Pen = .{ .app = app, .canvas = &canvas, .c = &colors, .l = l };
     const r = infoBox(l);
     return @max(0, detail(p, r, null) + 14 - l.info.h);
 }
@@ -1423,7 +1426,8 @@ fn carried(p: Pen) void {
 /// pointer. The pointer itself says whether it would be copied.
 pub fn paintHeld(app: *App, canvas: *draw.Canvas) void {
     const l = app.layout();
-    const p: Pen = .{ .app = app, .canvas = canvas, .c = app.look.colors(), .l = &l };
+    const colors = look.colors(app.look);
+    const p: Pen = .{ .app = app, .canvas = canvas, .c = &colors, .l = &l };
     canvas.clear(canvas.whole(), .{ .r = 0, .g = 0, .b = 0, .a = 0 });
     _ = held(p, &(app.drag orelse return), .{ 14, 14 }, 1);
 }
@@ -1517,7 +1521,8 @@ pub fn tipBox(app: *const App, l: *const Layout, b: Rect, s: app_mod.Said) Rect 
 
 pub fn paint(app: *App, canvas: *draw.Canvas) void {
     const l = app.layout();
-    const p: Pen = .{ .app = app, .canvas = canvas, .c = app.look.colors(), .l = &l };
+    const colors = look.colors(app.look);
+    const p: Pen = .{ .app = app, .canvas = canvas, .c = &colors, .l = &l };
     app.extras.begin();
     defer app.extras.end();
     app.scaled.begin();

@@ -32,8 +32,8 @@ base: ?sys.Path,
 settings: Settings = .{},
 
 pub const Settings = struct {
-    /// In `theme.all`.
-    theme: u8 = 0,
+    /// In `theme.all`. Null as long as nobody chose one.
+    theme: ?u8 = null,
     vim: bool = true,
     numbers: bool = true,
     files: bool = true,
@@ -162,9 +162,9 @@ fn write(s: *State, comptime field: std.meta.FieldEnum(Settings)) !void {
     defer out.deinit();
     const w = &out.writer;
     const yes = [2][]const u8{ "no", "yes" };
-    try w.print("{s}\ntheme {s}\nvim {s}\nnumbers {s}\nfiles {s}\nnew-notes {s}\nending {s}\n", .{
-        settings_magic,
-        theme.all[there.theme].id,
+    try w.print("{s}\n", .{settings_magic});
+    if (there.theme) |i| try w.print("theme {s}\n", .{theme.all[i].id});
+    try w.print("vim {s}\nnumbers {s}\nfiles {s}\nnew-notes {s}\nending {s}\n", .{
         yes[@intFromBool(there.vim)],
         yes[@intFromBool(there.numbers)],
         yes[@intFromBool(there.files)],

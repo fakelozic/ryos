@@ -170,7 +170,7 @@ const Page = struct {
 
         const both = tiles.pair(b, dots.Chip.height + 34, 4);
         const chip = tiles.tile(b, null, 0, both[0], null);
-        if (chip.shows) app.easel.put(b.ui, "chip", 0, .{ .x = both[0].x, .y = both[0].y + 17, .w = both[0].w, .h = dots.Chip.height }, &dots.Chip{ .percent = app.model.coresAt(p.t), .siblings = k.siblings, .light = b.pal.light, .line = b.pal.track, .under = b.pal.bg });
+        if (chip.shows) app.easel.put(b.ui, "chip", 0, .{ .x = both[0].x, .y = both[0].y + 17, .w = both[0].w, .h = dots.Chip.height }, &dots.Chip{ .percent = app.model.coresAt(p.t), .siblings = k.siblings, .light = b.pal.light, .line = b.pal.track, .under = b.pal.bg, .own = if (b.pal.own) .{ b.pal.all, b.pal.cool } else null });
         p.lastMinute("processor", both[1], .cpu);
 
         const stall = p.fact(.stall_cpu);

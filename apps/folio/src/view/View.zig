@@ -1023,9 +1023,10 @@ test "text sits on the baselines Chromium gives the reference (review A15)" {
     const top: f32 = 3038.0 / 64.0;
     try std.testing.expectEqual(@as(f32, 62), lettering.top(&fonts, face_regular, 14, top, lh) + ascent);
     try std.testing.expectEqual(@as(f32, 455), lettering.top(&fonts, face_regular, 14, top + 18 * lh, lh) + ascent);
-    // The tab's 12 px name in its 26 px button at 5: baseline 21 (Folio had 22).
-    const a12 = fonts.get(face_regular).ascent(12);
-    try std.testing.expectEqual(@as(f32, 21), lettering.inButton(&fonts, face_regular, 12, 5, 26) + a12);
+    // The controls' font can be any: their words stand by their capitals. 8.7 px tall at 12 px, on 22, their
+    // middle is that of a 26 px button at 5.
+    for ([_]text.FaceId{ face_regular, @import("fonts.zig").controls }) |face|
+        try std.testing.expectEqual(@as(f32, 22), lettering.inButton(&fonts, face, 12, 5, 26) + fonts.get(face).ascent(12));
     // 1280 wide: line 5's box at 151.48 (54.92 + 4 lines of 1545/64), 15.488 px text: 168.
     const a15 = fonts.get(face_regular).ascent(15.488);
     const lh15 = metrics.lineHeight(15.488, 1.56);

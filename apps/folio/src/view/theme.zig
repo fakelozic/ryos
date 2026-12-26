@@ -1,6 +1,7 @@
 //! The six colour schemes of design/write.html, copied once into typed tokens, and Glow, dark and light, the
 //! look of our other apps (`zui.draw.glow`). The names are the reference's CSS variables (`--bg`, `--strip`,
-//! ...). `Alt T` and the theme list choose among them.
+//! ...). `Alt T` and the theme list choose among them. Until somebody chooses one it is Glow, dark or light as the
+//! desktop is (`glowOf`); one that was chosen stays as it is.
 //!
 //! The reference builds each scheme from the base `#app` values plus the scheme's own block, so a
 //! scheme that leaves a variable out keeps the base one (Tokyo Night keeps Gruvbox's `--on`).
@@ -122,7 +123,7 @@ fn hex(h: u24) Color {
     return .hex(h);
 }
 
-/// Gruvbox Hard, the default: `#app` with the `gruvbox` block.
+/// Gruvbox Hard, the reference's default: `#app` with the `gruvbox` block.
 pub const gruvbox: Theme = .{
     .id = "gruvbox",
     .name = "Gruvbox Hard",
@@ -352,6 +353,30 @@ pub const glow_light: Theme = .{
     .glow = true,
 };
 
+/// Glow as the desktop looks now: its dark or light, and in RyOS its colours. What is only for telling Markdown's parts apart
+/// and has no colour in RyOS stays, and the others are made from RyOS's two.
+pub fn glowOf(look: zui.dbus.look.Look) Theme {
+    var t = if (look.dark) glow_dark else glow_light;
+    t.id = follows;
+    const c = look.colors orelse return t;
+    const hot = hex(c.hot);
+    const cool = hex(c.cool);
+    t.accent = hot;
+    t.amber = hot;
+    t.on = hex(c.hot_ink);
+    t.blue = cool;
+    t.gold = hot.mix(t.text, 0.4);
+    t.aqua = cool.mix(t.text, 0.4);
+    t.sel = t.bg.mix(cool, if (look.dark) 0.28 else 0.2);
+    // Of one colour Insert has it, and Normal is grey: the badge still says at a glance which it is.
+    t.mode = if (c.hot == c.cool) t.muted else hot;
+    return t;
+}
+
+/// The id of the one that looks like the desktop, and what the list calls it.
+pub const follows = "system";
+pub const follows_name = "Same as system";
+
 /// Every scheme: the reference's in its menu order, then Glow.
 pub const all = [_]*const Theme{ &gruvbox, &night, &nord, &forest, &mocha, &dawn, &glow_dark, &glow_light };
 
@@ -369,6 +394,34 @@ test "Glow's words read at 4.5:1 or better on every ground they are on" {
             for ([_]Color{ t.text, t.muted, t.amber, t.gold, t.blue, t.pink, t.green, t.red, t.aqua, t.accent }) |over| try std.testing.expect(contrast(over, under) >= 4.5);
         for ([_]Color{ t.mode, t.blue, t.pink, t.accent }) |under| try std.testing.expect(contrast(t.on, under) >= 4.5);
     }
+}
+
+/// RyOS's accents, dark and light (ryo-cage/parts/accent in ryokenstein): `cool` and `hot`.
+const accents = [_][2][2]u24{
+    .{ .{ 0x7db3e0, 0x7db3e0 }, .{ 0x2a679f, 0x2a679f } },
+    .{ .{ 0x74aaff, 0x74aaff }, .{ 0x1d63c4, 0x1d63c4 } },
+    .{ .{ 0x7fcf9a, 0x7fcf9a }, .{ 0x1f7a45, 0x1f7a45 } },
+    .{ .{ 0xffa066, 0xffa066 }, .{ 0xb04a12, 0xb04a12 } },
+    .{ .{ 0xf291bd, 0xf291bd }, .{ 0xb8326f, 0xb8326f } },
+    .{ .{ 0xd3d6da, 0xd3d6da }, .{ 0x4a5157, 0x4a5157 } },
+    .{ .{ 0x9caaff, 0xff9560 }, .{ 0x364ddc, 0xbb3d0e } },
+    .{ .{ 0x9caaff, 0xff7ab8 }, .{ 0x364ddc, 0xc91262 } },
+};
+
+test "Glow in every colour of RyOS reads as well as in its own" {
+    for (accents) |both| for (both, [_]bool{ true, false }) |two, dark| {
+        const t = glowOf(.{ .dark = dark, .colors = .{ .hot = two[1], .hot_ink = if (dark) 0x101112 else 0xffffff, .cool = two[0], .blue = 0, .deep = 0, .warm = 0 } });
+        errdefer std.debug.print("{x} {x}\n", .{ two[0], two[1] });
+        try std.testing.expectEqual(!dark, t.light);
+        for ([_]Color{ t.bg, t.side, t.strip }) |under|
+            for ([_]Color{ t.amber, t.gold, t.blue, t.aqua, t.accent }) |over| try std.testing.expect(contrast(over, under) >= 4.5);
+        for ([_]Color{ t.mode, t.blue, t.pink, t.accent }) |under| try std.testing.expect(contrast(t.on, under) >= 4.5);
+        try std.testing.expect(contrast(t.text, t.sel) >= 4.5);
+        try std.testing.expect(!std.meta.eql(t.mode, t.blue));
+        for (std.enums.values(Tone)) |which| try std.testing.expect(contrast(t.letterUnder(t.tone(which)), t.blockOver(t.current)) >= readable);
+    };
+    // Without colours it is only dark or light.
+    try std.testing.expectEqual(glow_light.accent, glowOf(.{ .dark = false }).accent);
 }
 
 test "the block cursor over Gruvbox's active line is the reference's difference blend" {

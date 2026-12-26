@@ -21,10 +21,16 @@ const fonts_mod = @import("fonts.zig");
 const Harness = zui.ui.testing.Harness;
 const ms = zui.motion.ms;
 
+fn pond(dark: bool) zui.draw.glow.Accent {
+    return .from(zui.dbus.look.sample(dark).colors.?);
+}
+
 pub const Scene = struct {
     name: []const u8,
     look: theme.Look = .quiet,
     dark: bool = true,
+    /// It is RyOS, in these colours.
+    own: ?zui.draw.glow.Accent = null,
     keys: history.Keys = .basic,
     /// Null: the mode's designed size.
     size: ?[2]u32 = null,
@@ -37,6 +43,10 @@ pub const Scene = struct {
 pub const scenes = [_]Scene{
     .{ .name = "quiet-dark" },
     .{ .name = "quiet-light", .dark = false },
+    // In RyOS, in Pond.
+    .{ .name = "ryos", .look = .glow, .own = pond(true) },
+    .{ .name = "ryos-light", .look = .glow, .dark = false, .own = pond(false) },
+    .{ .name = "ryos-science-light", .look = .glow, .keys = .science, .dark = false, .own = pond(false) },
     .{ .name = "dot-dark", .look = .dot },
     .{ .name = "dot-light", .look = .dot, .dark = false },
     .{ .name = "science-quiet-dark", .keys = .science },
@@ -416,8 +426,7 @@ pub fn play(gpa: std.mem.Allocator, scene: Scene, h: *Harness, fonts: *const zui
     if (!scene.empty) try seed(app);
     app.saved.settings.look = scene.look;
     app.saved.settings.keys = scene.keys;
-    app.saved.settings.mode = .system;
-    var p: Play = .{ .h = h, .app = app, .env = .{ .dark = scene.dark }, .size = scene.size orelse screen.sizeFor(scene.keys) };
+    var p: Play = .{ .h = h, .app = app, .env = .{ .dark = scene.dark, .own = scene.own }, .size = scene.size orelse screen.sizeFor(scene.keys) };
     try p.frame();
     try scene.run(&p);
     try p.frame();
@@ -724,10 +733,11 @@ test "each look can be picked on the card, also a third while two still fade, an
     try p.settle();
     try std.testing.expectEqual(theme.palette(.glow, true).bg.premultiplied().pixel(), app.bg.premultiplied().pixel());
     try std.testing.expect(app.light.pixels.len > 0);
-    // Light: painted anew in the other inks, once.
+    // The desktop turns light: painted anew in the other inks, once.
     const id = app.light.id;
-    const mode = app.tiles[theme.looks];
-    try p.tap(mode.x + mode.w / 2, mode.y + mode.h / 2);
+    p.env.dark = false;
+    h.ui.refresh();
+    try p.frame();
     try p.settle();
     try std.testing.expectEqual(theme.palette(.glow, false).bg.premultiplied().pixel(), app.bg.premultiplied().pixel());
     try std.testing.expect(app.light.id != id);

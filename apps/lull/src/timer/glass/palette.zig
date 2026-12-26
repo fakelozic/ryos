@@ -1,6 +1,8 @@
 //! Every colour of the glass, in both looks.
 
-const Look = @import("../theme.zig").Look;
+const theme = @import("../theme.zig");
+const Look = theme.Look;
+const Accent = @import("zui").draw.glow.Accent;
 const Phase = @import("../timer.zig").Phase;
 
 /// An sRGB colour with an opacity.
@@ -34,16 +36,14 @@ pub const Palette = struct {
 const ink: u24 = 0x181b1d;
 const pale: u24 = 0xf3f5f6;
 
-/// The colours for a state: the window's (window/look.zig), a focus orange and a break blue. Without
+/// The colours for a state: the window's (window/look.zig), a focus orange and a break blue, or RyOS's own. Without
 /// blur the body is nearly solid, so the time still reads.
-pub fn palette(look: Look, phase: Phase, paused: bool, frosted: bool) Palette {
+pub fn palette(look: Look, own: ?Accent, phase: Phase, paused: bool, frosted: bool) Palette {
     const smoked = look == .smoked;
     const accent: u24 = if (paused)
         (if (smoked) 0xcdd2d5 else 0x5b6369)
-    else switch (phase) {
-        .focus => if (smoked) 0xff8045 else 0xd0440f,
-        .rest => if (smoked) 0x8f9fff else 0x364ddc,
-    };
+    else
+        theme.phases(look, own)[@intFromBool(phase == .rest)];
     return if (smoked) .{
         .body = .init(ink, if (frosted) 0.50 else 0.88),
         .text = .init(pale, 1.0),

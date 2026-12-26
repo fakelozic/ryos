@@ -38,6 +38,8 @@ pub const Item = struct {
     mtime: i64,
     kind: ?[]const u8,
     picked: bool = false,
+    /// Among the rows now, not hidden and not left out by what is looked for.
+    listed: bool = false,
     /// In the trash: which one, and where it was.
     ref: ?trash_mod.Ref = null,
     from: [:0]const u8 = "",

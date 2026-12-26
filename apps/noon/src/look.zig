@@ -12,12 +12,35 @@ const Ui = zui.Ui;
 const Rect = draw.Rect;
 const Color = draw.Color;
 
-/// Blue, and one warm colour for what you look at.
+/// The warm colour a person can choose beside the blue, away from RyOS.
 pub const Warm = enum { orange, pink };
+
+/// What the window is coloured with: blue and one of the two, or what RyOS itself is coloured with.
+pub const Tint = union(enum) {
+    orange,
+    pink,
+    own: draw.glow.Accent,
+
+    pub fn of(warm: Warm, own: ?draw.glow.Accent) Tint {
+        if (own) |a| return .{ .own = a };
+        return switch (warm) {
+            .orange => .orange,
+            .pink => .pink,
+        };
+    }
+    /// Another one for each, for what is kept of a picture.
+    pub fn key(t: Tint) u32 {
+        return switch (t) {
+            .orange => 0,
+            .pink => 1,
+            .own => |a| @truncate(std.hash.Wyhash.hash(3, std.mem.asBytes(&[_]u32{ a.hot, a.cool, a.blue, a.deep, a.warm })) | 2),
+        };
+    }
+};
 
 pub const Pal = struct {
     light: bool,
-    warm: Warm,
+    tint: Tint,
     bg: Color,
     ink: Color,
     txt: Color,
@@ -35,10 +58,10 @@ pub const Pal = struct {
     good: Color,
     track: Color,
 
-    pub fn of(light: bool, warm: Warm) Pal {
+    pub fn of(light: bool, tint: Tint) Pal {
         var p: Pal = if (light) .{
             .light = true,
-            .warm = warm,
+            .tint = tint,
             .bg = .hex(0xf2f4f5),
             .ink = .hex(0x1a1e20),
             .txt = .hex(0x353b3f),
@@ -57,7 +80,7 @@ pub const Pal = struct {
             .track = .hex(0xcdd3d7),
         } else .{
             .light = false,
-            .warm = warm,
+            .tint = tint,
             .bg = .hex(0x181b1d),
             .ink = .hex(0xf3f5f6),
             .txt = .hex(0xcdd2d5),
@@ -75,9 +98,17 @@ pub const Pal = struct {
             .good = .hex(0x62d5ac),
             .track = .hex(0x3a4044),
         };
-        if (warm == .orange) {
-            p.hot = if (light) .hex(0xd0440f) else .hex(0xff8045);
-            p.sel = .hexAlpha(0xff6b25, 0.10);
+        switch (tint) {
+            .orange => {
+                p.hot = if (light) .hex(0xd0440f) else .hex(0xff8045);
+                p.sel = .hexAlpha(0xff6b25, 0.10);
+            },
+            .pink => {},
+            .own => |a| {
+                p.hot = .hex(a.hot);
+                p.cool = .hex(a.cool);
+                p.sel = Color.hex(a.hot).withAlpha(p.sel.a);
+            },
         }
         return p;
     }

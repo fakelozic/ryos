@@ -30,6 +30,8 @@ without its signs. Wayland, one small program, no background process, nothing le
 Commands: `:w :q :wq :x :wa :qa :wqa :e :new :bn :bp :rename :trash :export :font :colo :tag :set nu :noh :Zen :Ex
 :Files :help`, with `!` where Vim has it. Not here: macros, marks, mappings, `:s`, splits, plugins.
 
+The first time it is dark or light as your desktop is. A theme you choose stays; "Same as system" in the list goes back.
+
 The menu (`⋯`) turns the Vim keys off. Then it is an ordinary editor: `Ctrl C X V Z A`, Shift to select.
 
 `d` and `y` keep text inside folio, as Neovim does. `"+y`, `"+p`, `Ctrl C` and `Ctrl V` use the clipboard

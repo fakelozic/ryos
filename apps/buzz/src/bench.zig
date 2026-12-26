@@ -44,7 +44,7 @@ pub const Bench = struct {
         b.types = .load(gpa, &.{"/usr/share"});
         b.icons = .init(gpa, .{ .dirs = icons }, "Papirus-Dark", null);
         b.trash_home = try fs.joinPath(gpa, home, ".local/share/Trash");
-        b.trash = .{ .gpa = gpa, .home = b.trash_home };
+        b.trash = .{ .gpa = gpa, .home = b.trash_home, .alone = true };
         b.worker = .{ .gpa = gpa, .trash = &b.trash, .wake = try zui.os.sys.eventFd(), .io = b.io.io() };
         b.fake = .{};
         b.arena = .init(gpa);

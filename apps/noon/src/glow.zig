@@ -4,7 +4,7 @@
 //! (`Painter.field`) are worked out only when its shape changes.
 
 const std = @import("std");
-const Warm = @import("look.zig").Warm;
+const Tint = @import("look.zig").Tint;
 const Pal = @import("look.zig").Pal;
 
 /// The most steps across.
@@ -18,7 +18,7 @@ pub const Picture = struct {
     height: u32,
     scale: f32,
     light: bool,
-    warm: Warm = .orange,
+    tint: Tint = .orange,
     /// Room at its sides, logical pixels: it fades out there, unless it is `full`.
     side: f32 = 30,
     full: bool = false,
@@ -47,11 +47,25 @@ fn windowPaper(light: bool) [3]f32 {
 const light_ink: Ink = .{ .paper = windowPaper(true), .blue = .{ 38, 57, 215 }, .deep = .{ 13, 15, 62 }, .dark = 0.9, .low = 0.56 };
 const dark_ink: Ink = .{ .paper = windowPaper(false), .blue = .{ 56, 75, 255 }, .deep = .{ 18, 13, 70 }, .dark = 0.64, .low = 0.22 };
 
+fn inkOf(pic: *const Picture) Ink {
+    var ink = if (pic.light) light_ink else dark_ink;
+    if (pic.tint == .own) {
+        ink.blue = channels(pic.tint.own.blue);
+        ink.deep = channels(pic.tint.own.deep);
+    }
+    return ink;
+}
+
 fn warmInk(pic: *const Picture) [3]f32 {
-    return switch (pic.warm) {
+    return switch (pic.tint) {
         .orange => .{ 255, 84, 30 },
         .pink => if (pic.light) .{ 246, 32, 124 } else .{ 255, 56, 143 },
+        .own => |a| channels(a.warm),
     };
+}
+
+fn channels(c: u24) [3]f32 {
+    return .{ @floatFromInt(c >> 16), @floatFromInt(c >> 8 & 0xff), @floatFromInt(c & 0xff) };
 }
 
 /// What each column of the field needs.
@@ -115,7 +129,7 @@ pub const Painter = struct {
             const gone = if (pic.until) |u| if (u <= 0) 0 else 1 / (1 + @exp(@min(60, ((x - pic.side) / (across - 2 * pic.side) - u - 0.004) * 130))) else 1;
             side.* = edge * gone * (1.0 / 255.0);
         }
-        const ink: *const Ink = if (pic.light) &light_ink else &dark_ink;
+        const ink = inkOf(pic);
         const paper = pack3(ink.paper);
         const nil: V = @splat(0);
         for (0..h) |py| {
@@ -157,7 +171,7 @@ pub const Painter = struct {
         var hash: std.hash.Wyhash = .init(2);
         hash.update(std.mem.asBytes(&pic.all));
         hash.update(std.mem.asBytes(&pic.one));
-        hash.update(std.mem.asBytes(&[_]u32{ pic.width, pic.height, pic.steps, @bitCast(pic.side), @bitCast(pic.base), @bitCast(pic.top), @bitCast(pic.scale), @intFromBool(pic.light), @backingInt(pic.warm) }));
+        hash.update(std.mem.asBytes(&[_]u32{ pic.width, pic.height, pic.steps, @bitCast(pic.side), @bitCast(pic.base), @bitCast(pic.top), @bitCast(pic.scale), @intFromBool(pic.light), pic.tint.key() }));
         const shows = hash.final();
         if (p.shows == shows) return;
         p.shows = null;
@@ -178,7 +192,7 @@ pub const Painter = struct {
 
         // Everything from here on is in logical pixels, but for the places in `field`.
         const d = pic.scale;
-        const ink: *const Ink = if (pic.light) &light_ink else &dark_ink;
+        const ink = inkOf(pic);
         var highest: f32 = 0;
         for (0..stride) |at| {
             const x = @as(f32, @floatFromInt(at)) / d;

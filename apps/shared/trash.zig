@@ -72,6 +72,8 @@ pub const Trash = struct {
     gpa: std.mem.Allocator,
     /// ~/.local/share/Trash
     home: [:0]const u8,
+    /// Knows only the trash at home, none of other disks: a test must not see what lies on this computer.
+    alone: bool = false,
 
     /// Puts the thing at `path` (from the root) into the trash of its disk.
     pub fn put(t: *const Trash, path: []const u8) Error!Ref {
@@ -245,6 +247,7 @@ pub const Trash = struct {
             out.deinit(t.gpa);
         }
         try t.listOne(t.home, null, &out);
+        if (t.alone) return out.toOwnedSlice(t.gpa);
         const tops = try mounts(t.gpa);
         defer {
             for (tops) |m| t.gpa.free(m);

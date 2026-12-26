@@ -20,7 +20,7 @@ const std = @import("std");
 const zui = @import("zui");
 const Color = zui.draw.Color;
 
-pub const Look = enum { quiet, dot, glow };
+pub const Look = enum { glow, quiet, dot };
 pub const looks = @typeInfo(Look).@"enum".field_names.len;
 
 pub const Palette = struct {
@@ -190,9 +190,19 @@ pub fn palette(look: Look, dark: bool) *const Palette {
     };
 }
 
-/// A look `dark` of the way from its light colours to its dark ones.
-pub fn at(look: Look, dark: f32) Palette {
-    return mixed(palette(look, false), palette(look, true), dark);
+/// A look `dark` of the way from its light colours to its dark ones, and Glow in the desktop's own colours
+/// where it has some. Quiet's orange and Dot's red are theirs, whatever the desktop is.
+pub fn at(look: Look, dark: f32, own: ?zui.draw.glow.Accent) Palette {
+    var p = mixed(palette(look, false), palette(look, true), dark);
+    if (look == .glow) if (own) |a| dress(&p, a);
+    return p;
+}
+
+fn dress(p: *Palette, a: zui.draw.glow.Accent) void {
+    p.eq = .hex(a.hot);
+    p.eq_ink = .hex(a.hot_ink);
+    p.op_ink = .hex(a.cool);
+    p.accent = .hex(a.hot);
 }
 
 /// The looks mixed by their weights: for fading from one to another, also when a third is picked
@@ -214,11 +224,6 @@ pub fn mixed(a: *const Palette, b: *const Palette, t: f32) Palette {
     inline for (@typeInfo(Palette).@"struct".field_names) |name| @field(out, name) = @field(a, name).mix(@field(b, name), t);
     return out;
 }
-
-/// The mode switch: a square, sky-coloured for the mode it is in, with the sun or the moon.
-pub const ModeTile = struct { top: Color, bottom: Color, ink: Color };
-pub const mode_light: ModeTile = .{ .top = hex(0xffe7b3), .bottom = hex(0xffd27a), .ink = hex(0xb4560a) };
-pub const mode_dark: ModeTile = .{ .top = hex(0x23264a), .bottom = hex(0x11132a), .ink = hex(0xe8e6ff) };
 
 // ── tests ────────────────────────────────────────────────────────────────────────────────────
 

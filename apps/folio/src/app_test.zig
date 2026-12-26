@@ -1297,7 +1297,7 @@ test "the tab's name is drawn in the middle of the bar" {
             }
         }
     }
-    try testing.expectEqual(@as(?usize, 12), first);
+    try testing.expectEqual(@as(?usize, 13), first);
     try testing.expectEqual(@as(usize, 21), last);
 }
 

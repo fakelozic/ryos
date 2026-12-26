@@ -170,7 +170,7 @@ pub fn stripe(b: anytype, part: f32) void {
         const r: Rect = .{ .x = b.x, .y = b.y + 2, .w = b.right - b.x, .h = 5 };
         look.box(b.ui, r, .{ .radius = 2.5, .fill = b.pal.track });
         const w = r.w * std.math.clamp(if (std.math.isNan(part)) 0 else part, 0, 1);
-        if (w > 0) look.box(b.ui, .{ .x = r.x, .y = r.y, .w = @max(5, w), .h = 5 }, .{ .radius = 2.5, .fill = if (part > 0.9) b.pal.hot else b.pal.cool });
+        if (w > 0) look.box(b.ui, .{ .x = r.x, .y = r.y, .w = @max(5, w), .h = 5 }, .{ .radius = 2.5, .fill = if (part > 0.9) b.pal.much else b.pal.cool });
     }
     b.y += 13;
 }

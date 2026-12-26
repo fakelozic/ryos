@@ -66,6 +66,9 @@ const shots = [_]Shot{
     .{ .name = "hover-glow-light-900x500", .size = .{ 900, 500 }, .setup = hoverIn("glow-light"), .folder = true },
     .{ .name = "glow-1280x800", .size = .{ 1280, 800 }, .setup = hoverIn("glow"), .folder = true },
     .{ .name = "glow-light-1280x800", .size = .{ 1280, 800 }, .setup = hoverIn("glow-light"), .folder = true },
+    .{ .name = "ryos-1280x800", .size = .{ 1280, 800 }, .setup = inRyos(true), .folder = true },
+    .{ .name = "ryos-light-1280x800", .size = .{ 1280, 800 }, .setup = inRyos(false), .folder = true },
+    .{ .name = "ryos-themes-1280x800", .size = .{ 1280, 800 }, .setup = ryosThemes, .folder = true },
     .{ .name = "menu-1280x800", .size = .{ 1280, 800 }, .setup = menu, .folder = true },
     .{ .name = "themes-1280x800", .size = .{ 1280, 800 }, .setup = pickTheme, .folder = true },
     .{ .name = "fonts-1280x800", .size = .{ 1280, 800 }, .setup = pickFont, .folder = true },
@@ -166,6 +169,21 @@ fn tabs(a: *App) !void {
     a.typed("ix", 0);
     a.key(&.{ .key = .escape, .state = .pressed, .sym = zui.input.keys.keysym.escape });
     try rest(a, .{ .tab = a.tabs.items[1].id });
+}
+
+/// As it is in RyOS in Pond, before a theme was chosen.
+fn inRyos(comptime dark: bool) *const fn (*App) anyerror!void {
+    return struct {
+        fn setup(a: *App) !void {
+            a.follow(zui.dbus.look.sample(dark));
+            try hoverIn("system")(a);
+        }
+    }.setup;
+}
+
+fn ryosThemes(a: *App) !void {
+    try inRyos(false)(a);
+    try pickTheme(a);
 }
 
 /// In a scheme, the pointer on the file under the one in front.

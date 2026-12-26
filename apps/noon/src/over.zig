@@ -47,7 +47,7 @@ const Choice = struct {
 
 fn options(ui: *Ui, app: *App, pal: *const Pal, W: f32) void {
     const s = app.state();
-    const list = [_]Choice{
+    const all = [_]Choice{
         .{ .head = "Look" },
         .{ .words = "Same as the PC", .on = s.dark == null, .set = .look_pc },
         .{ .words = "Dark", .on = s.dark == true, .set = .dark },
@@ -60,6 +60,9 @@ fn options(ui: *Ui, app: *App, pal: *const Pal, W: f32) void {
         .{ .words = "3:05 PM", .on = s.twelve == true, .set = .twelve },
         .{ .words = "15:05", .on = s.twelve == false, .set = .twenty_four },
     };
+    // In RyOS its Settings say how all looks. What is left keeps its number.
+    const first: usize = if (app.ours) 7 else 0;
+    const list = all[first..];
     const row = 30;
     const step = 32;
     const mark = 16;
@@ -69,7 +72,7 @@ fn options(ui: *Ui, app: *App, pal: *const Pal, W: f32) void {
     const r: Rect = .{ .x = @min(app.menu_at[0], W - 8) - 200, .y = app.menu_at[1], .w = 200, .h = tall };
     sheet(ui, pal, "options sheet", r);
     var y = r.y + 6;
-    for (list, 0..) |c, i| {
+    for (list, first..) |c, i| {
         if (c.head.len > 0) {
             look.elementN(ui, "option", i);
             _ = put(ui, style(.medium, 11.5), c.head, r.x + 14, y + head / 2 + 2, .left, null, pal.dim);

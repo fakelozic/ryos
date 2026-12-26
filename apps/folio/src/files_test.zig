@@ -1335,24 +1335,75 @@ test "themes: the picker shows each at once, Escape takes it back, Enter keeps i
     w.keys(":colo\r");
     w.down(ks.down, .down, .{});
     w.down(ks.down, .down, .{});
-    try testing.expectEqual(themes.all[2], w.app.view.theme);
+    try testing.expectEqual(themes.all[1], w.app.view.theme);
     w.keys("\x1b");
-    try testing.expectEqual(themes.all[0], w.app.view.theme);
+    try testing.expectEqual(&w.app.glow, w.app.view.theme);
     w.keys(":colo\r");
     w.down(ks.up, .up, .{});
-    try testing.expectEqual(themes.all[themes.all.len - 1], w.app.view.theme);
+    try testing.expectEqual(&themes.glow_light, w.app.view.theme);
     w.keys("\r");
-    try testing.expectEqual(themes.all[themes.all.len - 1], w.app.view.theme);
+    try testing.expectEqual(&themes.glow_light, w.app.view.theme);
     w.alt('t');
-    try testing.expectEqual(themes.all[0], w.app.view.theme);
+    try testing.expectEqual(&w.app.glow, w.app.view.theme);
     w.down('t', .t, .{ .alt = true, .shift = true });
-    try testing.expectEqual(themes.all[themes.all.len - 1], w.app.view.theme);
+    try testing.expectEqual(&themes.glow_light, w.app.view.theme);
     w.keys(":colo nope\r");
     try w.expectSaid("E185: Cannot find color scheme 'nope'");
     try w.start(.{ .files = &.{"two/notes.md"} });
-    try testing.expectEqual(themes.all[themes.all.len - 1], w.app.view.theme);
+    try testing.expectEqual(&themes.glow_light, w.app.view.theme);
     w.keys(":colo nord\r");
     try testing.expectEqualStrings("nord", w.app.view.theme.id);
+}
+
+test "until somebody chooses a theme it is Glow and looks like the desktop; a chosen one stays" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .files = &.{"one/notes.md"} });
+    try testing.expectEqual(null, w.app.state.settings.theme);
+    const day = zui.dbus.look.sample(false);
+    w.app.changed = false;
+    w.app.follow(day);
+    try testing.expect(w.app.changed and w.app.view.theme.light);
+    try testing.expectEqualStrings("Glow Light", w.app.view.theme.name);
+    try testing.expectEqual(zui.draw.Color.hex(day.colors.?.hot), w.app.view.theme.accent);
+    w.app.follow(zui.dbus.look.sample(true));
+    try testing.expectEqualStrings("Glow", w.app.view.theme.name);
+    // Chosen, it is itself, whatever the desktop does, and the next time too.
+    w.keys(":colo glow light\r");
+    try testing.expectEqual(&themes.glow_light, w.app.view.theme);
+    w.app.follow(zui.dbus.look.sample(true));
+    try testing.expectEqual(&themes.glow_light, w.app.view.theme);
+    try w.start(.{ .files = &.{"one/notes.md"} });
+    try testing.expectEqual(&themes.glow_light, w.app.view.theme);
+    // The first line of the list goes back.
+    w.keys(":colo system\r");
+    try testing.expectEqual(&w.app.glow, w.app.view.theme);
+    try w.start(.{ .files = &.{"one/notes.md"} });
+    try testing.expectEqual(&w.app.glow, w.app.view.theme);
+}
+
+test "the font's name at the bottom is written in that font, the bar's other words are not" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .files = &.{"one/notes.md"} });
+    for ([_][:0]const u8{ ":font ubuntu\r", ":font jb\r" }, [_]Family{ .ubuntu, .jb }) |keys, family| {
+        w.keys(keys);
+        try w.frame();
+        var names: usize = 0;
+        for (w.list.commands.items) |*c| if (c.* == .text) {
+            const words = w.list.textOf(&c.text);
+            if (std.mem.eql(u8, words, family.name())) {
+                names += 1;
+                try testing.expectEqual(family.face(.regular), c.text.face);
+            }
+            // The mode is about the text.
+            if (std.mem.eql(u8, words, "NORMAL")) try testing.expectEqual(Family.jb.face(.bold), c.text.face);
+            if (std.mem.eql(u8, words, "markdown")) try testing.expectEqual(@import("view/fonts.zig").controls, c.text.face);
+        };
+        try testing.expectEqual(1, names);
+    }
 }
 
 test "fonts: another one keeps the selected character, and where the text is on screen" {
@@ -1553,7 +1604,7 @@ test "the theme's name goes first when the window is made smaller, and the tabs 
         try w.frame();
         got.* = w.app.shell.rectOf(.theme).?.w;
     }
-    try testing.expect(widths[0] > 100);
+    try testing.expect(widths[0] > 2 * widths[1]);
     try testing.expect(widths[1] < 40 and widths[2] == widths[1]);
 }
 
@@ -1708,7 +1759,7 @@ test "a path too long for the finder is cut at its beginning, so that the note's
     w.ctrl('p');
     try w.search();
     try testing.expect(!w.shows(deep));
-    try testing.expect(w.shows("/the third folder/the fourth folder/the fifth folder/bottom.md"));
+    try testing.expect(w.shows("/the second folder/the third folder/the fourth folder/the fifth folder/bottom.md"));
     // What was found keeps its half of the line.
     w.keys("deep");
     try w.search();
@@ -1982,7 +2033,7 @@ test "a click in the line of a dialog puts its caret there, and moves nothing" {
     const y = f.y + f.h / 2;
     const at = struct {
         fn at(world: *World, words: []const u8) f32 {
-            return world.app.shell.field_x + zui.text.measure(world.app.shell.fonts, .{ .face = @import("view/fonts.zig").Family.jb.face(.regular), .size = world.app.view.m.small }, words);
+            return world.app.shell.field_x + zui.text.measure(world.app.shell.fonts, .{ .face = @import("view/fonts.zig").controls, .size = world.app.view.m.small }, words);
         }
     }.at;
     try testing.expect(w.app.placesCursor(f.x + 5, y));

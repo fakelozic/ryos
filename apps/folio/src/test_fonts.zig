@@ -3,5 +3,5 @@
 const zui = @import("zui");
 
 pub fn fonts() zui.text.Fonts {
-    return @import("view/fonts.zig").load();
+    return @import("view/fonts.zig").same();
 }

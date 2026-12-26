@@ -1535,3 +1535,54 @@ test "the light at the foot of the side needs room under the places" {
     try paint(&r.b);
     try std.testing.expect(app.light.?.id != id);
 }
+
+test "memory that runs out while a folder is read leaves rows that are there" {
+    const Way = enum { again, into, hide };
+    for ([_]Way{ .again, .into, .hide }) |way| {
+        var fail: usize = 0;
+        while (true) : (fail += 1) {
+            var r: Room = undefined;
+            try r.init();
+            defer r.deinit();
+            const app = &r.b.app;
+            // With hidden files shown first, the last row's number is one too high once they go.
+            if (way == .hide) r.b.key(.h, true);
+            app.pickName("photo 10.jpg");
+            try expectEqual(app.order.items.len - 1, app.cursor.?);
+            // The folder gets shorter than the row the keyboard is at.
+            for ([_][]const u8{ "notes.txt", "photo 2.jpg", "photo 10.jpg" }) |n| _ = try fs.ok(linux.unlinkat(linux.AT.FDCWD, try r.at(n), 0));
+            var failing: testing.FailingAllocator = .init(gpa, .{ .fail_index = fail });
+            app.gpa = failing.allocator();
+            switch (way) {
+                .again => app.reload(),
+                .into => app.go(try r.at("music"), .new),
+                .hide => r.b.key(.h, true),
+            }
+            app.gpa = gpa;
+            for (app.order.items) |i| try expect(i < app.listing.items.len);
+            if (app.cursor) |c| try expect(c < app.order.items.len);
+            try paint(&r.b);
+            if (!failing.has_induced_failure) break;
+        }
+        // Hiding needs no memory at all.
+        try expect(way == .hide or fail > 3);
+    }
+}
+
+test "a window in which no folder at all could be opened is drawn empty" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const app = &r.b.app;
+    app.listing.deinit();
+    app.listing = .{ .arena = .init(gpa), .path = "" };
+    app.order.clearRetainingCapacity();
+    app.place = null;
+    app.cursor = null;
+    for ([_][2]f32{ .{ 660, 460 }, .{ 360, 300 }, .{ 1200, 800 } }) |size| {
+        app.size = size;
+        try paint(&r.b);
+    }
+    app.reload();
+    try paint(&r.b);
+}

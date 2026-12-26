@@ -95,14 +95,14 @@ fn menu(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
         },
         .style => {
             l.appendAssumeCapacity(.{ .head = "Graph colours" });
-            l.appendAssumeCapacity(.{ .act = .{ .words = "Blue and orange", .do = .{ .warm = .orange }, .on = pal.warm == .orange } });
-            l.appendAssumeCapacity(.{ .act = .{ .words = "Blue and pink", .do = .{ .warm = .pink }, .on = pal.warm == .pink } });
+            l.appendAssumeCapacity(.{ .act = .{ .words = "Blue and orange", .do = .{ .warm = .orange }, .on = pal.tint == .orange } });
+            l.appendAssumeCapacity(.{ .act = .{ .words = "Blue and pink", .do = .{ .warm = .pink }, .on = pal.tint == .pink } });
             y = view_mod.bar_height - 2;
             right = view_mod.toolsEnd(W) - 70;
         },
         .more => {
+            if (!app.ours) l.appendAssumeCapacity(.{ .act = .{ .words = if (pal.light) "Dark mode" else "Light mode", .do = .look, .symbol = if (pal.light) .moon else .sun } });
             for ([_]Line{
-                .{ .act = .{ .words = if (pal.light) "Dark mode" else "Light mode", .do = .look, .symbol = if (pal.light) .moon else .sun } },
                 .{ .act = .{ .words = "Resource pressure", .do = .pressure, .symbol = .line } },
                 .{ .act = .{ .words = "Users", .do = .users, .symbol = .user } },
                 .{ .act = .{ .words = "Export activity as CSV", .do = .save, .symbol = .download } },
@@ -394,7 +394,7 @@ fn pressure(ui: *Ui, app: *App, pal: *const Pal, x: f32, right: f32, top: f32) v
             look.symbol(ui, .right, x + nw + 4, y, 13, pal.sub);
             for (col, if (part == 0) k[2].some else k[2].full) |cx, v| {
                 const t = if (std.math.isNan(v)) "—" else std.fmt.bufPrint(&b, "{d:.2}%", .{v}) catch "";
-                _ = put(ui, strong, app.hold(t), cx, y, .right, null, if (v > 10) pal.hot else pal.ink);
+                _ = put(ui, strong, app.hold(t), cx, y, .right, null, if (v > 10) pal.much else pal.ink);
             }
             y += 27;
         }

@@ -438,8 +438,10 @@ pub const App = struct {
             if (app.cursor == null) app.peek = false;
         } else {
             if (how == .new and other and was.len > 0) {
-                app.behind.append(app.gpa, was) catch return;
-                held = true;
+                // The new folder is open already: without memory it only can't be gone back from.
+                if (app.behind.append(app.gpa, was)) {
+                    held = true;
+                } else |_| {}
                 for (app.ahead.items) |p| app.gpa.free(p);
                 app.ahead.clearRetainingCapacity();
             }
@@ -587,11 +589,9 @@ pub const App = struct {
             app.order.shrinkRetainingCapacity(n);
         };
         // What can't be seen isn't picked: deleting must never surprise.
-        const seen = app.gpa.alloc(bool, app.listing.items.len) catch return app.pickNone();
-        defer app.gpa.free(seen);
-        @memset(seen, false);
-        for (app.order.items) |o| seen[o] = true;
-        for (app.listing.items, seen) |*i, s| i.picked = i.picked and s;
+        for (app.listing.items) |*i| i.listed = false;
+        for (app.order.items) |o| app.listing.items[o].listed = true;
+        for (app.listing.items) |*i| i.picked = i.picked and i.listed;
         app.cursor = if (at) |a| std.mem.findScalar(u32, app.order.items, a) else null;
         app.anchor = app.cursor orelse 0;
         app.target = std.math.clamp(app.target, 0, app.deepest());

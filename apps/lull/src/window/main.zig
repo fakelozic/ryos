@@ -73,12 +73,8 @@ pub fn run(still: bool, asked: ?u64) !void {
     defer w.cache.deinit();
     w.renderer = .{ .fonts = &w.fonts, .cache = &w.cache };
     w.ring.init(still);
-    // Watch first, so a change made while reading is still seen.
-    if (config.Paths.fromEnv()) |paths| {
-        w.config = paths.config;
-        w.colours = .init(paths.config.slice());
-    } else |_| {}
-    defer w.colours.deinit();
+    w.desk = .init(std.heap.c_allocator, config.env, if (config.Paths.fromEnv()) |paths| paths.config else |_| null);
+    defer w.desk.deinit();
     w.takeLook();
     w.paintRing();
 
@@ -112,7 +108,7 @@ pub fn run(still: bool, asked: ?u64) !void {
 
     var loop = surface.Loop.init(&w.display.conn);
     w.link_slot = try loop.add(0, linux.POLL.IN);
-    if (w.colours.fd) |fd| w.colours_slot = try loop.add(fd, linux.POLL.IN);
+    if (w.desk.fd() >= 0) w.desk_slot = try loop.add(w.desk.fd(), linux.POLL.IN);
     try loop.run(w);
 }
 
@@ -224,10 +220,10 @@ const Window = struct {
     link: Link = .{},
     /// The socket's slot in the loop.
     link_slot: usize = 0,
-    /// The desktop's colours: their folder, its watch and that one's slot in the loop.
-    config: ?sys.Path = null,
-    colours: theme.Watch = .{ .fd = null },
-    colours_slot: ?usize = null,
+    /// How the desktop looks, that one's slot in the loop, and the colours that go with it.
+    desk: theme.Desk = .{},
+    desk_slot: ?usize = null,
+    pal: look.Palette = look.dark,
     /// Request lines on their way to the sound process.
     out: [4096]u8 = undefined,
     out_len: usize = 0,
@@ -289,7 +285,7 @@ const Window = struct {
                 self.wake();
             }
         }
-        if (self.colours_slot) |slot| if (loop.ready(slot) != 0 and self.colours.changed()) self.takeLook();
+        if (self.desk_slot) |slot| if (loop.ready(slot) != 0 and self.desk.changed()) self.takeLook();
         // The sound process is gone: a window with no sound behind it must not linger.
         if (self.link.closed) return loop.stop();
         const now = sys.monoNs();
@@ -456,13 +452,12 @@ const Window = struct {
         self.toplevel.deinit();
     }
 
-    /// Dark or light, as the desktop is now.
+    /// Dark or light, and the colours, as the desktop is now.
     fn takeLook(self: *Window) void {
-        const folder = self.config orelse return;
-        const light = theme.current(folder.slice()) == .light;
-        if (light == self.ring.light) return;
-        self.ring.light = light;
-        self.ui.pal = if (light) &look.light else &look.dark;
+        self.ring.light = self.desk.look == .light;
+        self.ring.accent = self.desk.accent;
+        self.pal = look.at(&self.desk);
+        self.ui.pal = &self.pal;
         self.paintRing();
         self.ui.dirty = true;
     }

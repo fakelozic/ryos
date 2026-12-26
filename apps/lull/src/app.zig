@@ -396,7 +396,8 @@ pub const App = struct {
     /// Opens `path` in place of the open sound, or first if none is open, at `start` (frames).
     fn open(self: *App, path: []const u8, start: ?u64) why.Error!void {
         if (self.coming != null) {
-            self.wanted = .{ .path = sys.Path.from(path) catch return, .start = start };
+            const its = sys.Path.from(path) catch return;
+            self.wanted = .{ .path = its, .start = start };
             return;
         }
         log.notef("user.open", "path={s} start={?d}", .{ path, start });

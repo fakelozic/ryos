@@ -39,7 +39,7 @@ pub fn isField(x: f32, y: f32, floats: bool) bool {
 }
 
 pub fn view(ui: *Ui, app: *App) void {
-    const pal: Pal = .of(!app.dark, .orange);
+    const pal: Pal = .of(!app.desk.dark, .of(.orange, if (app.desk.colors) |c| .from(c) else null));
     const all: [2]f32 = .{ @floatFromInt(ui.info.size[0]), @floatFromInt(ui.info.size[1]) };
     if (app.icons) |i| i.frame();
     ui.column(.{});
@@ -236,7 +236,7 @@ fn footer(ui: *Ui, app: *App, pal: *const Pal, r: Rect) void {
 fn picture(ui: *Ui, app: *App, pal: *const Pal, r: Rect, round: f32) void {
     const scale = ui.info.scale;
     const d = r.snap(scale);
-    var pic: glow.Picture = .{ .width = d.width(), .height = d.height(), .scale = scale.factor(), .light = pal.light, .warm = pal.warm, .steps = 48, .side = 0, .full = true, .base = 0, .top = 24, .line = false };
+    var pic: glow.Picture = .{ .width = d.width(), .height = d.height(), .scale = scale.factor(), .light = pal.light, .tint = pal.tint, .steps = 48, .side = 0, .full = true, .base = 0, .top = 24, .line = false };
     // It rises on the right, where no words are.
     for (0..48) |i| {
         const t = (@as(f32, @floatFromInt(i)) + 0.5) / 48;

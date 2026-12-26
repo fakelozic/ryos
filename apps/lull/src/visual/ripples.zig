@@ -25,6 +25,9 @@ const tau = std.math.tau;
 const Ink = struct { blue: [3]f32, warm: [3]f32 };
 const dark_ink: Ink = .{ .blue = .{ 78, 98, 255 }, .warm = .{ 255, 108, 48 } };
 const light_ink: Ink = .{ .blue = .{ 48, 68, 224 }, .warm = .{ 244, 84, 30 } };
+fn channels(c: u24) [3]f32 {
+    return .{ @floatFromInt(c >> 16), @floatFromInt(c >> 8 & 0xff), @floatFromInt(c & 0xff) };
+}
 /// The orange sits at the bottom and wanders this far to either side, in this many seconds there and back.
 const wander: f32 = 0.9;
 const wander_time: f32 = 30;
@@ -122,6 +125,8 @@ pub const Ripples = struct {
     still: bool,
     /// On a light window.
     light: bool = false,
+    /// The desktop's own colours, or null for the blue and the orange.
+    accent: ?family.Accent = null,
     weights: [2 * smooth + 1]f32,
     erf_table: [erf_size]f32,
     /// Pixels across, as drawn: `side` times the display scale, at most `most_size`.
@@ -258,7 +263,7 @@ pub const Ripples = struct {
     }
 
     fn setColours(self: *Ripples, bass: f32) void {
-        const ink: *const Ink = if (self.light) &light_ink else &dark_ink;
+        const ink: Ink = if (self.accent) |a| .{ .blue = channels(a.blue), .warm = channels(a.warm) } else if (self.light) light_ink else dark_ink;
         const middle = std.math.pi + wander * @sin(self.time * tau / wander_time);
         const wide = reach_quiet + reach_thunder * bass;
         for (&self.colours, 0..) |*colour, index| {

@@ -227,6 +227,9 @@ side_over: bool = false,
 
 /// The process's variables, for where folio's own folders are.
 env: sys.Environ = .empty,
+/// How the desktop looks, and Glow like it.
+desk: zui.dbus.look.Look = .{},
+glow: themes.Theme = themes.glowOf(.{}),
 /// The settings, and what is remembered of folders.
 state: State,
 /// The open folder, and what is remembered of its files.
@@ -399,7 +402,7 @@ pub fn useState(a: *App, env: sys.Environ) void {
         const trimmed = std.mem.trimEnd(u8, h, "/");
         a.home = a.gpa.dupe(u8, trimmed) catch "";
     }
-    a.view.theme = themes.all[a.state.settings.theme];
+    a.view.theme = a.themeList()[a.chosen()];
     if (a.shared.vim_keys != a.state.settings.vim) {
         a.shared.vim_keys = a.state.settings.vim;
         for (a.tabs.items) |t| t.ed.vimChanged() catch {};
@@ -499,9 +502,28 @@ pub fn toggleVim(a: *App) void {
     a.after(true);
 }
 
+/// The desktop looks like this now: Glow is dark or light with it, as long as no theme was chosen.
+pub fn follow(a: *App, look: zui.dbus.look.Look) void {
+    a.desk = look;
+    a.glow = themes.glowOf(look);
+    a.changed = true;
+}
+
+/// How many there are to choose from: the one that looks like the desktop, then every theme.
+const theme_count = 1 + themes.all.len;
+
+fn themeList(a: *const App) [theme_count]*const themes.Theme {
+    return .{&a.glow} ++ themes.all;
+}
+
+/// The one chosen, in `themeList`.
+fn chosen(a: *const App) usize {
+    return if (a.state.settings.theme) |i| 1 + @as(usize, i) else 0;
+}
+
 fn setTheme(a: *App, i: usize) void {
-    a.view.theme = themes.all[i];
-    a.state.set(.theme, @intCast(i));
+    a.view.theme = a.themeList()[i];
+    a.state.set(.theme, if (i == 0) null else @intCast(i - 1));
     a.changed = true;
 }
 
@@ -567,9 +589,11 @@ pub fn paint(a: *App, list: *draw.List) !void {
     var name_buf: [4200]u8 = undefined;
     var items: [menu_order.len]Shell.Over.Menu.Item = undefined;
     var notice_buf: [600]u8 = undefined;
+    const theme_list = a.themeList();
     const address = if (t.reading and a.over == .none) if (a.over_link orelse a.reader.focus) |k| a.reader.linkTo(k) else "" else "";
     const scene: Shell.Scene = .{
         .theme = a.view.theme,
+        .accent = if (a.view.theme == &a.glow) if (a.desk.colors) |c| .from(c) else null else null,
         .active = a.active,
         .maximized = a.maximized,
         .home = if (a.tree) |*tree| a.shortPath(tree.root, &home_buf) else "Open folder\u{2026}",
@@ -600,7 +624,7 @@ pub fn paint(a: *App, list: *draw.List) !void {
             .none => .none,
             .menu => |picked| .{ .menu = .{ .items = a.menuItems(&items), .picked = picked } },
             .row => |*r| .{ .menu = .{ .items = &row_items, .picked = r.picked, .at = r.at } },
-            .themes => |p| .{ .themes = .{ .initial = p.initial, .picked = p.picked } },
+            .themes => |p| .{ .themes = .{ .which = .{ .initial = p.initial, .picked = p.picked }, .all = &theme_list } },
             .fonts => |p| .{ .fonts = .{ .initial = p.initial, .picked = p.picked } },
             .new_notes => |p| .{ .new_notes = .{ .which = .{ .initial = p.initial, .picked = p.picked }, .last = a.state.settings.last_ending.name() } },
             .help => .{ .help = &help },
@@ -886,8 +910,8 @@ fn command(a: *App, c: Editor.Command) void {
         .trash => files.askTrash(a, null),
         .@"export" => if (words.len == 0) a.askExport() else files.exportTo(a, words, c.force),
         .font => if (words.len == 0) a.openFonts() else if (Family.from(words)) |f| a.setFont(f) else a.say(.err, "There is no font {s}: jb, inter, geist or ubuntu", .{words}),
-        .theme => if (words.len == 0) a.openThemes() else for (themes.all, 0..) |t, i| {
-            if (std.ascii.eqlIgnoreCase(t.id, words) or std.ascii.eqlIgnoreCase(t.name, words)) break a.setTheme(i);
+        .theme => if (words.len == 0) a.openThemes() else for (a.themeList(), 0..) |t, i| {
+            if (std.ascii.eqlIgnoreCase(t.id, words) or std.ascii.eqlIgnoreCase(if (i == 0) themes.follows_name else t.name, words)) break a.setTheme(i);
         } else a.say(.err, "E185: Cannot find color scheme '{s}'", .{words}),
         .zen => a.toggleFocus(),
         .explore => a.toggleFiles(),
@@ -1019,7 +1043,7 @@ fn openMenu(a: *App) void {
 }
 
 fn openThemes(a: *App) void {
-    const now = a.state.settings.theme;
+    const now = a.chosen();
     a.openOver(.{ .themes = .{ .initial = now, .picked = now } });
 }
 
@@ -1040,9 +1064,8 @@ fn setNewNotes(a: *App, how: State.Settings.NewNotes) void {
 }
 
 fn nextTheme(a: *App, back: bool) void {
-    const n = themes.all.len;
-    a.setTheme((a.state.settings.theme + @as(usize, if (back) n - 1 else 1)) % n);
-    a.say(.info, "{s}", .{a.view.theme.name});
+    a.setTheme((a.chosen() + @as(usize, if (back) theme_count - 1 else 1)) % theme_count);
+    a.say(.info, "{s}", .{if (a.chosen() == 0) themes.follows_name else a.view.theme.name});
 }
 
 pub fn askQuestion(a: *App, about: Question.About) void {
@@ -1242,7 +1265,7 @@ fn overKey(a: *App, k: *const input.KeyEvent) void {
             a.dismiss();
         } else if (plain and in.named == .tab) {
             a.dismiss();
-        } else if (a.stepped(k, in, p.picked, themes.all.len)) |i| {
+        } else if (a.stepped(k, in, p.picked, theme_count)) |i| {
             a.preview(i);
         } else if (plain and in.named == .enter) a.pick(p.picked),
         .fonts => |*p| if (alt and in.char == 'j') {
@@ -1385,7 +1408,7 @@ fn preview(a: *App, i: usize) void {
         .themes => |*p| {
             if (p.picked == i) return;
             p.picked = i;
-            a.view.theme = themes.all[i];
+            a.view.theme = a.themeList()[i];
         },
         .fonts => |*p| {
             if (p.picked == i) return;

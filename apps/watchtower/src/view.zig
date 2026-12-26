@@ -53,7 +53,7 @@ fn hold(app: *App, d: zui.ui.Drag, now: u64) void {
 }
 
 pub fn view(ui: *Ui, app: *App) void {
-    const pal: Pal = .of(!app.isDark(), app.settings.warm);
+    const pal: Pal = .of(!app.isDark(), app.tint());
     app.bg = pal.bg;
     app.said_len = 0;
     if (app.icons) |i| i.frame();
@@ -115,6 +115,10 @@ fn bar(ui: *Ui, app: *App, pal: *const Pal, W: f32) void {
     if (m.hit) app.menu = if (app.menu != null and app.menu.? == .more) null else .more;
     look.symbol(ui, .more, at + 6, mid, 19, if (m.over) pal.ink else pal.sub);
 
+    if (m.hit) ui.refresh();
+    // In RyOS its Settings say how all looks.
+    if (app.ours) return;
+
     const theme: Rect = .{ .x = at - 35, .y = mid - 14, .w = 31, .h = 28 };
     const t = look.press(ui, pal, "Light or dark", theme, 6);
     if (t.hit) app.turnLook();
@@ -124,7 +128,7 @@ fn bar(ui: *Ui, app: *App, pal: *const Pal, W: f32) void {
     const c = look.press(ui, pal, "Colours", colours, 6);
     if (c.hit) app.menu = if (app.menu != null and app.menu.? == .style) null else .style;
     look.swatch(ui, colours.x + 15.5, mid, 9, app.settings.warm);
-    if (m.hit or t.hit or c.hit) ui.refresh();
+    if (t.hit or c.hit) ui.refresh();
 }
 
 fn brand(ui: *Ui, app: *App, r: Rect) void {

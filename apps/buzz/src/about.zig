@@ -595,7 +595,8 @@ pub const About = struct {
         v.spots.clearRetainingCapacity();
         if (v.thumbs) |t| t.begin();
         v.scaled.begin();
-        const p: Pen = .{ .v = v, .canvas = canvas, .c = v.look.colors(), .a = v.frame.allocator() };
+        const colors = look.colors(v.look);
+        const p: Pen = .{ .v = v, .canvas = canvas, .c = &colors, .a = v.frame.allocator() };
         canvas.clear(canvas.whole(), p.c.canvas);
         p.all() catch {};
         if (v.thumbs) |t| t.end();
@@ -1245,7 +1246,7 @@ pub const Window = struct {
     clip: *input.Clipboard,
     top: surface.Toplevel = undefined,
     chrome: surface.Chrome = .{ .outline = null },
-    look: look.Watch = .{},
+    look: zui.dbus.look.Follow = .{},
     looked: ?usize = null,
     news: usize = 0,
     arrivals: ?usize = null,
@@ -1365,6 +1366,7 @@ pub const Window = struct {
 pub const Start = struct {
     gpa: Gpa,
     env: sys.Environ,
+    desk: zui.dbus.look.Follow,
     home: []const u8,
     data: []const []const u8,
     config: []const []const u8,
@@ -1402,7 +1404,8 @@ pub fn run(s: Start, paths: []const [:0]const u8) !void {
     var seat: input.Seat = undefined;
     try seat.init(&display.conn, &display.globals, .{ .keymap = .on_focus });
     var clip: input.Clipboard = try .init(s.gpa, &display.conn, &display.globals, seat.id);
-    var w: Window = .{ .v = &v, .display = &display, .seat = &seat, .clip = &clip, .look = .init(s.env), .zoom = s.zoom };
+    var w: Window = .{ .v = &v, .display = &display, .seat = &seat, .clip = &clip, .look = s.desk, .zoom = s.zoom };
+    w.look.settle(zui.dbus.look.limit_ns);
     v.look = w.look.now;
     try w.open();
     var loop: surface.Loop = .init(&display.conn);

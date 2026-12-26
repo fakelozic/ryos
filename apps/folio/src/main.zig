@@ -170,7 +170,10 @@ fn run(io: Io, environ: std.process.Environ, paths: []const []const u8, started:
     };
     const identity: ?disk.Identity = if (found == .file) found.file.identity else null;
 
-    var fonts = fonts_mod.load();
+    // Without a chosen theme it looks like the desktop. Asked first, so the answer is there when the fonts are.
+    var desk: zui.dbus.look.Follow = .init(gpa, env);
+    defer desk.deinit();
+    var fonts = fonts_mod.load(env);
     fonts.emoji = zui.text.desktop.emoji(env);
     var cache: zui.text.GlyphCache = zui.text.GlyphCache.init(gpa, .{}) catch return oom(io);
     defer cache.deinit();
@@ -184,6 +187,8 @@ fn run(io: Io, environ: std.process.Environ, paths: []const []const u8, started:
     openDocument(&app, gpa, io, dir, if (found == .folder) "" else first, &held, identity, &fonts) catch return oom(io);
     defer app.deinit();
     app.open_fn = &@import("reading.zig").openAddress;
+    desk.settle(zui.dbus.look.limit_ns);
+    app.follow(desk.now);
     app.useState(env);
     if (paths.len == 0) {
         app.openLast();
@@ -212,6 +217,7 @@ fn run(io: Io, environ: std.process.Environ, paths: []const []const u8, started:
     var loop: surface.Loop = .init(&display.conn);
     if (stops) |fd| window.watchStops(&loop, fd) catch {};
     window.watchFiles(&loop) catch {};
+    window.watchDesk(&loop, &desk) catch {};
     if (app.recovery) |*rec| _ = loop.addQueue(&rec.troubles) catch {};
     _ = loop.addQueue(&app.search.batches) catch {};
     // Without a clipboard folio still works: only pasting says there is nothing.

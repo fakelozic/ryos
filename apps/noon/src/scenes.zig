@@ -24,6 +24,8 @@ pub const Scene = struct {
     page: app_mod.Page = .world,
     dark: bool = true,
     pink: bool = false,
+    /// It is RyOS, in these colours.
+    colors: ?zui.dbus.portal.Colors = null,
     twelve: bool = true,
     /// Nothing in it yet.
     empty: bool = false,
@@ -35,6 +37,10 @@ pub const Scene = struct {
 pub const scenes = [_]Scene{
     .{ .name = "world" },
     .{ .name = "world-light", .dark = false },
+    // In RyOS, in Pond.
+    .{ .name = "ryos", .colors = zui.dbus.look.sample(true).colors },
+    .{ .name = "ryos-light", .dark = false, .colors = zui.dbus.look.sample(false).colors },
+    .{ .name = "ryos-options-light", .dark = false, .colors = zui.dbus.look.sample(false).colors, .run = optionsRyos },
     .{ .name = "world-pink-24", .pink = true, .twelve = false },
     .{ .name = "world-later", .run = later },
     .{ .name = "world-earlier-light", .dark = false, .run = earlier },
@@ -193,6 +199,11 @@ fn options(p: *Play) !void {
     try p.click("Options");
     _ = try p.over("option2");
 }
+/// In RyOS the first seven, about the look, aren't there.
+fn optionsRyos(p: *Play) !void {
+    try p.click("Options");
+    _ = try p.over("option8");
+}
 /// The pointer on the one that is chosen.
 fn optionsOn(p: *Play) !void {
     try p.click("Options");
@@ -304,7 +315,8 @@ pub fn play(gpa: std.mem.Allocator, scene: Scene, h: *Harness, fonts: *const zui
     app.* = .init(gpa, null);
     errdefer app.deinit();
     app.wall = morning;
-    app.desk_dark = scene.dark;
+    app.desk = .{ .dark = scene.dark, .colors = scene.colors };
+    app.ours = scene.colors != null;
     app.desk_twelve = scene.twelve;
     app.home = try .named(gpa, "Europe/Berlin");
     app.home_at = .{ 52.5, 13.4 };
@@ -324,7 +336,7 @@ pub fn play(gpa: std.mem.Allocator, scene: Scene, h: *Harness, fonts: *const zui
 const cards = [_]struct { name: []const u8, card: Card, scale: zui.draw.Scale = .one, over: []const u8 = "" }{
     .{ .name = "card-alarm", .card = .{ .painter = undefined, .big = "7:00 AM", .name = "Wake up", .small = "One more is waiting.", .later = "Snooze 10 minutes" }, .over = "later" },
     .{ .name = "card-timer-light", .card = .{ .painter = undefined, .light = true, .big = "Time is up", .name = "25 min timer", .later = "5 more minutes" } },
-    .{ .name = "card-24-2x", .card = .{ .painter = undefined, .big = "07:00", .name = "Wake up", .later = "Snooze 10 minutes", .warm = .pink }, .scale = .{ .per120 = 240 } },
+    .{ .name = "card-24-2x", .card = .{ .painter = undefined, .big = "07:00", .name = "Wake up", .later = "Snooze 10 minutes", .tint = .pink }, .scale = .{ .per120 = 240 } },
     .{ .name = "card-missed", .card = .{ .painter = undefined, .big = "7:00 AM", .name = "Wake up, and a name that is as long as a name may ever be", .small = "You missed it: the PC was off or asleep.", .stop = "OK" }, .over = "stop" },
     .{ .name = "card-window", .card = .{ .painter = undefined, .big = "7:00 AM", .name = "", .floats = false, .later = "Snooze 10 minutes" } },
 };

@@ -21,6 +21,8 @@ const day = 86_400;
 pub const Scene = struct {
     name: []const u8,
     dark: bool = true,
+    /// It is RyOS, in these colours.
+    colors: ?zui.dbus.portal.Colors = null,
     floats: bool = true,
     scale: zui.draw.Scale = .one,
     run: *const fn (*Play) anyerror!void = opened,
@@ -32,6 +34,9 @@ pub const scenes = [_]Scene{
     .{ .name = "opened-new", .run = nothingYet },
     .{ .name = "found", .run = found },
     .{ .name = "found-light", .dark = false, .run = found },
+    // In RyOS, in Pond.
+    .{ .name = "ryos", .colors = zui.dbus.look.sample(true).colors, .run = found },
+    .{ .name = "ryos-light", .dark = false, .colors = zui.dbus.look.sample(false).colors, .run = found },
     .{ .name = "found-down", .run = down },
     .{ .name = "found-hover", .run = hover },
     .{ .name = "found-2x", .scale = .{ .per120 = 240 }, .run = found },
@@ -197,7 +202,7 @@ pub fn play(gpa: std.mem.Allocator, scene: Scene, h: *Harness, fonts: *const zui
     app.* = .init(gpa, "/home/me");
     errdefer app.deinit();
     app.now = morning;
-    app.dark = scene.dark;
+    app.desk = .{ .dark = scene.dark, .colors = scene.colors };
     app.floats = scene.floats;
     app.icons = icons;
     var p: Play = .{ .h = h, .app = app };

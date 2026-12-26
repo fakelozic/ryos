@@ -609,7 +609,9 @@ fn lookForMark(r: *Recovery, f: *Found) !void {
     }
     if (try std.fmt.parseInt(u32, values[1], 10) <= f.saves) return;
     const hash = try std.fmt.parseInt(u64, values[2], 16);
-    f.saved = .{ .path = try escape.unescape(r.gpa, values[3]), .hash = hash };
+    // Made first: Zig writes such a value in place, and one that fails halfway would count as there.
+    const its = try escape.unescape(r.gpa, values[3]);
+    f.saved = .{ .path = its, .hash = hash };
 }
 
 const Header = struct {
@@ -906,6 +908,8 @@ test "damaged copies and odd names in the folder are left out" {
         .{ "5.copy", "folio recovery 1\npath /\nsaves 0\nsize 99999999999999999999999\nhash 0\n\n" },
         .{ "6.copy", good[0 .. good.len - 3] ++ "abd" },
         .{ "7.txt", "?" },
+        // The note beside a copy that is fine, broken off in the middle of an escaped byte.
+        .{ "1.saved", "folio saved 1\nsaves 1\nhash 0000000000000001\npath /a%2" },
         .{ "8.copy", "folio recovery 1\npath /\nsaves 0\nsize 18446744073709551615\nhash 0\n\nabc" },
     };
     for (files) |f| {
@@ -919,6 +923,7 @@ test "damaged copies and odd names in the folder are left out" {
     var damaged: usize = 0;
     for (left.items.items) |*f| {
         try testing.expectEqualStrings("/a b", f.path);
+        try testing.expect(f.saved == null);
         if (f.read(testing.allocator)) |t| testing.allocator.free(t) else |err| {
             try testing.expectEqual(error.Damaged, err);
             damaged += 1;

@@ -101,6 +101,9 @@ give_up_after: u64 = give_up_ns,
 stops: ?struct { fd: sys.fd_t, slot: usize } = null,
 /// The stop signal that ended the loop.
 stopped_by: ?u32 = null,
+/// Tells when the desktop looks different (`watchDesk`).
+desk: ?struct { it: *zui.dbus.look.Follow, slot: usize } = null,
+
 /// Tells when a folder or an open file changed (`watchFiles`).
 files: ?struct { fd: sys.fd_t, slot: usize } = null,
 /// The clipboard, and the text on its way from another app (`useClipboard`).
@@ -153,18 +156,28 @@ pub fn deinit(w: *Window) void {
 
 /// Ends the loop when a stop signal comes: `fd` is from `zui.os.signals.block`.
 pub fn watchStops(w: *Window, loop: *surface.Loop, fd: sys.fd_t) !void {
-    w.stops = .{ .fd = fd, .slot = try loop.add(fd, std.os.linux.POLL.IN) };
+    const slot = try loop.add(fd, std.os.linux.POLL.IN);
+    w.stops = .{ .fd = fd, .slot = slot };
+}
+
+/// Hears from the desktop how it looks.
+pub fn watchDesk(w: *Window, loop: *surface.Loop, desk: *zui.dbus.look.Follow) !void {
+    if (desk.fd < 0) return;
+    const slot = try loop.add(desk.fd, std.os.linux.POLL.IN);
+    w.desk = .{ .it = desk, .slot = slot };
 }
 
 /// Hears from the app's watch over folders and files, if it has one.
 pub fn watchFiles(w: *Window, loop: *surface.Loop) !void {
     const fd = if (w.app.watch) |watch| watch.fd orelse return else return;
-    w.files = .{ .fd = fd, .slot = try loop.add(fd, std.os.linux.POLL.IN) };
+    const slot = try loop.add(fd, std.os.linux.POLL.IN);
+    w.files = .{ .fd = fd, .slot = slot };
 }
 
 /// Copies to and pastes from `clipboard`, which is on the seat's connection.
 pub fn useClipboard(w: *Window, loop: *surface.Loop, clipboard: *input.Clipboard) !void {
-    w.clip = .{ .it = clipboard, .loop = loop, .slot = try loop.add(clipboard.fd, std.os.linux.POLL.IN) };
+    const slot = try loop.add(clipboard.fd, std.os.linux.POLL.IN);
+    w.clip = .{ .it = clipboard, .loop = loop, .slot = slot };
     w.app.clip = .{ .ctx = w, .copy = copyText, .paste = pasteText, .drop = dropPaste };
 }
 
@@ -369,6 +382,7 @@ pub fn update(w: *Window, loop: *surface.Loop) !void {
     }
     w.stepClipboard(now);
     if (w.files) |f| if (loop.ready(f.slot) != 0) w.app.watchTold(now);
+    if (w.desk) |d| if (loop.ready(d.slot) != 0 and d.it.again()) w.app.follow(d.it.now);
     if (w.app.quit) return loop.stop();
     loop.wakeAt(w.app.tick(now));
     // The connection is lost then; the next read says so.

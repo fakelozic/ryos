@@ -38,6 +38,8 @@ pub const Face = struct {
     clock: [8]u8,
     clock_len: u8,
     look: Look,
+    /// RyOS's own colours, or null.
+    accent: ?draw.glow.Accent = null,
     frosted: bool,
     scale: u32,
 
@@ -57,7 +59,7 @@ pub const Face = struct {
 
     pub fn eql(a: Face, b: Face) bool {
         return a.phase == b.phase and a.paused == b.paused and std.mem.eql(u8, a.text(), b.text()) and
-            a.look == b.look and a.frosted == b.frosted and a.scale == b.scale;
+            a.look == b.look and std.meta.eql(a.accent, b.accent) and a.frosted == b.frosted and a.scale == b.scale;
     }
 };
 
@@ -114,7 +116,7 @@ pub fn paint(face: *const Face, painter: *Painter, canvas: *draw.Canvas) void {
     const w, const h = face.size();
     std.debug.assert(canvas.width == w and canvas.height == h and canvas.format == .argb8888);
     const scale = @as(f32, @floatFromInt(face.scale)) / @as(f32, @floatFromInt(scale_one));
-    const colours = palette_mod.palette(face.look, face.phase, face.paused, face.frosted);
+    const colours = palette_mod.palette(face.look, face.accent, face.phase, face.paused, face.frosted);
     canvas.clip = .whole(w, h);
     canvas.clear(canvas.clip, .transparent);
 

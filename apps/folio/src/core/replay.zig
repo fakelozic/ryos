@@ -184,11 +184,12 @@ const Runner = struct {
 
     fn ed(r: *Runner) Error!*Editor {
         if (r.editor == null) {
+            const sh = try r.sharedState();
             const d = try r.gpa.create(Document);
             errdefer r.gpa.destroy(d);
             d.* = try .init(r.gpa, r.start.items);
+            // From here on `r` frees it.
             r.doc = d;
-            const sh = try r.sharedState();
             r.editor = .init(r.gpa, d, sh);
             r.editor.?.view_rows = r.rows;
         }
@@ -425,6 +426,17 @@ test "a replay that holds passes, and one that doesn't fails, both ways" {
     try expectRun(good, true);
     try expectRun("start \"a\"\nexpect text \"b\"", false);
     try expectRun("start \"a\"\nexpect cursor 1", false);
+}
+
+test "a replay that runs out of memory stops, and frees everything once" {
+    const once = struct {
+        fn run_(gpa: std.mem.Allocator) !void {
+            var buf: [256]u8 = undefined;
+            var w: std.Io.Writer = .fixed(&buf);
+            _ = try run(gpa, "start \"a\"\nclick 0\nexpect text \"a\"", .as_written, null, &w);
+        }
+    };
+    try testing.checkAllAllocationFailures(testing.allocator, once.run_, .{});
 }
 
 test "bad scripts are refused with the line that is wrong" {

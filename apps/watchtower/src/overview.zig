@@ -158,7 +158,7 @@ const Page = struct {
         const percent = app.model.coresAt(p.t);
         if (t.shows and percent.len > 0) {
             const w = @min(168, t.width() - 96);
-            app.easel.put(p.b.ui, "threads", 0, .{ .x = t.right - w, .y = t.y, .w = w, .h = dots.Bars.height }, &dots.Bars{ .percent = percent, .full = p.b.pal.cool, .hot = p.b.pal.hot, .empty = p.b.pal.track });
+            app.easel.put(p.b.ui, "threads", 0, .{ .x = t.right - w, .y = t.y, .w = w, .h = dots.Bars.height }, &dots.Bars{ .percent = percent, .full = p.b.pal.cool, .hot = p.b.pal.much, .empty = p.b.pal.track });
         }
         t.big(p.say.amount(.cpu, p.total(.cpu)), "");
         p.graph(&t, "processor graph", .cpu);

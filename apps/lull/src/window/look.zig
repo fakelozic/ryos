@@ -1,7 +1,9 @@
-//! The window's colours, for a dark and a light desktop: the Glow look's, as in Tally and Watchtower.
+//! The window's colours, for a dark and a light desktop: the Glow look's, as in Tally and Watchtower. In RyOS what is
+//! chosen has RyOS's own colours.
 
 const std = @import("std");
 const glow = @import("zui").draw.glow;
+const theme = @import("../timer/theme.zig");
 const Colour = @import("canvas.zig").Colour;
 
 pub const Palette = struct {
@@ -30,10 +32,22 @@ pub const Palette = struct {
     paused: Colour,
 };
 
-pub const dark: Palette = of(&glow.dark, .{ .quiet = .hex(0xb5bcc1), .lit = .hex(0xffffff), .paused = .hex(0xcdd2d5) });
-pub const light: Palette = of(&glow.light, .{ .quiet = .hex(0x5b6369), .lit = .hex(0x000000), .paused = .hex(0x5b6369) });
+pub const dark: Palette = of(&glow.dark, dark_own);
+pub const light: Palette = of(&glow.light, light_own);
 
-fn of(c: *const glow.Colors, own: struct { quiet: Colour, lit: Colour, paused: Colour }) Palette {
+const Own = struct { quiet: Colour, lit: Colour, paused: Colour };
+const dark_own: Own = .{ .quiet = .hex(0xb5bcc1), .lit = .hex(0xffffff), .paused = .hex(0xcdd2d5) };
+const light_own: Own = .{ .quiet = .hex(0x5b6369), .lit = .hex(0x000000), .paused = .hex(0x5b6369) };
+
+/// For the desktop as it is now.
+pub fn at(desk: *const theme.Desk) Palette {
+    const is_dark = desk.look == .smoked;
+    var p = of(&glow.with(is_dark, desk.accent), if (is_dark) dark_own else light_own);
+    if (desk.accent != null) p.rest = .hex(theme.phases(desk.look, desk.accent)[1]);
+    return p;
+}
+
+fn of(c: *const glow.Colors, own: Own) Palette {
     const pop: Colour = .of(c.pop);
     return .{
         .ground = .of(c.bg),

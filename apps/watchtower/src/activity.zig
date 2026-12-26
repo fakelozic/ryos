@@ -232,7 +232,7 @@ fn picture(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, r: Rec
     const d = r.snap(ui.info.scale);
     if (s.blank >= s.steps) {
         app.painted = 0;
-        marks(ui, app, pal, s, &.{ .width = d.width(), .height = d.height(), .scale = factor, .light = pal.light, .warm = pal.warm, .side = edge, .steps = s.steps, .blank = s.blank }, r, edge);
+        marks(ui, app, pal, s, &.{ .width = d.width(), .height = d.height(), .scale = factor, .light = pal.light, .tint = pal.tint, .side = edge, .steps = s.steps, .blank = s.blank }, r, edge);
         if (m.now > 2) {
             look.element(ui, "unknown");
             // What is known now can be read, only not then.
@@ -241,7 +241,7 @@ fn picture(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, r: Rec
         }
         return null;
     }
-    var pic: glow.Picture = .{ .width = d.width(), .height = d.height(), .scale = factor, .light = pal.light, .warm = pal.warm, .side = edge, .steps = s.steps, .blank = s.blank, .shift = shift };
+    var pic: glow.Picture = .{ .width = d.width(), .height = d.height(), .scale = factor, .light = pal.light, .tint = pal.tint, .side = edge, .steps = s.steps, .blank = s.blank, .shift = shift };
     for (s.all[0..s.steps], s.one[0..s.steps], pic.all[0..s.steps], pic.one[0..s.steps]) |a, o, *to, *to2| {
         to.* = a / s.most;
         to2.* = if (std.math.isNan(o)) 0 else o / s.most;
@@ -249,7 +249,7 @@ fn picture(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, r: Rec
     var hash: std.hash.Wyhash = .init(1);
     hash.update(std.mem.asBytes(&pic.all));
     hash.update(std.mem.asBytes(&pic.one));
-    hash.update(std.mem.asBytes(&[_]u32{ pic.width, pic.height, pic.blank, pic.steps, @bitCast(shift), @bitCast(edge), ui.info.scale.per120, @intFromBool(pal.light), @backingInt(pal.warm) }));
+    hash.update(std.mem.asBytes(&[_]u32{ pic.width, pic.height, pic.blank, pic.steps, @bitCast(shift), @bitCast(edge), ui.info.scale.per120, @intFromBool(pal.light), pal.tint.key() }));
     const now = hash.final() | 1;
     if (now != app.painted) {
         // One that fails takes the pixels of the last one with it.
@@ -271,7 +271,11 @@ fn picture(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, r: Rec
     look.element(ui, "at");
     look.box(ui, .{ .x = x, .y = r.y + 18, .w = look.thin(ui), .h = r.h - glow.base - 18 + 11 }, .{ .fill = if (pal.light) .hexAlpha(0x161d49, 0.47) else .hexAlpha(0xe2e4f2, 0.55) });
     const Dot = struct { f32, draw.Color };
-    for ([_]Dot{ .{ pic.all[mark], .hex(0x637aff) }, .{ s.one[mark] / s.most, if (pal.warm == .orange) .hex(0xff6527) else .hex(0xfa398f) } }) |o| {
+    for ([_]Dot{ .{ pic.all[mark], if (pal.tint == .own) pal.all else .hex(0x637aff) }, .{ s.one[mark] / s.most, switch (pal.tint) {
+        .orange => .hex(0xff6527),
+        .pink => .hex(0xfa398f),
+        .own => pal.one,
+    } } }) |o| {
         if (std.math.isNan(o[0])) continue;
         const y = r.y + glow.lineY(r.h, o[0]);
         look.circle(ui, x + 0.5, y, 5, .white);
@@ -294,7 +298,7 @@ fn marks(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, pic: *co
         const w = app.hold(words.mark(app.metric, s.most * f, &b));
         const gap = look.wide(ui, small, w) + 12;
         var x = edge;
-        while (x < right - gap) : (x += 8) look.box(ui, .{ .x = x, .y = y, .w = 3, .h = look.thin(ui) }, .{ .fill = if (pal.light) .hexAlpha(0x5364bc, 0.22) else .hexAlpha(0xa7adf3, 0.18) });
+        while (x < right - gap) : (x += 8) look.box(ui, .{ .x = x, .y = y, .w = 3, .h = look.thin(ui) }, .{ .fill = if (pal.own) pal.cool.withAlpha(0.2) else if (pal.light) .hexAlpha(0x5364bc, 0.22) else .hexAlpha(0xa7adf3, 0.18) });
         // Where the picture isn't in the way.
         const plate = pal.bg.withAlpha(0.8);
         if (f == 1 or newest < f - 0.16) {
@@ -308,7 +312,7 @@ fn marks(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, pic: *co
     // The newest value, as a light.
     if (pic.blank < pic.steps and !std.math.isNan(last)) {
         const y = r.y + glow.lineY(r.h, newest);
-        ui.list.box(.{ .x = right - 3, .y = y - 3, .w = 6, .h = 6 }, .{ .radius = 3, .exponent = draw.circle_exponent, .fill = .white }, .{ .blur = 7, .spread = 1, .color = .hex(0x7083ff) }) catch |e| ui.fail(e);
+        ui.list.box(.{ .x = right - 3, .y = y - 3, .w = 6, .h = 6 }, .{ .radius = 3, .exponent = draw.circle_exponent, .fill = .white }, .{ .blur = 7, .spread = 1, .color = if (pal.own) pal.all else .hex(0x7083ff) }) catch |e| ui.fail(e);
     }
     look.element(ui, "times");
     const span = s.steps * s.each;
@@ -341,7 +345,7 @@ fn legend(ui: *Ui, app: *App, pal: *const Pal, W: f32, edge: f32, mid: f32) void
     const w = app.who() orelse return;
     const l = app.eyes();
     const v = app.hold(words.amount(app.metric, l.part(w, @fromBackingInt(@backingInt(app.metric))), &b));
-    look.circle(ui, x + 4, mid, 4, pal.hot);
+    look.circle(ui, x + 4, mid, 4, pal.one);
     x += 15;
     const vw = look.wide(ui, strong, v);
     x += put(ui, st, w.name, x, mid, .left, right - x - vw - 8, pal.txt) + 8;
@@ -446,7 +450,7 @@ fn facts(ui: *Ui, app: *App, pal: *const Pal, W: f32, edge: f32, mid: f32) void 
         ui.refresh();
     }
     x += put(ui, st, say, x, mid, .left, null, if (h.over) pal.ink else pal.sub) + 4;
-    if (value.len > 0) x += put(ui, strong, value, x, mid, .left, null, if (stall > 10) pal.hot else pal.ink) + 4;
+    if (value.len > 0) x += put(ui, strong, value, x, mid, .left, null, if (stall > 10) pal.much else pal.ink) + 4;
     look.symbol(ui, .info, x, mid, 14, pal.sub);
 }
 
@@ -496,7 +500,7 @@ fn tip(ui: *Ui, app: *App, pal: *const Pal, s: *const app_mod.Series, r: Rect, s
     for (0..n + 1) |i| {
         const it = if (i == 0) null else best[i - 1];
         const v = if (i == 0) m.total(app.metric, t) else l.part(it.?, p);
-        look.circle(ui, x + 18, mid, 4, if (i == 0) pal.cool else if (it == who) pal.hot else pal.track);
+        look.circle(ui, x + 18, mid, 4, if (i == 0) pal.all else if (it == who) pal.one else pal.track);
         const vw = put(ui, style(.strong, 13), app.hold(words.amount(app.metric, v, &b)), x + w - 14, mid, .right, null, pal.ink);
         _ = put(ui, style(.text, 13), if (it) |q| q.name else "Total", x + 31, mid, .left, w - 31 - 14 - vw - 10, pal.txt);
         mid += 23;

@@ -69,7 +69,9 @@ pub const App = struct {
     places: std.ArrayList(Place) = .empty,
     /// The time of this frame, in milliseconds since 1970.
     wall: i64 = 0,
-    desk_dark: bool = true,
+    /// How the desktop looks. `ours`: it is RyOS, and how all looks is chosen in its Settings.
+    desk: zui.dbus.look.Look = .{},
+    ours: bool = false,
     desk_twelve: bool = false,
     /// Alarms ring with the window closed, and may wake the PC.
     rings_closed: bool = true,
@@ -131,7 +133,11 @@ pub const App = struct {
         return @divFloor(app.wall, 1000);
     }
     pub fn isDark(app: *const App) bool {
-        return app.state().dark orelse app.desk_dark;
+        return if (app.ours) app.desk.dark else app.state().dark orelse app.desk.dark;
+    }
+    /// What it is coloured with.
+    pub fn tint(app: *const App) @import("look.zig").Tint {
+        return .of(app.state().warm, if (app.desk.colors) |c| .from(c) else null);
     }
     pub fn twelve(app: *const App) bool {
         return app.state().twelve orelse app.desk_twelve;

@@ -22,7 +22,6 @@ const startup = @import("startup.zig");
 const keeping = @import("keeping.zig");
 const words = @import("words.zig");
 const names = @import("names.zig");
-const dark_mod = @import("dark.zig");
 const fonts_mod = @import("fonts.zig");
 const Icons = @import("icons.zig").Icons;
 
@@ -68,8 +67,8 @@ const Main = struct {
     /// Pasted from another app, which may take its time.
     pasted: ?input.clipboard.Reading = null,
     paste_slot: ?usize = null,
-    dark: dark_mod.Watch,
-    dark_slot: ?usize = null,
+    desk: zui.dbus.look.Follow,
+    desk_slot: ?usize = null,
     late_fonts: text.desktop.Late = .{},
     chrome: surface.Chrome = .{},
     edge: u32 = 0,
@@ -274,8 +273,8 @@ const Main = struct {
     pub fn update(m: *Main, loop: *surface.Loop) !void {
         if (m.closing) return loop.stop();
         const now = sys.monoNs();
-        if (m.dark_slot) |i| if (loop.ready(i) != 0 and m.dark.again()) {
-            m.app.dark = m.dark.dark;
+        if (m.desk_slot) |i| if (loop.ready(i) != 0 and m.desk.again()) {
+            m.app.desk = m.desk.now;
             m.ui.refresh();
         };
         if (loop.ready(m.worker_slot) != 0 and m.worker.ready.take()) {
@@ -458,6 +457,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var recording: keeping.Doer = try .init(gpa, env);
     defer recording.deinit();
 
+    const desk: zui.dbus.look.Follow = .init(gpa, env);
     var fonts: text.Fonts = .{};
     const loaded = try fonts_mod.desktop(&fonts, env);
     fonts.emoji = text.desktop.emoji(env);
@@ -494,15 +494,18 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .folders = &folders,
         .fresh = .{ .arena = .init(gpa) },
         .clipboard = try .init(gpa, &display.conn, &display.globals, seat.id),
-        .dark = .init(env),
+        .desk = desk,
         .late_fonts = loaded.late,
     };
     defer m.ui.deinit();
     defer m.clipboard.deinit();
     defer m.dropPaste();
     defer m.fresh.arena.deinit();
-    defer m.dark.deinit();
-    app.dark = m.dark.dark;
+    defer m.desk.deinit();
+    // Asked for before the fonts were: by now it has come.
+    m.desk.settle(zui.dbus.look.limit_ns);
+    app.desk = m.desk.now;
+    app.ours = m.desk.ours;
     try m.window.init(&display, .{
         .title = "System Monitor",
         .app_id = "watchtower",
@@ -518,7 +521,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     m.doer_slot = try loop.add(doer.ready.fd, std.os.linux.POLL.IN);
     m.recording_slot = try loop.add(recording.ready.fd, std.os.linux.POLL.IN);
     m.clipboard_slot = try loop.add(m.clipboard.fd, std.os.linux.POLL.IN);
-    if (m.dark.fd >= 0) m.dark_slot = try loop.add(m.dark.fd, std.os.linux.POLL.IN);
+    if (m.desk.fd >= 0) m.desk_slot = try loop.add(m.desk.fd, std.os.linux.POLL.IN);
     try loop.run(&m);
 }
 
@@ -557,7 +560,6 @@ test {
     _ = stop;
     _ = read;
     _ = view;
-    _ = dark_mod;
     _ = @import("icon_theme.zig");
     _ = @import("icons.zig");
     _ = @import("glow.zig");

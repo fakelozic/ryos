@@ -200,8 +200,10 @@ const toast_ms = 6000;
 
 /// What the view is told about the desktop. `main.zig` fills it; tests fill it themselves.
 pub const Env = struct {
-    /// The desktop's colours are dark (KDE's window background).
+    /// The desktop's colours are dark. There is no switch for it here.
     dark: bool = true,
+    /// Its own colours, for Glow; null where it says none.
+    own: ?glow.Accent = null,
 };
 
 /// A key typed on the keyboard, or a character pasted.
@@ -282,11 +284,6 @@ pub const App = struct {
     card_open: bool = false,
     card_t: Tween = .init(0, 220, glide),
     tile_on: [theme.looks]Tween = .{ .init(1, 250, ease_out), .init(0, 250, ease_out), .init(0, 250, ease_out) },
-    sky_t: Tween = .init(1, 420, ease),
-    morph_t: Tween = .init(1, 450, settle),
-    rays_t: Tween = .init(0, 300, ease),
-    stars_a: Tween = .init(1, 300, ease),
-    stars_s: Tween = .init(1, 450, settle),
     live_t: Tween = .init(1, 220, ease_out),
     toast_t: Tween = .init(0, 220, ease_out),
     /// The mode switch's pill: 0 on Basic, 1 on Science.
@@ -347,8 +344,8 @@ pub const App = struct {
     answer_rect: ?Rect = null,
     /// What the line under the answer said in the last frame (for tests).
     note: Note = .none,
-    /// Where the card's tiles were drawn: the looks, then the mode (for tests).
-    tiles: [theme.looks + 1]Rect = @splat(.{}),
+    /// Where the card's tiles were drawn (for tests).
+    tiles: [theme.looks]Rect = @splat(.{}),
     /// Where the undo's button was drawn, while it is offered (for tests).
     undo_btn: ?Rect = null,
     /// Where the mode switch was drawn: its track, then Basic's and Science's places (for tests).
@@ -394,14 +391,6 @@ pub const App = struct {
     /// Keeps everything now.
     pub fn save(app: *App) void {
         if (history.saveSeen(app.gpa, app.data_dir, &app.saved, &app.hist)) |h| app.known = h;
-    }
-
-    fn dark(app: *const App, env: Env) bool {
-        return switch (app.saved.settings.mode) {
-            .system => env.dark,
-            .dark => true,
-            .light => false,
-        };
     }
 
     /// Takes a key typed at `at`; the next frame acts on it.
@@ -726,20 +715,19 @@ fn clicked(ui: *Ui, h: zui.ui.drag.Handle, r: Rect) bool {
 /// Draws the window for `ui.time()` and acts on what the hand and the keyboard did.
 pub fn view(ui: *Ui, app: *App, env: Env) void {
     const settings = &app.saved.settings;
-    const dark = app.dark(env);
+    const dark = env.dark;
     if (!app.settled) {
         app.settled = true;
         settleTracks(app, dark);
     }
     for (&app.look_w, 0..) |*w, i| w.set(ui, if (@backingInt(settings.look) == i) 1 else 0, 0);
     app.dark_t.set(ui, if (dark) 1 else 0, 0);
-    setMode(app, ui, dark);
 
     const dark_t = app.dark_t.get(ui);
     var looks: [theme.looks]theme.Palette = undefined;
     var weights: [theme.looks]f32 = undefined;
     for (&looks, &weights, &app.look_w, 0..) |*p, *w, *tw, i| {
-        p.* = theme.at(@fromBackingInt(@intCast(i)), dark_t);
+        p.* = theme.at(@fromBackingInt(@intCast(i)), dark_t, env.own);
         w.* = tw.get(ui);
     }
     const pal = theme.blend(&looks, weights);
@@ -765,7 +753,7 @@ pub fn view(ui: *Ui, app: *App, env: Env) void {
         else => {},
     };
 
-    lightBehind(ui, app, g, weights[@backingInt(theme.Look.glow)], dark_t);
+    lightBehind(ui, app, g, weights[@backingInt(theme.Look.glow)], dark_t, env.own);
     column(ui, app, g, &pal);
     const sw = switchRects(ui, g);
     display(ui, app, g, &pal, sw[0]);
@@ -820,7 +808,7 @@ fn scienceIn(ui: *Ui, app: *App) f32 {
 }
 
 /// Glow's light, from the window's bottom right corner up behind the keys, `a` of it.
-fn lightBehind(ui: *Ui, app: *App, g: Geo, a: f32, dark: f32) void {
+fn lightBehind(ui: *Ui, app: *App, g: Geo, a: f32, dark: f32, own: ?glow.Accent) void {
     if (a <= 0) return app.light.forget();
     const f = ui.info.scale.factor();
     const to = g.main.snapped(ui.info.scale);
@@ -828,7 +816,7 @@ fn lightBehind(ui: *Ui, app: *App, g: Geo, a: f32, dark: f32) void {
     if (need == 0) return;
     const high: u32 = @intFromFloat(@ceil(glow.Picture.tall * f));
     // A bit wider than needed: a window growing by a few pixels a frame isn't painted anew each time.
-    var pic: glow.Picture = .{ .width = std.mem.alignForward(u32, need, 256), .height = high, .scale = f, .dark = dark >= 0.5 };
+    var pic: glow.Picture = .{ .width = std.mem.alignForward(u32, need, 256), .height = high, .scale = f, .dark = dark >= 0.5, .accent = own };
     if (app.light.now) |x| if (x.width >= need and x.width <= pic.width + 512) {
         pic.width = x.width;
     };
@@ -862,25 +850,9 @@ fn settleTracks(app: *App, dark: bool) void {
         w.jump(v);
         on.jump(v);
     }
-    app.sky_t.jump(d);
-    app.morph_t.jump(d);
-    app.rays_t.jump(1 - d);
-    app.stars_a.jump(d);
-    app.stars_s.jump(d);
     app.live_t.jump(if (app.saved.calc.done) 0 else 1);
     app.switch_t.jump(if (s.keys == .science) 1 else 0);
     app.sci_t.jump(if (s.keys == .science) 1 else 0);
-}
-
-fn setMode(app: *App, ui: *Ui, dark: bool) void {
-    const v: f32 = if (dark) 1 else 0;
-    app.sky_t.set(ui, v, 0);
-    app.morph_t.set(ui, v, 0);
-    // The rays come back a moment after the disc starts to shrink; the stars come out once the
-    // moon is most of the way there.
-    app.rays_t.set(ui, 1 - v, if (dark) 0 else 80);
-    app.stars_a.set(ui, v, if (dark) 150 else 0);
-    app.stars_s.set(ui, v, if (dark) 150 else 0);
 }
 
 // ── typing ──────────────────────────────────────────────────────────────────────────────────
@@ -1715,16 +1687,14 @@ fn card(ui: *Ui, app: *App, env: Env, g: Geo, pal: *const theme.Palette, looks: 
     const head_line = lineOf(ui, head);
     const tile_h: f32 = 86;
     const tile_w: f32 = 110;
-    // Two by two: the looks, and the mode after them.
-    const w: f32 = 16 + tile_w + 10 + tile_w + 16;
-    const h: f32 = 14 + head_line + 12 + tile_h + 10 + tile_h + 16;
+    const w: f32 = 16 + theme.looks * (tile_w + 10) - 10 + 16;
+    const h: f32 = 14 + head_line + 12 + tile_h + 16;
     const x = @max(@min(g.look_btn.x - 8, g.win.w - w - 12), 12);
     const r: Rect = .{ .x = x, .y = g.look_btn.bottom() + 8 - 6 * (1 - t), .w = w, .h = h };
     const ty = r.y + 14 + head_line + 12;
-    var tiles: [theme.looks + 1]Rect = undefined;
-    for (&tiles, 0..) |*tr, i| tr.* = .{ .x = r.x + 16 + @as(f32, @floatFromInt(i % 2)) * (tile_w + 10), .y = ty + @as(f32, @floatFromInt(i / 2)) * (tile_h + 10), .w = tile_w, .h = tile_h };
+    var tiles: [theme.looks]Rect = undefined;
+    for (&tiles, 0..) |*tr, i| tr.* = .{ .x = r.x + 16 + @as(f32, @floatFromInt(i)) * (tile_w + 10), .y = ty, .w = tile_w, .h = tile_h };
     app.tiles = tiles;
-    const dark = app.dark(env);
 
     // Input: a click anywhere else closes it, the look button too (this handle is over it);
     // the tiles are on top.
@@ -1739,20 +1709,10 @@ fn card(ui: *Ui, app: *App, env: Env, g: Geo, pal: *const theme.Palette, looks: 
         for (tiles, 0..) |tr, i| {
             const ht = handleN(ui, "tile", i, tr);
             if (!clicked(ui, ht, tr)) continue;
-            switch (i) {
-                0...theme.looks - 1 => {
-                    const look: theme.Look = @fromBackingInt(@intCast(i));
-                    if (settings.look != look) {
-                        settings.look = look;
-                        app.save();
-                    }
-                },
-                else => {
-                    // Back to following the desktop when the choice is the desktop's.
-                    const want_dark = !dark;
-                    settings.mode = if (want_dark == env.dark) .system else if (want_dark) .dark else .light;
-                    app.save();
-                },
+            const look: theme.Look = @fromBackingInt(@intCast(i));
+            if (settings.look != look) {
+                settings.look = look;
+                app.save();
             }
         }
     }
@@ -1766,13 +1726,12 @@ fn card(ui: *Ui, app: *App, env: Env, g: Geo, pal: *const theme.Palette, looks: 
     }, .{ .dy = 10, .blur = 30, .color = Color.black.withAlpha(0.3 * t) });
     if (t < 0.02) return;
     leftLine(ui, head, "Look", r.x + 18, r.y + 14, null, faded(pal.muted, t));
-    for (looks, 0..) |*p, i| lookTile(ui, app, tiles[i], @fromBackingInt(@intCast(i)), p, i, t);
-    modeTile(ui, app, tiles[theme.looks], t);
+    for (looks, 0..) |*p, i| lookTile(ui, app, tiles[i], @fromBackingInt(@intCast(i)), p, i, t, env.own);
 }
 
 /// A look's tile is that look: its background, one row of its keys (1 2 3 =) and its name in its
 /// own type, ringed in its own accent when chosen.
-fn lookTile(ui: *Ui, app: *App, t: Rect, look: theme.Look, p: *const theme.Palette, i: usize, a: f32) void {
+fn lookTile(ui: *Ui, app: *App, t: Rect, look: theme.Look, p: *const theme.Palette, i: usize, a: f32, own: ?glow.Accent) void {
     app.tile_on[i].set(ui, if (app.saved.settings.look == look) 1 else 0, 0);
     const on = app.tile_on[i].get(ui);
     const dot = look == .dot;
@@ -1781,7 +1740,7 @@ fn lookTile(ui: *Ui, app: *App, t: Rect, look: theme.Look, p: *const theme.Palet
     elementN(ui, "tile", i);
     if (on > 0) box(ui, t.inset(-4), .{ .radius = radius + 4, .exponent = exponent, .border = .{ .width = 2, .color = faded(p.eq, on * a) } }, null);
     box(ui, t, .{ .radius = radius, .exponent = exponent, .fill = faded(p.bg, a), .border = .{ .width = 1, .color = Color.hexAlpha(0x7f7f7f, 0.25 * a) } }, null);
-    if (look == .glow) tileLight(ui, app, t.inset(1), radius - 1, a);
+    if (look == .glow) tileLight(ui, app, t.inset(1), radius - 1, a, own);
 
     const inside: Rect = .{ .x = t.x + 12, .y = t.y + 11, .w = t.w - 24, .h = t.h - 23 };
     // The name, after a dot that grows in when chosen.
@@ -1819,99 +1778,14 @@ fn lookTile(ui: *Ui, app: *App, t: Rect, look: theme.Look, p: *const theme.Palet
 }
 
 /// The light on Glow's own tile, a small one of the one behind the keys.
-fn tileLight(ui: *Ui, app: *App, t: Rect, radius: f32, a: f32) void {
+fn tileLight(ui: *Ui, app: *App, t: Rect, radius: f32, a: f32, own: ?glow.Accent) void {
     const dark = app.dark_t.get(ui);
     const at = t.snapped(ui.info.scale);
     const f = ui.info.scale.factor();
-    const pic: glow.Picture = .{ .width = @intFromFloat(@round(at.w * f)), .height = @intFromFloat(@round(at.h * f)), .scale = f, .dark = dark >= 0.5, .size = 0.37 };
+    const pic: glow.Picture = .{ .width = @intFromFloat(@round(at.w * f)), .height = @intFromFloat(@round(at.h * f)), .scale = f, .dark = dark >= 0.5, .accent = own, .size = 0.37 };
     if (pic.width == 0 or pic.height == 0) return;
     app.tile_light.want(pic) catch return;
     ui.list.image(.{ .rect = at, .radius = radius, .exponent = draw.circle_exponent, .image = .{ .pixels = app.tile_light.pixels, .width = pic.width, .height = pic.height, .id = app.tile_light.id }, .opacity = a * @abs(2 * dark - 1) }) catch |e| ui.fail(e);
-}
-
-/// The mode switch: a square, sky-coloured for the mode it is in, with the sun or the moon. Sun
-/// and moon are one drawing: the disc grows and a second disc slides over it to leave a crescent,
-/// while the rays shrink and turn away.
-fn modeTile(ui: *Ui, app: *App, t: Rect, a: f32) void {
-    const sky = app.sky_t.get(ui);
-    const m = app.morph_t.get(ui);
-    const rays_a = app.rays_t.get(ui);
-    const stars_a = app.stars_a.get(ui);
-    const stars_s = app.stars_s.get(ui);
-    const top = faded(theme.mode_light.top.mix(theme.mode_dark.top, sky), a);
-    const bottom = faded(theme.mode_light.bottom.mix(theme.mode_dark.bottom, sky), a);
-    const ink = faded(theme.mode_light.ink.mix(theme.mode_dark.ink, sky), a);
-    elementN(ui, "tile", 2);
-    var grad: draw.Gradient = .{ .rect = t, .radius = 16, .exponent = draw.circle_exponent, .angle = 160, .stop_count = 2 };
-    grad.stops[0] = .{ .at = 0, .color = top };
-    grad.stops[1] = .{ .at = 1, .color = bottom };
-    ui.list.gradient(grad) catch |e| ui.fail(e);
-
-    // The drawing's 32-unit box, 34 px wide, in the middle.
-    const k: f32 = 34.0 / 32.0;
-    const ox = t.x + (t.w - 34) / 2;
-    const oy = t.y + (t.h - 34) / 2;
-    const disc_r = std.math.lerp(5.6, 9, m);
-    circle(ui, ox + 16 * k, oy + 16 * k, disc_r * k, ink);
-    // The cut: the sky drawn again over the disc, exactly the tile's gradient where it lies.
-    const cx = ox + std.math.lerp(31, 21, m) * k;
-    const cy = oy + std.math.lerp(1, 11.5, m) * k;
-    const cr = 8 * k;
-    if (std.math.hypot(cx - (ox + 16 * k), cy - (oy + 16 * k)) < cr + disc_r * k) {
-        const r: Rect = .{ .x = cx - cr, .y = cy - cr, .w = 2 * cr, .h = 2 * cr };
-        var cut: draw.Gradient = .{ .rect = r, .radius = cr, .exponent = draw.circle_exponent, .angle = 160, .stop_count = 2 };
-        const ang = std.math.degreesToRadians(160.0);
-        const dir = [2]f32{ @sin(ang), -@cos(ang) };
-        const big = @abs(t.w * dir[0]) + @abs(t.h * dir[1]);
-        const small = @abs(r.w * dir[0]) + @abs(r.h * dir[1]);
-        const along = (cx - (t.x + t.w / 2)) * dir[0] + (cy - (t.y + t.h / 2)) * dir[1];
-        const t0 = (along - small / 2) / big + 0.5;
-        const t1 = (along + small / 2) / big + 0.5;
-        cut.stops[0] = .{ .at = 0, .color = top.mix(bottom, std.math.clamp(t0, 0, 1)) };
-        cut.stops[1] = .{ .at = 1, .color = top.mix(bottom, std.math.clamp(t1, 0, 1)) };
-        ui.list.gradient(cut) catch |e| ui.fail(e);
-    }
-    // Eight rays, turning 60° and shrinking to 0.4 as they go.
-    if (rays_a > 0.01) {
-        var pts: [8][14][2]f32 = undefined;
-        var contours: [8][]const [2]f32 = undefined;
-        const turn = std.math.degreesToRadians(60 * m);
-        const shrink = 1 - 0.6 * m;
-        for (0..8) |ray| {
-            const ra = std.math.degreesToRadians(@as(f32, @floatFromInt(ray)) * 45) + turn;
-            capsule(&pts[ray], ra, 9.5 * shrink, 12 * shrink, 1.1 * shrink);
-            contours[ray] = &pts[ray];
-        }
-        ui.list.path(.{ .x = ox, .y = oy, .w = 34, .h = 34 }, .{ 32, 32 }, &contours, .{ .fill = faded(ink, rays_a) }) catch |e| ui.fail(e);
-    }
-    // Two stars, coming out round their middle.
-    if (stars_a > 0.01) {
-        const s = std.math.lerp(0.4, 1, stars_s);
-        const mx = 24.4;
-        const my = 10.6;
-        const stars = [_][3]f32{ .{ 25.5, 8, 1 }, .{ 23, 13.5, 0.7 } };
-        for (stars) |st| {
-            circle(ui, ox + (mx + (st[0] - mx) * s) * k, oy + (my + (st[1] - my) * s) * k, st[2] * s * k, faded(ink, stars_a));
-        }
-    }
-}
-
-/// A line from `from` to `to` units out from (16, 16) at angle `ang` (0 is up), `half` wide each
-/// side, with round ends: as a filled outline.
-fn capsule(out: *[14][2]f32, ang: f32, from: f32, to: f32, half: f32) void {
-    const dx = @sin(ang);
-    const dy = -@cos(ang);
-    const a = [2]f32{ 16 + dx * from, 16 + dy * from };
-    const b = [2]f32{ 16 + dx * to, 16 + dy * to };
-    // The far end's half circle, then the near end's.
-    for (0..7) |i| {
-        const th = ang - std.math.pi / 2.0 + std.math.pi * @as(f32, @floatFromInt(i)) / 6.0;
-        out[i] = .{ b[0] + half * @sin(th), b[1] - half * @cos(th) };
-    }
-    for (0..7) |i| {
-        const th = ang + std.math.pi / 2.0 + std.math.pi * @as(f32, @floatFromInt(i)) / 6.0;
-        out[7 + i] = .{ a[0] + half * @sin(th), a[1] - half * @cos(th) };
-    }
 }
 
 // ── the undo ────────────────────────────────────────────────────────────────────────────────

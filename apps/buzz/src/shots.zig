@@ -189,7 +189,7 @@ fn shoot(init: std.process.Init, home: []const u8, s: Shot, path: []const u8) !v
     var canvas: draw.Canvas = .init(px, dev[0], dev[1], .argb8888, scale);
     // Twice: the large preview takes its size from the first.
     for (0..2) |_| app.paint(&canvas, app.now);
-    if (s.state == .symbols) sheet(&canvas, app.look.colors());
+    if (s.state == .symbols) sheet(&canvas, &look.colors(app.look));
     const chrome: zui.surface.Chrome = .{ .outline = null };
     var cut = chrome;
     cut.cutCorners(px, dev[0], dev[1], scale, s.size, &.{draw.DeviceRect.whole(dev[0], dev[1])});
@@ -284,7 +284,7 @@ fn tell(init: std.process.Init, home: []const u8, what: About, dark: bool, per12
 }
 
 /// Every symbol as it is used: 14, 16 and 20 pixels wide, and once large.
-fn sheet(canvas: *draw.Canvas, c: *const @import("look.zig").Palette) void {
+fn sheet(canvas: *draw.Canvas, c: *const look.Palette) void {
     canvas.clear(canvas.whole(), c.canvas);
     for (std.enums.values(symbols.Name), 0..) |name, i| {
         const x: f32 = @floatFromInt(20 + i % 6 * 156);

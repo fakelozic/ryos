@@ -335,7 +335,9 @@ pub const App = struct {
     unlock_asked: bool = false,
 
     /// The desktop's look.
-    dark: bool = true,
+    /// How the desktop looks. `ours`: it is RyOS, and how all looks is chosen in its Settings.
+    desk: zui.dbus.look.Look = .{},
+    ours: bool = false,
     twelve: bool = false,
     bg: zui.draw.Color = .black,
     move_asked: bool = false,
@@ -392,7 +394,11 @@ pub const App = struct {
     }
 
     pub fn isDark(app: *const App) bool {
-        return app.settings.dark orelse app.dark;
+        return if (app.ours) app.desk.dark else app.settings.dark orelse app.desk.dark;
+    }
+    /// What it is coloured with.
+    pub fn tint(app: *const App) look.Tint {
+        return .of(app.settings.warm, if (app.desk.colors) |c| .from(c) else null);
     }
 
     /// The second shown.
@@ -1238,8 +1244,9 @@ pub const App = struct {
     }
     /// The other look; as the desktop's again when that is what it is.
     pub fn turnLook(app: *App) void {
+        if (app.ours) return;
         const want = !app.isDark();
-        app.settings.dark = if (want == app.dark) null else want;
+        app.settings.dark = if (want == app.desk.dark) null else want;
         app.settings_changed = true;
     }
 

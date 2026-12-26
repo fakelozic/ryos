@@ -31,8 +31,10 @@ const Icon = icons.Icon;
 
 const Shell = @This();
 
-const regular: text.FaceId = Family.jb.face(.regular);
-const bold: text.FaceId = Family.jb.face(.bold);
+const regular = fonts_mod.controls;
+const bold = fonts_mod.controls_strong;
+/// The mode's: the one word of the bar that is about the text, and Vim's.
+const badge_face: text.FaceId = Family.jb.face(.bold);
 
 /// The reference's `--curve`, CSS `corner-shape: superellipse(1.55)`: the exponent 2^1.55. The window's
 /// own corner runs parallel to it (`chrome.radius`).
@@ -98,6 +100,8 @@ pub const Mode = enum { edit, normal, insert, command, visual, visual_line, read
 /// What is drawn.
 pub const Scene = struct {
     theme: *const Theme,
+    /// RyOS's own colours for Glow's light.
+    accent: ?draw.glow.Accent = null,
     /// The folder, as its button says it ("~/notes").
     home: []const u8,
     /// Null while no folder is open.
@@ -142,7 +146,7 @@ pub const Over = union(enum) {
     none,
     menu: Menu,
     /// Of `theme_mod.all`.
-    themes: Picker,
+    themes: struct { which: Picker, all: []const *const Theme },
     /// Of `Family`.
     fonts: Picker,
     new_notes: NewNotes,
@@ -318,6 +322,16 @@ const Pen = struct {
         return text.addText(p.list, p.s.fonts, .{ .face = face, .size = size }, x, lettering.inButton(p.s.fonts, face, size, y, h), color, words, most);
     }
 
+    /// `width` and `put` for numbers that change while typing: every digit is as wide as the others, so nothing
+    /// beside them moves.
+    fn figures(p: *const Pen, face: text.FaceId, size: f32, words: []const u8) f32 {
+        return text.measure(p.s.fonts, .{ .face = face, .size = size, .tabular = true }, words);
+    }
+
+    fn putFigures(p: *const Pen, face: text.FaceId, size: f32, x: f32, y: f32, h: f32, color: Color, words: []const u8) !void {
+        _ = try text.addText(p.list, p.s.fonts, .{ .face = face, .size = size, .tabular = true }, x, lettering.inButton(p.s.fonts, face, size, y, h), color, words, null);
+    }
+
     /// `put` for a path or a name with one: when it is too long its beginning goes ("\u{2026}/deep/note.md"), for the
     /// name at its end says the most.
     fn putPath(p: *const Pen, face: text.FaceId, size: f32, x: f32, y: f32, h: f32, color: Color, path: []const u8, most: f32) !f32 {
@@ -383,7 +397,7 @@ pub fn paint(s: *Shell, list: *draw.List, m: *const Metrics, scene: *const Scene
     switch (scene.over) {
         .none => {},
         .menu => |*menu| try paintMenu(&p, menu),
-        .themes => |k| try paintThemes(&p, k),
+        .themes => |k| try paintThemes(&p, k.which, k.all),
         .fonts => |k| try paintFonts(&p, k),
         .new_notes => |*k| try paintNewNotes(&p, k),
         .question => |*q| try paintQuestion(&p, q),
@@ -618,7 +632,7 @@ fn paintLight(p: *const Pen, w: f32, h: f32) !bool {
     const high = draw.glow.Picture.tall * size;
     const box = (Rect{ .x = 0, .y = h - high, .w = w, .h = high }).snapped(p.scene.scale);
     const d = box.snap(p.scene.scale);
-    try painter.want(.{ .width = d.width(), .height = d.height(), .scale = p.scene.scale.factor(), .dark = !p.t.light, .size = size });
+    try painter.want(.{ .width = d.width(), .height = d.height(), .scale = p.scene.scale.factor(), .dark = !p.t.light, .accent = p.scene.accent, .size = size });
     try element(p.list, .light, 0);
     try p.list.image(.{ .rect = box, .image = painter.image(), .opacity = seen });
     return true;
@@ -764,15 +778,14 @@ fn paintStatus(p: *const Pen) !void {
     const name = modeName(sc.mode);
     const pad = @round(0.76 * f);
     const bh = m.badgeH();
-    const badge: Rect = .{ .x = m.inset, .y = y + (h - bh) / 2, .w = 2 * pad + @round(p.width(bold, f, name)), .h = bh };
+    const badge: Rect = .{ .x = m.inset, .y = y + (h - bh) / 2, .w = 2 * pad + @round(p.width(badge_face, f, name)), .h = bh };
     try element(p.list, .mode, 0);
     try p.curved(badge, m.badge_radius, t.badgeFor(switch (sc.mode) {
         .insert => .insert,
         .visual, .visual_line => .visual,
         .edit, .normal, .command, .read => .edit,
     }));
-    // Capitals alone: their middle is a pixel above that of a line of small letters.
-    _ = try p.put(bold, f, badge.x + pad, badge.y + 1, bh, t.on, name, null);
+    _ = try p.put(badge_face, f, badge.x + pad, badge.y, bh, t.on, name, null);
     try s.zone(.mode, badge);
 
     // From the right: focus mode, the position, the kind of file, the words, the font.
@@ -785,10 +798,9 @@ fn paintStatus(p: *const Pen) !void {
         const pos = std.fmt.bufPrint(&buf, "{d}:{d}", .{ sc.line, sc.column }) catch unreachable;
         var room_buf: [48]u8 = undefined;
         const room = std.fmt.bufPrint(&room_buf, "{d}:99", .{sc.lines}) catch unreachable;
-        // All digits are as wide in this font.
-        const w = @max(p.width(bold, f, pos), p.width(bold, f, room));
+        const w = @max(p.figures(bold, f, pos), p.figures(bold, f, room));
         x -= m.foot_gap + w;
-        _ = try p.put(bold, f, x + w - p.width(bold, f, pos), y, h, t.text, pos, null);
+        try p.putFigures(bold, f, x + w - p.figures(bold, f, pos), y, h, t.text, pos);
     }
     if (!thin) {
         const kind = if (sc.mode == .read) "source" else if (sc.kind == .markdown) "markdown" else "text";
@@ -798,16 +810,18 @@ fn paintStatus(p: *const Pen) !void {
         try s.zone(.kind, .{ .x = x, .y = y, .w = w, .h = h });
 
         const words: []const u8 = if (sc.words) |n| std.fmt.bufPrint(&buf, "{d} {s}", .{ n, if (n == 1) "word" else "words" }) catch unreachable else "";
-        const w2 = @max(p.width(regular, f, words), p.width(regular, f, "999 words"));
+        const w2 = @max(p.figures(regular, f, words), p.figures(regular, f, "999 words"));
         x -= m.foot_gap + w2;
-        _ = try p.put(regular, f, x + w2 - p.width(regular, f, words), y, h, t.muted, words, null);
+        try p.putFigures(regular, f, x + w2 - p.figures(regular, f, words), y, h, t.muted, words);
     }
     {
         const words = if (thin) "Aa" else sc.family.name();
-        const w = p.width(regular, f, words) + 0.38 * f + f;
+        // Written in itself, so it shows what the file is written in.
+        const face = sc.family.face(.regular);
+        const w = p.width(face, f, words) + 0.38 * f + f;
         x -= m.foot_gap + w;
         const color = if (p.hot(.font) or sc.over == .fonts) t.accent else t.muted;
-        _ = try p.put(regular, f, x, y, h, color, words, null);
+        _ = try p.put(face, f, x, y, h, color, words, null);
         try p.icon(.up, x + w - f, y, h, f, color);
         try s.zone(.font, .{ .x = x, .y = y, .w = w, .h = h });
     }
@@ -957,15 +971,15 @@ fn pickerHeight(em: f32, n: usize) f32 {
     return 10 + @as(f32, @floatFromInt(n)) * (2 * 0.56 * em + lineH(em));
 }
 
-fn paintThemes(p: *const Pen, k: Over.Picker) !void {
+fn paintThemes(p: *const Pen, k: Over.Picker, all: []const *const Theme) !void {
     const m = p.m;
     const em = m.small;
     const w = @min(240, 0.94 * m.width);
-    const box: Rect = .{ .x = m.width - m.inset - w, .y = menuTop(m), .w = w, .h = pickerHeight(em, theme_mod.all.len) };
+    const box: Rect = .{ .x = m.width - m.inset - w, .y = menuTop(m), .w = w, .h = pickerHeight(em, all.len) };
     try sheet(p, box, light);
-    for (theme_mod.all, 0..) |t, i| {
+    for (all, 0..) |t, i| {
         const row = try pickerRow(p, box, k, i);
-        _ = try p.put(regular, em, row.x, row.r.y, row.r.h, row.color, t.name, null);
+        _ = try p.put(regular, em, row.x, row.r.y, row.r.h, row.color, if (i == 0) theme_mod.follows_name else t.name, null);
         const colors = [_]Color{ t.accent, t.pink, t.aqua, t.blue };
         const sw = 0.55 * em;
         const sh = 0.8 * em;
@@ -1038,7 +1052,7 @@ const Words = struct {
 
     fn init(p: *const Pen, words: []const u8) Words {
         var w: Words = .{ .buf = undefined, .n = 0 };
-        w.n = text.wrap(p.s.fonts, .{ .size = p.m.small }, words, width(p.m), &w.buf);
+        w.n = text.wrap(p.s.fonts, .{ .face = regular, .size = p.m.small }, words, width(p.m), &w.buf);
         return w;
     }
 
@@ -1052,7 +1066,7 @@ const Words = struct {
 
     fn put(w: *const Words, p: *const Pen, x: f32, y: f32, line_h: f32) !void {
         for (w.buf[0..w.n], 0..) |line, i|
-            _ = try text.addText(p.list, p.s.fonts, .{ .size = p.m.small }, x, y + @as(f32, @floatFromInt(i)) * line_h, p.t.muted, line, width(p.m));
+            _ = try text.addText(p.list, p.s.fonts, .{ .face = regular, .size = p.m.small }, x, y + @as(f32, @floatFromInt(i)) * line_h, p.t.muted, line, width(p.m));
     }
 };
 

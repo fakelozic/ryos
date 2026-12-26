@@ -117,7 +117,7 @@ pub const Main = struct {
     was_active: bool = false,
     bell: usize = 0,
     news: usize = 0,
-    look: look.Watch,
+    look: zui.dbus.look.Follow,
     looked: ?usize = null,
     /// Pictures and counts that arrive while the window goes on.
     thumbs: *Thumbs,
@@ -484,7 +484,9 @@ pub const Main = struct {
     /// name is being edited. A paste still under way is dropped.
     fn paste(m: *Main) !void {
         m.endPaste();
-        m.pasting = .{ .to = try m.gpa.dupe(u8, m.app.listing.path), .spot = m.app.spot() };
+        // Made first: Zig writes such a value in place, and one that fails halfway would count as there.
+        const to = try m.gpa.dupe(u8, m.app.listing.path);
+        m.pasting = .{ .to = to, .spot = m.app.spot() };
         try m.askFor(if (m.app.editing == .no) .files else .text);
     }
 
@@ -1045,6 +1047,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
         terminal.leave(0);
     }
 
+    // Asked before the fonts are looked up, so its answer is there when they are.
+    const desk: zui.dbus.look.Follow = .init(gpa, env);
     var fonts: text.Fonts = .{};
     // A lookup too slow to wait for is collected with the programs we start (`Main.update`).
     _ = try text.desktop.load(&fonts, env, if (shows) &about.roles else &draw_mod.roles, text.desktop.limit_ns);
@@ -1071,6 +1075,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         const zoom = if (sys.appFolder(env, "XDG_CONFIG_HOME", ".config", "buzz") catch null) |dir| trash_mod.readWhole(a, try std.fs.path.joinZ(a, &.{ dir.slice(), "zoom" })) else null;
         return about.run(.{
             .gpa = gpa,
+            .desk = desk,
             .env = env,
             .home = home,
             .data = data,
@@ -1130,7 +1135,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .data = data,
         .config = config,
         .exe = try a.dupeSentinel(u8, exe_buf[0..exe_len], 0),
-        .look = .init(env),
+        .look = desk,
         .thumbs = &thumbs,
         .counts = &counts,
         .share = .{ .gpa = gpa, .env = env },
@@ -1142,6 +1147,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     defer m.endPaste();
     defer m.endGuest();
     m.app.now = sys.monoNs();
+    m.look.settle(zui.dbus.look.limit_ns);
     m.app.look = m.look.now;
     m.findPlaces();
     if (sys.appFolder(env, "XDG_CONFIG_HOME", ".config", "buzz") catch null) |dir| {

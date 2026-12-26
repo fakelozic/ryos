@@ -8,7 +8,6 @@ const build_options = @import("build_options");
 const view = @import("view.zig");
 const app_mod = @import("app.zig");
 const words = @import("words.zig");
-const dark_mod = @import("dark.zig");
 const fonts_mod = @import("fonts.zig");
 const ring = @import("ring.zig");
 const Schedule = @import("schedule.zig").Schedule;
@@ -56,8 +55,8 @@ const Main = struct {
     clipboard_slot: usize = 0,
     pasted: ?input.clipboard.Reading = null,
     paste_slot: ?usize = null,
-    dark: dark_mod.Watch,
-    dark_slot: ?usize = null,
+    desk: zui.dbus.look.Follow,
+    desk_slot: ?usize = null,
     notify_slot: ?usize = null,
     /// Tells when something is due, the PC's clock is set, or it wakes up.
     moment: Moment = .{},
@@ -273,8 +272,8 @@ const Main = struct {
         const now = sys.monoNs();
         const app = m.app;
         app.wall = wallMs();
-        if (m.dark_slot) |i| if (loop.ready(i) != 0 and m.dark.again()) {
-            app.desk_dark = m.dark.dark;
+        if (m.desk_slot) |i| if (loop.ready(i) != 0 and m.desk.again()) {
+            app.desk = m.desk.now;
             m.ui.refresh();
         };
         if (m.notify_slot) |i| if (loop.ready(i) != 0 and app.heard()) m.ui.refresh();
@@ -391,6 +390,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         std.process.exit(2);
     }
 
+    const desk: zui.dbus.look.Follow = .init(gpa, env);
     var fonts: text.Fonts = .{};
     const loaded = try fonts_mod.desktop(&fonts, env);
     var cache: text.GlyphCache = try .init(gpa, .{});
@@ -419,15 +419,18 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .app = &app,
         .schedule = .init(gpa, env, program),
         .clipboard = try .init(gpa, &display.conn, &display.globals, seat.id),
-        .dark = .init(env),
+        .desk = desk,
         .late_fonts = loaded.late,
     };
     defer m.ui.deinit();
     defer m.schedule.deinit();
     defer m.clipboard.deinit();
     defer m.dropPaste();
-    defer m.dark.deinit();
-    app.desk_dark = m.dark.dark;
+    defer m.desk.deinit();
+    // Asked for before the fonts were: by now it has come.
+    m.desk.settle(zui.dbus.look.limit_ns);
+    app.desk = m.desk.now;
+    app.ours = m.desk.ours;
     try m.window.init(&display, .{
         .title = "Clock",
         .app_id = "noon",
@@ -439,7 +442,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     defer m.window.deinit();
     var loop: surface.Loop = .init(&display.conn);
     m.clipboard_slot = try loop.add(m.clipboard.fd, POLL.IN);
-    if (m.dark.fd >= 0) m.dark_slot = try loop.add(m.dark.fd, POLL.IN);
+    if (m.desk.fd >= 0) m.desk_slot = try loop.add(m.desk.fd, POLL.IN);
     app.store.listen();
     if (app.store.notify >= 0) m.notify_slot = try loop.add(app.store.notify, POLL.IN);
     m.moment = .init();
@@ -471,7 +474,6 @@ test {
     _ = @import("glow.zig");
     _ = @import("words.zig");
     _ = @import("symbols.zig");
-    _ = @import("dark.zig");
     _ = app_mod;
     _ = ring;
     _ = view;

@@ -23,14 +23,12 @@ pub fn top(fonts: *const text.Fonts, face: text.FaceId, size: f32, y: f32, h: f3
     return @floor(y + half + a + 0.5) - ascent;
 }
 
-/// Where text goes in one of the reference's buttons (`#app button`: inline-flex, its items
-/// centred, `line-height: 1.3`) whose box is `h` high at `y`: the line box, 1.3 of the font size,
-/// is centred in the box, then the text is put in it as `top` puts it (review A15). The
-/// tab's name sat 1 px low when centred on the whole box: at 12 px the line box (15.59) is
-/// shorter than the font (16), so Blink's floored half-leading is -1.
+/// Where the controls' words start to stand in the middle of a box `h` high at `y`: what the eye takes
+/// for the words' middle is there, which is a little below that of their capitals because most letters are small, and the
+/// baseline is on a pixel row. The desktop's font can be any: of the usual ones the capitals are 0.69 to 0.73 of the
+/// size, and the small letters 0.5 to 0.55.
 pub fn inButton(fonts: *const text.Fonts, face: text.FaceId, size: f32, y: f32, h: f32) f32 {
-    const line = metrics.lineHeight(size, 1.3);
-    return top(fonts, face, size, y + metrics.layoutUnit((metrics.layoutUnit(h) - line) / 2), line);
+    return @floor(y + h / 2 + 0.34 * size + 0.5) - fonts.get(face).ascent(size);
 }
 
 /// The lines under a link (the reference's `text-underline-offset: 3px`) and through what is struck out,

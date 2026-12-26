@@ -7,7 +7,7 @@
 
 const std = @import("std");
 const Color = @import("zui").draw.Color;
-const Warm = @import("look.zig").Warm;
+const Tint = @import("look.zig").Tint;
 const Pal = @import("look.zig").Pal;
 
 /// The most steps across.
@@ -26,7 +26,7 @@ pub const Picture = struct {
     height: u32,
     scale: f32,
     light: bool,
-    warm: Warm = .orange,
+    tint: Tint = .orange,
     /// Room at its sides, logical pixels: it fades out there.
     side: f32 = 38,
     /// How many steps there are.
@@ -64,15 +64,27 @@ const dark_ink: Ink = .{ .paper = windowPaper(false), .blue = .{ 56, 75, 255 }, 
 fn inkOf(pic: *const Picture) Ink {
     var ink = if (pic.light) light_ink else dark_ink;
     if (pic.paper) |c| ink.paper = .{ @round(c.r * 255), @round(c.g * 255), @round(c.b * 255) };
-    if (pic.hangs) ink.blue = if (pic.light) .{ 120, 112, 214 } else .{ 128, 118, 232 };
+    if (pic.tint == .own) {
+        ink.blue = channels(pic.tint.own.blue);
+        ink.deep = channels(pic.tint.own.deep);
+        // As far from the other one as the violet is from the blue.
+        if (pic.hangs) for (&ink.blue) |*c| {
+            c.* += (if (pic.light) @as(f32, 90) - c.* else 255 - c.*) * 0.3;
+        };
+    } else if (pic.hangs) ink.blue = if (pic.light) .{ 120, 112, 214 } else .{ 128, 118, 232 };
     return ink;
 }
 
 fn warmInk(pic: *const Picture) [3]f32 {
-    return switch (pic.warm) {
+    return switch (pic.tint) {
         .orange => .{ 255, 84, 30 },
         .pink => if (pic.light) .{ 246, 32, 124 } else .{ 255, 56, 143 },
+        .own => |a| channels(a.warm),
     };
+}
+
+fn channels(c: u24) [3]f32 {
+    return .{ @floatFromInt(c >> 16), @floatFromInt(c >> 8 & 0xff), @floatFromInt(c & 0xff) };
 }
 
 /// What each column of the field needs.
@@ -181,7 +193,7 @@ pub const Painter = struct {
         var hash: std.hash.Wyhash = .init(2);
         hash.update(std.mem.asBytes(&pic.all));
         hash.update(std.mem.asBytes(&pic.one));
-        hash.update(std.mem.asBytes(&[_]u32{ pic.width, pic.height, pic.blank, pic.steps, @bitCast(pic.side), @bitCast(pic.scale), @intFromBool(pic.light), @backingInt(pic.warm), @bitCast(pic.base), @bitCast(pic.top), @bitCast(pic.fine), @intFromBool(pic.hangs) }));
+        hash.update(std.mem.asBytes(&[_]u32{ pic.width, pic.height, pic.blank, pic.steps, @bitCast(pic.side), @bitCast(pic.scale), @intFromBool(pic.light), pic.tint.key(), @bitCast(pic.base), @bitCast(pic.top), @bitCast(pic.fine), @intFromBool(pic.hangs) }));
         const shows = hash.final();
         if (p.shows == shows) return;
         p.shows = null;

@@ -7,8 +7,7 @@
 //! The file, line by line:
 //!
 //!     tally 1
-//!     look quiet            quiet | dot | glow
-//!     mode system           system | dark | light
+//!     look glow             glow | quiet | dot
 //!     keys basic            basic | science
 //!     angle deg             deg | rad
 //!     zoom 1                0.5 to 3
@@ -37,15 +36,12 @@ const max_file = 2 << 20;
 pub const file_name = "tally.txt";
 const header = "tally 1";
 
-pub const Mode = enum { system, dark, light };
-
 /// Which keys show, as KCalc's modes: the twenty everyday ones, or those and the fifteen
 /// science keys to their left.
 pub const Keys = enum { basic, science };
 
 pub const Settings = struct {
-    look: theme.Look = .quiet,
-    mode: Mode = .system,
+    look: theme.Look = .glow,
     keys: Keys = .basic,
     /// How much bigger than designed the window shows (Ctrl + and −).
     zoom: f32 = 1,
@@ -184,8 +180,6 @@ pub fn parse(bytes: []const u8, saved: *Saved, hist: *History) void {
         const word, const rest = cut(line);
         if (std.mem.eql(u8, word, "look")) {
             saved.settings.look = std.meta.stringToEnum(theme.Look, rest) orelse saved.settings.look;
-        } else if (std.mem.eql(u8, word, "mode")) {
-            saved.settings.mode = std.meta.stringToEnum(Mode, rest) orelse saved.settings.mode;
         } else if (std.mem.eql(u8, word, "keys")) {
             saved.settings.keys = std.meta.stringToEnum(Keys, rest) orelse saved.settings.keys;
         } else if (std.mem.eql(u8, word, "angle")) {
@@ -217,10 +211,9 @@ fn cut(line: []const u8) struct { []const u8, []const u8 } {
 
 /// Writes the file's text into `out`.
 pub fn write(out: *std.Io.Writer, saved: *const Saved, hist: *const History) std.Io.Writer.Error!void {
-    try out.print("{s}\nlook {t}\nmode {t}\nkeys {t}\nangle {t}\nzoom {d}\ndone {d}\nsum ", .{
+    try out.print("{s}\nlook {t}\nkeys {t}\nangle {t}\nzoom {d}\ndone {d}\nsum ", .{
         header,
         saved.settings.look,
-        saved.settings.mode,
         saved.settings.keys,
         saved.calc.angle,
         saved.settings.zoom,
@@ -426,7 +419,7 @@ test "the file reads back as it was written" {
     defer hist.deinit();
     try hist.add("6×7", 42, 1765704000000);
     try hist.add("7 mod 3", 1.0 / 3.0, 1765704000001);
-    var saved: Saved = .{ .settings = .{ .look = .dot, .mode = .light, .keys = .science, .zoom = 1.25 } };
+    var saved: Saved = .{ .settings = .{ .look = .dot, .keys = .science, .zoom = 1.25 } };
     saved.calc.angle = .rad;
     for ([_]engine.Token{ .{ .digit = '1' }, .{ .op = .mod }, .{ .num = 0.1 + 0.2 }, .{ .func = .sin }, .pi, .pct, .fact, .e, .{ .func = .log }, .close }) |t| {
         saved.calc.tokens[saved.calc.len] = t;
@@ -455,14 +448,14 @@ test "a broken line is skipped, a newer file isn't read" {
     var hist: History = .init(testing.allocator);
     defer hist.deinit();
     var saved: Saved = .{};
-    parse("tally 1\nlook glass\nzoom 40\ne x 1 2\ne 5 nan 1\ne 5 2 1+1\nsum 1+#oops\n", &saved, &hist);
-    try testing.expectEqual(theme.Look.quiet, saved.settings.look);
+    parse("tally 1\nlook glass\nmode light\nzoom 40\ne x 1 2\ne 5 nan 1\ne 5 2 1+1\nsum 1+#oops\n", &saved, &hist);
+    try testing.expectEqual(theme.Look.glow, saved.settings.look);
     try testing.expectEqual(@as(f32, 1), saved.settings.zoom);
     try testing.expectEqual(@as(usize, 1), hist.items().len);
     try testing.expectEqual(@as(usize, 0), saved.calc.len);
 
     parse("tally 2\nlook dot\n", &saved, &hist);
-    try testing.expectEqual(theme.Look.quiet, saved.settings.look);
+    try testing.expectEqual(theme.Look.glow, saved.settings.look);
 }
 
 test "the oldest sums go past the limit, and clearing can be undone" {

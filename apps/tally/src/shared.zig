@@ -79,7 +79,7 @@ pub const Watch = struct {
 pub fn take(app: *screen.App, bytes: []const u8) bool {
     const h = history.hashOf(bytes);
     if (app.known == h or !history.readable(bytes)) return false;
-    // Read into a copy, of which only the sums, the look and the mode are kept.
+    // Read into a copy, of which only the sums and the look are kept.
     var saved = app.saved;
     var hist: history.History = .init(app.gpa);
     defer hist.deinit();
@@ -87,7 +87,6 @@ pub fn take(app: *screen.App, bytes: []const u8) bool {
     app.known = h;
     std.mem.swap(std.ArrayList(history.Entry), &app.hist.entries, &hist.entries);
     app.saved.settings.look = saved.settings.look;
-    app.saved.settings.mode = saved.settings.mode;
     return true;
 }
 
@@ -120,13 +119,11 @@ test "two windows on one folder keep each other's sums" {
 
     try a.hist.add("2+3", 5, 1);
     a.saved.settings.look = .dot;
-    a.saved.settings.mode = .light;
     a.save();
     try testing.expect(wb.again(&b));
     try testing.expectEqual(@as(usize, 1), b.hist.items().len);
     try testing.expectEqualStrings("2+3", b.hist.items()[0].sum);
     try testing.expectEqual(.dot, b.saved.settings.look);
-    try testing.expectEqual(history.Mode.light, b.saved.settings.mode);
     try testing.expectEqual(@as(f32, 1.5), b.saved.settings.zoom);
     try testing.expectEqual(@as(usize, 1), b.saved.calc.len);
 

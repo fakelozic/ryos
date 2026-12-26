@@ -69,7 +69,7 @@ pub const Tile = struct {
         if (t.shows) {
             const left = t.width() * 0.6;
             const at = t.right - @min(left, look.wide(t.b.ui, style(.text, 13), both)) - 11;
-            look.circle(t.b.ui, at, t.y + 9, 3.5, t.b.pal.hot);
+            look.circle(t.b.ui, at, t.y + 9, 3.5, t.b.pal.one);
             _ = put(t.b.ui, style(.text, 13), both, t.right, t.y + 9, .right, left, t.b.pal.sub);
         }
         t.name(w, "");
@@ -98,7 +98,7 @@ pub const Tile = struct {
             if (t.shows) {
                 const x = t.x + each * @as(f32, @floatFromInt(i % across));
                 _ = put(t.b.ui, style(.text, 13), f[0], x, t.y + 9, .left, each - apart, t.b.pal.sub);
-                _ = put(t.b.ui, style(.medium, 13), f[1], x, t.y + 27, .left, each - apart, if (wrong == i) t.b.pal.hot else t.b.pal.ink);
+                _ = put(t.b.ui, style(.medium, 13), f[1], x, t.y + 27, .left, each - apart, if (wrong == i) t.b.pal.much else t.b.pal.ink);
             }
             if (i % across == across - 1 or i + 1 == list.len) t.y += if (i + 1 == list.len) 36 else 44;
         }
@@ -134,7 +134,7 @@ pub const Tile = struct {
     /// The same for one that is so full, `rows` high.
     pub fn room(t: *Tile, id: []const u8, n: u64, rows: u32, pitch: f32, full: f32, hot: bool) void {
         const pal = t.b.pal;
-        t.field(id, n, .{ .parts = &.{.{ .much = full, .color = if (hot) pal.hot else pal.cool }}, .all = 1, .rows = rows, .pitch = pitch, .empty = pal.track });
+        t.field(id, n, .{ .parts = &.{.{ .much = full, .color = if (hot) pal.much else pal.cool }}, .all = 1, .rows = rows, .pitch = pitch, .empty = pal.track });
     }
 };
 
@@ -220,7 +220,7 @@ pub fn netMinute(app: *const app_mod.App) [2]Minute {
 /// The last minute as a small glow. `all` and `one` are of `most`; `above` stays free over it.
 pub fn graph(b: *Body, id: []const u8, r: Rect, all: *const Minute, one: ?*const [seconds]f32, most: f32, how: struct { fine: f32 = 0.5, above: f32 = 6, round: bool = false }) void {
     if (r.bottom() <= b.clip.y or r.y >= b.clip.bottom() or all.blank == seconds) return;
-    var pic: glow.Picture = .{ .width = 0, .height = 0, .scale = 1, .light = b.pal.light, .warm = b.pal.warm, .side = 4, .steps = seconds, .blank = all.blank, .base = 16 * how.fine, .top = how.above, .fine = how.fine, .paper = b.pal.flat };
+    var pic: glow.Picture = .{ .width = 0, .height = 0, .scale = 1, .light = b.pal.light, .tint = b.pal.tint, .side = 4, .steps = seconds, .blank = all.blank, .base = 16 * how.fine, .top = how.above, .fine = how.fine, .paper = b.pal.flat };
     for (all.v, 0..) |v, i| {
         pic.all[i] = if (i < all.blank) 0 else part(v, most);
         // Without it only all together shows.
@@ -248,7 +248,7 @@ pub fn mirror(b: *Body, id: []const u8, r: Rect, up: *const Minute, down: *const
         if (m.blank == seconds) continue;
         const hangs = i == 1;
         const fine = 0.3;
-        var pic: glow.Picture = .{ .width = 0, .height = 0, .scale = 1, .light = b.pal.light, .warm = b.pal.warm, .side = 4, .steps = seconds, .blank = m.blank, .base = 0, .top = 6, .fine = fine, .paper = b.pal.flat, .hangs = hangs };
+        var pic: glow.Picture = .{ .width = 0, .height = 0, .scale = 1, .light = b.pal.light, .tint = b.pal.tint, .side = 4, .steps = seconds, .blank = m.blank, .base = 0, .top = 6, .fine = fine, .paper = b.pal.flat, .hangs = hangs };
         // The root: next to a lot, a little can still be seen.
         for (m.v[m.blank..], pic.all[m.blank..seconds]) |v, *to| to.* = @sqrt(part(v, most));
         b.app.easel.glows(b.ui, id, i, if (hangs) .{ .x = r.x, .y = mid, .w = r.w, .h = r.bottom() - mid } else .{ .x = r.x, .y = r.y, .w = r.w, .h = mid - r.y }, 0, pic);
@@ -280,8 +280,8 @@ pub fn gauges(b: *Body, id: []const u8, list: *const [4]Gauge) ?usize {
         if (hit) pressed = i;
         if (t.shows) {
             const mid = r.x + w / 2;
-            b.app.easel.put(b.ui, id, i, .{ .x = r.x, .y = r.y + 13, .w = w, .h = dots.Arc.height }, &dots.Arc{ .part = g.part, .full = if (g.hot) b.pal.hot else b.pal.cool, .empty = b.pal.track });
-            _ = put(b.ui, .{ .face = look.Face.display.id(), .size = 17, .spacing = -0.4, .tabular = true }, g.value, mid, r.y + 61, .middle, 62, if (g.hot) b.pal.hot else b.pal.ink);
+            b.app.easel.put(b.ui, id, i, .{ .x = r.x, .y = r.y + 13, .w = w, .h = dots.Arc.height }, &dots.Arc{ .part = g.part, .full = if (g.hot) b.pal.much else b.pal.cool, .empty = b.pal.track });
+            _ = put(b.ui, .{ .face = look.Face.display.id(), .size = 17, .spacing = -0.4, .tabular = true }, g.value, mid, r.y + 61, .middle, 62, if (g.hot) b.pal.much else b.pal.ink);
             _ = put(b.ui, style(.medium, 13), g.name, mid, r.y + 106, .middle, w - 12, b.pal.ink);
             _ = put(b.ui, style(.text, 13), g.under, mid, r.y + 125, .middle, w - 12, b.pal.sub);
         }
@@ -345,7 +345,7 @@ pub fn user(t: *Tile, id: []const u8, n: u64, i: *const Item, what: []const u8, 
 pub const meter_width = 80;
 /// How much, as three rows of dots.
 pub fn meter(b: *Body, id: []const u8, n: u64, x: f32, mid: f32, much: f32, hot: bool) void {
-    const f: dots.Field = .{ .parts = &.{.{ .much = much, .color = if (hot) b.pal.hot else b.pal.cool }}, .all = 1, .rows = 3, .pitch = 4, .empty = b.pal.track };
+    const f: dots.Field = .{ .parts = &.{.{ .much = much, .color = if (hot) b.pal.much else b.pal.cool }}, .all = 1, .rows = 3, .pitch = 4, .empty = b.pal.track };
     const h = f.height(b.ui.info.scale.factor());
     b.app.easel.put(b.ui, id, n, .{ .x = x, .y = mid - h / 2, .w = meter_width, .h = h }, &f);
 }

@@ -352,6 +352,8 @@ pub const Scene = struct {
     page: app_mod.Page = .activity,
     mood: Mood = .busy,
     dark: bool = true,
+    /// It is RyOS, in these colours.
+    colors: ?zui.dbus.portal.Colors = null,
     size: [2]u32 = view_mod.start_size,
     scale: zui.draw.Scale = .one,
     seconds: u64 = 70,
@@ -368,6 +370,10 @@ const partly = [_]Span{ .{ .seconds = 1100 }, .{ .gap = 700, .seconds = 800 }, .
 pub const scenes = [_]Scene{
     .{ .name = "activity" },
     .{ .name = "light", .dark = false },
+    // In RyOS, in Pond.
+    .{ .name = "ryos", .colors = zui.dbus.look.sample(true).colors },
+    .{ .name = "ryos-light", .dark = false, .colors = zui.dbus.look.sample(false).colors },
+    .{ .name = "ryos-overview-light", .page = .overview, .dark = false, .colors = zui.dbus.look.sample(false).colors },
     .{ .name = "calm-light", .dark = false, .mood = .calm },
     .{ .name = "pink-tree", .run = pinkTree },
     .{ .name = "full-memory", .mood = .full, .dark = false, .run = memory },
@@ -1251,7 +1257,8 @@ pub fn play(p: *Play, gpa: std.mem.Allocator, scene: Scene, h: *Harness, fonts: 
     errdefer h.deinit();
     app.* = try .init(gpa);
     errdefer app.deinit();
-    app.dark = scene.dark;
+    app.desk = .{ .dark = scene.dark, .colors = scene.colors };
+    app.ours = scene.colors != null;
     app.clock = clock;
     app.twelve = true;
     app.page = scene.page;
@@ -1309,7 +1316,7 @@ pub fn main(init: std.process.Init) !void {
     // What a picture costs.
     var painter: glow.Painter = .{ .gpa = gpa };
     defer painter.deinit();
-    var pic: glow.Picture = .{ .width = 980, .height = 280, .scale = 1, .light = false, .warm = .orange, .side = 38, .steps = 60, .blank = 0, .shift = 0 };
+    var pic: glow.Picture = .{ .width = 980, .height = 280, .scale = 1, .light = false, .tint = .orange, .side = 38, .steps = 60, .blank = 0, .shift = 0 };
     pic.all = @splat(0.4);
     pic.one = @splat(0.2);
     try painter.paint(&pic);

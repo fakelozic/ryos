@@ -20,7 +20,7 @@ pub const Card = struct {
     painter: glow.Painter,
     painted: u64 = 0,
     light: bool = false,
-    warm: look.Warm = .orange,
+    tint: look.Tint = .orange,
     /// "7:00 AM", its name, and a line under that when there is more to say.
     big: []const u8 = "",
     name: []const u8 = "",
@@ -39,7 +39,7 @@ pub const Card = struct {
     }
 
     pub fn view(ui: *Ui, c: *Card) void {
-        const pal: Pal = .of(c.light, c.warm);
+        const pal: Pal = .of(c.light, c.tint);
         const all: [2]f32 = .{ @floatFromInt(ui.info.size[0]), @floatFromInt(ui.info.size[1]) };
         ui.column(.{});
         defer ui.end();
@@ -87,13 +87,13 @@ pub const Card = struct {
     fn picture(c: *Card, ui: *Ui, pal: *const Pal, r: Rect, radius: f32) void {
         const scale = ui.info.scale;
         const d = r.snap(scale);
-        var pic: glow.Picture = .{ .width = d.width(), .height = d.height(), .scale = scale.factor(), .light = pal.light, .warm = pal.warm, .steps = 40, .side = 0, .full = true, .base = 0, .top = 30, .line = false };
+        var pic: glow.Picture = .{ .width = d.width(), .height = d.height(), .scale = scale.factor(), .light = pal.light, .tint = pal.tint, .steps = 40, .side = 0, .full = true, .base = 0, .top = 30, .line = false };
         for (0..40) |i| {
             const wave = @sin((@as(f32, @floatFromInt(i)) + 0.5) / 40 * 3.1);
             pic.all[i] = 0.55 + 0.3 * wave;
             pic.one[i] = 0.42 * wave;
         }
-        const now = std.hash.Wyhash.hash(1, std.mem.asBytes(&[_]u32{ pic.width, pic.height, scale.per120, @intFromBool(pic.light), @backingInt(pic.warm) })) | 1;
+        const now = std.hash.Wyhash.hash(1, std.mem.asBytes(&[_]u32{ pic.width, pic.height, scale.per120, @intFromBool(pic.light), pic.tint.key() })) | 1;
         if (now != c.painted) {
             c.painter.paint(&pic) catch return;
             c.painted = now;

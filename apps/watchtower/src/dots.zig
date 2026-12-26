@@ -259,6 +259,8 @@ pub const Chip = struct {
     light: bool,
     line: Color,
     under: Color,
+    /// A desktop's own colours for the grain: low in it, and at its top.
+    own: ?[2]Color = null,
 
     pub const height = 212;
     /// Cores drawn at most.
@@ -302,6 +304,7 @@ pub const Chip = struct {
         h.update(c.percent);
         h.update(std.mem.sliceAsBytes(c.siblings));
         h.update(std.mem.asBytes(&[_]u32{ @intFromBool(c.light), c.line.pixel(), c.under.pixel() }));
+        if (c.own) |o| h.update(std.mem.asBytes(&[_]u32{ o[0].pixel(), o[1].pixel() }));
     }
     fn paint(c: *const Chip, s: *const Sheet, width: f32, scale: f32) void {
         const size = @min(width - 20, height - 16);
@@ -343,8 +346,8 @@ pub const Chip = struct {
         const x1: usize = @min(s.width, @as(usize, @intFromFloat(@max(0, @round(r.right())))));
         const y0: usize = @intFromFloat(@max(0, @round(r.y)));
         const y1: usize = @min(s.height, @as(usize, @intFromFloat(@max(0, @round(r.bottom())))));
-        const deep = Color.hex(if (c.light) 0x4258e8 else 0x5a6eff).premultiplied();
-        const lit = Color.hex(if (c.light) 0x2c41cf else 0xaab6ff).premultiplied();
+        const deep = (if (c.own) |o| o[0] else Color.hex(if (c.light) 0x4258e8 else 0x5a6eff)).premultiplied();
+        const lit = (if (c.own) |o| o[1] else Color.hex(if (c.light) 0x2c41cf else 0xaab6ff)).premultiplied();
         for (y0..y1) |y| {
             const up = 1 - (@as(f32, @floatFromInt(y)) + 0.5 - r.y) / r.h;
             const over = up - part;
@@ -452,7 +455,7 @@ pub const Easel = struct {
         var hash: std.hash.Wyhash = .init(4);
         hash.update(std.mem.sliceAsBytes(full.all[0..full.steps]));
         hash.update(std.mem.sliceAsBytes(full.one[0..full.steps]));
-        hash.update(std.mem.asBytes(&[_]u32{ full.width, full.height, full.steps, full.blank, ui.info.scale.per120, @intFromBool(full.light), @intFromBool(full.hangs), @backingInt(full.warm), @bitCast(full.side), @bitCast(full.base), @bitCast(full.top), @bitCast(full.fine), if (full.paper) |c| c.pixel() else 0 }));
+        hash.update(std.mem.asBytes(&[_]u32{ full.width, full.height, full.steps, full.blank, ui.info.scale.per120, @intFromBool(full.light), @intFromBool(full.hangs), full.tint.key(), @bitCast(full.side), @bitCast(full.base), @bitCast(full.top), @bitCast(full.fine), if (full.paper) |c| c.pixel() else 0 }));
         const shows = hash.final() | 1;
         if (p.painter == null) p.painter = .{ .gpa = e.gpa };
         const painter = &p.painter.?;

@@ -31,7 +31,7 @@ pub fn edgeOf(W: f32) f32 {
 }
 
 pub fn view(ui: *Ui, app: *App) void {
-    const pal: Pal = .of(!app.isDark(), app.state().warm);
+    const pal: Pal = .of(!app.isDark(), app.tint());
     app.bg = pal.bg;
     const W: f32 = @floatFromInt(ui.info.size[0]);
     const H: f32 = @floatFromInt(ui.info.size[1]);
@@ -237,13 +237,13 @@ pub const Body = struct {
         pic.height = d.height();
         pic.scale = s.factor();
         pic.light = b.pal.light;
-        pic.warm = b.pal.warm;
+        pic.tint = b.pal.tint;
         pic.side = b.x;
         if (r.bottom() <= b.clip.y or r.y >= b.clip.bottom()) return r;
         var hash: std.hash.Wyhash = .init(1);
         hash.update(std.mem.sliceAsBytes(pic.all[0..pic.steps]));
         hash.update(std.mem.sliceAsBytes(pic.one[0..pic.steps]));
-        hash.update(std.mem.asBytes(&[_]u32{ pic.width, pic.height, pic.steps, s.per120, @bitCast(pic.side), @bitCast(pic.base), @bitCast(pic.top), @bitCast(pic.until orelse -1), @intFromBool(pic.light), @backingInt(pic.warm), @intFromBool(pic.line) }));
+        hash.update(std.mem.asBytes(&[_]u32{ pic.width, pic.height, pic.steps, s.per120, @bitCast(pic.side), @bitCast(pic.base), @bitCast(pic.top), @bitCast(pic.until orelse -1), @intFromBool(pic.light), pic.tint.key(), @intFromBool(pic.line) }));
         const now = hash.final() | 1;
         if (now != app.painted) {
             app.painted = 0;

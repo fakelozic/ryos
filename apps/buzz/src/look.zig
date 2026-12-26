@@ -1,18 +1,14 @@
-//! Buzz's colours, dark and light, and what the desktop says about them: KDE's window background
-//! (`BackgroundNormal` under `[Colors:Window]` in ~/.config/kdeglobals) decides which of the two,
-//! and `AnimationDurationFactor=0` under `[KDE]` asks for no motion. Read now and again each time
-//! the file is written or replaced. Without the file, or a value it can read: dark, with motion.
-//!
-//! From ryos's tally (dark.zig).
+//! Buzz's colours, dark and light. Which of the two, and in RyOS the colours of what is picked and of
+//! the light, are the desktop's to say (`zui.dbus.look`).
 
 const std = @import("std");
 const zui = @import("zui");
 const Color = zui.draw.Color;
 const glow = zui.draw.glow;
-const sys = zui.os.sys;
-const linux = std.os.linux;
 
 pub const Palette = struct {
+    /// Dark letters on a light window.
+    light: bool,
     /// The files, the bar and the foot.
     canvas: Color,
     /// The side and the preview.
@@ -48,7 +44,7 @@ pub const Palette = struct {
     /// scale, lit from above.
     pub fn raised(c: *const Palette, a: f32) zui.draw.Border {
         // On a light one the shadow already hides half of what is faint.
-        var b: zui.draw.Border = .lit(c.popup, if (c == &light) 0.6 else 0.4);
+        var b: zui.draw.Border = .lit(c.popup, if (c.light) 0.6 else 0.4);
         b.color.a *= a;
         b.bottom.?.a *= a;
         return b;
@@ -61,24 +57,32 @@ pub const Palette = struct {
 
 /// The Glow look's, as in Tally and Watchtower. Grey words are a step clearer than there in the dark: here
 /// they are most of what is read.
-pub const dark: Palette = palette(&glow.dark, .{
+pub const dark: Palette = palette(&glow.dark, dark_own);
+pub const light: Palette = palette(&glow.light, light_own);
+
+const dark_own: Own = .{
     .rail = .hex(0x1d2123),
     .secondary = .hex(0xb5bcc1),
     .faint = .hex(0xaab1b6),
     .button = alpha(0xffffff, 0x18),
     .shadow = alpha(0x050508, 0x52),
-});
+};
 
-pub const light: Palette = palette(&glow.light, .{
+const light_own: Own = .{
     .rail = .hex(0xe9eced),
     .secondary = .hex(0x535a60),
     .faint = .hex(0x5b6369),
     .button = alpha(0x14181a, 0x16),
     .shadow = alpha(0x14181a, 0x24),
-});
+    .light = true,
+};
 
-fn palette(c: *const glow.Colors, own: struct { rail: Color, secondary: Color, faint: Color, button: Color, shadow: Color }) Palette {
+/// What Buzz has besides the Glow look's own.
+const Own = struct { rail: Color, secondary: Color, faint: Color, button: Color, shadow: Color, light: bool = false };
+
+fn palette(c: *const glow.Colors, own: Own) Palette {
     return .{
+        .light = own.light,
         .canvas = c.bg,
         .rail = own.rail,
         .solid = c.flat,
@@ -104,130 +108,27 @@ fn alpha(rgb: u24, a: u8) Color {
     return .hexAlpha(rgb, @as(f32, @floatFromInt(a)) / 255);
 }
 
-/// What the desktop asks for.
-pub const Look = struct {
-    dark: bool = true,
-    /// Nothing moves.
-    still: bool = false,
+/// What the desktop asks for: dark or light, whether anything may move, and in RyOS its own colours.
+pub const Look = zui.dbus.look.Look;
 
-    pub fn colors(l: Look) *const Palette {
-        return if (l.dark) &dark else &light;
-    }
-};
-
-/// What kdeglobals' text asks for.
-pub fn parse(words: []const u8) Look {
-    var l: Look = .{};
-    var section: []const u8 = "";
-    var lines = std.mem.tokenizeScalar(u8, words, '\n');
-    while (lines.next()) |raw| {
-        const line = std.mem.trim(u8, raw, " \t\r");
-        if (line.len >= 2 and line[0] == '[' and line[line.len - 1] == ']') {
-            section = line[1 .. line.len - 1];
-            continue;
-        }
-        const key, const value = std.mem.cutScalar(u8, line, '=') orelse continue;
-        const k = std.mem.trim(u8, key, " \t");
-        const v = std.mem.trim(u8, value, " \t");
-        if (std.mem.eql(u8, section, "Colors:Window") and std.mem.eql(u8, k, "BackgroundNormal")) l.dark = isDark(v) orelse true;
-        if (std.mem.eql(u8, section, "KDE") and std.mem.eql(u8, k, "AnimationDurationFactor")) l.still = (std.fmt.parseFloat(f32, v) catch 1) == 0;
-    }
-    return l;
+/// The desktop's colours for the light, or null for the look's own.
+pub fn accent(l: Look) ?glow.Accent {
+    return if (l.colors) |c| .from(c) else null;
 }
 
-/// Whether "21,21,21" is a dark colour.
-fn isDark(value: []const u8) ?bool {
-    var parts = std.mem.splitScalar(u8, value, ',');
-    // WCAG's relative luminance: below the middle grey's is dark.
-    var l: f32 = 0;
-    for ([3]f32{ 0.2126, 0.7152, 0.0722 }) |w| {
-        const n = std.fmt.parseInt(u8, std.mem.trim(u8, parts.next() orelse return null, " "), 10) catch return null;
-        const c = @as(f32, @floatFromInt(n)) / 255;
-        l += w * (if (c <= 0.04045) c / 12.92 else std.math.pow(f32, (c + 0.055) / 1.055, 2.4));
-    }
-    return l < 0.18;
+pub fn colors(l: Look) Palette {
+    return if (l.dark) palette(&glow.with(true, accent(l)), dark_own) else palette(&glow.with(false, accent(l)), light_own);
 }
 
-/// Reads kdeglobals now, and again whenever the config folder says it changed.
-pub const Watch = struct {
-    /// The config folder (`$XDG_CONFIG_HOME` or ~/.config).
-    folder: ?sys.Path = null,
-    fd: sys.fd_t = -1,
-    now: Look = .{},
-
-    pub fn init(env: sys.Environ) Watch {
-        const folder: ?sys.Path = if (env.folder("XDG_CONFIG_HOME")) |c| sys.Path.join(&.{c}) catch null else if (env.folder("HOME")) |h| sys.Path.join(&.{ h, ".config" }) catch null else null;
-        return in(folder orelse return .{});
-    }
-
-    /// Watches kdeglobals in `folder`.
-    pub fn in(folder: sys.Path) Watch {
-        var w: Watch = .{ .folder = folder };
-        // Watched before it is read, so a change in between isn't missed.
-        if (sys.check(linux.inotify_init1(linux.IN.NONBLOCK | linux.IN.CLOEXEC))) |fd| {
-            w.fd = @intCast(fd);
-            // KDE replaces the file (a rename into the folder); an editor may write it in place.
-            _ = linux.inotify_add_watch(w.fd, w.folder.?.z(), linux.IN.MOVED_TO | linux.IN.CLOSE_WRITE | linux.IN.DELETE | linux.IN.MOVED_FROM | linux.IN.ONLYDIR);
-        } else |_| {}
-        w.now = w.read();
-        return w;
-    }
-
-    pub fn deinit(w: *Watch) void {
-        if (w.fd >= 0) sys.close(w.fd);
-        w.fd = -1;
-    }
-
-    /// Something changed in the folder: reads the file again. True if it asks for something else.
-    pub fn again(w: *Watch) bool {
-        var buf: [4096]u8 align(8) = undefined;
-        while ((sys.read(w.fd, &buf) catch 0) > 0) {}
-        const was = w.now;
-        w.now = w.read();
-        return !std.meta.eql(w.now, was);
-    }
-
-    fn read(w: *const Watch) Look {
-        const path = sys.Path.join(&.{ w.folder.?.slice(), "kdeglobals" }) catch return .{};
-        const fd = sys.open(path.z(), .{ .CLOEXEC = true }, 0) catch return .{};
-        defer sys.close(fd);
-        // 64 KiB is far more than it ever holds.
-        var buf: [64 << 10]u8 = undefined;
-        var n: usize = 0;
-        while (n < buf.len) {
-            const got = sys.read(fd, buf[n..]) catch return .{};
-            if (got == 0) break;
-            n += got;
-        }
-        return parse(buf[0..n]);
-    }
-};
-
-test "kdeglobals says dark or light, and still" {
+test "the colours are dark or light, and the desktop's own where it has some" {
     const eq = std.testing.expectEqual;
-    try eq(Look{ .dark = true }, parse("[General]\nfont=Inter,10\n\n[Colors:Window]\nBackgroundAlternate=250,250,250\nBackgroundNormal=21,21,21\n"));
-    try eq(Look{ .dark = false }, parse("[Colors:Window]\r\nBackgroundNormal = 239,240,241\r\n"));
-    // Only the window's own; a value it can't read, or none: dark.
-    try eq(Look{}, parse("[Colors:View]\nBackgroundNormal=255,255,255\n"));
-    try eq(Look{}, parse("[Colors:Window]\nBackgroundNormal=212,oops,4\n"));
-    try eq(Look{}, parse(""));
-    try eq(Look{ .still = true }, parse("[KDE]\nAnimationDurationFactor=0\n"));
-    try eq(Look{}, parse("[KDE]\nAnimationDurationFactor=0.5\n"));
-}
-
-test "the colours follow kdeglobals as it is replaced, changed and deleted" {
-    const testing_dir = zui.os.private_file.testing_dir;
-    const dir = try testing_dir.make("buzz-look");
-    defer testing_dir.removeTree(dir.slice()) catch {};
-    const path = try sys.Path.join(&.{ dir.slice(), "kdeglobals" });
-    const replace = zui.os.private_file.replace;
-    var w: Watch = .in(dir);
-    defer w.deinit();
-    try std.testing.expect(w.now.dark);
-    try replace(path.slice(), "[Colors:Window]\nBackgroundNormal=239,240,241\n");
-    try std.testing.expect(w.again() and !w.now.dark);
-    try std.testing.expectEqual(light.canvas, w.now.colors().canvas);
-    try std.testing.expect(!w.again());
-    try sys.unlink(path.z());
-    try std.testing.expect(w.again() and w.now.dark);
+    try eq(dark, colors(.{}));
+    try eq(light, colors(.{ .dark = false }));
+    const pond: zui.dbus.portal.Colors = .{ .hot = 0x112233, .hot_ink = 0xffffff, .cool = 0x445566, .blue = 1, .deep = 2, .warm = 3 };
+    const own = colors(.{ .dark = false, .colors = pond });
+    try eq(Color.hex(0x112233), own.hot);
+    try eq(Color.hex(0x445566), own.cool);
+    // The window itself keeps its grey.
+    try eq(light.canvas, own.canvas);
+    try eq(light.rail, own.rail);
 }

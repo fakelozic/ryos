@@ -12,12 +12,35 @@ const Ui = zui.Ui;
 const Rect = draw.Rect;
 const Color = draw.Color;
 
-/// Blue, and one warm colour for what you look at.
+/// The warm colour a person can choose beside the blue, away from RyOS.
 pub const Warm = enum { orange, pink };
+
+/// What the window is coloured with: blue and one of the two, or what RyOS itself is coloured with.
+pub const Tint = union(enum) {
+    orange,
+    pink,
+    own: draw.glow.Accent,
+
+    pub fn of(warm: Warm, own: ?draw.glow.Accent) Tint {
+        if (own) |a| return .{ .own = a };
+        return switch (warm) {
+            .orange => .orange,
+            .pink => .pink,
+        };
+    }
+    /// Another one for each, for what is kept of a picture.
+    pub fn key(t: Tint) u32 {
+        return switch (t) {
+            .orange => 0,
+            .pink => 1,
+            .own => |a| @truncate(std.hash.Wyhash.hash(3, std.mem.asBytes(&[_]u32{ a.hot, a.cool, a.blue, a.deep, a.warm })) | 2),
+        };
+    }
+};
 
 pub const Pal = struct {
     light: bool,
-    warm: Warm,
+    tint: Tint,
     bg: Color,
     ink: Color,
     txt: Color,
@@ -31,14 +54,21 @@ pub const Pal = struct {
     sel: Color,
     hot: Color,
     cool: Color,
+    /// In a picture and beside its words: everything together, and the one app you look at.
+    all: Color = undefined,
+    one: Color = undefined,
+    /// Nearly too much. `hot`, unless everything has the one colour.
+    much: Color = undefined,
+    /// The accent is the desktop's.
+    own: bool = false,
     bad: Color,
     good: Color,
     track: Color,
 
-    pub fn of(light: bool, warm: Warm) Pal {
+    pub fn of(light: bool, tint: Tint) Pal {
         var p: Pal = if (light) .{
             .light = true,
-            .warm = warm,
+            .tint = tint,
             .bg = .hex(0xf2f4f5),
             .ink = .hex(0x1a1e20),
             .txt = .hex(0x232631),
@@ -57,7 +87,7 @@ pub const Pal = struct {
             .track = .hex(0xbfc6d5),
         } else .{
             .light = false,
-            .warm = warm,
+            .tint = tint,
             .bg = .hex(0x181b1d),
             .ink = .hex(0xf3f5f6),
             .txt = .hex(0xe3e5ee),
@@ -75,9 +105,26 @@ pub const Pal = struct {
             .good = .hex(0x62d5ac),
             .track = .hex(0x434757),
         };
-        if (warm == .orange) {
-            p.hot = if (light) .hex(0xd0440f) else .hex(0xff8045);
-            p.sel = .hexAlpha(0xff6b25, 0.10);
+        switch (tint) {
+            .orange => {
+                p.hot = if (light) .hex(0xd0440f) else .hex(0xff8045);
+                p.sel = .hexAlpha(0xff6b25, 0.10);
+            },
+            .pink => {},
+            .own => |a| {
+                p.hot = .hex(a.hot);
+                p.cool = .hex(a.cool);
+                p.sel = Color.hex(a.hot).withAlpha(p.sel.a);
+            },
+        }
+        p.all = p.cool;
+        p.one = p.hot;
+        p.much = p.hot;
+        if (tint == .own) {
+            p.own = true;
+            p.all = .hex(tint.own.blue);
+            p.one = .hex(tint.own.warm);
+            if (tint.own.hot == tint.own.cool) p.much = if (light) .hex(0xa35200) else .hex(0xffa95a);
         }
         return p;
     }
@@ -86,7 +133,12 @@ pub const Pal = struct {
     /// Linux have, four quiet ones.
     pub fn part(p: *const Pal, i: usize) Color {
         const cool_ = if (p.light) [_]u24{ 0x2c41cf, 0x5468e6, 0x8391f0, 0x5b6480, 0x7c859c, 0x9aa2b6, 0xb5bccb } else [_]u24{ 0xa3b0ff, 0x7488ff, 0x4e61d8, 0xc3c7d6, 0x9297ab, 0x6f7489, 0x53586b };
-        return if (i == 0) p.hot else .hex(cool_[(i - 1) % cool_.len]);
+        if (i == 0) return p.hot;
+        const at = (i - 1) % cool_.len;
+        // Where the desktop has its own colour, the first three are steps of that. The warm one may be the same: then
+        // they begin a step further.
+        if (p.own and at < 3) return p.cool.mix(p.bg, if (p.hot.pixel() == p.cool.pixel()) ([_]f32{ 0.24, 0.44, 0.62 })[at] else ([_]f32{ 0, 0.34, 0.6 })[at]);
+        return .hex(cool_[at]);
     }
 };
 
@@ -258,4 +310,20 @@ pub fn sheet(ui: *Ui, pal: *const Pal, r: Rect, radius: f32) void {
 /// The nearest place a device pixel starts, in logical pixels.
 pub fn onPixel(s: draw.Scale, at: f32) f32 {
     return s.snap(at) / s.factor();
+}
+
+test "the parts of a whole can be told apart, whatever colours the desktop has" {
+    for ([_]bool{ true, false }) |light| {
+        const pond = draw.glow.Accent.from(zui.dbus.look.sample(!light).colors.?);
+        var two = pond;
+        two.hot = if (light) 0xbb3d0e else 0xff9560;
+        for ([_]?draw.glow.Accent{ null, pond, two }) |a| {
+            const p: Pal = .of(light, .of(.orange, a));
+            for (0..8) |i| for (0..i) |k| {
+                const x = p.part(i);
+                const y = p.part(k);
+                try std.testing.expect(@abs(x.r - y.r) + @abs(x.g - y.g) + @abs(x.b - y.b) > 0.04);
+            };
+        }
+    }
 }
