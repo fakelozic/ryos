@@ -2,4 +2,3 @@ zig-out/
 .zig-cache/
 design/prototype.html
 design/wall.b64
-os/out/
