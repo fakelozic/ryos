@@ -20,12 +20,14 @@ Hyprland, River and others, and so has [zui](https://github.com/fakelozic/zui/bl
 | **[GTK](https://www.gtk.org)** (LGPL-2.1) | The order of the files used lately | [recent.zig](apps/buzz/src/recent.zig) |
 | | How far one turn of the wheel goes in a list | [Tally's main.zig](apps/tally/src/main.zig) |
 | **Nautilus**, GNOME's Files (GPL-3.0) | Not to count what is in a folder over the network | [counts.zig](apps/buzz/src/counts.zig) |
+| **[Ghostty](https://ghostty.org)** (MIT) | A right click in the terminal gives Copy and Paste | [ghost-kitty](apps/ghost-kitty/README.md) |
 | **openSUSE**'s [sdbootutil](https://github.com/openSUSE/sdbootutil) (MIT) and [limine-snapper-sync](https://gitlab.com/Zesko/limine-snapper-sync) (GPL-3.0) | Snapshots with the same kernel need it only once | [BACK.md](os/BACK.md) |
 
 ## What was made by others
 
 | What | Licence | Where it is |
 |---|---|---|
+| What programs print is understood by [Ghostty](https://ghostty.org)'s library, libghostty-vt | MIT | [ghost-kitty](apps/ghost-kitty/README.md) |
 | The names and places of the cities, from [GeoNames](https://www.geonames.org) | CC BY 4.0. Made shorter by [cities.py](apps/noon/tools/cities.py) | [Noon](apps/noon/README.md) |
 | The fonts Inter, Geist and JetBrains Mono | SIL Open Font License 1.1 | [Folio's fonts](apps/folio/assets/fonts/README.md) |
 | The font Ubuntu | Ubuntu Font Licence | [Folio's fonts](apps/folio/assets/fonts/README.md) |
@@ -45,7 +47,7 @@ cairo, librsvg, libjpeg-turbo, libpng, libwebp, opusfile and PulseAudio's librar
 
 | What | What for |
 |---|---|
-| [Ghostty](https://ghostty.org) (MIT) and [kitty](https://sw.kovidgoyal.net/kitty/) (GPL-3.0; its reading has not begun) | [ghost-kitty](apps/ghost-kitty/README.md), our terminal to come |
+| [kitty](https://sw.kovidgoyal.net/kitty/) (GPL-3.0; its reading has only begun) | [ghost-kitty](apps/ghost-kitty/README.md), our terminal to come |
 | [Omarchy](https://github.com/omacom/omarchy) (MIT) | Installing, and repairing computers that are installed already |
 | [T3OS](https://github.com/pingdotgg/t3os) (MIT) | A system that AI agents find their way in |
 | [KolibriOS](https://kolibrios.org) | How small a system can be |

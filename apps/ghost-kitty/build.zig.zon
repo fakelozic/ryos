@@ -1,0 +1,17 @@
+.{
+    .name = .ghost_kitty,
+    .version = "0.0.1",
+    .fingerprint = 0xd1cabfc09d0b060,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .zui = .{
+            .url = "git+https://github.com/fakelozic/zui#184f4f367790940bfb4c8520e736c1c919e2f245d9a2d5e8343497637adb100e",
+            .hash = "zui-0.2.0-dev-AKvLmD1mYQCtI7usxCwEFaU9ARz2C2WZoe4p38srWBhZ",
+        },
+        .ghostty = .{
+            .url = "git+https://github.com/ghostty-org/ghostty#f8d4d24f79e11739e5409c7d2633c6e6a9617c2a",
+            .hash = "ghostty-1.4.1-dev-5UdBC0n-sAV1w3oCmlaLfBkZ4L21i7oHVMbcI-tYlmGl",
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "packaging", "README.md" },
+}

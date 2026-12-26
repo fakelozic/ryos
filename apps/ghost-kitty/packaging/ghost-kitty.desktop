@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=ghost-kitty (experiment)
+GenericName=Terminal
+Comment=The terminal RyOS is to get, a first try
+Exec=ghost-kitty
+Icon=utilities-terminal
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=terminal;shell;console;command;
+StartupWMClass=ghost-kitty
