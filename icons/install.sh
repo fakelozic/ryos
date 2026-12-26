@@ -1,10 +1,13 @@
 #!/bin/sh
 # Puts the apps' icons into ~/.local/share/icons for this user and tells Plasma. No sudo.
-# Usage: icons/install.sh [app...]   (default: every app in apps/)
+# Usage: icons/install.sh [app...]   (default: every app in apps/ that has one)
 set -eu
 cd "$(dirname "$0")/../apps"
 icons=${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor
-[ $# -gt 0 ] || set -- *
+# Not every folder there is an app with an icon: `shared` is code, and a new app may only have its place.
+[ $# -gt 0 ] || for app in *; do
+  if [ -f "$app/packaging/$app.svg" ]; then set -- "$@" "$app"; fi
+done
 
 put() {
   mkdir -p "$(dirname "$2")"
