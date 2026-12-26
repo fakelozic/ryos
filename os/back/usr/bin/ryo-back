@@ -22,7 +22,8 @@ top=/run/ryo-back/top           # the whole disk, while it is needed
 public=/run/ryo/back            # the list, for programs without rights
 log=/var/log/ryo/history        # /var/log is in no snapshot either
 told=/var/lib/ryo/told          # what the desktop should say
-most=8                          # so many that were taken by themselves are kept
+most=8                          # so many that were taken by themselves of a RyOS that had started well are kept
+most_other=4                    # and so many others: between two updates, before going back
 most_own=4                      # and so many that a person took
 tries=2                         # so often a changed system may fail to start before something older does
 
@@ -34,6 +35,13 @@ fail() {
 note() {
   mkdir -p "${log%/*}"
   say "$(date '+%F %H:%M')  $*" >>"$log"
+}
+
+# What the desktop says once. It is on the disk before the sign that it is needed goes: a cut in between says it twice,
+# never not at all.
+tell_once() { # HOW [WHEN]
+  mkdir -p "${told%/*}"
+  say "$1 $(date +%s) ${2:-}" | put "$told"
 }
 
 # FAT has no journal: a file is whole on the disk under another name before it takes the place of the old one.
@@ -59,8 +67,13 @@ must() { ready || fail "this system wasn't set up for it"; }
 # Snapper itself, not its service: it works while D-Bus is being updated, and in "rescue" without any service.
 snap() { RYO_BACK=1 snapper --no-dbus -c root "$@"; }
 number() { [[ "${1:-}" =~ ^[1-9][0-9]*$ ]] || fail "which one? \"ryo-back list\" names them"; }
-info() { sed -n "s|.*<$2>\(.*\)</$2>.*|\1|p" "/.snapshots/$1/info.xml" | head -n1; } # NUMBER FIELD
-when() { date -d "$(info "$1" date) UTC" "+$2"; }                                    # Snapper writes UTC
+# What Snapper knows, a line for each: number, time (UTC), cleanup, userdata, words. Asked again after each change of ours.
+known=
+ask() { known=$(snap --utc --iso --csvout --separator $'\t' list --columns number,date,cleanup,userdata,description | sed '1d; /^0\t/d'); }
+all_known() { cut -f1 <<<"$known"; }                                                 # the oldest first
+there() { all_known | grep -qx "$1"; }
+info() { awk -F'\t' -v n="$1" -v f="$2" '$1 == n { print $f; exit }' <<<"$known"; } # NUMBER 2|3|4|5
+when() { date -d "$(info "$1" 2) UTC" "+$2"; }
 
 open_top() {
   mountpoint -q "$top" && return
@@ -83,35 +96,72 @@ main_of() {
     fi
   done
 }
-# While nobody knows whether RyOS still starts, each line of the start menu has a number of tries in its name, which
-# systemd-boot counts down. It takes the first one that has any left: RyOS, RyOS with the older kernel, and then what
-# RyOS was before, the newest first. So it goes back by itself when nothing else starts.
-doubt() {
-  local e
-  date +%s | put "$kept/unproven"
-  for e in "$entries"/ryos*.conf; do
-    [[ "$e" == *+* ]] || mv -f "$e" "${e%.conf}+1.conf"
+# ── is it good? ───────────────────────────────────────────────────────────────────────────────
+#
+# RyOS is in one of three states, and only what is known to be good, or is whole and may be tried, starts by itself:
+#
+#   trusted    it has started well, and no package changed since
+#   changing   pacman is at work, or was cut off: neither the old system nor the new one
+#   new        whole, but nobody knows yet whether it starts
+#
+# The start menu says the same in its names, for systemd-boot reads nothing else: "ryos+2" may be tried twice, "ryos+0"
+# never by itself, "ryos" is trusted. It takes the first one that may be tried: RyOS, RyOS with the older kernel, then
+# the snapshots, the newest first. A snapshot may be tried when RyOS was trusted while it was taken.
+state() { if [ -e "$kept/doubt" ]; then cat "$kept/doubt"; else say trusted; fi; }
+# Snapper's own word for it; it keeps those apart when it cleans up.
+good() { [[ ",$(info "$1" 4)," == *,important=yes,* ]]; }
+tries() { # ENTRY TRIES
+  local to=${1%.conf}
+  to=${to%%+*}+$2.conf
+  [ "$1" = "$to" ] || mv -f "$1" "$to"
+}
+mark() { # changing|new TRIES TRIES-OF-THE-OLDER-KERNEL
+  local e n
+  # Whatever cuts this off in the middle: the worst that starts is a snapshot that is good.
+  [ "$1" = changing ] || say "$1" | put "$kept/doubt"
+  for e in "$entries"/ryos-back-*.conf; do
+    [[ "$e" != *+* ]] || continue
+    n=${e##*-}
+    if good "${n%.conf}"; then tries "$e" 1; else tries "$e" 0; fi
   done
-  retry "$tries"
+  for e in "$entries"/ryos*.conf; do
+    case ${e##*/} in
+      ryos-back-*) ;;
+      ryos.conf | ryos+*) tries "$e" "$2" ;;
+      *) tries "$e" "$3" ;;
+    esac
+  done
+  sync -f "$entries"
+  [ "$1" != changing ] || say "$1" | put "$kept/doubt"
 }
-retry() { # TRIES that the main entry has now, or nothing: it isn't counted
-  local e to=$entries/ryos${1:++$1}.conf
-  e=$(main_of linux)
-  [ -z "$e" ] || [ "$e" = "$to" ] || mv -f "$e" "$to"
-}
-# It starts. Only a kernel that used up its tries stays marked.
+# It started well. Only a kernel that used up its tries stays marked.
 trust() {
   local e
   for e in "$entries"/ryos*+*.conf; do
     [[ "$e" == "$entries"/ryos+0*.conf ]] || mv -f "$e" "${e%+*}.conf"
   done
-  rm -f "$kept/unproven"
+  rm -f "$kept/doubt"
+  sync -f "$entries"
   loader 0
+}
+# A package that changed is on the disk before the start menu says so.
+whole() { btrfs filesystem sync / >/dev/null; }
+
+# ── what the start menu says ──────────────────────────────────────────────────────────────────
+
+# The main entry of the first kernel there is one for: a change can leave RyOS without its usual one.
+any_main() {
+  local e
+  e=$(main_of linux)
+  if [ -z "$e" ]; then
+    for e in "$entries"/ryos-*.conf ''; do [[ "$e" == */ryos-back-* ]] || break; done
+  fi
+  say "$e"
 }
 # What the kernel is told, without where the system lies: the person may have added to it.
 told_kernel() {
   local e
-  e=$(main_of linux)
+  e=$(any_main)
   [ -n "$e" ] || for e in "$entries"/ryos*.conf; do break; done
   [ -n "$e" ] || fail "no start entry of RyOS on $boot"
   word "$e" options | tr ' ' '\n' | grep -v -e '^rootflags=subvol=' -e '^r[ow]$' -e '^systemd.unit=' -e '^ryo.back=' | paste -sd' '
@@ -134,7 +184,7 @@ title_of() {
 entry() { # KERNEL SUBVOLUME LINUX INITRD TOLD
   printf '%s\n' "title $(title_of "$1")" "sort-key ryos-1${1#linux}" "linux $3" "initrd $4" "options $5 rootflags=subvol=$2 rw"
 }
-# The main entries say what is on the disk now: one for each kernel, none for one that is gone.
+# The main entries say what is on the disk now: one for each kernel, none for one that is gone. Fails when there is none.
 mains() { # SUBVOLUME
   local t k e all=" "
   t=$(told_kernel)
@@ -143,7 +193,11 @@ mains() { # SUBVOLUME
     e=$(main_of "$k")
     entry "$k" "$1" "/vmlinuz-$k" "/initramfs-$k.img" "$t" | put "${e:-$entries/$(id_of "$k").conf}"
   done
-  [ "$all" != " " ] || fail "no kernel on $boot"
+  if [ "$all" = " " ]; then # cut off while the kernel was changed: there is none
+    e=$(main_of linux)
+    entry linux "$1" /vmlinuz-linux /initramfs-linux.img "$t" | put "${e:-$entries/ryos.conf}"
+    return 1
+  fi
   for e in "$entries"/ryos*.conf; do
     k=${e##*/}
     k=${k%.conf}
@@ -171,16 +225,18 @@ sweep() {
   done
 }
 free_on() { df --output=avail -B1 "$1" | tail -n1; }
-# The oldest one that was taken by itself; never the last of them.
+# The oldest one that was taken by itself; never the newest good one, that is the way back.
 oldest() {
-  local d n all=()
-  for d in /.snapshots/*/info.xml; do
-    n=${d#/.snapshots/}
-    n=${n%/info.xml}
-    if [ "$(info "$n" cleanup)" = number ]; then all+=("$n"); fi
-  done
+  local n newest= all
+  mapfile -t all < <(awk -F'\t' '$3 == "number" { print $1 }' <<<"$known" | sort -n)
   [ ${#all[@]} -gt 1 ] || return 1
-  printf '%s\n' "${all[@]}" | sort -n | head -n1
+  for n in "${all[@]}"; do if good "$n"; then newest=$n; fi; done
+  for n in "${all[@]}"; do
+    if [ "$n" != "${newest:-${all[-1]}}" ]; then
+      say "$n"
+      return
+    fi
+  done
 }
 # There is always room for the next kernels as well, else an update breaks off in the middle of writing one.
 room() { # BYTES
@@ -219,7 +275,7 @@ line_of() { # NUMBER: its line in the start menu
       return
     fi
   done
-  if [ -e "$kept/unproven" ]; then say "$entries/ryos-back-$1+1.conf"; else say "$entries/ryos-back-$1.conf"; fi
+  if [ "$(state)" = trusted ]; then say "$entries/ryos-back-$1.conf"; else say "$entries/ryos-back-$1+0.conf"; fi
 }
 # Its kernels, and its line in the start menu.
 keep() { # NUMBER
@@ -244,7 +300,7 @@ keep() { # NUMBER
     copy "$f" "$kept/$s" || return 1
   done
   printf '%s\n' "${all[@]}" | awk '{ print $1, $3 }' | put "$kept/$n.kernels"
-  printf '%s\n' "title Go back to $(when "$n" '%-d %B, %H:%M') ($(info "$n" description | tr '[:upper:]' '[:lower:]'))" \
+  printf '%s\n' "title Go back to $(when "$n" '%-d %B, %H:%M') ($(info "$n" 5 | tr '[:upper:]' '[:lower:]'))" \
     "sort-key ryos-2" "version $n" "linux /ryos/$(file_of "$n" vmlinuz)" "initrd /ryos/$(file_of "$n" initramfs)" \
     "options $(told_kernel) rootflags=subvol=@snapshots/$n/snapshot ro systemd.unit=ryo-back.target ryo.back=$n" | put "$(line_of "$n")"
 }
@@ -260,36 +316,37 @@ list() {
   for f in "$kept"/*.kernels; do
     n=${f##*/}
     n=${n%.kernels}
-    [ -e "/.snapshots/$n/info.xml" ] || continue
+    there "$n" || continue
     v=$(sed -n 's/^VERSION_ID=//p' "/.snapshots/$n/snapshot/usr/lib/ryo/os-release" 2>/dev/null | tr -d '"') || v=
-    printf '%s\t%s\t%s\t%s\t%s\n' "$n" "$(when "$n" %s)" "$(info "$n" description)" "$v" "$([ "$n" != "$next" ] || echo next)"
+    printf '%s\t%s\t%s\t%s\t%s\n' "$n" "$(when "$n" %s)" "$(info "$n" 5)" "$v" "$([ "$n" != "$next" ] || echo next)"
   done | sort -rn
 }
 take() { # HOW WORDS      HOW is "number" for what goes by itself one day, or nothing
-  local n
+  local n more=()
   disk
-  n=$(snap create --type single ${1:+--cleanup-algorithm "$1"} --description "$2" --print-number) || return 1
+  [ -z "$1" ] || more+=(--cleanup-algorithm "$1")
+  [ "$(state)" != trusted ] || more+=(--userdata important=yes)
+  n=$(snap create --type single "${more[@]}" --description "$2" --print-number) || return 1
+  ask
   if ! keep "$n"; then
     snap delete "$n" || true
     return 1
   fi
   snap cleanup number || true
+  ask
   own
+  ask
   tidy
   say "$n"
 }
 # Snapper has no rule for those a person took: the last few stay.
 own() {
-  local d n all=()
-  for d in /.snapshots/*/info.xml; do
-    n=${d#/.snapshots/}
-    n=${n%/info.xml}
-    if [ -z "$(info "$n" cleanup)" ]; then all+=("$n"); fi
-  done
-  for n in $(printf '%s\n' "${all[@]}" | sort -rn | tail -n "+$((most_own + 1))"); do snap delete "$n"; done
+  local n
+  for n in $(awk -F'\t' '$3 == "" { print $1 }' <<<"$known" | sort -rn | tail -n "+$((most_own + 1))"); do snap delete "$n"; done
 }
 drop() { # NUMBER
   snap delete "$1" >/dev/null
+  ask
   tidy
 }
 # What belongs to a snapshot that is gone goes too, whoever deleted it.
@@ -298,7 +355,7 @@ tidy() {
   for f in "$kept"/*.kernels; do
     n=${f##*/}
     n=${n%.kernels}
-    [ -e "/.snapshots/$n/info.xml" ] || rm -f "${f:?}" "$entries/ryos-back-${n:?}.conf" "$entries/ryos-back-${n:?}"+*.conf
+    there "$n" || rm -f "${f:?}" "$entries/ryos-back-${n:?}.conf" "$entries/ryos-back-${n:?}"+*.conf
   done
   sweep
   publish
@@ -309,51 +366,64 @@ tidy() {
 # The old system becomes a new subvolume beside the one in use, and one renamed file makes it the one that starts.
 # Until that moment nothing has changed; what comes after it can be done again as often as needed (finish).
 go() { # NUMBER
-  local n=$1 from new t now old was=trusted why=asked
+  local n=$1 from new t now old was why=asked
   [ -e "$kept/$n.kernels" ] && [ -d "/.snapshots/$n/snapshot" ] || fail "there is no $n"
   undo
-  now=$(main_of linux)
+  now=$(any_main)
   [ -n "$now" ] || fail "no start entry of RyOS on $boot"
   from=$(subvol_of "$now")
+  # Without the usual kernel there is no entry whose place the new one takes: it comes beside it, and "mark" lets it start.
+  now=$(main_of linux)
+  : "${now:=$entries/ryos+0.conf}"
   open_top
   [ -n "$from" ] && [ -d "$top/$from" ] || fail "the start entry of RyOS doesn't say where it lies"
-  # What is now can be gone back to as well.
+  was=$(state)
+  case $was,$now in
+    changing,*) why=cut ;;
+    new,*+0*) [ "$(here)" = "$from" ] || why=failed ;;
+  esac
+  # What is now can be gone back to as well. But when it is of no use to anybody, that must not stand in the way.
   if [ "$(here)" = "$from" ]; then
-    old=$(take number "Before going back")
+    old=$(take number "Before going back") || old=
+  elif [ $why != cut ]; then
+    old=$(from_outside "$from") || old=
   else
-    old=$(from_outside "$from")
+    old=
   fi
-  [ -e "/.snapshots/$n/info.xml" ] || fail "there was no room to keep both"
+  ask # it was taken in a shell of its own
+  [ -n "$old" ] || [ $why != asked ] || fail "what is now can't be kept"
+  there "$n" || fail "there was no room to keep both"
   new=@$(date -u +%Y%m%d-%H%M%S)
   btrfs subvolume snapshot "$top/@snapshots/$n/snapshot" "$top/$new" >/dev/null
   # An older line for "/" may name the subvolume.
   sed -i -E '/^[^#[:space:]]+[[:space:]]+\/[[:space:]]/ s/,?subvol(id)?=[^,[:space:]]*//g' "$top/$new/etc/fstab"
   btrfs filesystem sync "$top" >/dev/null
-  [ ! -e "$kept/unproven" ] || was=unproven
-  [[ "$now" != *+0* ]] || [ "$was" = trusted ] || why=failed
-  say "$n $old $from $new $was $why" | put "$kept/going"
+  say "$n ${old:--} $from $new $was $why" | put "$kept/going"
   t=$(told_kernel)
   entry linux "$new" "/ryos/$(file_of "$n" vmlinuz)" "/ryos/$(file_of "$n" initramfs)" "$t" | put "$now"
-  doubt
+  # The older kernel still starts what is now: a help when that was good.
+  if [ "$was" = trusted ]; then mark new "$tries" 1; else mark new "$tries" 0; fi
   loader 0
   publish
-  note "went back to $n ($(when "$n" '%F %H:%M'), $(info "$n" description)); what was before is $old"
+  note "went back to $n ($(when "$n" '%F %H:%M'), $(info "$n" 5)); what was before is ${old:-not kept}"
 }
 # A snapshot of a system that isn't the one we run from: Snapper looks at a folder as if it were "/".
 from_outside() { # SUBVOLUME
-  local at=/run/ryo-back/now n
+  local at=/run/ryo-back/now n good_now=
+  [ "$(state)" != trusted ] || good_now=1
   mkdir -p "$at"
   mount -o "subvol=$1" "UUID=$(findmnt -nro UUID /)" "$at"
   mount --bind /.snapshots "$at/.snapshots"
-  n=$(RYO_BACK=1 snapper --no-dbus --root "$at" -c root create --type single --cleanup-algorithm number --description "Before going back" --print-number) || n=
+  n=$(RYO_BACK=1 snapper --no-dbus --root "$at" -c root create --type single --cleanup-algorithm number --description "Before going back" ${good_now:+--userdata important=yes} --print-number) || n=
   umount "$at/.snapshots" "$at"
   [ -n "$n" ] || fail "what is now can't be kept"
+  ask
   keep "$n" || fail "there was no room to keep both"
   say "$n"
 }
 # Gone back, but never started since: as if nothing had been. The update that comes now belongs to the system in use.
 undo() {
-  local from new was
+  local from new was now
   [ -e "$kept/going" ] || return 0
   read -r _ _ from new was _ <"$kept/going"
   if [ "$(here)" = "$new" ]; then
@@ -361,14 +431,23 @@ undo() {
     return
   fi
   if [ "$(here)" != "$from" ]; then return 0; fi
-  mains "$from"
-  if [ "$was" = trusted ]; then
-    # What didn't start was the other one.
-    if [ -e "$kept/bad" ]; then retry "0-$tries"; else retry ""; fi
-    trust
-  else
-    retry "$tries"
-  fi
+  mains "$from" || [ "$was" = changing ] || fail "no kernel on $boot"
+  # What didn't start, or wasn't tried, was the other one.
+  case $was in
+    trusted)
+      now=$(main_of linux)
+      if [ -z "$now" ]; then
+        : # RyOS had no usual kernel before either
+      elif [ -e "$kept/bad" ]; then
+        tries "$now" "0-$tries"
+      elif [ "$now" != "$entries/ryos.conf" ]; then
+        mv -f "$now" "$entries/ryos.conf"
+      fi
+      trust
+      ;;
+    changing) mark changing 0 0 ;;
+    *) mark new "$tries" 1 ;;
+  esac
   rm -f "$kept/going"
   open_top
   if [ -d "$top/${new:?}" ]; then
@@ -428,11 +507,10 @@ finish() {
     k=${f#"$boot"/vmlinuz-}
     grep -q "^$k " "$kept/$n.kernels" || rm -f "${f:?}" "$boot/initramfs-${k:?}.img"
   done
-  mains "$new"
-  # The one we left is in the snapshot "Before going back".
-  [ ! -d "/.snapshots/$old/snapshot" ] || clear_old "$new"
-  mkdir -p "${told%/*}"
-  say "$([ "$why" = failed ] && echo failed || echo back) $(date +%s) $(when "$n" %s)" >"$told"
+  mains "$new" || fail "no kernel on $boot"
+  # The one we left is in the snapshot "Before going back", or it was of no use.
+  if [ "$old" = - ] || [ -d "/.snapshots/$old/snapshot" ]; then clear_old "$new"; fi
+  tell_once "$why" "$(when "$n" %s)"
   rm -f "$kept/going" "$kept/bad"
   sweep
   publish
@@ -462,31 +540,33 @@ if [ "$what" != tell ] && [ "$what" != wait ]; then
   flock 9
 fi
 
+if [[ "$what" != @(tell|wait|setup) ]] && ready; then ask; fi
+
+case $what in
+  take | go | stay | drop)
+    must
+    # Its own sign. After a cut it is gone with the next start (tmpfiles.d/ryo-back.conf).
+    [ ! -e /var/lib/pacman/db.lck ] || fail "pacman is changing RyOS just now. Try it again when that is done."
+    ;;
+esac
 case $what in
   list) ! ready || list ;;
   take)
-    must
     undo
     words=$(printf %s "${2:-Taken by you}" | tr -cd '[:alnum:] .,:_-' | cut -c1-60)
     take "" "${words:-Taken by you}"
     ;;
   drop)
     number "${2:-}"
-    must
-    [ -d "/.snapshots/$2" ] || fail "there is no $2"
+    there "$2" || fail "there is no $2"
     drop "$2"
     ;;
   go)
     number "${2:-}"
-    must
     go "$2"
     say "Restart to finish."
     ;;
-
-  stay)
-    must
-    undo
-    ;;
+  stay) undo ;;
 
   # A line of the start menu came here: the old system, only for reading, with nothing running but this.
   rescue)
@@ -499,74 +579,90 @@ case $what in
   # Snapper's plugin: somebody deleted one with another program.
   deleted) ! ready || tidy ;;
 
-  # Before pacman changes anything. It goes on without a way back too: on a disk that is too full for a snapshot,
-  # pacman is what makes room.
+  # Before pacman changes anything. It has checked all it can by now: from here on it writes. It goes on without a way
+  # back too: on a disk that is too full for a snapshot, pacman is what makes room.
   before)
     ready && [ -d /run/systemd/system ] || exit 0
     undo
-    if n=$(take number "Before an update"); then
+    # Another of our hooks for the same change was first, or the change before this one was cut off. In both cases what
+    # was before that is still the way back; now is neither the one nor the other.
+    [ "$(state)" != changing ] || exit 0
+    if n=$(take number "${2:-Before an update}"); then
       say "RyOS can go back to how it is now (number $n)."
     else
-      say "WARNING: there is no way back from this update."
+      say "WARNING: there is no way back from this change."
     fi
+    ask
+    whole
+    mark changing 0 0
     ;;
-  # After it. What was changed comes on stdin.
+  # After it, and only when all of it went through. What was changed comes on stdin.
   updated)
     ready && [ -d /run/systemd/system ] || exit 0
     count=$(sort -u | wc -l)
-    mains "$(here)"
-    e=$(main_of linux)
-    doubt
+    whole
+    mains "$(here)" || fail "no kernel on $boot"
+    more=$tries
     # A kernel that did not start gets no new tries while it is still the same.
     if [ -e "$kept/bad" ]; then
-      if [[ "$e" == *+0* ]] && [ "$(sha256sum "$boot/vmlinuz-linux" "$boot/initramfs-linux.img")" = "$(<"$kept/bad")" ]; then
-        retry "0-$tries"
-      else
-        rm -f "$kept/bad"
-      fi
+      if [ "$(sha256sum "$boot/vmlinuz-linux" "$boot/initramfs-linux.img")" = "$(<"$kept/bad")" ]; then more=0-$tries; else rm -f "$kept/bad"; fi
     fi
+    mark new "$more" 1
     loader 0
     note "changed $count packages, now RyOS $(sed -n 's/^VERSION_ID=//p' /etc/os-release | tr -d '"')"
     ;;
   # Early in each start. Should this one not come to its end, the next one shows the start menu for a while.
   early)
     ready || exit 0
-    [ ! -e "$kept/unproven" ] || loader 10
+    [ "$(state)" = trusted ] || loader 10
     carry
     publish
     ;;
-  # Good is when a picture is on the screen: the login screen's, or the desktop's.
+  # Good is when a picture is on the screen: the login screen's, or the desktop's. A start that is a try and isn't good
+  # ends by itself, as systemd means it (systemd.io/AUTOMATIC_BOOT_ASSESSMENT), as long as there is something else to try.
   wait)
     for _ in $(seq 100); do
       for _ in /run/user/*/ryo-on-screen; do exit 0; done
+      ! systemctl is-failed -q greetd.service || break
       sleep 1
     done
     # No screen is connected: nothing to be seen on. Without a driver for the graphics card there is no list at all.
     screens=(/sys/class/drm/card*-*/status)
     if [ ${#screens[@]} -gt 0 ] && ! grep -qx connected "${screens[@]}"; then exit 0; fi
+    left=
+    for e in "$entries"/ryos*.conf; do [[ "$e" == *+0* ]] || left=1; done
+    # Somebody who works over the network, or on a text screen, isn't thrown out.
+    if [ "$(state)" = new ] && [ -n "$left" ] && ! loginctl list-sessions --json=short | grep -q '"class":"user"'; then
+      note "nothing came on the screen, so the next one is tried"
+      systemctl reboot
+    fi
     fail "nothing came on the screen"
     ;;
   proven)
     ready || exit 0
-    mkdir -p "${told%/*}"
+    : >/run/ryo-back/good # what comes later has nothing to do with this start
     # Gone back, but that one didn't start, and this is the one before it: it stays, as if nothing had been.
     if [ -e "$kept/going" ]; then
       read -r n _ from _ was _ <"$kept/going"
       if [ "$(here)" = "$from" ]; then
-        undo
         note "going back to $n did not start"
-        say "stayed $(date +%s)" >"$told"
+        tell_once stayed
+        undo
         [ "$was" = trusted ] || exit 0
       fi
     fi
     if [ -e "$kept/going" ]; then finish; else clear_old "$(here)"; fi
+    # Half of an update, started by somebody from the start menu. That it starts doesn't make it whole.
+    [ "$(state)" != changing ] || exit 0
+    # The usual kernel used up its tries, or it is installed and its files never came to the start partition.
     bad=("$entries"/ryos+0*.conf)
+    [ -n "$(main_of linux)" ] || ! grep -qsx linux /usr/lib/modules/*/pkgbase || bad=(missing)
     if [ ${#bad[@]} -eq 0 ]; then
       rm -f "$kept/bad"
     elif [ ! -e "$kept/bad" ]; then
-      sha256sum "$boot/vmlinuz-linux" "$boot/initramfs-linux.img" | put "$kept/bad"
       note "the new kernel did not start, the older one did"
-      say "kernel $(date +%s)" >"$told"
+      tell_once kernel
+      { sha256sum "$boot/vmlinuz-linux" "$boot/initramfs-linux.img" 2>/dev/null || say missing; } | put "$kept/bad"
     fi
     trust
     ;;
@@ -581,8 +677,9 @@ case $what in
     if [ ! -r "$told" ] || cmp -s "$told" "$seen"; then exit 0; fi
     read -r how _ of <"$told"
     case $how in
-      back) title="You are back to $(date -d "@$of" '+%-d %B, %H:%M')" words="Your own files are as you left them." ;;
+      asked) title="You are back to $(date -d "@$of" '+%-d %B, %H:%M')" words="Your own files are as you left them." ;;
       failed) title="RyOS went back to $(date -d "@$of" '+%-d %B, %H:%M')" words="The update did not start. Your own files are as you left them." ;;
+      cut) title="RyOS went back to $(date -d "@$of" '+%-d %B, %H:%M')" words="The update was cut off in the middle. Your own files are as you left them." ;;
       stayed) title="RyOS did not go back" words="That one did not start. Everything is as it was." ;;
       kernel) title="RyOS uses its older kernel" words="The new one did not start. RyOS tries again when there is a newer one." ;;
       *) exit 0 ;;
@@ -602,12 +699,12 @@ case $what in
     mkdir -p "$kept" /etc/snapper/configs
     # "snapper create-config /" would make its own .snapshots.
     [ -e /etc/snapper/configs/root ] || cp /usr/share/snapper/config-templates/default /etc/snapper/configs/root
-    for s in FSTYPE=btrfs SUBVOLUME=/ TIMELINE_CREATE=no NUMBER_CLEANUP=yes NUMBER_MIN_AGE=0 "NUMBER_LIMIT=$most" "NUMBER_LIMIT_IMPORTANT=$most"; do
+    for s in FSTYPE=btrfs SUBVOLUME=/ TIMELINE_CREATE=no NUMBER_CLEANUP=yes NUMBER_MIN_AGE=0 "NUMBER_LIMIT=$most_other" "NUMBER_LIMIT_IMPORTANT=$most"; do
       sed -i "s|^${s%%=*}=.*|${s%%=*}=\"${s#*=}\"|" /etc/snapper/configs/root
     done
     sed -i 's/^SNAPPER_CONFIGS=.*/SNAPPER_CONFIGS="root"/' /etc/conf.d/snapper
     sed -i -E '/^[^#[:space:]]+[[:space:]]+\/[[:space:]]/ s/,?subvol(id)?=[^,[:space:]]*//g' /etc/fstab
-    mains "$(here)"
+    mains "$(here)" || fail "no kernel on $boot"
     loader 0
     publish
     ;;

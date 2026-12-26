@@ -1,0 +1,10 @@
+# One for each kind of change, for its name in the list. When a change is of several kinds, the first one counts.
+[Trigger]
+Operation = Install
+Type = Package
+Target = *
+
+[Action]
+Description = Remembering RyOS as it is now...
+When = PreTransaction
+Exec = /usr/bin/ryo-back before "Before an installation"

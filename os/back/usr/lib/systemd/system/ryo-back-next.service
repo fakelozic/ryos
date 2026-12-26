@@ -1,0 +1,14 @@
+[Unit]
+Description=This start did not work: try the next one
+DefaultDependencies=no
+# Only there when the start is a try.
+ConditionPathExists=/sys/firmware/efi/efivars/LoaderBootCountPath-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
+# Somebody goes into emergency mode later, from a RyOS that runs: that is what they want.
+ConditionPathExists=!/run/ryo-back/good
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+StandardOutput=journal+console
+ExecStart=/usr/lib/ryo/next-start

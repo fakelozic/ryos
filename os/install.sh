@@ -67,7 +67,7 @@ cat >$to/boot/loader/entries/ryos.conf <<P
 title RyOS
 linux /vmlinuz-linux
 initrd /initramfs-linux.img
-options root=UUID=$root quiet loglevel=3 panic=10 zswap.enabled=0 rootflags=subvol=@ rw
+options root=UUID=$root quiet loglevel=3 panic=10 systemd.crash_action=reboot zswap.enabled=0 rootflags=subvol=@ rw
 P
 # The entry of the second kernel, what is started when, and the place for what can be gone back to.
 run ryo-back setup

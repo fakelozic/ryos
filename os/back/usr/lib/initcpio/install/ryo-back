@@ -1,0 +1,14 @@
+#!/bin/bash
+
+build() {
+  local wants=/usr/lib/systemd/system/emergency.target.wants/ryo-back-next.service
+  # What it calls. The small system has few programs of its own.
+  map add_binary tr sleep systemctl
+  add_file /usr/lib/ryo/next-start
+  add_file /usr/lib/systemd/system/ryo-back-next.service
+  add_symlink "$wants" /usr/lib/systemd/system/ryo-back-next.service
+}
+
+help() {
+  echo "RyOS: a start that gives up before the disk is there tries the next version of the system. See os/BACK.md."
+}

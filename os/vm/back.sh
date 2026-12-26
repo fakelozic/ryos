@@ -31,6 +31,9 @@ again() { # it starts anew, by itself as often as it needs
 root() { box 'findmnt -nro FSROOT /'; }
 entries() { box 'cd /boot/loader/entries; ls | grep -v "ryos-back" | sort | paste -sd" "'; }
 systems() { box '[ -e /boot/ryos/going ] && echo going; mount -o subvolid=5 /dev/vda2 /mnt; ls -d /mnt/@*[0-9@] /mnt/@ 2>/dev/null | sort -u | wc -l; umount /mnt'; }
+goods() { box 'snapper --no-dbus -c root --csvout list --columns cleanup,userdata | grep -c "^number,.*important=yes"'; } # a person's own are counted apart
+state() { box 'cat /boot/ryos/doubt 2>/dev/null || echo trusted'; }
+told() { box 'cut -d" " -f1 /var/lib/ryo/told'; }
 untried() { box 'ls /boot/loader/entries | grep -c "back.*+" || true'; } # snapshots that would be gone back to by themselves
 first() { box "ryo-back list | awk -F'\t' -v w='$1' '\$3 == w { print \$1; exit }'"; }
 quiet() { is "nothing failed" "$(box 'systemctl --failed --no-legend --plain | cut -d" " -f1')" ""; }
@@ -97,13 +100,13 @@ update() {
   again
   is "it is trusted now" "$(entries), $(untried)" "ryos-lts.conf ryos.conf, 0"
   is "the start menu stays hidden" "$(box 'grep timeout /boot/loader/loader.conf')" "timeout 0"
-  is "no longer in doubt" "$(box 'ls /boot/ryos/unproven 2>/dev/null | wc -l')" 0
+  is "no longer in doubt" "$(state)" trusted
   quiet
 }
 # Each start that hangs is ended as a person does it: off and on again.
 hang() { # HOW OFTEN
   for _ in $(seq "$1"); do
-    sleep 9
+    sleep 14
     "$m" do "shot:hang" reset
   done
 }
@@ -116,8 +119,26 @@ dead() {
   sleep 8 # three times it stops, and starts again by itself
   up
   went
-  is "it was RyOS itself" "$(box 'cut -d" " -f1 /var/lib/ryo/told')" failed
+  is "it was RyOS itself" "$(told)" failed
   is "the entries" "$(entries), $(untried)" "ryos-lts.conf ryos.conf, 0"
+}
+gave_up() {
+  echo "a start that gives up: before the disk is there, then after it"
+  local new
+  # With fstab in it the small system wants /boot, which it can't read.
+  new=$(box 'cp /boot/initramfs-linux.img /root/good.img; echo "FILES+=(/etc/fstab)" >/etc/mkinitcpio.conf.d/x.conf; ryo-back before >/dev/null; mkinitcpio -p linux >/dev/null 2>&1; rm /etc/mkinitcpio.conf.d/x.conf; echo x | ryo-back updated; ls /boot/loader/entries | grep -v back | paste -sd" "')
+  is "it is tried twice, then the older kernel" "$new" "ryos+2.conf ryos-lts+1.conf"
+  again
+  is "the older kernel runs" "$(box 'uname -r | grep -o lts')" lts
+  is "it is told" "$(told)" kernel
+  box 'cp /root/good.img /boot/initramfs-linux.img; rm /root/good.img; echo x | ryo-back updated'
+  again
+  is "the usual one again" "$(box 'uname -r | grep -c lts || true')" 0
+  box 'ryo-back before >/dev/null; echo "UUID=0000-0000 /nowhere vfat x-systemd.device-timeout=3s 0 0" >>/etc/fstab; echo x | ryo-back updated'
+  again
+  is "RyOS went back" "$(told), $(box 'grep -c nowhere /etc/fstab || true')" "failed, 0"
+  is "the entries" "$(entries), $(untried)" "ryos-lts.conf ryos.conf, 0"
+  quiet
 }
 stuck() {
   echo "going back to something that doesn't start"
@@ -139,7 +160,7 @@ stuck() {
 broken() {
   echo "a kernel that doesn't start"
   box 'pacman -S --noconfirm linux >/dev/null 2>&1; cp /boot/initramfs-linux.img /root/good.img; head -c 5000000 /dev/urandom >/boot/initramfs-linux.img; sync; systemctl reboot' >/dev/null 2>&1 || true
-  hang 2
+  sleep 8
   up
   is "the older kernel runs" "$(box 'uname -r | grep -o lts')" lts
   is "the entries" "$(entries), $(untried)" "ryos+0-2.conf ryos-lts.conf, 0"
@@ -156,15 +177,20 @@ broken() {
 }
 many() {
   echo "many updates"
-  for _ in $(seq 10); do box 'ryo-back before' >/dev/null; done
-  is "eight are kept" "$(box "ryo-back list | grep -c 'Before an update'")" 8
+  box 'for i in $(seq 10); do ryo-back before "Before an update"; echo x | ryo-back updated; ryo-back proven; done' >/dev/null
+  is "eight good ones are kept" "$(goods)" 8
+  box 'for i in $(seq 7); do ryo-back before "Before an update"; echo x | ryo-back updated; done' >/dev/null
+  is "many updates without a new start don't push them out" "$(goods)" 8
+  is "of the others four are kept" "$(box "ryo-back list | grep -c 'Before an update'")" 12
+  is "only the good ones would start by themselves" "$(box 'ls /boot/loader/entries | grep -c "back.*+1"')" "$(box 'snapper --no-dbus -c root --csvout list --columns userdata | grep -c important=yes')"
+  box 'ryo-back proven'
   is "each has its line" "$(box 'ls /boot/loader/entries | grep -c ryos-back')" "$(box 'ryo-back list | wc -l')"
   is "kernels are there once" "$(box 'ls /boot/ryos | grep -c vmlinuz')" "$(box 'cat /boot/ryos/*.kernels | grep vmlinuz | cut -d" " -f2 | sort -u | wc -l')"
   n=$(box 'ryo-back list | tail -n1 | cut -f1')
   box "snapper --no-dbus -c root delete $n"
   is "deleted with Snapper, its line goes too" "$(box "ls /boot/loader/entries | grep -c 'ryos-back-$n[.+]' || true")" 0
   echo "a start partition that is nearly full"
-  box 'fallocate -l $(($(df --output=avail -B1 /boot | tail -1) - 150000000)) /boot/fill 2>/dev/null || head -c $(($(df --output=avail -B1 /boot | tail -1) - 150000000)) /dev/zero >/boot/fill; echo x >>/etc/mkinitcpio.conf.d/x.conf 2>/dev/null; mkdir -p /etc/mkinitcpio.conf.d; echo "FILES+=(/etc/fstab)" >/etc/mkinitcpio.conf.d/x.conf; mkinitcpio -P >/dev/null 2>&1; ryo-back before; df -h /boot | tail -1; rm /boot/fill /etc/mkinitcpio.conf.d/x.conf; mkinitcpio -P >/dev/null 2>&1'
+  box 'fallocate -l $(($(df --output=avail -B1 /boot | tail -1) - 150000000)) /boot/fill 2>/dev/null || head -c $(($(df --output=avail -B1 /boot | tail -1) - 150000000)) /dev/zero >/boot/fill; echo "FILES+=(/etc/services)" >/etc/mkinitcpio.conf.d/x.conf; mkinitcpio -P >/dev/null 2>&1; ryo-back before; df -h /boot | tail -1; rm /boot/fill /etc/mkinitcpio.conf.d/x.conf; mkinitcpio -P >/dev/null 2>&1'
   is "older ones made room" "$([ "$(box 'ryo-back list | wc -l')" -ge 1 ] && echo yes)" yes
 }
 changed() {
@@ -193,7 +219,158 @@ torn() {
   done
   quiet
 }
-if [ $# -eq 0 ]; then set -- fresh going menu update dead stuck broken many changed torn; fi
+
+# ── packages that are broken ──────────────────────────────────────────────────────────────────
+
+# A package as it is installed, with a higher number and one file in it that is only noise. In /var/tmp/NAME.pkg.tar.
+evil() { # NAME FILE [SCRIPT that does something else in the folder of the package]
+  local noise=${2:+"chmod u+w $2; head -c 200000 /dev/urandom >noise; cat noise >$2; rm noise"}
+  box "set -e
+    d=/var/tmp/evil-$1; rm -rf \$d; mkdir \$d; cd \$d
+    pacman -Qlq $1 | grep -v '/\$' | sed 's|^/||' | tar -C / -cf files.tar -T -
+    cat >PKGBUILD <<P
+pkgname=$1
+epoch=9
+pkgver=\$(pacman -Q $1 | cut -d' ' -f2 | sed 's/^[0-9]*://; s/-.*//')
+pkgrel=1
+arch=(x86_64)
+options=(!strip !debug !zipman !purge !libtool emptydirs staticlibs)
+package() {
+  tar -C \"\\\$pkgdir\" -xf \"\\\$startdir/files.tar\"
+  cd \"\\\$pkgdir\"
+  ${noise:-true}
+  ${3:-true}
+}
+P
+    chown -R nobody .
+    runuser -u nobody -- env HOME=\$d PKGEXT=.pkg.tar makepkg --nodeps >log 2>&1 || { tail log; exit 1; }
+    chown root *.pkg.tar; mv *.pkg.tar /var/tmp/$1.pkg.tar; cd /; rm -rf \$d"
+}
+put_in() { box "pacman -U --noconfirm -dd --overwrite '*' $1 2>&1 | grep -i -e ryo -e warn -e error -e fail || true"; }
+broken_state() { # the system that is in use isn't the one with the package
+  is "it is the RyOS before it" "$(box "pacman -Q $1 | grep -c ' 9:' || true")" 0
+  is "it is trusted" "$(state)" trusted
+  is "it says why" "$(told)" "$2"
+  is "pacman works" "$(box 'pacman -S --noconfirm nano >/dev/null 2>&1 && echo yes')" yes
+  again
+  quiet
+}
+app() {
+  echo "a broken app"
+  evil firefox usr/lib/firefox/firefox
+  put_in /var/tmp/firefox.pkg.tar
+  is "the app is broken" "$(box 'firefox --version >/dev/null 2>&1 && echo works || echo broken')" broken
+  again
+  is "RyOS starts, and nothing goes back by itself" "$(box 'pacman -Q firefox | grep -c " 9:"'), $(state)" "1, trusted"
+  box "ryo-back go $(first 'Before an update')" | tail -n1
+  again
+  is "after going back it works" "$(box 'firefox --version >/dev/null 2>&1 && echo works || echo broken')" works
+  is "pacman works" "$(box 'pacman -S --noconfirm nano >/dev/null 2>&1 && echo yes')" yes
+  again
+  quiet
+}
+desktop() {
+  echo "a broken desktop: nothing comes on the screen"
+  evil ryo-desktop usr/bin/ryo-cage
+  put_in /var/tmp/ryo-desktop.pkg.tar
+  box 'systemctl reboot' >/dev/null 2>&1 || true
+  sleep 80 # nobody touches it, nobody is logged in
+  up
+  broken_state ryo-desktop failed
+}
+driver() {
+  echo "a broken graphics driver: the processor draws instead"
+  evil mesa usr/lib/libgbm.so.1.0.0
+  put_in /var/tmp/mesa.pkg.tar
+  again
+  is "RyOS starts all the same" "$(box 'pacman -Q mesa | grep -c " 9:"'), $(state)" "1, trusted"
+  box "ryo-back go $(first 'Before an update')" | tail -n1
+  again
+  is "it is gone" "$(box 'pacman -Q mesa | grep -c " 9:" || true')" 0
+  quiet
+}
+base() {
+  echo "a broken part that everything needs (glibc)"
+  evil glibc usr/lib/libc.so.6
+  box 'sync'
+  put_in /var/tmp/glibc.pkg.tar || true
+  sleep 5
+  "$m" do shot:glibc reset
+  sleep 5
+  up
+  broken_state glibc cut
+}
+first_program() {
+  echo "a broken systemd: found only at the next start"
+  evil systemd usr/lib/systemd/systemd
+  put_in /var/tmp/systemd.pkg.tar
+  "$m" do reset
+  hang 3
+  up
+  broken_state systemd failed
+}
+kernel_package() {
+  echo "a kernel whose parts don't fit together"
+  evil linux '' 'mv usr/lib/modules/* usr/lib/modules/99-ryos'
+  put_in /var/tmp/linux.pkg.tar
+  is "the usual kernel is gone" "$(entries)" "ryos-lts+1.conf"
+  again
+  is "the older kernel runs" "$(box 'uname -r | grep -o lts')" lts
+  is "it says why" "$(told)" kernel
+  box "ryo-back go $(first 'Before an update')" | tail -n1
+  again
+  is "after going back the usual one runs" "$(box 'uname -r | grep -c lts || true')" 0
+  quiet
+}
+refused() {
+  echo "packages that pacman doesn't take"
+  local n
+  box 'pacman -S --noconfirm nano >/dev/null 2>&1'
+  again
+  n=$(box 'ryo-back list | wc -l')
+  evil nano '' 'mkdir -p etc; echo x >etc/passwd'
+  box 'pacman -U --noconfirm /var/tmp/nano.pkg.tar 2>&1 | grep -i -e conflict -e error || true'
+  is "refused before anything changed: nothing to do" "$(state), $(box 'ryo-back list | wc -l')" "trusted, $n"
+  evil nano ''
+  box 's=$(stat -c %s /var/tmp/nano.pkg.tar); truncate -s $((s * 2 / 3)) /var/tmp/nano.pkg.tar; pacman -U --noconfirm /var/tmp/nano.pkg.tar 2>&1 | grep -i -e error -e ryo -e fail -e warn || true'
+  echo "  the file that ends too early leaves RyOS $(state)"
+  if [ "$(state)" = changing ]; then
+    is "a snapshot of it can be taken, and isn't called good" "$(box 'n=$(ryo-back take Half | tail -n1); ls /boot/loader/entries | grep -c "back-$n+0.conf"')" 1
+    again
+    broken_state nano cut
+  fi
+}
+cut_update() {
+  echo "the power goes while pacman writes: a browser, a driver and a kernel"
+  local t n
+  evil linux '' 'mv usr/lib/modules/* usr/lib/modules/99-ryos'
+  evil firefox ''
+  evil mesa ''
+  for t in ${CUTS:-0.6 1 1.1 1.2 1.3 1.4 1.5 1.6 1.7 1.8}; do
+    box 'systemd-run -q --collect sh -c "pacman -U --noconfirm -dd /var/tmp/firefox.pkg.tar /var/tmp/mesa.pkg.tar /var/tmp/linux.pkg.tar >/var/log/cut.txt 2>&1"'
+    sleep "$t"
+    "$m" do reset
+    sleep 4
+    up
+    n=$(box "pacman -Q firefox mesa linux | grep -c ' 9:' || true")
+    echo "  after $t s, at: $(box 'tr "\r" "\n" </var/log/cut.txt | grep -a -v "^ *$" | tail -n1 | cut -c1-60; tail -n1 /var/log/ryo/history')"
+    case $n in
+      0 | 3) ok "all of it or nothing: $n of 3" ;;
+      *) is "all of it or nothing" "$n" "0 or 3" ;;
+    esac
+    is "it is trusted, and pacman isn't locked" "$(state), $(box '[ -e /var/lib/pacman/db.lck ] || echo free')" "trusted, free"
+    if [ "$n" = 3 ]; then
+      box "ryo-back go $(first 'Before an update')" >/dev/null
+      again
+    fi
+  done
+  quiet
+}
+bad_packages="app desktop driver base first_program kernel_package refused cut_update"
+if [ $# -eq 0 ]; then set -- fresh going menu update dead gave_up stuck broken many changed torn $bad_packages; fi
 up
-for t in "$@"; do "$t"; done
+for t in "$@"; do
+  [ "$(state)" = trusted ] || again # a test before it was broken off
+  "$t"
+done
 echo "ALL AS IT SHOULD BE"

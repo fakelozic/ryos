@@ -1,0 +1,17 @@
+#!/bin/sh
+# This start gave up ("emergency mode"), and nobody could do anything there: root has no password. If it was a try, the
+# computer starts again and systemd-boot takes the next one (os/BACK.md). It runs in the first small system as well, so it
+# uses only what is in there.
+#
+# systemd-boot says which try this is, for example "ryos+1-1.conf": one is left, one is done. It counts on when none is
+# left, so after a few of one and the same the computer stops here instead of starting for ever.
+name=$(tr -d '\0' </sys/firmware/efi/efivars/LoaderBootCountPath-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f)
+case $name in
+  *+[0-9]*-[12].conf) ;;
+  *) exit 0 ;;
+esac
+echo
+echo "RyOS could not start this way. It tries the next one in 10 seconds."
+sleep 10
+# Not politely: the question for a password that nobody has would hold it up for a minute and a half.
+systemctl reboot --force

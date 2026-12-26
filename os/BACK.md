@@ -35,27 +35,52 @@ second needs another boot loader and Java to build.
 | `/var/log/ryo/history` | a line for each update and each time somebody went back |
 | `/run/ryo/back` | the list again, for programs without rights |
 
-## An update
+## The principle
 
-1. `00-ryo-back.hook`, before pacman begins: a snapshot, its kernels, its line in the start menu.
-2. `95-ryo-back.hook`, after the kernels are written: each line of the start menu gets a number of tries in its name. RyOS
-   has two (`ryos+2.conf`), the older kernel one, each snapshot one. The boot loader takes one off at each start.
+A change of the system is whole, or it never happened. And RyOS starts nothing by itself of which nobody knows that it is
+whole. So RyOS is in one of three states:
+
+| State | What it means | What the start menu may take by itself, in this order |
+|---|---|---|
+| `trusted` | it has started well, and no package changed since | RyOS |
+| `changing` | pacman is at work, or was cut off | the newest good snapshot |
+| `new` | all of the change is there, but it has never started | RyOS (twice), RyOS with the older kernel (once), the newest good snapshot, the one before that |
+
+A snapshot is *good* when RyOS was `trusted` while it was taken. Snapper marks it `important` and keeps eight of those;
+of the others, taken between two updates or of something broken, it keeps four. RyOS never goes back to one of the others
+by itself, but a person can.
+
+The state is in the names of the start entries, because systemd-boot reads nothing else: `ryos+2.conf` may be tried twice,
+`ryos+0.conf` never by itself, `ryos.conf` is trusted. The boot loader takes one off at each start, before anything of
+RyOS runs. So it works however broken RyOS is.
+
+## A change of packages
+
+1. pacman has downloaded and checked all it can. `00-ryo-back-update.hook` (or `-install`, `-remove`) takes a snapshot, with
+   its kernels, and makes the state `changing`. Only then pacman writes. A cut at any moment from here on starts the
+   snapshot, which puts itself in the place of what is half.
+2. `zz-ryo-back.hook` is the last of all hooks. pacman runs those only when everything went through. The disk is written
+   first, then the state is `new`.
 3. The next start. `ryo-back-early` gives the start menu ten seconds, for the start after this one.
-4. The login screen or the desktop is on the screen. `ryo-cage` leaves a file, `ryo-back-good` sees it, systemd gives the
-   line its plain name back, and `ryo-back-proven` does so with the others and hides the start menu again.
+4. The login screen or the desktop is on the screen. `ryo-cage` leaves a file, `ryo-back-good` sees it, and
+   `ryo-back-proven` makes the state `trusted`.
 
-If something is broken, step 4 never comes, and the boot loader takes the first line that has tries left:
+If something is broken, step 4 never comes, and the table above goes on by itself. What happened is said once on the
+desktop. If the older kernel works, the new one is left alone until there is a newer one. For that a start that doesn't work
+must end by itself, and each way it can fail has its own:
 
-| Start | What is tried |
+| What fails | Who starts the computer again |
 |---|---|
-| 1, 2 | RyOS as it is after the update |
-| 3 | the same with the older kernel. If that works, the new one is left alone until there is a newer one |
-| 4 | RyOS as it was before the update, then the one before that, and so on |
+| the kernel | the kernel, after ten seconds (`panic=10`) |
+| systemd itself | systemd, after ten seconds (`systemd.crash_action=reboot`) |
+| systemd gives up ("emergency mode"), in the first small system or on the disk | `ryo-back-next.service`, after ten seconds, as long as there is a try left |
+| the login screen, or nothing is on the screen after 100 seconds | `ryo-back-good.service`, unless somebody is logged in over the network |
 
-What happened is said once on the desktop. A kernel that can't go on starts again after ten seconds (`panic=10`). If the
-screen only stays black, the person turns the computer off and on, as they would anyway: an own restart could hit somebody
-who is working over the network. A computer without a screen counts as started. At any other time a key held down while the
-computer starts shows the menu, if its firmware lets the keyboard in that early.
+Whoever turns it off and on before that gets the same. A computer without a screen counts as started. At any other time a
+key held down while the computer starts shows the menu, if its firmware lets the keyboard in that early.
+
+pacman's own lock is a file. While the computer starts no pacman runs, so one that is there then comes from a cut or from
+the snapshot, and systemd-tmpfiles removes it.
 
 ## Going back
 
@@ -72,10 +97,23 @@ nothing from the system that is broken.
 
 ## Rules
 
-- Eight snapshots that RyOS took by itself are kept, and the last four that a person took.
-- When the disk or the start partition gets full, the oldest ones of updates go first; the last one stays.
+- Kept are the last eight good ones that RyOS took by itself, four others, and the last four that a person took.
+- When the disk or the start partition gets full, the oldest ones go first; the newest good one stays.
+- What is half, or didn't start, is kept when that is possible. When it isn't, that doesn't stop the way back.
+- While pacman is at work nobody takes a snapshot or goes back.
 - Without a snapshot an update still goes on, and says so: on a full disk pacman is what makes room.
+- One app that is broken doesn't make RyOS go back: it starts well. That is for the person, in Settings.
 - What goes back is all of the system: also passwords, known Wi-Fi networks and the settings in `/etc`.
+
+## What it doesn't do
+
+- **A start that hangs** and neither goes on nor stops, as with a file of systemd that isn't a program any more: nobody is
+  left who could end it. The person turns the computer off and on; each time counts as a try.
+- **A desktop that breaks after the login screen.** The start counts as good when the login screen is there. The way back is
+  the start menu, or `sudo ryo-back go` on a text screen.
+- **A graphics driver that breaks** doesn't stop RyOS: the processor draws. Nobody says so yet.
+- Flatpak apps and the person's files are never taken back.
+- The QR code of a kernel that can't go on is on the screen for ten seconds only, too short to scan it.
 
 ## Trying it
 
@@ -83,5 +121,7 @@ nothing from the system that is broken.
     os/vm/machine.py start
     os/vm/back.sh os/vm/machine.py
 
-goes back and forward, from the system and from the menu, breaks the new kernel, then both, goes back to something broken,
-fills the start partition and cuts the work off in the middle.
+goes back and forward, from the system and from the menu, breaks the new kernel, then both, lets a start give up, goes
+back to something broken, fills the start partition and cuts the work off in the middle. Then it installs packages with a broken file in them (an
+app, the desktop, the graphics driver, glibc, systemd, a kernel without its modules), packages that pacman refuses, and
+turns the machine off while pacman writes.

@@ -1,14 +1,10 @@
-# After 90-mkinitcpio-install: the kernels are written then.
-[Trigger]
-Operation = Upgrade
-Type = Package
-Target = *
-
+# The last of all: the change is whole when every other hook is through, and pacman runs none after one that was cut off.
 [Trigger]
 Operation = Install
+Operation = Upgrade
 Operation = Remove
-Type = Path
-Target = usr/lib/modules/*/vmlinuz
+Type = Package
+Target = *
 
 [Action]
 Description = Writing what RyOS starts with...
