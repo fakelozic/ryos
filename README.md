@@ -53,4 +53,4 @@ Building an app leaves it in `zig-out/bin/`.
 
 ## Licence
 
-The code is [GPL-3.0](LICENSE).
+The code is [GPL-3.0](LICENSE). [Thanks](THANKS.md) says from whom we learned, what, and where it is.
