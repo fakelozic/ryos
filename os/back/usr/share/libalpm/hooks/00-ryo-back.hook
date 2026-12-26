@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Upgrade
+Operation = Remove
+Type = Package
+Target = *
+
+[Action]
+Description = Remembering RyOS as it is now...
+When = PreTransaction
+Exec = /usr/bin/ryo-back before

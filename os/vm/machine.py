@@ -10,7 +10,7 @@ In its window it has this computer's sound, and all keys go to it while the mous
   machine.py sh 'COMMAND'     run something in it as root      (as the person: machine.py me 'COMMAND')
   machine.py put FILE PLACE   copy a file into it
   machine.py do STEP ...      hands: click:X,Y  right:X,Y  move:X,Y  drag:X,Y,X,Y  key:super+a  type:words
-                              wheel:N  wait:SECONDS  shot:NAME  state  wake  power (its button)
+                              wheel:N  wait:SECONDS  shot:NAME  state  wake  power (its button)  reset
 """
 import http.server, json, os, shutil, socket, subprocess, sys, threading, time, zlib
 
@@ -198,6 +198,8 @@ def main():
                 h.qmp("system_wakeup")
             elif name == "power":
                 h.qmp("system_powerdown")
+            elif name == "reset":
+                h.qmp("system_reset")
             elif name == "state":
                 print(h.qmp("query-status")["status"])
             elif name in ("type", "key", "shot"):

@@ -1,12 +1,20 @@
-# RyOS as three packages for Arch. os/pack.sh puts what they hold beside this file.
+# RyOS as four packages for Arch. os/pack.sh puts what they hold beside this file.
 pkgbase=ryo
-pkgname=(ryo-desktop ryo-apps ryo-icons)
-pkgver=0.1.0
+pkgname=(ryo-os ryo-desktop ryo-apps ryo-icons)
+pkgver=$(<"${startdir:-.}/version")
 pkgrel=1
 arch=(x86_64)
 url=https://github.com/fakelozic/ryos
 license=(GPL-3.0-only)
 options=(!strip !debug)
+
+package_ryo-os() {
+  pkgdesc='What makes RyOS of an Arch: its name, its version, and the way back after a bad update'
+  arch=(any)
+  depends=(btrfs-progs snapper systemd mkinitcpio glib2)
+  # Settings may be changed by hand; an update keeps them.
+  cp -r "$startdir/system/." "$pkgdir/"
+}
 
 package_ryo-desktop() {
   pkgdesc='Ryokenstein, the desktop of RyOS: windows, panel, Settings, lock and login screen'

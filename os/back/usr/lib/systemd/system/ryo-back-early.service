@@ -1,0 +1,18 @@
+[Unit]
+Description=Look after an update, or after going back
+ConditionPathIsDirectory=/boot/ryos
+ConditionKernelCommandLine=!ryo.back
+DefaultDependencies=no
+RequiresMountsFor=/boot /.snapshots /var/log
+After=local-fs.target
+# systemd-tmpfiles makes empty folders in the places where something has to move to.
+Before=systemd-tmpfiles-setup.service sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/ryo-back early
+
+[Install]
+WantedBy=sysinit.target

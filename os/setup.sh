@@ -25,16 +25,9 @@ sed -i -e 's/^# *deny *=.*/deny = 5/' -e 's/^# *unlock_time *=.*/unlock_time = 1
 grep -q '^deny = 5' /etc/security/faillock.conf
 grep -q '^unlock_time = 10' /etc/security/faillock.conf
 
-# Its own name. The package `filesystem` owns the file this was a link to.
-rm -f /etc/os-release
-cat >/etc/os-release <<P
-NAME=RyOS
-PRETTY_NAME=RyOS
-ID=ryos
-ID_LIKE=arch
-BUILD_ID=rolling
-ANSI_COLOR="38;2;255;128;69"
-P
+# Its own name: ryo-os brings the file, and this puts it in its place.
+systemd-tmpfiles --create 00-ryo-os.conf
+grep -q '^ID=ryos' /etc/os-release
 sed -i 's/^Arch Linux/RyOS/' /etc/issue
 
 # Memory that isn't in use is kept packed, as in Fedora: a full memory slows an app down before it ends one.

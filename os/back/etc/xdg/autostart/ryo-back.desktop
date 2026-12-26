@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=RyOS says what happened at the start
+Exec=/usr/bin/ryo-back tell
+OnlyShowIn=Ryokenstein;
+NoDisplay=true

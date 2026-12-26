@@ -8,6 +8,11 @@ Tried and good: panel, dock and launcher in both layouts, light and dark, every 
 apps, the screenshot bar, notifications, the open-file window, a password for root (right, wrong, cancelled), the time
 zone, log out, restart, shut down, light sleep, an app that eats all memory, the graphics card (`start gl`).
 
+## Going back after a bad update (2026-12-26)
+
+A snapshot before each update, a second kernel, a version number, and RyOS that goes back by itself when nothing starts any
+more: [BACK.md](BACK.md). `os/vm/back.sh` tries all of it on a machine that was just installed.
+
 ## On a stick
 
 `os/live/` makes an image that starts RyOS from a USB stick on any PC with UEFI and Secure Boot off, NVIDIA's driver
@@ -38,6 +43,8 @@ loses at most the last five seconds of it (measured).
 | What the desktop and the apps said was lost | it went to the text screen behind the desktop; now into the journal: `journalctl -t ryokenstein` |
 | One app that ate all memory took the terminal with it | apps go first (`oom_score_adj`), `DefaultOOMPolicy=continue`, zram |
 | With Mesa's driver (Intel, AMD, virtual machines) glass wasn't soft, and a small picture could get lost | a copy within one picture, which only NVIDIA allows: `frost.zig`; the tests run with Mesa too now |
+| After an update of Arch's `filesystem` the system was called Arch again | that package owns the link `/etc/os-release`; `00-ryo-os.conf` puts it back, and is read before `etc.conf` |
+| Now and then a folder with a subvolume stayed behind when going back | systemd-tmpfiles made an empty one in its place at the same moment; `ryo-back-early` runs before it |
 
 ## Not checked here
 
@@ -49,3 +56,5 @@ loses at most the last five seconds of it (measured).
 - Files shows "Desktop" with a file's icon. Settings counts the disk in GB, Watchtower in GiB.
 - With `start gl` Ghostty does not open: the virtual card has OpenGL 4.2, Ghostty needs 4.3. Without `gl` it does.
 - Left out of the test installation: `linux-firmware`, fonts for Chinese, Japanese and Korean.
+- `install.sh` puts no NVIDIA driver on the disk yet (the stick has it). When it does, the second kernel needs its own:
+  `nvidia-open-lts` beside `nvidia-open`.

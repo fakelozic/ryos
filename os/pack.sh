@@ -13,13 +13,34 @@ out=$(realpath -m "$1")
 rm -rf "$out"
 mkdir -p "$out"/{desktop,apps}/usr/bin "$out"/{desktop,apps}/usr/share/{applications,icons} "$out"/icons/usr/share/icons
 cp "$here"/{PKGBUILD,packages,setup.sh} "$out"
+# A number that goes up with every change of ours, here or in the desktop: pacman must see that there is something new.
+count() {
+  [ "$(git -C "$1" rev-parse --is-shallow-repository)" = false ] || { echo "$1 has only a part of its history: git fetch --unshallow" >&2; return 1; }
+  git -C "$1" rev-list --count HEAD
+}
+system=$(count "$here") desktop=$(count "$root")
+version=$(<"$here/VERSION").$((system + desktop))
+echo "$version" >"$out/version"
+cp -r "$here/back" "$out/system"
+mkdir -p "$out/system/usr/lib/ryo"
+cat >"$out/system/usr/lib/ryo/os-release" <<P
+NAME=RyOS
+PRETTY_NAME="RyOS $version"
+ID=ryos
+ID_LIKE=arch
+VERSION_ID=$version
+BUILD_ID=$(git -C "$here" rev-parse --short HEAD)-$(git -C "$root" rev-parse --short HEAD)
+HOME_URL=https://github.com/fakelozic/ryos
+ANSI_COLOR="38;2;255;128;69"
+P
 cp -r "$here/files/." "$out/desktop"
 for f in ryo-cage ryo-panel ryo-settings ryo-lock ryo-password ryo-passwd ryo-greet ryo-cast ryo-ask ryo-part; do install -m755 "$root/out/real/$f" "$out/desktop/usr/bin"; done
 install -Dm755 -t "$out/desktop/usr/lib/ryo/parts" "$root"/out/real/parts/ryo-*
 cp "$root/out/real/ryo-settings.desktop" "$out/desktop/usr/share/applications"
 # The desktop's own signs, and Flick, its pointer.
 cp -r "$root"/out/real/icons/{hicolor,Flick*} "$out/desktop/usr/share/icons"
-cp -r "$root/out/real/share/ryo" "$out/desktop/usr/share/ryo"
+# The photos among the wallpapers only for whoever asks: we don't know who made them, so they are not given away.
+if [ -n "${PHOTOS:-}" ]; then cp -r "$root/out/real/share/ryo" "$out/desktop/usr/share/ryo"; fi
 # What it is heard with.
 mkdir -p "$out/desktop/usr/share/sounds/ryos"
 cp -r "$here/../sounds/"{index.theme,stereo} "$out/desktop/usr/share/sounds/ryos"

@@ -1,0 +1,17 @@
+# After 90-mkinitcpio-install: the kernels are written then.
+[Trigger]
+Operation = Upgrade
+Type = Package
+Target = *
+
+[Trigger]
+Operation = Install
+Operation = Remove
+Type = Path
+Target = usr/lib/modules/*/vmlinuz
+
+[Action]
+Description = Writing what RyOS starts with...
+When = PostTransaction
+Exec = /usr/bin/ryo-back updated
+NeedsTargets

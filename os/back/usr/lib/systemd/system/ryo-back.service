@@ -1,0 +1,19 @@
+[Unit]
+Description=Go back to an earlier RyOS
+DefaultDependencies=no
+Requires=sysinit.target
+After=sysinit.target
+RequiresMountsFor=/boot /.snapshots /var/log
+Conflicts=shutdown.target
+Before=shutdown.target
+# Done, or not possible: RyOS starts either way, and in the second case as it was.
+SuccessAction=reboot
+FailureAction=reboot
+
+[Service]
+Type=oneshot
+StandardOutput=journal+console
+StandardError=journal+console
+TimeoutStartSec=300
+ExecStart=/usr/bin/ryo-back rescue
+ExecStopPost=/bin/sh -c '[ "$$SERVICE_RESULT" = success ] || { echo; echo "That did not work, and nothing was changed. RyOS starts as it was."; sleep 15; }'

@@ -1,0 +1,5 @@
+[Unit]
+Description=Go back to an earlier RyOS
+Requires=ryo-back.service
+After=ryo-back.service
+AllowIsolate=yes

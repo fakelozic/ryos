@@ -1,0 +1,14 @@
+[Unit]
+Description=Wait until RyOS is on the screen
+ConditionPathIsDirectory=/boot/ryos
+After=greetd.service
+Before=boot-complete.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=120
+ExecStart=/usr/bin/ryo-back wait
+
+[Install]
+RequiredBy=boot-complete.target

@@ -9,7 +9,7 @@ network. What you see and touch is made here, in Zig:
 | Part | State |
 |---|---|
 | [Ryokenstein](https://github.com/fakelozic/ryokenstein), the desktop: the compositor [ryo-cage](https://github.com/fakelozic/ryokenstein/blob/main/ryo-cage/README.md) and the shell [ryo-style](https://github.com/fakelozic/ryokenstein/blob/main/ryo-style/glow/README.md) with panel, dock, launcher, notifications, Settings, lock and login screen | Being built and tried out. It has a repository of its own. |
-| [os](os/PROGRESS.md), which installs all of it on Arch Linux | Works in a virtual machine. |
+| [os](os/PROGRESS.md), which installs all of it on Arch Linux, with a [way back](os/BACK.md) after a bad update | Works in a virtual machine. |
 | The [desktop apps](#desktop-apps) in this repository | Usable today, in an existing Wayland session. |
 
 The terminal will be [Ghostty](https://ghostty.org), which is written in Zig too.

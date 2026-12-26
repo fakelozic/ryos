@@ -1,0 +1,5 @@
+#!/bin/sh
+# Snapper calls this for all it does. A snapshot that another program deletes takes its kernel and its line in the start
+# menu along; what ryo-back does itself it tidies itself.
+[ "$1" = delete-snapshot-post ] && [ "$2" = / ] && [ -z "$RYO_BACK" ] && exec /usr/bin/ryo-back deleted
+exit 0

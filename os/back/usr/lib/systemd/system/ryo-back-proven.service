@@ -1,0 +1,14 @@
+[Unit]
+Description=This start was good
+ConditionPathIsDirectory=/boot/ryos
+Requires=boot-complete.target
+After=boot-complete.target systemd-bless-boot.service
+RequiresMountsFor=/boot /.snapshots
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/ryo-back proven
+
+[Install]
+WantedBy=graphical.target
