@@ -12,7 +12,8 @@ network. What you see and touch is made here, in Zig:
 | [os](os/PROGRESS.md), which installs all of it on Arch Linux, with a [way back](os/BACK.md) after a bad update | Works in a virtual machine. |
 | The [desktop apps](#desktop-apps) in this repository | Usable today, in an existing Wayland session. |
 
-The terminal will be [Ghostty](https://ghostty.org), which is written in Zig too.
+The terminal will be [ghost-kitty](apps/ghost-kitty/README.md). It isn't begun yet; until then it is
+[Ghostty](https://ghostty.org), which is written in Zig too.
 
 ## Desktop apps
 
