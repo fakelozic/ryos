@@ -290,6 +290,7 @@ fn pointer(w: *Window, f: *const input.pointer.Frame) !void {
     // The edges resize before anything inside sees the press.
     for (f.buttons()) |b| {
         if (b.code == input.pointer.button.middle and b.pressed and w.edge == 0) w.app.pressMiddle(b.x, b.y);
+        if (b.code == input.pointer.button.right and b.pressed and w.edge == 0) w.app.pressRight(b.x, b.y);
         if (b.code != input.pointer.button.left) continue;
         w.held_bar = null;
         const held = w.held_button;

@@ -5,9 +5,9 @@ const std = @import("std");
 const zui = @import("zui");
 const Main = @import("main.zig").Main;
 const Room = @import("app_tests.zig").Room;
-const fs = @import("fs.zig");
+const fs = @import("shared").fs;
 const list = @import("list.zig");
-const trash_mod = @import("trash.zig");
+const trash_mod = @import("shared").trash;
 
 const input = zui.input;
 const surface = zui.surface;

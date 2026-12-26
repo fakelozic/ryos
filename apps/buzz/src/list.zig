@@ -3,8 +3,8 @@
 
 const std = @import("std");
 const Question = @import("zui").find.Question;
-const fs = @import("fs.zig");
-const trash_mod = @import("trash.zig");
+const fs = @import("shared").fs;
+const trash_mod = @import("shared").trash;
 const Types = @import("types.zig").Types;
 
 const linux = std.os.linux;

@@ -466,6 +466,36 @@ def folder():
     check("folder-again", right and status == 0, f"exit {status}, files {got}")
 
 
+def trash():
+    """A right click on a file in the list, "Move to Trash", yes; and Ctrl+Z brings it back."""
+    base = f"{work}/bin"
+    os.makedirs(base, exist_ok=True)
+    for name in ("a.md", "b.md"):
+        with open(f"{base}/{name}", "w") as f:
+            f.write(name + "\n")
+    app, (x0, y0, w, h) = start(base, "trash")
+    x, y = x0 + int(0.05 * w), y0 + 42 + 20 + 26
+    desk.move(x, y)
+    time.sleep(0.05)
+    desk.button(True, 0x111)
+    time.sleep(0.05)
+    desk.button(False, 0x111)
+    time.sleep(0.3)
+    save_png(desk.shot(), f"/out/trash-menu-{which}.png")
+    desk.click(x + 60, y + 50)
+    time.sleep(0.3)
+    desk.key(ENTER)
+    time.sleep(0.5)
+    gone = sorted(os.listdir(base))
+    save_png(desk.shot(), f"/out/trash-{which}.png")
+    held(CTRL, CODES["z"])
+    time.sleep(0.5)
+    back = sorted(os.listdir(base))
+    command("qa")
+    status = finish(app)
+    check("trash", "b.md" not in gone and "a.md" in gone and back[-1] == "b.md" and status == 0, f"exit {status}, then {gone}, back {back}")
+
+
 def find():
     """Ctrl+P, words that are in a file nobody opened, Enter: the cursor is there."""
     base = f"{work}/find"
@@ -646,7 +676,7 @@ def idle():
     check("idle", a == b, f"in 5 s {b[0] - a[0]} ticks of CPU, {b[1] - a[1]} wakeups")
 
 
-for test in (typing, click, wheel, title, killed, stopped, unnamed, closed, bar, select, folder, find, reading, outside, theme, keys, idle):
+for test in (typing, click, wheel, title, killed, stopped, unnamed, closed, bar, select, folder, trash, find, reading, outside, theme, keys, idle):
     try:
         test()
     except Exception as e:  # one broken check mustn't hide the others

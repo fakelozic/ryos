@@ -5,14 +5,14 @@ const std = @import("std");
 const zui = @import("zui");
 const window_buttons = zui.ui.window_buttons;
 const app_mod = @import("app.zig");
-const fs = @import("fs.zig");
+const fs = @import("shared").fs;
 const drag_mod = @import("drag.zig");
 const layout_mod = @import("layout.zig");
 const list = @import("list.zig");
 const look = @import("look.zig");
 const shrink = @import("shrink.zig");
 const symbols = @import("symbols.zig");
-const trash_mod = @import("trash.zig");
+const trash_mod = @import("shared").trash;
 
 const App = app_mod.App;
 const Act = app_mod.Act;

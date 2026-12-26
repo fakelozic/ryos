@@ -25,6 +25,10 @@ pub fn build(b: *std.Build) void {
             const decode = owner.createModule(.{ .root_source_file = owner.path("../glance/src/decode.zig") });
             decode.addImport("zui", lib);
             m.addImport("decode", decode);
+            // Files and the Trash, which Text Editor has too.
+            const shared = owner.createModule(.{ .root_source_file = owner.path("../shared/root.zig") });
+            shared.addImport("zui", lib);
+            m.addImport("shared", shared);
             return m;
         }
     };
@@ -55,5 +59,8 @@ pub fn build(b: *std.Build) void {
     paths.addOptionPath("reader", reader.getEmittedBin());
     test_module.addOptions("test_paths", paths);
     const tests = b.addTest(.{ .root_module = test_module, .filters = filters });
-    b.step("test", "Run every unit test").dependOn(&b.addRunArtifact(tests).step);
+    const step = b.step("test", "Run every unit test");
+    step.dependOn(&b.addRunArtifact(tests).step);
+    const shared_tests = b.addTest(.{ .name = "shared", .root_module = Make.module(b, "../shared/root.zig", target, optimize, zui, strip), .filters = filters });
+    step.dependOn(&b.addRunArtifact(shared_tests).step);
 }

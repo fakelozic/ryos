@@ -14,7 +14,7 @@ const facts = @import("facts.zig");
 const draw_mod = @import("draw.zig");
 const recent = @import("recent.zig");
 const Share = @import("share.zig").Share;
-const fs = @import("fs.zig");
+const fs = @import("shared").fs;
 const arguments = @import("arguments.zig");
 const icons_mod = @import("icons.zig");
 const icon_theme = @import("icon_theme.zig");
@@ -28,7 +28,7 @@ const Starred = @import("starred.zig").Starred;
 const Pinned = @import("pinned.zig").Pinned;
 const thumbs_mod = @import("thumbs.zig");
 const Thumbs = thumbs_mod.Thumbs;
-const trash_mod = @import("trash.zig");
+const trash_mod = @import("shared").trash;
 const Types = @import("types.zig").Types;
 
 const text = zui.text;

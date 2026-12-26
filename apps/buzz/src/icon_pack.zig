@@ -285,7 +285,7 @@ test "a damaged, foreign or old file is as good as none" {
     const bases: theme.Bases = .{ .dirs = &r.dirs };
     const folder = r.cache.slice();
     const path = try sys.Path.join(&.{ folder, "icons" });
-    const good = @import("trash.zig").readWhole(testing.allocator, path.z()) orelse return error.SkipZigTest;
+    const good = @import("shared").trash.readWhole(testing.allocator, path.z()) orelse return error.SkipZigTest;
     defer testing.allocator.free(good);
     const now = sys.wallNs();
     const opens = struct {

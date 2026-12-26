@@ -8,7 +8,7 @@ const zui = @import("zui");
 const app_mod = @import("app.zig");
 const apps_mod = @import("apps.zig");
 const ask = @import("ask.zig");
-const fs = @import("fs.zig");
+const fs = @import("shared").fs;
 
 const linux = std.os.linux;
 const sys = zui.os.sys;

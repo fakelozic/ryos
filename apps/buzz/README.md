@@ -8,7 +8,8 @@ type part of a name to narrow the list, then press **Space** to preview a match 
 
 Use Zig 0.17.1 on Linux with Wayland. Build from this directory in a full RyOS
 checkout. Buzz imports [Glance's image decoder](../glance/src/decode.zig) for
-thumbnails and runs it in a separate, restricted process.
+thumbnails and runs it in a separate, restricted process. Moving, copying and the
+Trash are in [apps/shared](../shared/root.zig), which Folio uses too.
 
 ```sh
 zig build -Doptimize=safe

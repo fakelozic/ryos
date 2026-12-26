@@ -9,7 +9,7 @@ const draw_mod = @import("draw.zig");
 const layout = @import("layout.zig");
 const list = @import("list.zig");
 const places = @import("places.zig");
-const fs = @import("fs.zig");
+const fs = @import("shared").fs;
 const tests = @import("app_tests.zig");
 
 const Room = tests.Room;

@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const app_mod = @import("app.zig");
-const trash = @import("trash.zig");
+const trash = @import("shared").trash;
 
 const Gpa = std.mem.Allocator;
 

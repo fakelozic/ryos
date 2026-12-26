@@ -3,8 +3,8 @@
 
 const std = @import("std");
 const zui = @import("zui");
-const fs = @import("fs.zig");
-const trash_mod = @import("trash.zig");
+const fs = @import("shared").fs;
+const trash_mod = @import("shared").trash;
 
 const linux = std.os.linux;
 const sys = zui.os.sys;
@@ -95,7 +95,7 @@ pub const Step = union(enum) {
                 const have = s.id() orelse continue;
                 const i = have.* orelse continue;
                 if (i.eql(was)) have.* = now
-                // What was in the folder is new too, and any on that disk may have been in it.
+                    // What was in the folder is new too, and any on that disk may have been in it.
                 else if (d.moved.folder and i.dev == was.dev) have.* = null;
             }
         }

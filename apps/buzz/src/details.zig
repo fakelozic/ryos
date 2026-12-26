@@ -4,7 +4,7 @@ const std = @import("std");
 const zui = @import("zui");
 const far = @import("away.zig").far;
 const recent = @import("recent.zig");
-const trash = @import("trash.zig");
+const trash = @import("shared").trash;
 
 const sys = zui.os.sys;
 const linux = std.os.linux;

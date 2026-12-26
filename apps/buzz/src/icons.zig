@@ -6,8 +6,8 @@ const std = @import("std");
 const zui = @import("zui");
 const theme = @import("icon_theme.zig");
 const Pack = @import("icon_pack.zig").Pack;
-const trash = @import("trash.zig");
-const fs = @import("fs.zig");
+const trash = @import("shared").trash;
+const fs = @import("shared").fs;
 
 const linux = std.os.linux;
 const load = zui.os.load;

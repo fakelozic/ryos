@@ -13,7 +13,7 @@ const std = @import("std");
 const zui = @import("zui");
 const apps = @import("apps.zig");
 const facts = @import("facts.zig");
-const fs = @import("fs.zig");
+const fs = @import("shared").fs;
 const list = @import("list.zig");
 const Types = @import("types.zig").Types;
 

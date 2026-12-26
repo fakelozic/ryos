@@ -5,7 +5,7 @@ const std = @import("std");
 const zui = @import("zui");
 const apps = @import("apps.zig");
 const away = @import("away.zig");
-const trash = @import("trash.zig");
+const trash = @import("shared").trash;
 
 const sys = zui.os.sys;
 

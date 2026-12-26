@@ -4,7 +4,7 @@ const std = @import("std");
 const zui = @import("zui");
 const thumbs = @import("thumbs.zig");
 const data_tests = @import("data_tests.zig");
-const fs = @import("fs.zig");
+const fs = @import("shared").fs;
 
 const sys = zui.os.sys;
 const linux = std.os.linux;

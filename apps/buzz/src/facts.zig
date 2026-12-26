@@ -7,9 +7,9 @@ const zui = @import("zui");
 const apps_mod = @import("apps.zig");
 const details = @import("details.zig");
 const exif = @import("exif.zig");
-const fs = @import("fs.zig");
+const fs = @import("shared").fs;
 const list = @import("list.zig");
-const trash_mod = @import("trash.zig");
+const trash_mod = @import("shared").trash;
 const Types = @import("types.zig").Types;
 const far = @import("away.zig").far;
 

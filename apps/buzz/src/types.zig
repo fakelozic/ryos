@@ -2,7 +2,7 @@
 //! its icon may have.
 
 const std = @import("std");
-const trash = @import("trash.zig");
+const trash = @import("shared").trash;
 
 const Map = std.StringHashMapUnmanaged([]const u8);
 

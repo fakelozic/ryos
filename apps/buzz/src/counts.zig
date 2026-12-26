@@ -4,7 +4,7 @@ const std = @import("std");
 const zui = @import("zui");
 const Away = @import("away.zig").Away;
 const far = @import("away.zig").far;
-const fs = @import("fs.zig");
+const fs = @import("shared").fs;
 
 const sys = zui.os.sys;
 

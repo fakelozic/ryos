@@ -7,9 +7,9 @@ const draw_mod = @import("draw.zig");
 const jobs = @import("jobs.zig");
 const list = @import("list.zig");
 const extras = @import("extras.zig");
-const fs = @import("fs.zig");
+const fs = @import("shared").fs;
 const places = @import("places.zig");
-const trash_mod = @import("trash.zig");
+const trash_mod = @import("shared").trash;
 const Types = @import("types.zig").Types;
 const Icons = @import("icons.zig").Icons;
 

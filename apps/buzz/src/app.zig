@@ -2,13 +2,13 @@
 
 const std = @import("std");
 const zui = @import("zui");
-const fs = @import("fs.zig");
+const fs = @import("shared").fs;
 const jobs = @import("jobs.zig");
 const layout_mod = @import("layout.zig");
 const list = @import("list.zig");
 const look_mod = @import("look.zig");
 const places_mod = @import("places.zig");
-const trash_mod = @import("trash.zig");
+const trash_mod = @import("shared").trash;
 const Extras = @import("extras.zig").Extras;
 const Types = @import("types.zig").Types;
 const Icons = @import("icons.zig").Icons;

@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const zui = @import("zui");
-const fs = @import("fs.zig");
+const fs = @import("shared").fs;
 
 const sys = zui.os.sys;
 const linux = std.os.linux;

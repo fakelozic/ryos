@@ -7,7 +7,7 @@ const zui = @import("zui");
 const decode = @import("decode");
 const Away = @import("away.zig").Away;
 const far = @import("away.zig").far;
-const fs = @import("fs.zig");
+const fs = @import("shared").fs;
 const helper_mod = @import("helper.zig");
 const shrink = @import("shrink.zig");
 

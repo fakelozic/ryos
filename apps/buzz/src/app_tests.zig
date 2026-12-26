@@ -5,7 +5,7 @@ const zui = @import("zui");
 const app_mod = @import("app.zig");
 const bench = @import("bench.zig");
 const draw_mod = @import("draw.zig");
-const fs = @import("fs.zig");
+const fs = @import("shared").fs;
 const list = @import("list.zig");
 
 const linux = std.os.linux;

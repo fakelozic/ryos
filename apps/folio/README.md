@@ -27,7 +27,7 @@ without its signs. Wayland, one small program, no background process, nothing le
 | `Alt N`, `Ctrl S`, `:q` | new note, save, close the tab |
 | `Alt J`, `Alt T`, `Alt Z` | font of this file, theme, only the text |
 
-Commands: `:w :q :wq :x :wa :qa :wqa :e :new :bn :bp :rename :export :font :colo :tag :set nu :noh :Zen :Ex
+Commands: `:w :q :wq :x :wa :qa :wqa :e :new :bn :bp :rename :trash :export :font :colo :tag :set nu :noh :Zen :Ex
 :Files :help`, with `!` where Vim has it. Not here: macros, marks, mappings, `:s`, splits, plugins.
 
 The menu (`⋯`) turns the Vim keys off. Then it is an ordinary editor: `Ctrl C X V Z A`, Shift to select.
@@ -38,6 +38,8 @@ other apps have.
 ## Your text
 
 - A new note (`+` or `Alt N`) opens at once. It asks for a name only when you save it.
+- `:trash`, or a right click on a file in the list, moves it to the Trash, the one every other program uses. For a few
+  seconds "Undo" (or `Ctrl Z`) brings it back; later, Files does. A note you never saved is saved there too.
 - `.md` or `.txt`: chosen beside the name when you save a new note (a click, `Tab`, or type it), and the line below
   shows the file you will get. The next new note is saved like the last one. To have every note begin as `.md`, or
   every one as `.txt`, choose it under "New notes as…" in the menu.

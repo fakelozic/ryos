@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const zui = @import("zui");
-const fs = @import("fs.zig");
+const fs = @import("shared").fs;
 const rights = @import("rights.zig");
 
 const linux = std.os.linux;

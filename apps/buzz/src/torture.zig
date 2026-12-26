@@ -2,9 +2,9 @@
 //! that is too small.
 
 const std = @import("std");
-const fs = @import("fs.zig");
+const fs = @import("shared").fs;
 const jobs = @import("jobs.zig");
-const trash_mod = @import("trash.zig");
+const trash_mod = @import("shared").trash;
 
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());

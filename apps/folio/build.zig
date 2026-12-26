@@ -37,6 +37,10 @@ pub fn build(b: *std.Build) void {
     });
     core.addImport("zui", zui);
 
+    // Files and the Trash, which Files has too.
+    const shared = b.createModule(.{ .root_source_file = b.path("../shared/root.zig") });
+    shared.addImport("zui", zui);
+
     const app = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
         .target = target,
@@ -47,6 +51,7 @@ pub fn build(b: *std.Build) void {
     });
     app.addImport("zui", zui);
     app.addImport("core", core);
+    app.addImport("shared", shared);
     app.addOptions("build_options", version);
     // The commit it was built from, for `--version` (git, when it is there).
     const git = b.addSystemCommand(&.{ "sh", "-c", "c=$(git rev-parse --short=7 HEAD 2>/dev/null) || exit 0; " ++
@@ -127,6 +132,7 @@ pub fn build(b: *std.Build) void {
         });
         shots_mod.addImport("zui", zui);
         shots_mod.addImport("core", core);
+        shots_mod.addImport("shared", shared);
         addFonts(b, shots_mod);
         const shots = b.addExecutable(.{ .name = "folio-shots", .root_module = shots_mod });
         const run_shots = b.addRunArtifact(shots);
@@ -153,6 +159,7 @@ pub fn build(b: *std.Build) void {
         });
         bench_mod.addImport("zui", zui);
         bench_mod.addImport("core", core);
+        bench_mod.addImport("shared", shared);
         bench_mod.addOptions("build_options", version);
         addFonts(b, bench_mod);
         const bench = b.addExecutable(.{ .name = "folio-bench", .root_module = bench_mod });

@@ -68,6 +68,8 @@ pub const Target = union(enum) {
     font,
     kind,
     zen,
+    /// "Undo", after what was said about the Trash.
+    undo,
     /// Minimize, maximize or close.
     window: WindowButton,
     /// A line of the menu, picker, list or question that is up.
@@ -110,6 +112,8 @@ pub const Scene = struct {
     /// Said until the next key: beside the file's name where it fits, else on lines of its own over the text.
     message: []const u8 = "",
     trouble: bool = false,
+    /// What went to the Trash, with "Undo" after it. Said while there is no message.
+    gone: []const u8 = "",
     /// Where the link under the pointer goes. Said in the status bar only, as far as it fits: it comes and goes
     /// with the pointer, and must not cover the link.
     address: []const u8 = "",
@@ -149,6 +153,8 @@ pub const Over = union(enum) {
     pub const Menu = struct {
         items: []const Item,
         picked: ?usize,
+        /// Where the click was; null: under the button at the right of the top bar.
+        at: ?[2]f32 = null,
         pub const Item = struct { name: []const u8, hint: []const u8 = "" };
     };
     /// `initial` is in use and has the line in front, `picked` is shown now.
@@ -284,7 +290,7 @@ fn zone(s: *Shell, target: Target, rect: Rect) error{OutOfMemory}!void {
 // ── Elements ──
 
 /// The parts of a frame, for the damage tracker: a part with the same key is compared with its last self.
-const Part = enum(u16) { ground = 1, bar, tab, theme, side, light, home, base, row, mode, file, right, over, item, field, tip, message };
+const Part = enum(u16) { ground = 1, bar, tab, theme, side, light, home, base, row, mode, file, right, over, item, field, tip, message, undo };
 
 fn element(list: *draw.List, part: Part, n: usize) error{OutOfMemory}!void {
     try list.element(@as(u64, @backingInt(part)) << 40 | @min(n, (1 << 40) - 1));
@@ -371,7 +377,7 @@ pub fn paint(s: *Shell, list: *draw.List, m: *const Metrics, scene: *const Scene
     if (!focus) try paintBar(&p);
     try drawText(context, list);
     if (focus) {
-        if (scene.message.len > 0) try paintMessage(&p);
+        if (scene.message.len > 0 or scene.gone.len > 0) try paintMessage(&p);
     } else try paintStatus(&p);
     if (m.side_w > 0) try paintSide(&p);
     switch (scene.over) {
@@ -819,11 +825,31 @@ fn paintStatus(p: *const Pen) !void {
         return;
     }
     const w = try p.putPath(regular, f, from, y, h, t.text, sc.label, @min(most, room));
-    if (sc.message.len == 0) return;
     const left = room - w - m.foot_gap;
+    if (sc.message.len == 0) {
+        if (sc.gone.len == 0) return;
+        const said = p.width(regular, f, sc.gone);
+        if (said + m.foot_gap + p.width(bold, f, undo_word) > left) return paintMessage(p);
+        const sx = from + w + m.foot_gap;
+        _ = try p.put(regular, f, sx, y, h, t.aqua, sc.gone, null);
+        return putUndo(p, f, sx + said + m.foot_gap, lettering.inButton(p.s.fonts, bold, f, y, h), y, h);
+    }
     if (p.width(regular, f, sc.message) <= left) {
         _ = try p.put(regular, f, from + w + m.foot_gap, y, h, if (sc.trouble) t.red else t.aqua, sc.message, null);
     } else try paintMessage(p);
+}
+
+const undo_word = "Undo";
+
+/// `top` is where its letters begin, in a line `h` high at `y`.
+fn putUndo(p: *const Pen, size: f32, x: f32, top: f32, y: f32, h: f32) !void {
+    try element(p.list, .undo, 0);
+    const w = p.width(bold, size, undo_word);
+    // A little larger than the word, so that it is easy to hit.
+    const chip: Rect = .{ .x = x - 0.5 * size, .y = y + 3, .w = w + size, .h = h - 6 };
+    if (p.hot(.undo)) try p.curved(chip, p.m.tab_radius, p.t.hover);
+    _ = try text.addText(p.list, p.s.fonts, .{ .face = bold, .size = size }, x, top, p.t.accent, undo_word, null);
+    try p.s.zone(.undo, chip);
 }
 
 /// The message on lines of its own, where the `:` line is: over the text, so that nothing moves.
@@ -833,7 +859,10 @@ fn paintMessage(p: *const Pen) !void {
     const sc = p.scene;
     const style: text.Style = .{ .face = regular, .size = m.doc };
     var buf: [message_lines][]const u8 = undefined;
-    const n = text.wrap(p.s.fonts, style, sc.message, @max(m.main_w - 2 * m.cmd_pad_h, 1), &buf);
+    const undo = sc.message.len == 0;
+    const undo_w = if (undo) p.width(bold, m.doc, undo_word) else 0;
+    const words = if (undo) sc.gone else sc.message;
+    const n = text.wrap(p.s.fonts, style, words, @max(m.main_w - 2 * m.cmd_pad_h - if (undo) undo_w + m.foot_gap else 0, 1), &buf);
     const h = m.cmdHeight() + @as(f32, @floatFromInt(n -| 1)) * m.line_h;
     // A `:` line being typed stays in view.
     const bottom = m.footerTop() - if (sc.mode == .command) m.cmdHeight() else 0;
@@ -843,7 +872,12 @@ fn paintMessage(p: *const Pen) !void {
     try p.list.box(.{ .x = m.main_x, .y = y, .w = m.main_w, .h = 1 }, .{ .fill = t.line }, null);
     for (buf[0..n], 0..) |line, i| {
         const top = lettering.top(p.s.fonts, regular, m.doc, y + 1 + m.cmd_pad_v + @as(f32, @floatFromInt(i)) * m.line_h, m.line_h);
-        _ = try text.addText(p.list, p.s.fonts, style, m.main_x + m.cmd_pad_h, top, if (sc.trouble) t.red else t.text, line, m.main_w - 2 * m.cmd_pad_h);
+        _ = try text.addText(p.list, p.s.fonts, style, m.main_x + m.cmd_pad_h, top, if (sc.trouble and !undo) t.red else t.text, line, m.main_w - 2 * m.cmd_pad_h);
+    }
+    // Beside the last line, at the right edge, and its letters at the same height.
+    if (undo) {
+        const last = y + 1 + @as(f32, @floatFromInt(n -| 1)) * m.line_h;
+        try putUndo(p, m.doc, m.main_x + m.main_w - m.cmd_pad_h - undo_w, lettering.top(p.s.fonts, bold, m.doc, last + m.cmd_pad_v, m.line_h), last, m.line_h + 2 * m.cmd_pad_v);
     }
 }
 
@@ -886,7 +920,13 @@ fn paintMenu(p: *const Pen, it: *const Over.Menu) !void {
     const row_h = 2 * 0.48 * em + lineH(em);
     const n: f32 = @floatFromInt(it.items.len);
     const w: f32 = 240;
-    const box: Rect = .{ .x = m.width - m.inset - w, .y = menuTop(m), .w = w, .h = n * row_h + 10 };
+    const h = n * row_h + 10;
+    const right = m.width - m.inset - w;
+    // Where the click was, but all of it in the window.
+    const box: Rect = if (it.at) |from|
+        .{ .x = @max(@min(@round(from[0]), right), 0), .y = @max(@min(@round(from[1]), m.height - m.inset - h), 0), .w = w, .h = h }
+    else
+        .{ .x = right, .y = menuTop(m), .w = w, .h = h };
     try sheet(p, box, deep);
     for (it.items, 0..) |item, i| {
         const r: Rect = .{ .x = box.x + 5, .y = box.y + 5 + @as(f32, @floatFromInt(i)) * row_h, .w = w - 10, .h = row_h };

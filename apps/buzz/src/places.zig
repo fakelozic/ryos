@@ -2,10 +2,10 @@
 //! last and the starred ones, the trash, and the disks.
 
 const std = @import("std");
-const fs = @import("fs.zig");
+const fs = @import("shared").fs;
 const list = @import("list.zig");
 const Pin = @import("pinned.zig").Pin;
-const trash_mod = @import("trash.zig");
+const trash_mod = @import("shared").trash;
 const Group = @import("layout.zig").Group;
 const Symbol = @import("symbols.zig").Name;
 

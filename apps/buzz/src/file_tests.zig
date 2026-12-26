@@ -2,9 +2,9 @@
 
 const std = @import("std");
 const zui = @import("zui");
-const fs = @import("fs.zig");
+const fs = @import("shared").fs;
 const jobs = @import("jobs.zig");
-const trash_mod = @import("trash.zig");
+const trash_mod = @import("shared").trash;
 
 const linux = std.os.linux;
 const testing = std.testing;

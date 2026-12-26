@@ -705,7 +705,7 @@ test "new notes always as .md or .txt: a setting, and the other one can be chose
     w.keys("\x1b");
     try testing.expect(w.app.over == .none and w.app.state.settings.new_notes == .last);
     try w.click(.menu);
-    try w.click(.{ .item = 9 });
+    try w.click(.{ .item = 10 });
     try w.click(.{ .item = 1 });
     try testing.expect(w.app.over == .none and w.app.state.settings.new_notes == .md);
     // The text without a name follows at once.
@@ -726,10 +726,205 @@ test "new notes always as .md or .txt: a setting, and the other one can be chose
     w.keys("\x1b");
     // Back to the last one used.
     try w.click(.menu);
-    try w.click(.{ .item = 9 });
+    try w.click(.{ .item = 10 });
     w.down(ks.home, .home, .{});
     w.keys("\r:w\rlast");
     try expectAsk(&w, 1, "Saves as ~/one/last.txt");
+}
+
+/// Where the tests' Trash keeps `NAME`, seen from the home folder.
+const in_trash = ".local/share/Trash/files/";
+
+test "a note goes to the Trash only after a yes, with what wasn't saved yet, and its tab closes" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .folder = "one" });
+    try w.clickFile("todo.txt");
+    try w.clickFile("notes.md");
+    // Every no: Escape, its line, its letter. A click beside it is no answer.
+    for ([_][]const u8{ "\x1b", "c" }) |no| {
+        w.keys(":trash\r");
+        try w.expectAsked("Move notes.md to the Trash?");
+        w.keys(no);
+        try testing.expect(w.app.over == .none);
+    }
+    w.keys(":trash\r");
+    w.repeat(ks.enter, .enter);
+    try w.click(.{ .item = 1 });
+    try testing.expect(w.app.over == .none);
+    w.keys(":trash\r");
+    w.down(ks.down, .down, .{});
+    try testing.expectEqual(App.Choice.cancel, w.app.asked().?);
+    w.down(ks.down, .down, .{});
+    try testing.expectEqual(App.Choice.yes, w.app.asked().?);
+    w.keys("\x1b");
+    try w.expectTabs("todo.txt >notes.md");
+    try w.expectFile("one/notes.md", two[0][1]);
+    // It can't be done, for there is a file where the Trash should be: all stays.
+    try w.write(".local", "in the way");
+    w.keys(":trash\r\r");
+    try w.expectSaid("Couldn't move notes.md to the Trash: its folder can't be used");
+    try w.expectTabs("todo.txt >notes.md");
+    try w.expectFile("one/notes.md", two[0][1]);
+    try testing.expect(w.app.gone == null);
+    try w.tmp.dir.deleteFile(testing.io, "home/.local");
+    // By the menu and a click, with something typed that isn't saved.
+    w.keys("iX\x1b");
+    try w.click(.menu);
+    try w.click(.{ .item = 4 });
+    try w.expectAsked("Move notes.md to the Trash? Your unsaved changes are saved in it first.");
+    try w.click(.{ .item = 0 });
+    try testing.expect(w.shows("notes.md is in the Trash"));
+    try w.expectTabs(">todo.txt");
+    try w.expectFile("one/notes.md", null);
+    try w.expectFile(in_trash ++ "notes.md", "X" ++ two[0][1]);
+    try testing.expect(w.app.tree.?.rowOf("notes.md") == null);
+    // The last one leaves an empty text, and that is nothing to throw away.
+    w.keys(":trash\r\r");
+    try w.expectTabs(">untitled");
+    w.keys(":trash\r");
+    try w.expectSaid("This note is empty");
+    try testing.expect(w.app.over == .none);
+}
+
+test "undoing brings a file back from the Trash into its tab, by a click or Ctrl Z, for six seconds" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .folder = "one" });
+    try w.clickFile("todo.txt");
+    try w.clickFile("notes.md");
+    w.keys("iX\x1b:trash\r\r");
+    try w.click(.undo);
+    try w.expectSaid("notes.md is back");
+    try w.expectTabs("todo.txt >notes.md");
+    try w.expectText("X" ++ two[0][1]);
+    try w.expectFile("one/notes.md", "X" ++ two[0][1]);
+    try w.expectFile(in_trash ++ "notes.md", null);
+    try testing.expect(w.app.tree.?.rowOf("notes.md") != null);
+    try testing.expect(w.app.shell.rectOf(.undo) == null);
+    // One that wasn't in front, and Ctrl Z. What is in front stays there.
+    try menuOf(&w, "todo.txt");
+    try w.click(.{ .item = 1 });
+    try w.expectAsked("Move todo.txt to the Trash?");
+    w.keys("\r");
+    try w.expectTabs(">notes.md");
+    w.ctrl('z');
+    try w.expectTabs(">notes.md todo.txt");
+    try w.expectText("X" ++ two[0][1]);
+    // Its name was taken meanwhile: it comes back beside the other.
+    w.keys(":trash\r\r");
+    try w.write("one/notes.md", "another");
+    try w.click(.undo);
+    try w.expectFile("one/notes.md", "another");
+    try w.expectSaid("notes (2).md is back");
+    try w.expectFile("one/notes (2).md", "X" ++ two[0][1]);
+    // Once something is written Ctrl Z is for that; the click still works.
+    w.keys(":trash\r\r");
+    try w.expectTabs(">todo.txt");
+    w.keys("iab");
+    w.ctrl('z');
+    try w.expectFile("one/notes (2).md", null);
+    w.keys("\x1b");
+    try w.frame();
+    // Time passes, but not while the pointer is on it.
+    const r = w.app.shell.rectOf(.undo).?;
+    w.app.pointTo(r.x + r.w / 2, r.y + r.h / 2);
+    w.wait();
+    try testing.expect(w.app.gone != null);
+    w.app.pointAway();
+    w.wait();
+    try w.frame();
+    try testing.expect(w.app.gone == null and w.app.shell.rectOf(.undo) == null);
+    try w.expectFile(in_trash ++ "notes (2).md", "X" ++ two[0][1]);
+}
+
+test "a note that was never saved becomes a file by its first line, and goes to the Trash as that" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .folder = "one" });
+    try w.clickFile("todo.txt");
+    w.alt('n');
+    w.keys("# A thought\rand more\x1b:trash\r");
+    try w.expectAsked("Move A thought.md to the Trash?");
+    w.keys("\r");
+    try w.expectTabs(">todo.txt");
+    try w.expectFile("one/A thought.md", null);
+    try w.expectFile(in_trash ++ "A thought.md", "# A thought\nand more");
+    try w.click(.undo);
+    try w.expectTabs("todo.txt >A thought.md");
+    try w.expectText("# A thought\nand more");
+}
+
+/// A right click on file `sub` in the list.
+fn menuOf(w: *World, sub: []const u8) !void {
+    try w.frame();
+    const tree = &w.app.tree.?;
+    const row = tree.rowOf(sub) orelse return error.NoRow;
+    const r = w.app.shell.rectOf(.{ .row = .{ .version = tree.version, .index = @intCast(row) } }) orelse return error.NotOnScreen;
+    w.app.pressRight(r.x + r.w / 2, r.y + r.h / 2);
+    try w.frame();
+}
+
+test "a right click on a file in the list renames it or moves it to the Trash, open or not" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .folder = "one" });
+    try w.clickFile("notes.md");
+    // On a folder, and on the text: nothing.
+    try menuOf(&w, "sub");
+    try testing.expect(w.app.over == .none);
+    w.app.pressRight(900, 400);
+    try testing.expect(w.app.over == .none);
+    // Escape, a click beside it, and another right click close it.
+    for (0..3) |way| {
+        try menuOf(&w, "todo.txt");
+        try testing.expect(w.app.over == .row and w.shows("Rename\u{2026}"));
+        switch (way) {
+            0 => w.keys("\x1b"),
+            1 => _ = w.app.press(900, 400, .{}),
+            else => w.app.pressRight(900, 400),
+        }
+        try testing.expect(w.app.over == .none);
+        try w.frame();
+    }
+    // One that isn't open, by keys.
+    try menuOf(&w, "todo.txt");
+    w.down(ks.down, .down, .{});
+    w.keys("\r");
+    try testing.expect(w.app.over == .ask);
+    w.keys("ay\r");
+    try w.expectFile("one/todo.txt", null);
+    try w.expectFile("one/todoay.txt", "plain\n");
+    try w.expectSaid("Renamed to todoay.txt");
+    try w.expectTabs(">notes.md");
+    // A name that is taken: it says so, and the dialog stays.
+    try menuOf(&w, "todoay.txt");
+    try w.click(.{ .item = 0 });
+    for (0..20) |_| w.down(ks.backspace, .backspace, .{});
+    for (0..20) |_| w.down(ks.delete, .delete, .{});
+    w.keys("notes.md\r");
+    try testing.expect(w.app.over == .ask);
+    try w.expectFile("one/notes.md", two[0][1]);
+    w.keys("\x1b");
+    // The open one: its tab goes along.
+    try menuOf(&w, "notes.md");
+    try w.click(.{ .item = 0 });
+    w.keys("2\r");
+    try w.expectTabs(">notes2.md");
+    try w.expectFile("one/notes2.md", two[0][1]);
+    // Away, without a tab.
+    try menuOf(&w, "todoay.txt");
+    try w.click(.{ .item = 1 });
+    w.keys("m");
+    try w.expectFile(in_trash ++ "todoay.txt", "plain\n");
+    try w.expectTabs(">notes2.md");
+    w.ctrl('z');
+    try w.expectFile("one/todoay.txt", "plain\n");
+    try w.expectTabs(">notes2.md");
 }
 
 test ":w NAME makes a copy, :rename moves the file with its unsaved text, its font and its copy" {
@@ -1119,7 +1314,7 @@ test "a menu has the keyboard while it is up: nothing reaches the text, and a cl
     try testing.expectEqual(cursor, w.app.tab.ed.cursor);
     // Down to "Hide numbers" by keys.
     try w.click(.menu);
-    for (0..8) |_| w.down(ks.down, .down, .{});
+    for (0..9) |_| w.down(ks.down, .down, .{});
     w.keys("\r");
     try testing.expect(!w.app.state.settings.numbers);
     try testing.expectEqual(w.app.view.m.pad_left, w.app.view.gutter.width);
@@ -1389,7 +1584,7 @@ test "every overlay fits into the smallest window, and what it shows can be clic
     try w.start(.{ .files = &.{"one/notes.md"} });
     for ([_][2]f32{ .{ 420, 280 }, .{ 611, 400 }, .{ 920, 724 }, .{ 2560, 1440 } }) |size| {
         w.app.resize(size[0], size[1]);
-        for ([_][]const u8{ ":colo\r", ":font\r", ":h\r", ":rename\r", ":export\r" }) |how| {
+        for ([_][]const u8{ ":colo\r", ":font\r", ":h\r", ":rename\r", ":export\r", ":trash\r" }) |how| {
             w.keys(how);
             try w.frame();
             const box = w.app.shell.rectOf(.inside) orelse return error.NotOnScreen;
@@ -1398,7 +1593,7 @@ test "every overlay fits into the smallest window, and what it shows can be clic
             w.keys("\x1b");
             try testing.expect(w.app.over == .none);
         }
-        for ([_]Shell.Target{ .menu, .{ .item = 9 } }) |at| {
+        for ([_]Shell.Target{ .menu, .{ .item = 10 } }) |at| {
             try w.click(at);
             try w.frame();
             const box = w.app.shell.rectOf(.inside) orelse return error.NotOnScreen;

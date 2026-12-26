@@ -29,6 +29,8 @@ const State = @import("workspace/State.zig");
 const Tree = @import("workspace/Tree.zig");
 const entries = @import("workspace/entries.zig");
 const rescue = @import("rescue.zig");
+const fs = @import("shared").fs;
+const bin = @import("shared").trash;
 
 const Io = std.Io;
 const linux = std.os.linux;
@@ -141,14 +143,14 @@ pub fn addTab(a: *App, path: []const u8, bytes: []const u8, identity: ?disk.Iden
 }
 
 /// What a file is remembered by: its path in the open folder, else the whole one.
-fn keyOf(a: *const App, t: *const Tab) []const u8 {
-    const tree = if (a.tree) |*tree| tree else return t.full;
-    return tree.inside(t.full) orelse t.full;
+fn keyOf(a: *const App, full: []const u8) []const u8 {
+    const tree = if (a.tree) |*tree| tree else return full;
+    return tree.inside(full) orelse full;
 }
 
 fn applyLook(a: *App, t: *Tab) void {
     if (t.full.len == 0) return;
-    const was = a.memory.look(keyOf(a, t));
+    const was = a.memory.look(keyOf(a, t.full));
     t.family = was.font;
     if (t.asleep) return;
     t.ed.place(t.doc.floorBoundary(@min(was.cursor, t.doc.len())));
@@ -159,7 +161,7 @@ fn applyLook(a: *App, t: *Tab) void {
 pub fn remember(a: *App, t: *const Tab) void {
     if (t.asleep or t.full.len == 0 or a.tree == null) return;
     const top = if (t == a.tab) a.view.top_line else t.scrolled.line;
-    a.memory.remember(keyOf(a, t), .{ .font = t.family, .cursor = t.ed.cursor, .top = top }) catch {};
+    a.memory.remember(keyOf(a, t.full), .{ .font = t.family, .cursor = t.ed.cursor, .top = top }) catch {};
     a.session_stale = true;
 }
 
@@ -471,7 +473,7 @@ pub fn named(a: *App, what: App.Ask.What, words: []const u8) !void {
     switch (what) {
         .save_as => try nameIt(a, words, a.over.ask.chosen, .{}),
         .@"export" => try exportCopy(a, words, .{}),
-        .rename => try rename(a, words),
+        .rename => if (a.over.ask.file.len > 0) try renameFile(a, a.over.ask.file, words) else try rename(a, words),
     }
     if (a.over == .ask) a.closeOver();
     if (what == .save_as) closeOn(a);
@@ -523,6 +525,8 @@ fn nameByItself(a: *App) !void {
 }
 
 const name_most = 60;
+/// With an ending, and a number.
+pub const name_room = name_most + 16;
 
 /// The first line with something in it, without the signs of a heading, a list or a task, and without what a
 /// file's name can't have.
@@ -624,32 +628,212 @@ pub fn exportCopy(a: *App, words: []const u8, options: disk.SaveOptions) !void {
 pub fn rename(a: *App, words: []const u8) !void {
     const t = a.tab;
     if (t.path.len == 0) return nameIt(a, words, a.state.settings.ending(), .{});
-    const to = try resolveWith(a, words, std.fs.path.extension(t.name));
+    return renameFile(a, t.full, words);
+}
+
+/// The same for any file, open or not. `file` is its whole path.
+pub fn renameFile(a: *App, file: []const u8, words: []const u8) !void {
+    const old = try a.gpa.dupe(u8, file);
+    defer a.gpa.free(old);
+    const tab = byPath(a, old);
+    const to = try resolveWith(a, words, std.fs.path.extension(old));
     defer a.gpa.free(to);
-    if (std.mem.eql(u8, to, t.full)) return;
+    if (std.mem.eql(u8, to, old)) return;
     if (byPath(a, to) != null) return error.OpenElsewhere;
     const to_z = try sys.Path.from(to);
     try makeParent(to);
-    if (t.identity != null) {
-        const from_z = try sys.Path.from(t.full);
+    if (tab == null or tab.?.identity != null) {
+        const from_z = try sys.Path.from(old);
         moveOver(from_z.z(), to_z.z()) catch |err| return if (err == error.NotFound) error.NotOnDisk else err;
     } else if (sys.stat(to_z.z(), false)) |_| return error.AlreadyExists else |err| if (err != error.NotFound) return err;
-    const old_key = try a.gpa.dupe(u8, keyOf(a, t));
-    defer a.gpa.free(old_key);
-    const old = try a.gpa.dupe(u8, t.full);
-    defer a.gpa.free(old);
-    var buf: [4096]u8 = undefined;
-    try t.setPath(base(a, &buf), to);
-    relabel(a, t);
-    a.memory.renamed(old_key, keyOf(a, t)) catch {};
-    remember(a, t);
-    Recovery.renamed(&t.copy, sys.monoNs());
+    if (tab) |t| {
+        var buf: [4096]u8 = undefined;
+        try t.setPath(base(a, &buf), to);
+        relabel(a, t);
+    }
+    a.memory.renamed(keyOf(a, old), keyOf(a, to)) catch {};
+    if (tab) |t| {
+        remember(a, t);
+        Recovery.renamed(&t.copy, sys.monoNs());
+    }
     refreshAround(a, old);
     refreshAround(a, to);
     a.watch_stale = true;
-    a.shell.show_file = true;
+    if (tab == a.tab) a.shell.show_file = true;
     a.shell.show_tab = true;
-    a.say(.info, "Renamed to {s}", .{t.label});
+    var short: [4100]u8 = undefined;
+    a.say(.info, "Renamed to {s}", .{if (a.tree) |*tree| tree.inside(to) orelse a.shortPath(to, &short) else a.shortPath(to, &short)});
+}
+
+// ── The Trash ──
+//
+// It is the one Files shows, and every other program: `shared.trash`. Nothing is ever deleted for good here.
+
+/// What went to the Trash last, for as long as the status bar offers to undo it.
+pub const Gone = struct {
+    ref: bin.Ref,
+    /// Where it was.
+    path: []u8,
+    /// It had a tab, and that was in front.
+    open: bool,
+    front: bool,
+    /// From when on it isn't offered any more; null: it wasn't seen yet.
+    until: ?u64 = null,
+    /// The text in front since. Once something is written there, Ctrl Z is for that.
+    tab: u32,
+    version: u64,
+
+    pub fn deinit(g: *Gone, gpa: std.mem.Allocator) void {
+        g.ref.free(gpa);
+        gpa.free(g.path);
+        g.* = undefined;
+    }
+};
+
+/// Where the Trash of the home folder is, or null without a home folder.
+fn trashOf(a: *App) !?bin.Trash {
+    const dir = (try sys.appFolder(a.env, "XDG_DATA_HOME", ".local/share", "Trash")) orelse return null;
+    return .{ .gpa = a.gpa, .home = try a.gpa.dupeSentinel(u8, dir.slice(), 0) };
+}
+
+/// Asks before the file at the whole path `file` goes to the Trash; null: the text in front, which may have no file yet.
+pub fn askTrash(a: *App, file: ?[]const u8) void {
+    if (!a.finishPaste()) return;
+    const full = file orelse a.tab.full;
+    if (full.len == 0 and nothingIn(&a.tab.doc)) return a.say(.info, "This note is empty", .{});
+    const mine = a.gpa.dupe(u8, full) catch {
+        _ = noMemory(a);
+        return;
+    };
+    a.gpa.free(a.trashing);
+    a.trashing = mine;
+    a.askQuestion(.trash);
+}
+
+/// What the question calls it: a note without a file by the name it gets, which is its first line.
+pub fn trashName(a: *const App, buf: *[name_room]u8) []const u8 {
+    if (a.trashing.len > 0) return std.fs.path.basename(a.trashing);
+    const ending = a.state.settings.ending();
+    var first: [name_most + 4]u8 = undefined;
+    return std.fmt.bufPrint(buf, "{s}{s}", .{ nameFrom(&a.tab.doc, ending, &first), ending.name() }) catch unreachable;
+}
+
+/// Whether what goes to the Trash has changes that aren't saved.
+pub fn trashUnsaved(a: *const App) bool {
+    return a.trashing.len > 0 and if (byPath(a, a.trashing)) |t| t.doc.dirty() else false;
+}
+
+/// The answer was yes. The file goes as the person saw it last, and its tab is closed. When anything fails, both stay.
+fn trash(a: *App) void {
+    // What isn't in a file would be gone for good: a note that has none gets one first.
+    if (a.trashing.len == 0) {
+        nameByItself(a) catch |err| return a.say(.err, "The note couldn't be saved, so it stays here: {s}", .{nameTrouble(err)});
+        a.trashing = a.gpa.dupe(u8, a.tab.full) catch {
+            _ = noMemory(a);
+            return;
+        };
+    }
+    const full = a.trashing;
+    a.trashing = &.{};
+    defer a.gpa.free(full);
+    if (byPath(a, full)) |t| if (t.doc.dirty()) {
+        if (!bring(a, t.id)) return;
+        // Coming in front it was looked at, and may have been loaded again.
+        if (t.doc.dirty() and write(a, t, false) != .yes) return;
+    };
+    const tab = byPath(a, full);
+    const in_front = tab == a.tab;
+    const name = std.fs.path.basename(full);
+    const ref = toTrash(a, full) catch |err| {
+        // Something wasn't found, but the file is there: then it is the Trash.
+        const there = if (sys.Path.from(full)) |p| sys.stat(p.z(), false) else |e| e;
+        const its_own = err == error.NotFound and there != error.NotFound;
+        return a.say(.err, "Couldn't move {s} to the Trash: {s}", .{ name, if (its_own) "its folder can't be used" else fs.say(err) });
+    };
+    if (tab) |t| removeTab(a, t);
+    refreshAround(a, full);
+    a.tab.ed.message.kind = .none;
+    a.tab.ed.message.len = 0;
+    forgetGone(a);
+    a.gone = .{
+        .ref = ref,
+        .path = a.gpa.dupe(u8, full) catch {
+            ref.free(a.gpa);
+            return a.say(.info, "{s} is in the Trash", .{name});
+        },
+        .open = tab != null,
+        .front = in_front,
+        .tab = a.tab.id,
+        .version = a.tab.doc.version,
+    };
+    a.changed = true;
+}
+
+fn toTrash(a: *App, full: []const u8) !bin.Ref {
+    const t = (try trashOf(a)) orelse return error.Denied;
+    defer a.gpa.free(t.home);
+    return t.put(full);
+}
+
+/// Nothing is offered any more.
+pub fn forgetGone(a: *App) void {
+    if (a.gone) |*g| g.deinit(a.gpa);
+    a.gone = null;
+    a.changed = true;
+}
+
+/// Undoes the last move to the Trash: the file is where it was, and in its tab. If the name is taken by now it gets one
+/// beside it.
+pub fn untrash(a: *App) void {
+    var g = a.gone orelse return;
+    a.gone = null;
+    defer g.deinit(a.gpa);
+    a.changed = true;
+    if (!a.finishPaste()) return;
+    const back = fromTrash(a, &g) catch |err| return a.say(.err, "Couldn't take {s} out of the Trash: {s}", .{ std.fs.path.basename(g.path), fs.say(err) });
+    defer a.gpa.free(back);
+    refreshAround(a, back);
+    const before = a.tab;
+    // A text nothing was written in goes when the file opens.
+    const stays = !before.blank();
+    if (g.open and openFile(a, back) and !g.front and stays) _ = bring(a, before.id);
+    a.say(.info, "{s} is back", .{std.fs.path.basename(back)});
+}
+
+fn fromTrash(a: *App, g: *const Gone) ![:0]u8 {
+    const t = (try trashOf(a)) orelse return error.Denied;
+    defer a.gpa.free(t.home);
+    var progress: fs.Progress = .{};
+    var trouble: fs.Trouble = .{};
+    // It is on the same disk: nothing is copied, and no buffer needed.
+    var work: fs.Work = .{ .progress = &progress, .trouble = &trouble, .buffer = &.{} };
+    return t.restore(&work, g.ref, g.path);
+}
+
+/// Until when undoing is offered. The time stands still while the pointer is on it.
+pub fn goneDue(a: *App, now: u64) ?u64 {
+    const g = if (a.gone) |*g| g else return null;
+    const until = if (a.hover == .undo) now + undo_ns else g.until orelse now + undo_ns;
+    g.until = until;
+    if (now < until) return until;
+    forgetGone(a);
+    return null;
+}
+
+/// As long as in Files.
+const undo_ns: u64 = 6 * std.time.ns_per_s;
+
+/// A right click on row `index` of the files.
+pub fn menuRow(a: *App, version: u32, index: usize, x: f32, y: f32) void {
+    const tree = if (a.tree) |*tree| tree else return;
+    if (tree.version != version or index >= tree.rows.items.len or tree.rows.items[index].item().kind == null) return;
+    var buf: [4096]u8 = undefined;
+    const p = tree.full(tree.pathOf(index, &buf)) catch return;
+    const file = a.gpa.dupe(u8, p.slice()) catch {
+        _ = noMemory(a);
+        return;
+    };
+    a.openOver(.{ .row = .{ .file = file, .at = .{ x, y } } });
 }
 
 /// `rename(2)` that never replaces a file.
@@ -1013,6 +1197,7 @@ pub fn answered(a: *App, q: App.Question, choice: App.Choice) void {
             offer(a);
         },
         .link => reading.answered(a, choice),
+        .trash => if (choice == .yes) trash(a),
     }
 }
 
@@ -1175,7 +1360,7 @@ pub fn saveSession(a: *App) void {
     for (a.tabs.items) |t| {
         if (t.full.len == 0) continue;
         if (t == a.tab) in_front = tabs.items.len;
-        tabs.append(a.gpa, keyOf(a, t)) catch return;
+        tabs.append(a.gpa, keyOf(a, t.full)) catch return;
     }
     a.state.putFolder(tree.root, &a.memory, .{ .tabs = tabs.items, .front = @min(in_front, tabs.items.len), .open = open.items });
 }

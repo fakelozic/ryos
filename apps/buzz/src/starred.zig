@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const zui = @import("zui");
-const trash = @import("trash.zig");
+const trash = @import("shared").trash;
 
 const sys = zui.os.sys;
 const private_file = zui.os.private_file;

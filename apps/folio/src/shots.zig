@@ -89,6 +89,11 @@ const shots = [_]Shot{
     .{ .name = "save-text-900x620", .size = .{ 900, 620 }, .setup = saveText, .folder = true },
     .{ .name = "save-long-420x400", .size = .{ 420, 400 }, .setup = saveLong, .folder = true },
     .{ .name = "new-notes-1280x800", .size = .{ 1280, 800 }, .setup = newNotes, .folder = true },
+    .{ .name = "trash-900x620", .size = .{ 900, 620 }, .setup = askTrash, .folder = true },
+    .{ .name = "row-menu-900x620", .size = .{ 900, 620 }, .setup = rowMenu, .folder = true },
+    .{ .name = "gone-1280x800", .size = .{ 1280, 800 }, .setup = gone, .folder = true },
+    .{ .name = "gone-728x500", .size = .{ 728, 500 }, .setup = goneNarrow, .folder = true },
+    .{ .name = "gone-focus-900x620", .size = .{ 900, 620 }, .setup = goneFocus, .folder = true },
     .{ .name = "focus-1280x800", .size = .{ 1280, 800 }, .setup = focus, .folder = true },
 };
 
@@ -231,9 +236,43 @@ fn saveLong(a: *App) !void {
     try rest(a, .{ .item = 1 });
 }
 
+fn askTrash(a: *App) !void {
+    try enter(a, ":trash");
+}
+
+fn rowMenu(a: *App) !void {
+    const tree = &a.tree.?;
+    try rest(a, .{ .row = .{ .version = tree.version, .index = @intCast(tree.rowOf("journal/binsar.md").?) } });
+    a.pressRight(a.pointer.?[0], a.pointer.?[1]);
+    try rest(a, .{ .item = 0 });
+}
+
+/// What is said after a file went to the Trash. None does: only the words are there.
+fn gone(a: *App) !void {
+    const path = try a.gpa.dupe(u8, "/notes/first-light.md");
+    a.gone = .{
+        .ref = .{ .trash = try a.gpa.dupeSentinel(u8, "", 0), .name = try a.gpa.dupeSentinel(u8, "", 0) },
+        .path = path,
+        .open = true,
+        .front = true,
+        .tab = a.tab.id,
+        .version = a.tab.doc.version,
+    };
+}
+
+fn goneNarrow(a: *App) !void {
+    try gone(a);
+    try rest(a, .undo);
+}
+
+fn goneFocus(a: *App) !void {
+    try gone(a);
+    try focus(a);
+}
+
 fn newNotes(a: *App) !void {
     try click(a, .menu);
-    try click(a, .{ .item = 9 });
+    try click(a, .{ .item = 10 });
     try rest(a, .{ .item = 1 });
 }
 

@@ -94,15 +94,27 @@ pub const Question = struct {
         stuck: disk.SaveError,
         /// Go where a link says? It is `asked_link`.
         link,
+        /// Move the file `trashing` to the Trash?
+        trash,
     };
 
-    fn labels(q: Question) *const [3][]const u8 {
+    /// Which answer line `i` is. Of two, the second is Cancel.
+    fn at(q: Question, i: usize) Choice {
+        return if (i + 1 >= q.labels().len) .cancel else @fromBackingInt(@intCast(i));
+    }
+
+    fn line(q: Question, c: Choice) usize {
+        return if (c == .cancel) q.labels().len - 1 else @backingInt(c);
+    }
+
+    fn labels(q: Question) []const []const u8 {
         return switch (q.about) {
             .close => &.{ "Save", "Discard", "Cancel" },
             .restore => &.{ "Restore", "Discard", "Later" },
             .changed => &.{ "Save mine", "Load theirs", "Cancel" },
             .stuck => &.{ "Save anyway", "Export copy", "Cancel" },
             .link => &.{ "Open", "Copy address", "Back" },
+            .trash => &.{ "Move to Trash", "Cancel" },
         };
     }
 };
@@ -110,6 +122,8 @@ pub const Question = struct {
 /// A line that asks for a file's name.
 pub const Ask = struct {
     what: What,
+    /// `rename`: the whole path of the file it is about, from `gpa`; empty: the one in front.
+    file: []const u8 = "",
     field: Field = .{},
     /// Why the name won't do. From `gpa`.
     problem: []const u8 = "",
@@ -139,10 +153,14 @@ pub const Ask = struct {
 /// A list to pick from: what was in use when it opened, and what is shown now.
 pub const Picker = struct { initial: usize, picked: usize };
 
+/// The menu of a file in the list: its whole path, from `gpa`, and where the click was.
+pub const RowMenu = struct { file: []const u8, at: [2]f32, picked: ?usize = null };
+
 /// What lies over the window and has the keyboard.
 pub const Over = union(enum) {
     none,
     menu: ?usize,
+    row: RowMenu,
     themes: Picker,
     fonts: Picker,
     /// What new notes are saved as: one of `State.Settings.NewNotes`.
@@ -196,6 +214,10 @@ view: View,
 reader: Reader,
 shell: Shell,
 save_fn: SaveFn = disk.save,
+/// Which file the question about the Trash is about, from `gpa`; empty: the text in front, which has none.
+trashing: []const u8 = "",
+/// What went there last, while that can be undone with a click.
+gone: ?files.Gone = null,
 /// The window's logical size.
 size: [2]f32 = .{ 0, 0 },
 /// Only the text is shown.
@@ -338,6 +360,8 @@ pub fn init(a: *App, gpa: std.mem.Allocator, io: Io, dir: Io.Dir, path: []const 
 
 pub fn deinit(a: *App) void {
     a.closeOver();
+    a.gpa.free(a.trashing);
+    if (a.gone) |*g| g.deinit(a.gpa);
     if (a.asked_link) |*l| l.deinit(a.gpa);
     a.reader.deinit();
     a.search.deinit();
@@ -542,6 +566,7 @@ pub fn paint(a: *App, list: *draw.List) !void {
     var over_buf: [600]u8 = undefined;
     var name_buf: [4200]u8 = undefined;
     var items: [menu_order.len]Shell.Over.Menu.Item = undefined;
+    var notice_buf: [600]u8 = undefined;
     const address = if (t.reading and a.over == .none) if (a.over_link orelse a.reader.focus) |k| a.reader.linkTo(k) else "" else "";
     const scene: Shell.Scene = .{
         .theme = a.view.theme,
@@ -564,6 +589,7 @@ pub fn paint(a: *App, list: *draw.List) !void {
         .address = address,
         .message = ed.message.text(),
         .trouble = ed.message.kind == .err,
+        .gone = if (a.gone) |*g| std.fmt.bufPrint(&notice_buf, "{s} is in the Trash", .{std.fs.path.basename(g.path)}) catch "It is in the Trash" else "",
         .family = t.family,
         .words = t.words.count(),
         .kind = t.kind,
@@ -573,11 +599,12 @@ pub fn paint(a: *App, list: *draw.List) !void {
         .over = switch (a.over) {
             .none => .none,
             .menu => |picked| .{ .menu = .{ .items = a.menuItems(&items), .picked = picked } },
+            .row => |*r| .{ .menu = .{ .items = &row_items, .picked = r.picked, .at = r.at } },
             .themes => |p| .{ .themes = .{ .initial = p.initial, .picked = p.picked } },
             .fonts => |p| .{ .fonts = .{ .initial = p.initial, .picked = p.picked } },
             .new_notes => |p| .{ .new_notes = .{ .which = .{ .initial = p.initial, .picked = p.picked }, .last = a.state.settings.last_ending.name() } },
             .help => .{ .help = &help },
-            .question => |q| .{ .question = .{ .title = a.questionText(q, &over_buf), .labels = q.labels(), .picked = @backingInt(q.picked), .careful = if (q.about == .restore) @backingInt(Choice.no) else null } },
+            .question => |q| .{ .question = .{ .title = a.questionText(q, &over_buf), .labels = q.labels(), .picked = q.line(q.picked), .careful = if (q.about == .restore) @backingInt(Choice.no) else null } },
             .ask => |*x| ask: {
                 var l: Shell.Over.List = .{
                     .text = x.field.text.items,
@@ -622,7 +649,8 @@ pub fn paint(a: *App, list: *draw.List) !void {
                 .foot = f.foot(),
             } },
         },
-        .hover = a.hover,
+        // The file a menu is about stays marked.
+        .hover = if (a.over == .row) a.rowOf(a.over.row.file) else a.hover,
         .tip = if (a.tip) a.tipText() else "",
         .scale = a.scale,
     };
@@ -692,6 +720,13 @@ pub fn key(a: *App, k: *const input.KeyEvent) void {
 fn shortcut(a: *App, k: core.Input.Key) bool {
     const m = k.mods;
     const none = !m.ctrl and !m.alt and !m.super;
+    // The last thing done was to throw a file away, and that is still offered.
+    if (k.named == null and k.char == 'z' and m.ctrl and !m.alt and !m.super and !m.shift) if (a.gone) |*g| {
+        if (g.tab == a.tab.id and g.version == a.tab.doc.version) {
+            files.untrash(a);
+            return true;
+        }
+    };
     if (k.named) |n| switch (n) {
         .f1 => if (none) a.openHelp() else return false,
         .tab => if (m.ctrl and !m.alt) files.step(a, if (m.shift) -1 else 1) else return false,
@@ -848,6 +883,7 @@ fn command(a: *App, c: Editor.Command) void {
         .next => files.step(a, 1),
         .previous => files.step(a, -1),
         .rename => if (words.len == 0) a.askRename() else files.rename(a, words) catch |err| a.say(.err, "{s}", .{files.nameTrouble(err)}),
+        .trash => files.askTrash(a, null),
         .@"export" => if (words.len == 0) a.askExport() else files.exportTo(a, words, c.force),
         .font => if (words.len == 0) a.openFonts() else if (Family.from(words)) |f| a.setFont(f) else a.say(.err, "There is no font {s}: jb, inter, geist or ubuntu", .{words}),
         .theme => if (words.len == 0) a.openThemes() else for (themes.all, 0..) |t, i| {
@@ -944,7 +980,9 @@ pub fn closeOver(a: *App) void {
         .ask => |*x| {
             x.field.deinit(a.gpa);
             a.gpa.free(x.problem);
+            a.gpa.free(x.file);
         },
+        .row => |r| a.gpa.free(r.file),
         .browse => |*b| b.deinit(),
         .find => |*f| {
             a.search.close();
@@ -1026,14 +1064,25 @@ fn newNote(a: *App) void {
 fn askRename(a: *App) void {
     const t = a.tab;
     if (t.path.len == 0) return a.ask(.save_as, "");
+    a.askRenameOf(if (t.full.len > 0) t.full else t.path);
+}
+
+fn askRenameOf(a: *App, file: []const u8) void {
     var buf: [4100]u8 = undefined;
-    const inside = if (a.tree) |*tree| tree.inside(t.full) else null;
-    a.ask(.rename, inside orelse a.shortPath(if (t.full.len > 0) t.full else t.path, &buf));
+    const inside = if (a.tree) |*tree| tree.inside(file) else null;
+    a.ask(.rename, inside orelse a.shortPath(file, &buf));
     // The name is what changes most: the caret goes before its ending.
     if (a.over == .ask) {
         const f = &a.over.ask.field;
         f.caret = f.text.items.len - std.fs.path.extension(f.text.items).len;
     }
+}
+
+/// The row of a file, as something the pointer can be on.
+fn rowOf(a: *const App, file: []const u8) Shell.Target {
+    const tree = if (a.tree) |*tree| tree else return .none;
+    const i = tree.rowOf(tree.inside(file) orelse return .none) orelse return .none;
+    return .{ .row = .{ .version = tree.version, .index = @intCast(i) } };
 }
 
 fn askExport(a: *App) void {
@@ -1128,6 +1177,10 @@ fn questionText(a: *const App, q: Question, buf: []u8) []const u8 {
     const name = a.tab.name;
     return (switch (q.about) {
         .close => std.fmt.bufPrint(buf, "Save changes to {s}?", .{name}),
+        .trash => t: {
+            var its: [80]u8 = undefined;
+            break :t std.fmt.bufPrint(buf, "Move {s} to the Trash?{s}", .{ files.trashName(a, its[0..files.name_room]), if (files.trashUnsaved(a)) " Your unsaved changes are saved in it first." else "" });
+        },
         .changed => std.fmt.bufPrint(buf, "{s} was changed by another program.", .{name}),
         .stuck => |err| switch (err) {
             error.ReadOnlyFile => std.fmt.bufPrint(buf, "{s} is read-only.", .{name}),
@@ -1179,6 +1232,12 @@ fn overKey(a: *App, k: *const input.KeyEvent) void {
                 a.changed = true;
             } else if (plain and in.named == .enter) if (picked.*) |i| a.pick(i);
         },
+        .row => |*r| {
+            if (a.stepped(k, in, r.picked orelse if (goesBack(k, in)) 0 else row_items.len - 1, row_items.len)) |i| {
+                r.picked = i;
+                a.changed = true;
+            } else if (plain and in.named == .enter) if (r.picked) |i| a.pick(i);
+        },
         .themes => |*p| if (alt and in.char == 't') {
             a.dismiss();
         } else if (plain and in.named == .tab) {
@@ -1201,8 +1260,8 @@ fn overKey(a: *App, k: *const input.KeyEvent) void {
         .question => |*q| {
             if (!plain) return;
             if (in.named == .enter) return a.answer(q.picked);
-            if (a.stepped(k, in, @backingInt(q.picked), 3)) |i| {
-                q.picked = @fromBackingInt(@intCast(i));
+            if (a.stepped(k, in, q.line(q.picked), q.labels().len)) |i| {
+                q.picked = q.at(i);
                 a.changed = true;
                 return;
             }
@@ -1216,7 +1275,7 @@ fn overKey(a: *App, k: *const input.KeyEvent) void {
                     a.changed = true;
                     return;
                 }
-                return a.answer(@fromBackingInt(@intCast(n)));
+                return a.answer(q.at(n));
             }
         },
         .ask => |*x| {
@@ -1362,6 +1421,21 @@ fn pick(a: *App, i: usize) void {
             a.closeOver();
             a.menuDo(menu_order[i]);
         },
+        .row => |*r| {
+            const file = r.file;
+            r.file = "";
+            a.closeOver();
+            switch (i) {
+                0 => {
+                    a.askRenameOf(file);
+                    if (a.over == .ask) a.over.ask.file = file else a.gpa.free(file);
+                },
+                else => {
+                    defer a.gpa.free(file);
+                    files.askTrash(a, file);
+                },
+            }
+        },
         .themes => {
             a.closeOver();
             a.setTheme(i);
@@ -1374,7 +1448,7 @@ fn pick(a: *App, i: usize) void {
             a.closeOver();
             a.setNewNotes(@fromBackingInt(@intCast(i)));
         },
-        .question => a.answer(@fromBackingInt(@intCast(@min(i, 2)))),
+        .question => |q| a.answer(q.at(i)),
         .browse => |*b| {
             const got = b.choose(i) catch return a.noMemory();
             const path = a.gpa.dupe(u8, switch (got) {
@@ -1428,7 +1502,7 @@ fn submit(a: *App) void {
 
 // ── The menu ──
 
-const MenuItem = enum { find, open_files, open_folder, @"export", tag, read, focus, numbers, vim, new_notes, help };
+const MenuItem = enum { find, open_files, open_folder, @"export", trash, tag, read, focus, numbers, vim, new_notes, help };
 const menu_order = std.enums.values(MenuItem);
 
 fn menuItems(a: *const App, out: *[menu_order.len]Shell.Over.Menu.Item) []const Shell.Over.Menu.Item {
@@ -1437,6 +1511,7 @@ fn menuItems(a: *const App, out: *[menu_order.len]Shell.Over.Menu.Item) []const 
         .open_files => .{ .name = "Open files\u{2026}", .hint = "Ctrl O" },
         .open_folder => .{ .name = "Open folder\u{2026}" },
         .@"export" => .{ .name = "Export copy\u{2026}" },
+        .trash => .{ .name = "Move to Trash\u{2026}" },
         .tag => .{ .name = "Insert tag\u{2026}", .hint = "Alt #" },
         .read => .{ .name = if (a.tab.reading) "Edit" else "Read", .hint = "Alt R" },
         .focus => .{ .name = "Focus", .hint = "Alt Z" },
@@ -1452,12 +1527,16 @@ fn menuItems(a: *const App, out: *[menu_order.len]Shell.Over.Menu.Item) []const 
     return out;
 }
 
+/// The menu of a file in the list.
+const row_items = [_]Shell.Over.Menu.Item{ .{ .name = "Rename\u{2026}" }, .{ .name = "Move to Trash\u{2026}" } };
+
 fn menuDo(a: *App, item: MenuItem) void {
     switch (item) {
         .find => a.openFinder(.notes),
         .open_files => a.browse(.file),
         .open_folder => a.browse(.folder),
         .@"export" => a.askExport(),
+        .trash => files.askTrash(a, null),
         .tag => a.openFinder(.tag),
         .read => reading.toggle(a),
         .focus => a.toggleFocus(),
@@ -1483,7 +1562,7 @@ const help = [_][2][]const u8{
     .{ "Preview themes", ":colo" },
     .{ "Read \u{b7} focus", "Alt R  Alt Z" },
     .{ "New note \u{b7} save", ":new  :w" },
-    .{ "Rename \u{b7} export file", ":rename  :export" },
+    .{ "Rename \u{b7} export \u{b7} move to Trash", ":rename  :export  :trash" },
     .{ "Close this window", "Esc" },
 };
 
@@ -1559,6 +1638,7 @@ pub fn press(a: *App, x: f32, y: f32, how: How) Press {
         .tab => |id| _ = a.bring(id),
         .tab_close => |id| a.closeTab(id),
         .row => |r| files.clickRow(a, r.version, r.index),
+        .undo => files.untrash(a),
         .text => if (a.tab.reading) reading.press(a, x, y, how) else a.pressText(x, y, how),
     }
     return .none;
@@ -1599,6 +1679,18 @@ pub fn pressMiddle(a: *App, x: f32, y: f32) void {
     a.serial = null;
     switch (a.target(x, y)) {
         .tab, .tab_close => |id| a.closeTab(id),
+        else => {},
+    }
+}
+
+/// The right button: the menu of a file in the list. With a menu up it closes that.
+pub fn pressRight(a: *App, x: f32, y: f32) void {
+    if (a.quit) return;
+    a.serial = null;
+    a.hideTip();
+    if (a.over == .menu or a.over == .row) return a.dismiss();
+    switch (a.target(x, y)) {
+        .row => |r| files.menuRow(a, r.version, r.index, x, y),
         else => {},
     }
 }
@@ -1695,9 +1787,13 @@ pub fn pointTo(a: *App, x: f32, y: f32) void {
             picked.* = i;
             a.changed = true;
         },
+        .row => |*r| if (r.picked != i) {
+            r.picked = i;
+            a.changed = true;
+        },
         .themes, .fonts, .new_notes => a.preview(i),
-        .question => |*q| if (@backingInt(q.picked) != i) {
-            q.picked = @fromBackingInt(@intCast(@min(i, 2)));
+        .question => |*q| if (q.line(q.picked) != i) {
+            q.picked = q.at(i);
             a.changed = true;
         },
         .browse => |*b| a.pointRow(&b.rows, i),
@@ -1753,6 +1849,7 @@ fn tipText(a: *const App) []const u8 {
         // Shown only where the name is cut.
         .row => |r| if (a.tree) |*tree| if (r.version == tree.version and r.index < tree.rows.items.len) tree.rows.items[r.index].item().name else "" else "",
         .tab_close => "Close",
+        .undo => "Ctrl Z",
         else => "",
     };
 }
@@ -1812,7 +1909,7 @@ fn wholePixels(a: *App, dy: f32) f32 {
 pub fn tick(a: *App, now: u64) ?u64 {
     if (a.quit) return null;
     var next: ?u64 = null;
-    for ([_]?u64{ a.scrollOn(now), a.keepCopies(now), files.lookDue(a, now), files.sessionDue(a, now), a.tipDue(now), a.countWords(now), a.findOn(now), a.foundDue(now) }) |t| if (t) |at| {
+    for ([_]?u64{ a.scrollOn(now), a.keepCopies(now), files.lookDue(a, now), files.sessionDue(a, now), a.tipDue(now), a.countWords(now), a.findOn(now), a.foundDue(now), files.goneDue(a, now) }) |t| if (t) |at| {
         next = @min(next orelse at, at);
     };
     return next;
