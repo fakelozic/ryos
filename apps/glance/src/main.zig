@@ -635,7 +635,7 @@ pub const App = struct {
         const h: f32 = @floatFromInt(size[1]);
         const what = if (app.files.paths.items.len == 0) "No pictures here" else switch (app.failed orelse error.Broken) {
             error.Unreadable => "This file can't be read",
-            error.Unsupported => "Not a picture glance knows",
+            error.Unsupported => "This kind of picture can't be shown",
             error.Broken => "This picture is damaged",
             error.TooBig => "This picture is too big",
             error.NoDecoder => "The library for this picture is missing",

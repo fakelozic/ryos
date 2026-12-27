@@ -144,6 +144,8 @@ fn play(options: config.Options, paths: *const config.Paths, store: state_mod.St
         log.warnf("state.reset", "{f}", .{&why.Why.last});
         break :blk state_mod.State{};
     };
+    // Where sounds are put has to be there before anybody can put one in it.
+    sys.makePath(paths.music.slice(), 0o755) catch |e| log.warnf("app.no_music_folder", "{s}: {s}", .{ paths.music.slice(), sys.describe(e) });
     // A file named on the command line is checked before any window appears. Otherwise the window
     // starts first, because it is the slow part and a bad file only changes what it says.
     var first: ?First = null;

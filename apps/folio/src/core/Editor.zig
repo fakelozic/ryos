@@ -1074,6 +1074,7 @@ fn operate(e: *Editor, c: vim.Command, op: vim.Op, target: vim.Target) !void {
     switch (op) {
         .yank => {
             try e.keep(span, .yank, c.register);
+            if (c.register != '_') e.sayCopied();
             // To the start of what was taken; whole lines keep the column.
             switch (target) {
                 .lines => {},
@@ -1239,6 +1240,14 @@ fn keep(e: *Editor, span: Span, how: enum { yank, delete }, name: u8) !void {
     reg.* = .{ .text = text, .lines = span.lines };
     s.last = if (how == .yank) .yanked else .deleted;
     if (name == '+' or name == '*') e.effect = .{ .copy = reg.text.items };
+}
+
+/// Nothing in the text changes when it is copied, so the footer says that it worked.
+fn sayCopied(e: *Editor) void {
+    const reg = &e.shared.yanked;
+    if (!reg.lines) return e.say(.info, "Copied", .{});
+    const n = std.mem.countScalar(u8, reg.text.items, '\n');
+    e.say(.info, "Copied {d} line{s}", .{ n, if (n == 1) "" else "s" });
 }
 
 /// Turns CR LF into LF in place. Returns the new length.

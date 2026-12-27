@@ -444,6 +444,10 @@ const Main = struct {
                 const n = m.tabs.items.len;
                 return m.show((m.front + if (k.mods.shift) n - 1 else 1) % n);
             }
+            // With one tab there is nowhere to go, and the program gets the key as before.
+            if (k.mods.alt and !k.mods.ctrl and !k.mods.shift and m.tabs.items.len > 1) {
+                if (tabOf(k, m.tabs.items.len)) |n| return m.show(n);
+            }
             if (k.mods.shift and !k.mods.ctrl and !k.mods.alt) switch (k.key) {
                 .insert => return m.paste(),
                 .page_up => return m.scroll(-@as(isize, m.grid.rows) + 1),
@@ -1334,6 +1338,29 @@ test {
     _ = @import("find.zig");
     _ = fonts_mod;
     _ = look_mod;
+}
+
+/// The tab that Alt and a number go to, as in browsers: 1 to 8, and 9 is the last one. Null: there is no such tab.
+fn tabOf(k: *const input.KeyEvent, many: usize) ?usize {
+    const keys = [_]input.Key{ .digit_1, .digit_2, .digit_3, .digit_4, .digit_5, .digit_6, .digit_7, .digit_8 };
+    if (k.isKey(.digit_9)) return many - 1;
+    for (keys, 0..) |one, i| if (k.isKey(one)) return if (i < many) i else null;
+    return null;
+}
+
+test "Alt and a number go to that tab, 9 to the last one, and nowhere where there is none" {
+    const press = struct {
+        fn press(key: input.Key) input.KeyEvent {
+            var k: input.KeyEvent = std.mem.zeroes(input.KeyEvent);
+            k.key = key;
+            return k;
+        }
+    }.press;
+    try std.testing.expectEqual(0, tabOf(&press(.digit_1), 3));
+    try std.testing.expectEqual(2, tabOf(&press(.digit_3), 3));
+    try std.testing.expectEqual(null, tabOf(&press(.digit_4), 3));
+    try std.testing.expectEqual(2, tabOf(&press(.digit_9), 3));
+    try std.testing.expectEqual(null, tabOf(&press(.q), 3));
 }
 
 test mix {

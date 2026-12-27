@@ -741,8 +741,8 @@ test "the places: what there is, in its order, each folder once" {
         if (i > 0) try names.appendSlice(a, if (all[i - 1].group == p.group) ", " else " | ");
         try names.appendSlice(a, p.name);
     }
-    // Music is home itself here, and so is left out; the documents are nowhere.
-    try expectEqualStrings("Home, Recent, Starred | Desktop, Bilder, Videos | Developer, Trash | Local Disk", names.items);
+    // Music is home itself here, and so is left out; the documents are nowhere. Projects is a folder like any other.
+    try expectEqualStrings("Home, Recent, Starred | Desktop, Bilder, Videos | Trash | Local Disk", names.items);
     try expectEqual(0, places.find(all, r.home));
     try expectEqual(null, places.find(all, try r.at("disk")));
     try expectEqual(4, places.find(all, try r.at("Desktop/../Bilder")));

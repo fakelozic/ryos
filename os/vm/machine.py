@@ -5,7 +5,8 @@ In its window it has this computer's sound, and all keys go to it while the mous
   machine.py install [SCRIPT] an empty disk, Arch's own installation system (out/arch.iso), os/install.sh
                               SCRIPT: what is done in it instead of vm/install.sh
                               WITH="PC=real NVIDIA=yes" puts on it what a real PC gets
-                              ONTO=/dev/disk/by-id/... a drive of this computer instead: EVERYTHING ON IT IS LOST
+                              ONTO=/dev/disk/by-id/... a drive of this computer instead: EVERYTHING ON IT IS LOST,
+                              except with vm/update.sh as the SCRIPT: that only updates the RyOS that is there
   machine.py start [gl]       start what was installed; gl: with the graphics card
   machine.py window           the same in a window, with the graphics card, to use it by hand
   machine.py stick FILE [gl]  start a stick (FILE is what os/live/write.sh wrote on) in a computer without a disk; "do" works
@@ -25,7 +26,7 @@ disk, cache, vars_, control, serial, key = (f"{out}/{n}" for n in ("ryos.qcow2",
 onto = os.environ.get("ONTO")
 if onto:
     disk = onto
-drive = f"file={disk},discard=unmap," + ("format=raw,cache=none" if onto else "cache=unsafe")
+drive = f"file={disk},discard=unmap," + ("format=raw,cache=none" if onto and not onto.endswith(".qcow2") else "cache=unsafe")
 wide, high = 1920, 1080
 # One of its own for each machine: two at once, and none is taken for the other.
 port = str(2222 + zlib.crc32(os.path.realpath(out).encode()) % 700)

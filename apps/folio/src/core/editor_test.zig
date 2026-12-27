@@ -41,6 +41,18 @@ const Fixture = struct {
     }
 };
 
+test "copying says so in the footer, as nothing else shows it" {
+    var f: Fixture = try .init("one two\nthree\nfour\n");
+    defer f.deinit();
+    const e = &f.ed;
+    _ = try e.input(.{ .text = "vey" });
+    try testing.expectEqualStrings("Copied", e.message.text());
+    _ = try e.input(.{ .text = "yy" });
+    try testing.expectEqualStrings("Copied 1 line", e.message.text());
+    _ = try e.input(.{ .text = "Vjy" });
+    try testing.expectEqualStrings("Copied 2 lines", e.message.text());
+}
+
 test "effects: save, save and quit, quit, and none" {
     var f: Fixture = try .init("a\n");
     defer f.deinit();

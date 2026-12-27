@@ -13,7 +13,7 @@ RyOS's terminal, version 0.1. It is young: what it can't do yet is in the [to-do
   out of the letters of the tab before it.
 - Where the desktop can blur, what is behind shines through a little. Elsewhere it is solid.
 - Tabs: `+` or Ctrl+Shift+T opens one in the folder of the tab in front, × or a middle click or
-  Ctrl+Shift+W closes it, Ctrl+Tab goes to the next. A tab says which folder its shell is in, or which
+  Ctrl+Shift+W closes it, Ctrl+Tab goes to the next, Alt+1 to Alt+8 to that one and Alt+9 to the last. A tab says which folder its shell is in, or which
   program runs in it, and is always equally wide.
 - Selecting with the mouse: a drag, two clicks for a word, three for a line. Past the upper or lower
   edge it goes on by itself.

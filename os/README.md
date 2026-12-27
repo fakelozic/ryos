@@ -41,6 +41,17 @@ The machine sees that drive and nothing else of the computer. It can't see the g
 A file as large as the drive is good for trying it first (`truncate -s 240G FILE`), with `WITH="PC=real NVIDIA=yes"` and without
 `drive.sh` also for `back.sh`. In the end: Secure Boot off, and the drive picked in the PC's start menu.
 
+An update without starting that PC: `vm/update.sh` puts our packages, and nothing else, on a drive that has RyOS already.
+
+```sh
+ONTO=/dev/disk/by-id/ata-... os/vm/machine.py install os/vm/update.sh
+```
+
+It does what pacman does on the PC itself, so there is a way back afterwards. The files of its people are there only for
+reading, and in the end it checks that nothing was written among them. Try it on a stand-in first, which reads the drive and
+writes into a file: `qemu-img create -f qcow2 -F raw -b /dev/disk/by-id/ata-... FILE.qcow2`, then `ONTO=FILE.qcow2`, also with
+`start` to see the result run.
+
 Whatever is given away is built for any PC and started once on a processor that isn't this one's
 (`qemu-system-x86_64 -cpu EPYC-Rome -accel tcg`): a program built for the computer it was made on ends elsewhere at once.
 

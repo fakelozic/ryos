@@ -28,7 +28,7 @@ pub const Place = struct {
 };
 
 /// The places that can be hidden.
-pub const Own = enum { recent, starred, desktop, documents, downloads, pictures, music, videos, developer };
+pub const Own = enum { recent, starred, desktop, documents, downloads, pictures, music, videos };
 pub const Hidden = std.EnumSet(Own);
 
 pub const Id = struct { dev: u64, ino: u64 };
@@ -89,14 +89,6 @@ pub fn all(a: std.mem.Allocator, home: []const u8, config: []const u8, mounts: [
         }
         if (!hidden.contains(k[4])) try add(a, &out, std.mem.trimEnd(u8, path, "/"), k[2], .folders, k[3], k[4]);
     }
-    if (!hidden.contains(.developer)) for ([_][]const u8{ "Developer", "developer", "Projects", "projects" }) |name| {
-        const n = out.items.len;
-        try add(a, &out, try a.print("{s}/{s}", .{ home, name }), .code, .work, &.{ "folder-development", "folder-code", "folder" }, .developer);
-        if (out.items.len > n) {
-            out.items[n].name = "Developer";
-            break;
-        }
-    };
     // One that has a place already needs no second one.
     var pinned: std.ArrayList(Place) = .empty;
     for (pins) |p| {
