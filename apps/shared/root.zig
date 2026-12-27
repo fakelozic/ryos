@@ -8,9 +8,12 @@ pub const trash = @import("trash.zig");
 
 /// System Monitor's light: how much of something there was, as a glow that breaks into grain.
 pub const light = @import("light.zig");
+/// Calls to the desktop's services and the system's, for a thread that may wait.
+pub const bus = @import("bus.zig");
 
 test {
     _ = fs;
     _ = trash;
     _ = light;
+    _ = bus;
 }

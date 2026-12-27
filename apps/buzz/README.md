@@ -53,6 +53,15 @@ ending such as `.iso` to find files that end so, or choose **Pictures**, **Docum
 Jobs for different disks run at the same time; those for one disk wait for each other, which is quicker. Click the dots at
 the bottom to see how fast they go, and to pause, stop or start one.
 
+## USB sticks, memory cards and other disks
+
+Drives appear at the bottom of the sidebar as soon as they are plugged in. Click one to open it; a locked one asks for its
+password first. Click the eject button in its row, or right-click it and choose **Eject**, before you take it out. Files
+writes what is still waiting, waits for a copy that is going there, and says when the drive can be taken out. If another
+program still uses the drive, Files names it.
+
+This needs `udisks2`, which most Linux systems have. Without it, Files lists only the drives that are already open.
+
 ## Rename many files
 
 Select several files and press **F2**. What you type becomes the name of each, with a number behind it where they would be

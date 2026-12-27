@@ -29,7 +29,7 @@ fn folder(r: *Room, name: []const u8) !void {
 }
 /// Finds the places again, after folders were made.
 fn findPlaces(r: *Room) !void {
-    r.b.app.places = try places.all(r.b.arena.allocator(), r.home, r.home, &.{}, &.{}, .empty);
+    r.b.app.places = try places.all(r.b.arena.allocator(), r.home, r.home, &.{}, &.{}, &.{}, .empty);
     r.b.app.reload();
 }
 fn at(r: *Room, name: []const u8) !void {
@@ -736,7 +736,7 @@ test "the places: what there is, in its order, each folder once" {
     try r.file("user-dirs.dirs", "# x\nXDG_PICTURES_DIR=\"$HOME/Bilder/\"\nXDG_MUSIC_DIR=\"$HOME\"\nXDG_DOCUMENTS_DIR=\"/nowhere/at all\"\n");
     var names: std.ArrayList(u8) = .empty;
     const mounts = [_][:0]const u8{ "/", "/proc", "/boot", try r.at("disk") };
-    const all = try places.all(a, r.home, r.home, &mounts, &.{}, .empty);
+    const all = try places.all(a, r.home, r.home, &mounts, &.{}, &.{}, .empty);
     for (all, 0..) |p, i| {
         if (i > 0) try names.appendSlice(a, if (all[i - 1].group == p.group) ", " else " | ");
         try names.appendSlice(a, p.name);
@@ -749,7 +749,7 @@ test "the places: what there is, in its order, each folder once" {
     try expectEqual(all.len - 1, places.find(all, "/"));
     // Pinned folders under a line of their own: not those that have a place, none twice, and none that is gone.
     const pins = [_]@import("pinned.zig").Pin{ .{ .path = try r.at("docs"), .name = "Papers" }, .{ .path = try r.at("Desktop"), .name = "Desktop" }, .{ .path = try r.at("docs/../docs"), .name = "docs" }, .{ .path = "/nowhere/at all", .name = "gone" }, .{ .path = try r.at("disk"), .name = "disk" } };
-    const with = try places.all(a, r.home, r.home, &.{}, &pins, .empty);
+    const with = try places.all(a, r.home, r.home, &.{}, &.{}, &pins, .empty);
     try expectEqual(all.len + 2, with.len);
     try expectEqualStrings("Papers", with[3].name);
     try expectEqualStrings("disk", with[4].name);
@@ -779,7 +779,7 @@ test "a folder is pinned from its line, from inside it, and unpinned at the side
     b.app.fileMenu(&.{}, .{ 300, 300 });
     try expect(has(b, "Unpin"));
     b.app.closeMenu();
-    const all = try places.all(r.arena.allocator(), r.home, r.home, &.{}, &.{.{ .path = try r.at("docs"), .name = "docs" }}, .empty);
+    const all = try places.all(r.arena.allocator(), r.home, r.home, &.{}, &.{}, &.{.{ .path = try r.at("docs"), .name = "docs" }}, .empty);
     b.app.go(r.home, .new);
     b.app.places = all;
     b.app.here.place = places.find(all, b.app.here.listing.path);

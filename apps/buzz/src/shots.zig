@@ -18,7 +18,7 @@ const draw = zui.draw;
 const sys = zui.os.sys;
 const linux = std.os.linux;
 
-const State = enum { home, downloads, grid, menu, columns, folder, notes, picked, rename, rename_grid, hover, question, note, progress, search, nothing, path, bare, sorting, more, places, deep, trash, recent, disk, empty, failed, peek, peek_text, box, many, preview, preview_grid, small_icons, large_icons, small_rows, large_rows, large_columns, narrow_preview, wide_preview, wide_columns, drag_list, drag_grid, drag_place, drag_pin, lift, drag_copy, drag_path, drag_beside, drag_none, drag_in, drag_in_grid, tabs, split, split_grid, split_drag, split_many, find_below, find_kinds, new_names, new_replace, new_bad, tip_copy, tip_folder, tip_back, tip_size, symbols, open_with, open, open_many, open_folder, open_folders, save };
+const State = enum { home, downloads, grid, menu, columns, folder, notes, picked, rename, rename_grid, hover, question, note, progress, search, nothing, path, bare, sorting, more, places, deep, trash, recent, disk, empty, failed, peek, peek_text, box, many, preview, preview_grid, small_icons, large_icons, small_rows, large_rows, large_columns, narrow_preview, wide_preview, wide_columns, drag_list, drag_grid, drag_place, drag_pin, lift, drag_copy, drag_path, drag_beside, drag_none, drag_in, drag_in_grid, tabs, split, split_grid, split_drag, split_many, find_below, find_kinds, new_names, new_replace, new_bad, drives, drive_menu, drive_unlock, drive_ejects, tip_copy, tip_folder, tip_back, tip_size, symbols, open_with, open, open_many, open_folder, open_folders, save };
 
 /// The Details window: what it shows, at which tab, and what is open in it.
 const About = enum { photo, photo_metadata, folder, link, broken, broken_permissions, video, script, script_permissions, script_menu, folder_permissions, folder_changed, system, system_permissions, system_linux, many, many_permissions, link_permissions, script_linux, script_sum, hover };
@@ -408,7 +408,7 @@ fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !
         },
         .drag_pin, .lift => {
             for ([_][]const u8{ "Fonts", "Wallpapers" }) |n| app.extras.pin(try a.print("{s}/{s}", .{ downloads, n }), true);
-            app.places = try @import("places.zig").all(b.arena.allocator(), home, home, &.{}, app.extras.pinned(b.arena.allocator()), .empty);
+            app.places = try @import("places.zig").all(b.arena.allocator(), home, home, &.{}, &.{}, app.extras.pinned(b.arena.allocator()), .empty);
             app.go(downloads, .new);
             const l = app.layout();
             const to: [2]f32 = .{ 90, app.pinEdge(&l, if (state == .lift) 0 else 1).y + 1 };
@@ -513,6 +513,37 @@ fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !
             }
             b.worker.held.items[0].progress.done.raw = 12_400_000_000;
             b.worker.held.items[1].progress.done.raw = 700_000_000;
+        },
+        .drives, .drive_menu, .drive_unlock, .drive_ejects => {
+            const Drive = @import("drives.zig").Drive;
+            const list_ = try a.dupe(Drive, &.{
+                .{ .block = "/a", .name = "Backup", .kind = .usb, .path = "/run/media/anna/Backup", .leaves = true },
+                .{ .block = "/b", .name = "64 GB drive", .kind = .usb, .leaves = true, .locked = true },
+                .{ .block = "/c", .name = "32 GB card", .kind = .card, .leaves = true },
+                .{ .block = "/d", .name = "Summer 2019", .kind = .disc, .leaves = true, .path = "/run/media/anna/Summer 2019" },
+            });
+            app.places = try @import("places.zig").all(a, home, home, &.{}, list_, &.{}, .empty);
+            app.go(downloads, .new);
+            const l = app.layout();
+            var groups: [@import("places.zig").most]@import("layout.zig").Group = undefined;
+            const row = l.placeAt(app.groups(&groups), app.places.len - 5);
+            switch (state) {
+                .drives => b.move(row.right() - 18, row.y + row.h / 2),
+                .drive_menu => _ = b.click(0x111, row.x + 60, row.y + row.h / 2),
+                .drive_unlock => {
+                    _ = b.click(0x110, row.x + 60, row.bottom() + row.h / 2);
+                    b.write("quiet river");
+                },
+                else => {
+                    const h = try a.create(@import("jobs.zig").Worker.Held);
+                    h.* = .{ .id = 1, .arena = .init(a), .job = .{ .eject = .{ .env = null, .block = "/a", .name = "Backup", .path = "/run/media/anna/Backup" } }, .paths = &.{"/run/media/anna/Backup"}, .disks = &.{}, .since = 1 };
+                    h.progress.done.raw = 1_460_000_000;
+                    h.progress.total.raw = 1_800_000_000;
+                    try b.worker.held.append(b.gpa, h);
+                    app.transfers.open = true;
+                    app.transfers.look(app.worker, app.now);
+                },
+            }
         },
         .search => b.write("in"),
         .nothing => b.write("winter"),

@@ -5,7 +5,7 @@
 
 const std = @import("std");
 const zui = @import("zui");
-const Bus = @import("bus.zig").Bus;
+const Bus = @import("shared").bus.Bus;
 const keeper = @import("keeper.zig");
 const past = @import("past.zig");
 const recorder = @import("recorder.zig");

@@ -27,6 +27,7 @@ const places_mod = @import("places.zig");
 const Counts = @import("counts.zig").Counts;
 const Kept = @import("kept.zig").Kept;
 const Starred = @import("starred.zig").Starred;
+const Drives = @import("drives.zig").Watcher;
 const Pinned = @import("pinned.zig").Pinned;
 const thumbs_mod = @import("thumbs.zig");
 const Thumbs = thumbs_mod.Thumbs;
@@ -132,6 +133,9 @@ pub const Main = struct {
     finds: ?usize = null,
     /// The disks that are mounted: which slot says they changed, and the places they give.
     mounts: ?usize = null,
+    /// The drives, and what tells of them.
+    drives: ?*Drives = null,
+    plugged: ?usize = null,
     places: std.heap.ArenaAllocator,
     /// The window edge under the pointer (`xdg_toplevel.ResizeEdge`), or 0.
     edge: u32 = 0,
@@ -837,10 +841,10 @@ pub const Main = struct {
     fn findPlaces(m: *Main) void {
         var arena: std.heap.ArenaAllocator = .init(m.gpa);
         const a = arena.allocator();
-        const all = places_mod.all(a, m.app.home, m.config[0], trash_mod.mounts(a) catch &.{}, m.app.extras.pinned(a), m.app.hidden_places) catch return arena.deinit();
-        const known = places_mod.all(a, m.app.home, m.config[0], &.{}, &.{}, .empty) catch return arena.deinit();
+        const all = places_mod.all(a, m.app.home, m.config[0], trash_mod.mounts(a) catch &.{}, if (m.drives) |d| d.now(a) catch &.{} else &.{}, m.app.extras.pinned(a), m.app.hidden_places) catch return arena.deinit();
+        const known = places_mod.all(a, m.app.home, m.config[0], &.{}, &.{}, &.{}, .empty) catch return arena.deinit();
         m.app.closeMenu(); // it may list them
-        m.app.places = all;
+        m.app.placesNow(all);
         m.app.known = known;
         m.places.deinit();
         m.places = arena;
@@ -878,6 +882,10 @@ pub const Main = struct {
             m.app.dirty = true;
         };
         if (m.mounts) |i| if (loop.ready(i) != 0) {
+            m.other_disks = true;
+        };
+        if (m.plugged) |i| if (loop.ready(i) != 0) {
+            sys.drain(m.drives.?.fd);
             m.other_disks = true;
         };
         // Another app may have pinned something meanwhile.
@@ -1154,7 +1162,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
             .fonts = &fonts,
             .renderer = &renderer,
             .thumbs = &thumbs,
-            .places = try places_mod.all(a, home, config[0], &.{}, &.{}, .empty),
+            .places = try places_mod.all(a, home, config[0], &.{}, &.{}, &.{}, .empty),
             .zoom = if (zoom) |z| zoom_mod.parse(z) orelse 1 else 1,
         }, paths.items);
     }
@@ -1265,6 +1273,13 @@ pub fn main(init: std.process.Init.Minimal) !void {
     m.arrivals = .{ try loop.add(thumbs.fd, linux.POLL.IN), try loop.add(counts.fd, linux.POLL.IN) };
     // The kernel says so there when a disk is mounted or taken away.
     if (sys.open("/proc/self/mountinfo", .{ .CLOEXEC = true }, 0)) |fd| m.mounts = try loop.add(fd, linux.POLL.PRI) else |_| {}
+    // A window that stands in a drive's folder would keep that drive from being ejected.
+    if (a.dupeSentinel(u8, home, 0)) |z| _ = linux.chdir(z) else |_| {}
+    var drives: Drives = try .init(gpa, env);
+    defer drives.deinit();
+    drives.begin();
+    m.drives = &drives;
+    m.plugged = try loop.add(drives.fd, linux.POLL.IN);
     try loop.run(&m);
     m.keepTabs();
 }
@@ -1300,6 +1315,8 @@ test {
     _ = @import("renames.zig");
     _ = @import("renames_tests.zig");
     _ = @import("places_tests.zig");
+    _ = @import("unlock.zig");
+    _ = @import("drives_tests.zig");
     _ = @import("modes.zig");
     _ = @import("about_tests.zig");
     _ = @import("layout.zig");

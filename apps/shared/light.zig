@@ -36,7 +36,6 @@ pub const Tint = union(enum) {
     }
 };
 
-
 /// The most steps across.
 pub const most = 128;
 /// Room under the big picture for the words and above it, logical pixels.

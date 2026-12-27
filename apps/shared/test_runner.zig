@@ -49,7 +49,7 @@ fn child(init: std.process.Init.Minimal, s: *Shared, me: usize) linux.pid_t {
     if (linux.errno(rc) != .SUCCESS) @panic("can't fork");
     if (rc != 0) return @intCast(rc);
     // Nothing of it stays behind when the others are stopped.
-    _ = linux.prctl(@intFromEnum(linux.PR.SET_PDEATHSIG), @intFromEnum(linux.SIG.KILL), 0, 0, 0);
+    _ = linux.prctl(@backingInt(linux.PR.SET_PDEATHSIG), @backingInt(linux.SIG.KILL), 0, 0, 0);
     const tests = builtin.test_functions;
     while (true) {
         const i = s.next.fetchAdd(1, .monotonic);

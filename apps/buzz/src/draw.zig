@@ -123,7 +123,7 @@ pub const Button = struct {
     /// How it is drawn: in the bar, in the path, a place, a folder beside this one, a heading, in
     /// the bottom bar, a word there, a picture in the preview, one of the window's own, a tab and
     /// what closes it, or how far the work is.
-    how: enum { tool, crumb, place, beside, heading, small, word, accept, picture, slider, window, tab, close, jobs },
+    how: enum { tool, crumb, place, eject, beside, heading, small, word, accept, picture, slider, window, tab, close, jobs },
     symbol: ?Symbol = null,
     size: f32 = 16,
     words: []const u8 = "",
@@ -133,6 +133,8 @@ pub const Button = struct {
     on: bool = false,
     /// Only what is in here shows.
     in: ?Rect = null,
+    /// So much of its row belongs to another button after it.
+    tail: f32 = 0,
 };
 
 pub const Buttons = struct {
@@ -166,7 +168,7 @@ pub fn buttons(app: *const App, l: *const Layout, out: *Buttons) void {
 pub fn hit(app: *const App, p: [2]f32) ?Button {
     const l = app.layout();
     var b: Buttons = .{};
-    if (app.many != null) manyButtons(app, &b) else if (app.peek) b.add(closeButton(app)) else if (inCard(app, p)) jobButtons(app, &b) else buttons(app, &l, &b);
+    if (app.unlock != null) unlockButtons(app, &b) else if (app.many != null) manyButtons(app, &b) else if (app.peek) b.add(closeButton(app)) else if (inCard(app, p)) jobButtons(app, &b) else buttons(app, &l, &b);
     for (b.all()) |x| if (x.r.contains(p[0], p[1]) and (if (x.in) |in| in.contains(p[0], p[1]) else true)) return x;
     return null;
 }
@@ -176,7 +178,7 @@ pub fn hit(app: *const App, p: [2]f32) ?Button {
 pub fn tipOf(app: *const App, b: *const Button) ?app_mod.Said {
     if (app.covered()) return null;
     switch (b.how) {
-        .tool, .slider => {},
+        .tool, .slider, .eject => {},
         .small => if (b.words.len > 0) return null,
         // The house stands for its folder's name.
         .crumb => if (b.symbol == null) return null else if (b.act == .go) return .{ .words = b.words },
@@ -189,7 +191,7 @@ pub fn tipOf(app: *const App, b: *const Button) ?app_mod.Said {
 pub fn find(app: *const App, act: Act) ?Rect {
     const l = app.layout();
     var b: Buttons = .{};
-    if (app.many != null) manyButtons(app, &b) else if (app.peek) b.add(closeButton(app)) else {
+    if (app.unlock != null) unlockButtons(app, &b) else if (app.many != null) manyButtons(app, &b) else if (app.peek) b.add(closeButton(app)) else {
         jobButtons(app, &b);
         buttons(app, &l, &b);
     }
@@ -217,8 +219,9 @@ fn taker(app: *const App) ?drag_mod.Over.At {
 }
 
 fn paintButton(p: Pen, b: Button, lit_: bool, open: bool, into: bool) void {
-    // A tab and its cross light up together.
-    const lit = lit_ or b.how == .tab and p.app.menu == null and p.app.hot != null and std.meta.eql(p.app.hot.?, tabClose(b.r));
+    // A tab and its cross light up together, and so do a drive and what ejects it.
+    const with: ?Rect = if (b.how == .tab) tabClose(b.r) else if (b.how == .place and b.tail > 0) ejectAt(b.r) else null;
+    const lit = lit_ or with != null and p.app.menu == null and p.app.hot != null and std.meta.eql(p.app.hot.?, with.?);
     const c = p.c;
     const over: ?Color = if (open) c.button else if (lit) c.hover else null;
     const mid = b.r.y + b.r.h / 2;
@@ -239,11 +242,17 @@ fn paintButton(p: Pen, b: Button, lit_: bool, open: bool, into: bool) void {
             if (!b.on) p.symbol(.forward, .{ .x = b.r.right() + 1, .y = b.r.y, .w = 12, .h = b.r.h }, 12, c.faint.withAlpha(0.75));
         },
         .place => {
-            if (into) p.target(rowPlate(b.r), 5) else if (if (b.on) c.picked else over) |fill| p.plate(rowPlate(b.r), 5, fill);
-            if (b.on) p.mark(rowPlate(b.r));
-            p.symbol(b.symbol.?, .{ .x = b.r.x + p.l.place_pad, .y = b.r.y, .w = b.size, .h = b.r.h }, b.size, if (b.on or into) c.hot else c.secondary);
+            var row = b.r;
+            row.w += b.tail;
+            if (into) p.target(rowPlate(row), 5) else if (if (b.on) c.picked else over) |fill| p.plate(rowPlate(row), 5, fill);
+            if (b.on) p.mark(rowPlate(row));
+            p.symbol(b.symbol.?, .{ .x = b.r.x + p.l.place_pad, .y = b.r.y, .w = b.size, .h = b.r.h }, b.size, (if (b.on or into) c.hot else c.secondary).withAlpha(@max(dim, 0.5)));
             const x = b.r.x + p.l.place_pad + b.size + p.l.place_gap;
-            _ = p.write(.{ .face = if (b.on) strong else nav, .size = navSize(p.l) }, x, mid, if (b.on or lit) c.ink else c.label, b.words, b.r.right() - p.l.place_pad - x);
+            _ = p.write(.{ .face = if (b.on) strong else nav, .size = navSize(p.l) }, x, mid, (if (b.on or lit) c.ink else c.label).withAlpha(@max(dim, 0.5)), b.words, b.r.right() - (if (b.tail > 0) 2 else p.l.place_pad) - x);
+        },
+        .eject => {
+            if (lit) p.plate(.{ .x = b.r.x, .y = mid - 11, .w = 22, .h = 22 }, 4, c.button);
+            p.symbol(b.symbol.?, .{ .x = b.r.x, .y = b.r.y, .w = 22, .h = b.r.h }, b.size, if (lit) c.ink else c.secondary);
         },
         .beside => {
             const full = p.l.wide == .full;
@@ -651,13 +660,31 @@ fn pinning(p: Pen) void {
     _ = p.write(style, r.x + 32, r.y + r.h / 2, p.c.ink, place.name, null);
 }
 
+/// The button at the end of a drive's row.
+fn ejectAt(row: Rect) Rect {
+    return .{ .x = row.right(), .y = row.y, .w = 22, .h = row.h };
+}
+
 fn sideButtons(app: *const App, l: *const Layout, out: *Buttons) void {
     switch (l.panes) {
         .none => {},
         .places => {
             var buf: [@import("places.zig").most]layout_mod.Group = undefined;
             const groups = app.groups(&buf);
-            for (app.places, 0..) |place, i| out.add(.{ .r = l.placeAt(groups, i).offset(0, -app.here.side_top), .act = .{ .go = place.path }, .how = .place, .symbol = place.symbol, .size = if (l.over(.w345)) 16 else 14, .words = place.name, .on = app.here.place == i, .in = l.side });
+            for (app.places, 0..) |*place, i| {
+                const row = l.placeAt(groups, i).offset(0, -app.here.side_top);
+                var b: Button = .{ .r = row, .act = .{ .go = place.path }, .how = .place, .symbol = place.symbol, .size = if (l.over(.w345)) 16 else 14, .words = place.name, .on = app.here.place == i, .in = l.side };
+                if (place.drive) |*d| {
+                    b.off = app.driving(d.block);
+                    if (!b.off and (d.path != null or d.locked)) {
+                        b.tail = 22 + @max(3, l.place_pad - 6);
+                        b.r.w -= b.tail;
+                        // A closed lock opens like the rest of its row.
+                        out.add(.{ .r = ejectAt(b.r), .act = if (d.path == null) b.act else .{ .eject = d.block }, .how = .eject, .symbol = if (d.path == null) .lock else .eject, .size = 14, .in = l.side });
+                    }
+                }
+                out.add(b);
+            }
         },
         .columns => {
             if (l.side.w == 0) return;
@@ -1462,6 +1489,56 @@ fn manyRow(p: Pen, row: *const renames.Row, r: Rect) void {
     if (bad) p.fill(.{ .x = start, .y = mid, .w = at - start, .h = 1 }, ink);
 }
 
+// ── The password of a drive ──
+
+const unlock_w = 360;
+const unlock_h = 154;
+
+fn unlockAt(app: *const App) Rect {
+    const w = @min(unlock_w, app.size[0] - 16);
+    return .{ .x = @round((app.size[0] - w) / 2), .y = @round((app.size[1] - unlock_h) / 2), .w = w, .h = unlock_h };
+}
+fn unlockButtons(app: *const App, out: *Buttons) void {
+    const u = app.unlock orelse return;
+    const r = unlockAt(app);
+    const said = if (u.state == .opening) "Unlocking" else "Unlock";
+    const w = @ceil(width(app, .{ .face = strong, .size = 12 }, said)) + 2 * accept_pad;
+    const go: Rect = .{ .x = r.right() - 10 - w, .y = r.bottom() - 36, .w = w, .h = 27 };
+    out.add(.{ .r = go, .act = .unlock_go, .how = .accept, .words = said, .off = u.len == 0 or u.state == .opening });
+    const no = @ceil(width(app, .{ .face = strong, .size = 12 }, "Cancel")) + 2 * word_pad;
+    out.add(.{ .r = .{ .x = go.x - 8 - no, .y = go.y, .w = no, .h = 27 }, .act = .unlock_close, .how = .word, .words = "Cancel" });
+}
+
+fn unlockCard(p: Pen) void {
+    const app = p.app;
+    const c = p.c;
+    const u = app.unlock orelse return;
+    const r = unlockAt(app);
+    p.fill(.{ .w = app.size[0], .h = app.size[1] }, Color.hex(0x050609).withAlpha(0.35));
+    p.canvas.shadow(r, 9, round, .{ .blur = 24, .dy = 8, .color = Color.black.withAlpha(0.2) });
+    p.canvas.box(r, .{ .radius = 9, .exponent = round, .fill = c.popup, .border = c.raised(1) });
+    const title: text.Style = .{ .face = strong, .size = 14 };
+    const x = r.x + many_pad;
+    const wide = r.w - 2 * many_pad;
+    const w = p.write(title, x, r.y + 24, c.ink, "Unlock ", null);
+    _ = p.write(title, x + w, r.y + 24, c.ink, u.name, wide - w);
+    const box: Rect = .{ .x = x, .y = r.y + 48, .w = wide, .h = 34 };
+    p.canvas.box(box, .{ .radius = 5, .exponent = round, .fill = c.canvas, .border = .{ .width = 1, .color = if (u.state == .opening) c.edge else c.hot } });
+    const mid = box.y + box.h / 2;
+    const n = u.letters();
+    if (n == 0) _ = p.write(.{ .size = 14 }, x + 12, mid, c.faint, "Password", null);
+    // Of a long one the end shows, where the next letter goes.
+    const pitch = 10;
+    const fits: usize = @trunc((box.w - 24) / pitch);
+    const seen = @min(n, fits);
+    for (0..seen) |i| p.plate(.{ .x = x + 11 + @as(f32, @floatFromInt(i)) * pitch, .y = mid - 3, .w = 6, .h = 6 }, 3, if (u.state == .opening) c.secondary else c.ink);
+    if (u.state != .opening) caret(p, x + 10 + @as(f32, @floatFromInt(seen)) * pitch, mid);
+    if (u.state == .wrong) _ = p.write(small, x, box.bottom() + 15, c.ink, "That password is wrong", wide);
+    var b: Buttons = .{};
+    unlockButtons(app, &b);
+    paintButtons(p, b.all());
+}
+
 // ── The bottom bar ──
 
 const word_pad = 7;
@@ -2055,4 +2132,5 @@ pub fn paint(app: *App, canvas: *draw.Canvas) void {
     menu(p);
     peek(p);
     manyCard(p);
+    unlockCard(p);
 }

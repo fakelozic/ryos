@@ -136,7 +136,7 @@ pub fn name(j: *const Now, buf: []u8) []const u8 {
 
 /// What there is to say about it now.
 pub fn state(t: *const Transfers, j: *const Now, buf: []u8) []const u8 {
-    if (j.since == null) return if (j.paused) "Paused" else if (j.for_disk) "Waits for the disk" else "Waits for its turn";
+    if (j.since == null) return if (j.kind == .eject) "Goes when the copying is done" else if (j.paused) "Paused" else if (j.for_disk) "Waits for the disk" else "Waits for its turn";
     if (j.paused) return "Paused";
     if (t.left(j)) |s| return leftWords(buf, s);
     return switch (j.kind) {
@@ -148,6 +148,15 @@ pub fn state(t: *const Transfers, j: *const Now, buf: []u8) []const u8 {
         .undo => "Undoing",
         .rename, .rename_many => "Renaming",
         .folder => "Making a folder",
+        .mount => "Opening",
+        .eject => if (j.done >= j.total) "Ejecting" else blk: {
+            var size: [32]u8 = undefined;
+            const much = list.size(&size, j.total - j.done);
+            const cut = std.mem.findScalar(u8, much, ' ') orelse much.len;
+            // Tenths only where they matter.
+            const point = std.mem.findScalar(u8, much[0..cut], '.') orelse cut;
+            break :blk std.fmt.bufPrint(buf, "Writing the last {s}{s}", .{ much[0..if (point >= 2) point else cut], much[cut..] }) catch "";
+        },
     };
 }
 
@@ -162,7 +171,7 @@ fn leftWords(buf: []u8, s: u64) []const u8 {
 
 /// "12.4 of 19.3 GB"; only the whole where it hasn't begun.
 pub fn amount(j: *const Now, buf: []u8) []const u8 {
-    if (j.total == 0) return "";
+    if (j.total == 0 or j.kind == .eject) return "";
     if (!j.bytes()) return std.fmt.bufPrint(buf, "{d} of {d}", .{ @min(j.done, j.total), j.total }) catch "";
     var a: [32]u8 = undefined;
     var b: [32]u8 = undefined;
@@ -195,6 +204,21 @@ test "the words for the time left and the amount" {
     j.done = 3;
     j.total = 12;
     try testing.expectEqualStrings("3 of 12", amount(&j, &buf));
+}
+
+test "what is said of a drive that is let go of" {
+    var buf: [64]u8 = undefined;
+    var t: Transfers = .{};
+    var j = made(1, 1_460_000_000, 1_800_000_000);
+    j.kind = .eject;
+    try testing.expectEqualStrings("Writing the last 340 MB", state(&t, &j, &buf));
+    try testing.expectEqualStrings("", amount(&j, &buf));
+    j.done = 300_000_000;
+    try testing.expectEqualStrings("Writing the last 1.5 GB", state(&t, &j, &buf));
+    j.done = j.total;
+    try testing.expectEqualStrings("Ejecting", state(&t, &j, &buf));
+    j.since = null;
+    try testing.expectEqualStrings("Goes when the copying is done", state(&t, &j, &buf));
 }
 
 test "how fast it goes: no spike at the start, a stop when it is paused, and few digits" {

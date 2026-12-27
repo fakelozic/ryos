@@ -138,6 +138,11 @@ pub const Act = union(enum) {
     /// Takes a place away from the side, and brings all of those back.
     hide_place: places_mod.Own,
     show_places,
+    /// Lets go of a drive, by what the disk service calls it.
+    eject: []const u8,
+    /// Unlocks one with the password typed, or doesn't.
+    unlock_go,
+    unlock_close,
 };
 
 pub const Line = struct { words: []const u8, act: Act, hint: []const u8 = "", symbol: ?Symbol = null, on: ?Symbol = null, picked: bool = false, gap: bool = false, more: bool = false };
@@ -226,11 +231,13 @@ pub const Choose = struct {
 
 /// Where pasted text goes: a field being edited (the `opened`th), the name to save under, or the
 /// search. Text that another app is slow to send goes only where it was asked for.
-pub const Spot = struct { what: enum { field, name, find, many }, opened: u32 = 0 };
+pub const Spot = struct { what: enum { field, name, find, many, password }, opened: u32 = 0 };
 
 const renames_mod = @import("renames.zig");
 const Renames = renames_mod.Renames;
 const Kept = struct { r: jobs.Result };
+const drives = @import("drives.zig");
+const Unlock = @import("unlock.zig").Unlock;
 
 /// What a closed tab showed.
 pub const Gone = struct {
@@ -315,6 +322,12 @@ pub const App = struct {
     peek: bool = false,
     /// The card with new names for many files is open.
     many: ?*Renames = null,
+    /// The card for a drive's password is open.
+    unlock: ?*Unlock = null,
+    /// The disk service has told of the drives once.
+    drives_told: bool = false,
+    /// The folder that was shown when a drive was last asked for.
+    waiting_at: []const u8 = "",
     /// How large its card is, as last drawn.
     card: [2]f32 = .{ 0, 0 },
     /// The beginning of the text file last looked at, and which one it was.
@@ -396,7 +409,9 @@ pub const App = struct {
         for (app.gone.items) |g| g.free(app.gpa);
         app.gone.deinit(app.gpa);
         app.field.deinit(app.gpa);
+        app.gpa.free(app.waiting_at);
         app.closeMany();
+        app.closeUnlock();
         if (app.choosing) |*c| c.name.deinit(app.gpa);
         for ([_]*std.ArrayList(Kept){ &app.undo, &app.redo }) |l| {
             for (l.items) |*k| k.r.deinit();
@@ -481,6 +496,7 @@ pub const App = struct {
 
     /// Opens `path` in a tab beside this one, and shows it when `show_it`.
     pub fn openTab(app: *App, path_in: []const u8, show_it: bool) void {
+        if (drives.isAddress(path_in)) return app.openDrive(path_in);
         if (!app.several()) return;
         if (app.tabs.items.len >= most_tabs) return app.say("There are {d} tabs already. Close one first", .{most_tabs}, false);
         const path = app.gpa.dupe(u8, path_in) catch return;
@@ -538,6 +554,7 @@ pub const App = struct {
         app.hush();
         app.peek = false;
         app.closeMany();
+        app.closeUnlock();
         app.sweep = null;
         app.grab = null;
         app.last_click.when = 0;
@@ -642,6 +659,7 @@ pub const App = struct {
 
     /// Shows the folder `path`.
     pub fn go(app: *App, path_in: []const u8, how: enum { new, history, same }) void {
+        if (drives.isAddress(path_in)) return app.openDrive(path_in);
         const path = app.gpa.dupe(u8, path_in) catch return;
         defer app.gpa.free(path);
         const was = app.gpa.dupe(u8, app.here.listing.path) catch return;
@@ -870,6 +888,24 @@ pub const App = struct {
         return buf[0..app.places.len];
     }
 
+    /// Takes in the places as they are now. A drive that was just plugged in is brought into view: it is why they look.
+    pub fn placesNow(app: *App, all: []const places_mod.Place) void {
+        const new: ?usize = if (app.drives_told) for (all, 0..) |*p, i| {
+            if (p.drive) |*d| if (d.leaves and app.driveOf(d.block) == null) break i;
+        } else null else null;
+        for (all) |*p| if (p.drive != null) {
+            app.drives_told = true;
+        };
+        app.places = all;
+        const l = app.layout();
+        const i = new orelse return;
+        if (l.panes != .places or l.side.h <= 0) return;
+        var buf: [places_mod.most]layout_mod.Group = undefined;
+        const r = l.placeAt(app.groups(&buf), i);
+        app.here.side_top = std.math.clamp(app.here.side_top, @max(0, r.bottom() + 8 - l.side.bottom()), @max(0, r.y - l.side.y));
+        app.dirty = true;
+    }
+
     /// The most the side pane can be scrolled.
     fn sideDeepest(app: *const App, l: *const layout_mod.Layout) f32 {
         var buf: [places_mod.most]layout_mod.Group = undefined;
@@ -909,6 +945,8 @@ pub const App = struct {
             if (fs.infoAt(linux.AT.FDCWD, z, 0)) |_| break else |err| if (err != error.NotFound) break;
             at = fs.parentPath(at) orelse break;
         };
+        // The drive went, and the folder where drives are opened has nothing to see.
+        if (at.len != path.len and drives.between(at)) at = app.home;
         if (at.len != path.len) return app.go(at, .history);
         app.go(path, .same);
         app.pickComing();
@@ -1364,6 +1402,9 @@ pub const App = struct {
             },
             // Once it is let go of (`mouse`).
             .win => {},
+            .eject => |block| app.eject(block),
+            .unlock_go => app.unlockIt(),
+            .unlock_close => app.closeUnlock(),
             .undo => app.takeBack(),
             .transfers => app.transfers.open = !app.transfers.open,
             // Its line goes, and another one may come under the pointer: the second click of two was not for that.
@@ -1584,6 +1625,11 @@ pub const App = struct {
         defer app.transfers.look(app.worker, app.now);
         while (app.worker.take()) |r_in| {
             var r = r_in;
+            if (r.kind == .mount or r.kind == .eject) {
+                app.driven(&r);
+                r.deinit();
+                continue;
+            }
             app.tell(&r);
             if (r.unsure) {
                 // Nothing happened. It stays the next to undo, or to do again.
@@ -1646,6 +1692,8 @@ pub const App = struct {
                 .rename, .rename_many => "rename",
                 .folder => "make",
                 .undo => "undo",
+                .mount => "open",
+                .eject => "eject",
             };
             if (r.trouble.count == 1) return app.say("Couldn't {s} {s}: {s}", .{ what, brief(&name, r.trouble.name()), fs.say(r.trouble.err) }, r.steps.len > 0);
             return app.say("Couldn't {s} {s} and {d} more: {s}", .{ what, brief(&name, r.trouble.name()), r.trouble.count - 1, fs.say(r.trouble.err) }, r.steps.len > 0);
@@ -1751,7 +1799,111 @@ pub const App = struct {
 
     /// Whether a card lies over the window, and nothing under it can be reached.
     pub fn covered(app: *const App) bool {
-        return app.peek or app.many != null;
+        return app.peek or app.many != null or app.unlock != null;
+    }
+
+    // ── Drives ──
+
+    fn driveOf(app: *const App, block: []const u8) ?*const drives.Drive {
+        for (app.places) |*p| if (p.drive) |*d| if (std.mem.eql(u8, d.block, block)) return d;
+        return null;
+    }
+    /// Whether drive `block` is just being opened or let go of.
+    pub fn driving(app: *const App, block: []const u8) bool {
+        for (app.transfers.jobsNow()) |*j| if (std.mem.eql(u8, j.drive.text(), block)) return true;
+        return false;
+    }
+    fn openDrive(app: *App, address: []const u8) void {
+        const d = app.driveOf(drives.blockOf(address)) orelse return;
+        if (app.driving(d.block)) return;
+        if (!d.locked) return app.mount(d, null);
+        app.closeMenu();
+        app.closeUnlock();
+        app.unlock = Unlock.create(app.gpa, d.block, d.name) catch return app.say("The computer ran out of memory", .{}, false);
+        app.dirty = true;
+    }
+    fn mount(app: *App, d: *const drives.Drive, password: ?[]const u8) void {
+        app.gpa.free(app.waiting_at);
+        app.waiting_at = app.gpa.dupe(u8, app.here.listing.path) catch "";
+        app.do(.{ .mount = .{ .env = app.extras.env, .block = d.block, .name = d.name, .password = password } });
+    }
+    fn eject(app: *App, block: []const u8) void {
+        const d = app.driveOf(block) orelse return;
+        const path = d.path orelse return;
+        if (app.driving(block)) return;
+        // Our own searches would keep it busy.
+        const hand = app.here;
+        for (app.tabs.items) |t| for (t.sides) |side| if (side) |p| if (p.search != null and fs.isIn(p.listing.path, path)) {
+            app.here = p;
+            app.endSearch();
+            app.arrange();
+        };
+        app.here = hand;
+        app.note_len = 0;
+        app.do(.{ .eject = .{ .env = app.extras.env, .block = d.block, .name = d.name, .path = path } });
+    }
+    fn unlockIt(app: *App) void {
+        const u = app.unlock orelse return;
+        if (u.state == .opening or u.len == 0) return;
+        const d = app.driveOf(u.block) orelse return app.closeUnlock();
+        u.state = .opening;
+        app.mount(d, u.text());
+    }
+    pub fn closeUnlock(app: *App) void {
+        const u = app.unlock orelse return;
+        app.unlock = null;
+        app.closed +%= 1;
+        app.dirty = true;
+        u.destroy();
+    }
+    fn unlockKey(app: *App, u: *Unlock, e: *const input.KeyEvent) Want {
+        app.dirty = true;
+        switch (e.key) {
+            .escape => app.closeUnlock(),
+            .enter, .kp_enter => if (e.state != .repeated) app.unlockIt(),
+            .backspace => if (e.mods.ctrl) u.clear() else u.back(),
+            else => if (e.mods.ctrl and !e.mods.alt) {
+                if (e.isKey(.v)) return .paste;
+            } else u.add(e.text()),
+        }
+        return .nothing;
+    }
+    /// A drive was opened or let go of, or wasn't.
+    fn driven(app: *App, r: *const jobs.Result) void {
+        app.places_old = true;
+        app.dirty = true;
+        const asked = if (app.unlock) |u| std.mem.eql(u8, u.block, r.block) else false;
+        var buf: [brief_most]u8 = undefined;
+        const name = brief(&buf, r.name);
+        const why = r.why orelse {
+            if (r.worked == 0) return; // stopped before its turn came
+            if (r.kind == .eject) {
+                app.reloadAll();
+                return if (r.out.leaves) app.say("{s} can be taken out now", .{name}, false) else app.say("{s} is closed", .{name}, false);
+            }
+            if (asked) app.closeUnlock();
+            // They have gone on meanwhile: they stay where they are.
+            if (!app.covered() and std.mem.eql(u8, app.waiting_at, app.here.listing.path)) app.go(r.places[0], .new) else app.say("{s} is open now", .{name}, false);
+            return;
+        };
+        if (asked) {
+            if (why == .password) {
+                app.unlock.?.clear();
+                app.unlock.?.state = .wrong;
+                return;
+            }
+            app.closeUnlock();
+        }
+        const verb: []const u8 = if (r.kind == .mount) "open" else "eject";
+        switch (why) {
+            .given_up => {},
+            .busy => if (r.out.who.len > 0) app.say("Couldn't eject {s}: {s} still uses it", .{ name, r.out.who }, false) else app.say("Couldn't {s} {s}: something still uses it", .{ verb, name }, false),
+            .denied => app.say("Couldn't {s} {s}: you don't have permission", .{ verb, name }, false),
+            .password => app.say("Couldn't open {s}: the password is wrong", .{name}, false),
+            .gone => app.say("{s} isn't there any more", .{name}, false),
+            .service => app.say("Couldn't {s} {s}: the disk service (udisks2) isn't there", .{ verb, name }, false),
+            .unreadable => if (r.kind == .mount) app.say("Couldn't open {s}: Linux can't read it", .{name}, false) else app.say("Couldn't eject {s}: the disk service gave up", .{name}, false),
+        }
     }
     fn openMany(app: *App) void {
         if (app.inTrash() or app.many != null) return;
@@ -1781,6 +1933,7 @@ pub const App = struct {
         for (m.rows) |*row| if (row.fate == .free) new.append(app.gpa, .{ .path = row.path, .name = row.new }) catch return app.say("The computer ran out of memory", .{}, false);
         app.do(.{ .rename_many = new.items });
         app.closeMany();
+        app.closeUnlock();
     }
     fn manyKey(app: *App, m: *Renames, e: *const input.KeyEvent) Want {
         const held = e.state == .repeated;
@@ -1844,6 +1997,7 @@ pub const App = struct {
 
     /// Where `pasteText` would put it now.
     pub fn spot(app: *const App) Spot {
+        if (app.unlock != null) return .{ .what = .password, .opened = app.closed };
         if (app.many != null) return .{ .what = .many, .opened = app.closed };
         if (app.editing != .no) return .{ .what = .field, .opened = app.closed };
         return .{ .what = if (app.choosing != null and app.choosing.?.typing) .name else .find };
@@ -1851,6 +2005,9 @@ pub const App = struct {
 
     /// Text from the clipboard.
     pub fn pasteText(app: *App, s: []const u8) void {
+        app.dirty = true;
+        // As it is: a password may begin with a space.
+        if (app.unlock) |u| return u.add(std.mem.trimEnd(u8, s, "\r\n"));
         const one = std.mem.sliceTo(std.mem.trim(u8, s, " \r\n\t"), '\n');
         switch (app.spot().what) {
             .field => app.field.paste(app.gpa, one),
@@ -1860,8 +2017,8 @@ pub const App = struct {
                 app.many.?.hand().paste(app.gpa, one);
                 app.many.?.work();
             },
+            .password => {},
         }
-        app.dirty = true;
     }
 
     /// Whether the search field shows.
@@ -1959,6 +2116,7 @@ pub const App = struct {
             app.showLine();
             return .nothing;
         }
+        if (app.unlock) |u| return app.unlockKey(u, e);
         if (app.many) |m| return app.manyKey(m, e);
         if (app.editing != .no) {
             switch (e.key) {
@@ -2152,6 +2310,7 @@ pub const App = struct {
             .art => .{ .words = "Icon size" },
             .sorting => .{ .words = "Sort by" },
             .more => .{ .words = "More" },
+            .eject => |block| .{ .words = if (app.driveOf(block)) |d| (if (d.leaves) "Eject" else "Unmount") else "" },
             .fold => .{ .words = "More folders" },
             else => .{ .words = "" },
         };
@@ -2363,11 +2522,13 @@ pub const App = struct {
         const a = arena.allocator();
         var l: std.ArrayList(Line) = .empty;
         const mine = a.dupe(u8, path) catch return arena.deinit();
-        l.append(a, .{ .words = "Open", .act = .{ .go = mine }, .symbol = p.symbol }) catch return arena.deinit();
-        if (app.several()) l.append(a, .{ .words = "Open in new tab", .act = .{ .in_tab = mine }, .symbol = .plus }) catch return arena.deinit();
+        const locked = if (p.drive) |*d| d.locked else false;
+        l.append(a, .{ .words = if (locked) "Unlock" else "Open", .act = .{ .go = mine }, .symbol = if (locked) .lock else p.symbol }) catch return arena.deinit();
+        if (app.several() and !list.isVirtual(path)) l.append(a, .{ .words = "Open in new tab", .act = .{ .in_tab = mine }, .symbol = .plus }) catch return arena.deinit();
         const pinned = app.extras.isPinned(path);
         if (app.pinnable(path)) l.append(a, pinLine(.{ .pin_place = .{ .path = mine, .on = !pinned } }, pinned)) catch return arena.deinit();
         if (p.own) |own| l.append(a, .{ .words = "Hide", .act = .{ .hide_place = own }, .symbol = .close }) catch return arena.deinit();
+        if (p.drive) |*d| if (d.path != null and !app.driving(d.block)) l.append(a, .{ .words = if (d.leaves) "Eject" else "Unmount", .act = .{ .eject = a.dupe(u8, d.block) catch return arena.deinit() }, .symbol = .eject, .gap = true }) catch return arena.deinit();
         app.hiddenLine(a, &l) catch return arena.deinit();
         app.openMenu(arena, l.items, &.{}, .{ .x = at[0], .y = at[1] });
     }
@@ -2712,6 +2873,10 @@ pub const App = struct {
         if (again_ and !on_bar) return .nothing;
         if (app.peek) {
             app.peek = false;
+            return .nothing;
+        }
+        if (app.unlock != null) {
+            if (left) if (draw_mod.hit(app, p)) |hit| if (!hit.off) return app.act(hit.act);
             return .nothing;
         }
         if (app.many) |m| {
@@ -3210,7 +3375,7 @@ pub const App = struct {
         const by = if (steps != 0) steps / 120 * l.usual_high * 3 else f.scroll.dy;
         if (app.menu != null) return app.scrollMenu(by);
         if (app.many) |m| return app.wheelMany(m, if (steps != 0) steps / 120 * draw_mod.many_row * 3 else f.scroll.dy);
-        if (app.peek or draw_mod.inCard(app, p)) return;
+        if (app.covered() or draw_mod.inCard(app, p)) return;
         if (l.foot.contains(p[0], p[1])) {
             const over = draw_mod.hit(app, p) orelse return;
             if (over.act != .art or steps == 0) return;

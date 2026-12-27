@@ -4,7 +4,7 @@
 
 const std = @import("std");
 const zui = @import("zui");
-pub const Bus = @import("bus.zig").Bus;
+pub const Bus = @import("shared").bus.Bus;
 const facts = @import("facts.zig");
 const sys = zui.os.sys;
 const Allocator = std.mem.Allocator;
@@ -52,7 +52,7 @@ pub const Service = struct {
 
 const manager = "org.freedesktop.systemd1.Manager";
 /// Asks systemd itself.
-pub fn to(member: []const u8) @import("bus.zig").Call {
+pub fn to(member: []const u8) @import("shared").bus.Call {
     return .{ .to = "org.freedesktop.systemd1", .path = "/org/freedesktop/systemd1", .interface = manager, .member = member };
 }
 

@@ -4,6 +4,8 @@ const std = @import("std");
 const zui = @import("zui");
 const fs = @import("shared").fs;
 const trash_mod = @import("shared").trash;
+const drives = @import("drives.zig");
+const Bus = @import("shared").bus.Bus;
 
 const linux = std.os.linux;
 const sys = zui.os.sys;
@@ -36,7 +38,14 @@ pub const Job = union(enum) {
     folder: struct { in: [:0]const u8, name: []const u8 },
     /// Takes back (or does again) what `steps` did.
     undo: struct { steps: []const Step, again: bool },
+    /// Opens a drive.
+    mount: Mount,
+    /// Closes one, with everything written, so that it can be taken out.
+    eject: Eject,
 
+    pub const Mount = struct { env: ?sys.Environ, block: []const u8, name: []const u8, password: ?[]const u8 = null };
+    /// `path`: where it is open.
+    pub const Eject = struct { env: ?sys.Environ, block: []const u8, name: []const u8, path: [:0]const u8 };
     pub const Transfer = struct { from: Paths, to: [:0]const u8, clash: Clash = .both };
     pub const Back = struct { ref: Ref, path: [:0]const u8 };
     pub const New = struct { path: [:0]const u8, name: []const u8 };
@@ -124,6 +133,11 @@ pub const Result = struct {
     /// (`name`), and only they know if it is still the same thing to them, as after an app saved
     /// it. `steps` are the same steps, and asked for once more they are done.
     unsure: bool = false,
+    /// Why a drive couldn't be opened or closed, and what still uses it.
+    why: ?drives.Why = null,
+    out: drives.Out = .{},
+    /// Which drive that was.
+    block: []const u8 = "",
 
     pub fn deinit(r: *Result) void {
         r.arena.deinit();
@@ -224,7 +238,29 @@ const Doing = struct {
                     if (!more) return;
                 }
             },
+            .mount => |m| {
+                var bus: Bus = .{ .gpa = d.trash.gpa, .env = m.env, .which = .system, .stop = &d.work.progress.stop };
+                defer bus.close();
+                d.drive(m.name, m.block);
+                if (drives.mount(d.a, &bus, m.block, m.password)) |path| {
+                    d.r.worked = 1;
+                    d.places.append(d.a, path) catch {};
+                } else |err| d.r.why = drives.why(err);
+            },
+            .eject => |e| {
+                var bus: Bus = .{ .gpa = d.trash.gpa, .env = e.env, .which = .system, .patience = 60 * std.time.ns_per_s };
+                defer bus.close();
+                d.drive(e.name, e.block);
+                if (drives.eject(d.a, &bus, e.block, d.work.progress, &d.r.out)) |_| {
+                    d.r.worked = 1;
+                } else |err| d.r.why = drives.why(err);
+            },
         }
+    }
+    fn drive(d: *Doing, name: []const u8, block: []const u8) void {
+        d.r.asked = 1;
+        d.r.name = d.a.dupe(u8, name) catch "";
+        d.r.block = d.a.dupe(u8, block) catch "";
     }
 
     /// The first of what `steps` would take back that has something else in its place.
@@ -491,6 +527,8 @@ fn dupeJob(a: Gpa, job: Job) error{OutOfMemory}!Job {
         },
         .folder => |x| return .{ .folder = .{ .in = try a.dupeSentinel(u8, x.in, 0), .name = try a.dupe(u8, x.name) } },
         .undo => |u| return .{ .undo = .{ .steps = try Step.dupe(a, u.steps), .again = u.again } },
+        .mount => |m| return .{ .mount = .{ .env = m.env, .block = try a.dupe(u8, m.block), .name = try a.dupe(u8, m.name), .password = if (m.password) |p| try a.dupe(u8, p) else null } },
+        .eject => |e| return .{ .eject = .{ .env = e.env, .block = try a.dupe(u8, e.block), .name = try a.dupe(u8, e.name), .path = try a.dupeSentinel(u8, e.path, 0) } },
     }
 }
 
@@ -527,6 +565,9 @@ pub const Worker = struct {
         progress: fs.Progress = .{},
         thread: ?std.Thread = null,
 
+        fn drives(h: *const Held) bool {
+            return h.job == .mount or h.job == .eject;
+        }
         fn long(h: *const Held) bool {
             return if (h.disks) |d| d.len > 0 else h.job == .copy or h.job == .move;
         }
@@ -571,6 +612,7 @@ pub const Worker = struct {
         w.mutex.unlock(w.io);
 
         const r = run(w.gpa, w.trash, h.job, &h.progress);
+        if (h.job == .mount) if (h.job.mount.password) |p| std.crypto.secureZero(u8, @constCast(p));
 
         w.mutex.lockUncancelable(w.io);
         for (w.held.items, 0..) |x, i| if (x == h) {
@@ -593,7 +635,8 @@ pub const Worker = struct {
         for (w.held.items) |x| {
             if (x == h) return true;
             if (overlap(x, h)) return false;
-            if (x.long() != h.long()) continue;
+            // A drive may take as long as somebody needs to type a password.
+            if (x.long() != h.long() or x.drives() or h.drives()) continue;
             if (!h.long()) return false;
             if (h.eager or x.progress.pause.load(.monotonic) != 0) continue;
             const mine = h.disks orelse return false;
@@ -630,6 +673,8 @@ pub const Worker = struct {
         name: Name,
         /// The folder it goes to.
         to: Name,
+        /// The drive it opens or lets go of.
+        drive: Name = .{},
         count: usize,
 
         pub const Name = struct {
@@ -679,12 +724,21 @@ pub const Worker = struct {
                     if (x == h) break true;
                     if (overlap(x, h)) break false;
                 } else true,
-                .name = if (from.len > 0) .of(fs.baseName(from[0])) else .{},
+                .name = switch (h.job) {
+                    .mount => |m| .of(m.name),
+                    .eject => |e| .of(e.name),
+                    else => if (from.len > 0) .of(fs.baseName(from[0])) else .{},
+                },
                 .to = switch (h.job) {
                     .copy, .move => |t| .of(t.to),
                     else => .{},
                 },
-                .count = from.len,
+                .drive = switch (h.job) {
+                    .mount => |m| .of(m.block),
+                    .eject => |e| .of(e.block),
+                    else => .{},
+                },
+                .count = if (h.drives()) 1 else from.len,
             };
         }
         return out[0..n];
@@ -725,7 +779,7 @@ pub const Worker = struct {
     /// Waits until everything asked for is done, also what was paused: closing the window must not cut a copy short.
     pub fn deinit(w: *Worker) void {
         w.mutex.lockUncancelable(w.io);
-        for (w.held.items) |h| h.progress.hold(false);
+        for (w.held.items) |h| if (h.job == .mount) h.progress.end() else h.progress.hold(false);
         while (w.held.items.len > 0) w.more.waitUncancelable(w.io, &w.mutex);
         w.mutex.unlock(w.io);
         w.held.deinit(w.gpa);
@@ -759,6 +813,8 @@ fn pathsOf(a: Gpa, job: Job) error{OutOfMemory}![]const []const u8 {
             .moved => |m| for ([_][]const u8{ m.from, m.to }) |p| try out.append(a, p),
             .discarded => |d| try out.append(a, d.path),
         },
+        .mount => {},
+        .eject => |e| try out.append(a, e.path),
     }
     return out.items;
 }

@@ -8,6 +8,7 @@ const Pin = @import("pinned.zig").Pin;
 const trash_mod = @import("shared").trash;
 const Group = @import("layout.zig").Group;
 const Symbol = @import("symbols.zig").Name;
+const Drive = @import("drives.zig").Drive;
 
 const linux = std.os.linux;
 
@@ -22,6 +23,8 @@ pub const Place = struct {
     id: ?Id = null,
     /// How it is remembered as hidden; null: it always shows.
     own: ?Own = null,
+    /// The drive it is. One that isn't open has its address as `path`.
+    drive: ?Drive = null,
 };
 
 /// The places that can be hidden.
@@ -53,8 +56,9 @@ pub fn find(places: []const Place, path: []const u8) ?usize {
 }
 
 /// All of them, for the person whose home and config folder these are. `mounts` are the folders
-/// disks are mounted on, `pins` the folders that are pinned. Those `hidden` are left out.
-pub fn all(a: std.mem.Allocator, home: []const u8, config: []const u8, mounts: []const [:0]const u8, pins: []const Pin, hidden: Hidden) error{OutOfMemory}![]const Place {
+/// disks are mounted on, `drives` those the disk service knows, `pins` the folders that are pinned. Those `hidden` are
+/// left out.
+pub fn all(a: std.mem.Allocator, home: []const u8, config: []const u8, mounts: []const [:0]const u8, drives: []const Drive, pins: []const Pin, hidden: Hidden) error{OutOfMemory}![]const Place {
     var out: std.ArrayList(Place) = .empty;
     try out.append(a, .{ .name = "Home", .path = home, .symbol = .home, .group = .mine, .icon = &.{ "user-home", "folder-home", "folder" }, .id = idOf(home) });
     if (!hidden.contains(.recent)) try out.append(a, .{ .name = "Recent", .path = list.recent_path, .symbol = .recent, .group = .mine, .own = .recent });
@@ -104,6 +108,17 @@ pub fn all(a: std.mem.Allocator, home: []const u8, config: []const u8, mounts: [
     }
     try out.insertSlice(a, above, pinned.items);
     try out.append(a, .{ .name = "Trash", .path = list.trash_path, .symbol = .trash, .group = .work });
+    for (drives) |*d| if (out.items.len + 1 < most) {
+        const symbol: Symbol = switch (d.kind) {
+            .usb => .usb,
+            .card => .card,
+            .disc => .disc,
+            .disk => .disk,
+        };
+        const path = d.path orelse try d.address(a);
+        try out.append(a, .{ .name = d.name, .path = path, .symbol = symbol, .group = .disks, .icon = &.{"folder"}, .id = if (d.path != null) idOf(path) else null, .drive = d.* });
+    };
+    // The others: what somebody mounted by hand.
     for (mounts) |m| if (out.items.len + 1 < most) for ([_][]const u8{ "/run/media/", "/media/", "/mnt/" }) |p| if (std.mem.startsWith(u8, m, p)) try add(a, &out, m, .disk, .disks, &.{"folder"}, null);
     try out.append(a, .{ .name = "Local Disk", .path = "/", .symbol = .disk, .group = .disks, .id = idOf("/") });
     return out.items;

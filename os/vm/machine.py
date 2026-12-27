@@ -37,9 +37,11 @@ def qemu(*more, gl=False, wait=False, window=False, stick=None):
         if os.path.exists(f):
             os.unlink(f)
     ovmf = "/usr/share/edk2/ovmf"
+    usb = os.environ.get("USB") and not stick
     a = ["qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "host", "-smp", "4", "-m", os.environ.get("MEMORY", "3G"),
          "-drive", f"if=pflash,format=qcow2,readonly=on,file={ovmf}/OVMF_CODE_4M.qcow2", "-drive", f"if=pflash,format=qcow2,file={vars_}",
          *(["-device", "qemu-xhci", "-drive", f"file={stick},if=none,id=stick,format=raw,cache=unsafe", "-device", "usb-storage,drive=stick,removable=on"] if stick
+           else ["-drive", f"file={disk},if=none,id=disk,cache=unsafe,discard=unmap", "-device", "virtio-blk-pci,drive=disk,bootindex=1"] if usb
            else ["-drive", f"file={disk},if=virtio,cache=unsafe,discard=unmap"]),
          # Only what the person watches may be heard. The microphone stays out of it.
          "-audiodev", "pipewire,id=sound,out.name=RyOS,in.voices=0" if window else "none,id=sound", "-device", "intel-hda", "-device", "hda-output,audiodev=sound",
@@ -47,7 +49,9 @@ def qemu(*more, gl=False, wait=False, window=False, stick=None):
          "-serial", f"file:{serial}", "-qmp", f"unix:{control},server=on,wait=off", "-global", "ICH9-LPC.disable_s3=0", "-vga", "none",
          *(["-display", "gtk,gl=on,show-menubar=off,zoom-to-fit=on,grab-on-hover=on", "-name", "RyOS", "-device", f"virtio-vga-gl,xres={wide},yres={high}"] if window
            else ["-display", "egl-headless,rendernode=" + os.environ.get("CARD", "/dev/dri/renderD128"), "-device", f"virtio-vga-gl,xres={wide},yres={high}"] if gl
-           else ["-display", "none", "-device", f"virtio-vga,xres={wide},yres={high}"]), *more]
+           else ["-display", "none", "-device", f"virtio-vga,xres={wide},yres={high}"]),
+         # USB=1: a port to plug things into while it runs. The firmware has to be told of the disk then: it stands elsewhere.
+         *(["-device", "qemu-xhci"] if usb else []), *more]
     p = subprocess.Popen(a, stdin=subprocess.DEVNULL, stdout=open(f"{out}/qemu.txt", "w"), stderr=subprocess.STDOUT, start_new_session=True)
     return p.wait() if wait else p
 

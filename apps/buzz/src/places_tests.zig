@@ -27,8 +27,8 @@ fn start(r: *Room) !void {
 fn find(r: *Room) !void {
     const a = r.b.arena.allocator();
     const app = &r.b.app;
-    app.places = try places.all(a, r.home, r.home, &.{}, app.extras.pinned(a), app.hidden_places);
-    app.known = try places.all(a, r.home, r.home, &.{}, &.{}, .empty);
+    app.places = try places.all(a, r.home, r.home, &.{}, &.{}, app.extras.pinned(a), app.hidden_places);
+    app.known = try places.all(a, r.home, r.home, &.{}, &.{}, &.{}, .empty);
     app.places_old = false;
     app.reload();
 }

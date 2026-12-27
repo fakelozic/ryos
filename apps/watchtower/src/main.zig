@@ -577,7 +577,7 @@ test {
     _ = keeper;
     _ = recorder;
     _ = @import("past.zig");
-    _ = @import("bus.zig");
+    _ = @import("bus_tests.zig");
     _ = @import("board.zig");
     _ = csv;
     _ = units;

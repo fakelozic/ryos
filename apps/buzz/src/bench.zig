@@ -51,7 +51,7 @@ pub const Bench = struct {
         b.app = .{ .gpa = gpa, .fonts = &b.fonts, .renderer = &b.renderer, .icons = &b.icons, .scaled = .{ .gpa = gpa }, .types = &b.types, .trash = &b.trash, .worker = &b.worker, .extras = .{ .gpa = gpa, .fake = &b.fake }, .home = home, .now = 1 };
         b.app.seek_fd = try zui.os.sys.eventFd();
         try b.app.addTab();
-        b.app.places = try places.all(b.arena.allocator(), home, home, &.{}, &.{}, .empty);
+        b.app.places = try places.all(b.arena.allocator(), home, home, &.{}, &.{}, &.{}, .empty);
         b.app.go(path, .new);
     }
     pub fn deinit(b: *Bench) void {

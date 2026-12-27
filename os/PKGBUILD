@@ -55,6 +55,7 @@ package_ryo-apps() {
     ryo-desktop libpng
     opusfile    # Lull
     ffmpeg      # Files: how long a film or a song is, and what is in it
+    udisks2     # Files: USB sticks and other drives
   )
   cp -r "$startdir/apps/." "$pkgdir/"
 }
