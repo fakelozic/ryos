@@ -5,6 +5,7 @@ const std = @import("std");
 const zui = @import("zui");
 const layout = @import("layout.zig");
 const list = @import("list.zig");
+const archive = @import("archive.zig");
 const Fetch = @import("fetch.zig").Fetch;
 const Search = @import("seek.zig").Search;
 const Space = @import("extras.zig").Space;
@@ -49,6 +50,8 @@ pub const Pane = struct {
     space: ?Space = null,
     /// The folder takes its time (`Extras.slow`): it is only ever read by a thread.
     slow: bool = false,
+    /// The archive this folder is in, or is the top of.
+    index: ?*archive.Index = null,
     /// The one that is just being read, and will be shown.
     fetch: ?*Fetch = null,
     /// When this one was last read.
@@ -76,6 +79,7 @@ pub const Pane = struct {
         if (p.beside) |*b| b.arena.deinit();
         if (p.search) |s| s.end();
         p.dropFetch();
+        if (p.index) |x| x.release();
         p.mixed.deinit(gpa);
         p.listing.deinit();
         p.order.deinit(gpa);

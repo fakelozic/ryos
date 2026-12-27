@@ -145,6 +145,10 @@ pub const Act = union(enum) {
     /// Unlocks one with the password typed, or doesn't.
     unlock_go,
     unlock_close,
+    /// Takes what is picked in an archive out of it, or everything; or unpacks the archives picked.
+    extract,
+    /// Makes a zip file of what is picked.
+    compress,
 };
 
 pub const Line = struct { words: []const u8, act: Act, hint: []const u8 = "", symbol: ?Symbol = null, on: ?Symbol = null, picked: bool = false, gap: bool = false, more: bool = false };
@@ -240,6 +244,7 @@ pub const Spot = struct { what: enum { field, name, find, many, password }, open
 const renames_mod = @import("renames.zig");
 const Renames = renames_mod.Renames;
 const Kept = struct { r: jobs.Result };
+const archive = @import("archive.zig");
 const drives = @import("drives.zig");
 const fetch_mod = @import("fetch.zig");
 const phones = @import("phones.zig");
@@ -328,8 +333,12 @@ pub const App = struct {
     peek: bool = false,
     /// The card with new names for many files is open.
     many: ?*Renames = null,
-    /// The card for a drive's password is open.
+    /// The card for the password of a drive or an archive is open.
     unlock: ?*Unlock = null,
+    /// What is to be done with the archive once its password is known.
+    sealed: ?jobs.Result = null,
+    /// Files taken out of an archive to be looked at: the window opens them, and frees them.
+    looks: std.ArrayList([:0]u8) = .empty,
     /// The disk service has told of the drives once.
     drives_told: bool = false,
     /// The folder that was shown when a drive was last asked for.
@@ -423,6 +432,8 @@ pub const App = struct {
         app.gpa.free(app.entering);
         app.closeMany();
         app.closeUnlock();
+        for (app.looks.items) |p| app.gpa.free(p);
+        app.looks.deinit(app.gpa);
         if (app.choosing) |*c| c.name.deinit(app.gpa);
         for ([_]*std.ArrayList(Kept){ &app.undo, &app.redo }) |l| {
             for (l.items) |*k| k.r.deinit();
@@ -467,7 +478,10 @@ pub const App = struct {
     }
     /// Not a folder on a disk: nothing can be put in it.
     pub fn isVirtual(app: *const App) bool {
-        return list.isVirtual(app.here.listing.path);
+        return app.here.index != null or list.isVirtual(app.here.listing.path);
+    }
+    pub fn inArchive(app: *const App) bool {
+        return app.here.index != null;
     }
     pub fn item(app: *const App, row: usize) *list.Item {
         return &app.here.listing.items[app.here.order.items[row]];
@@ -665,7 +679,7 @@ pub const App = struct {
     /// Whether files of this folder can go to the other side.
     fn crosses(app: *const App) bool {
         const o = app.other() orelse return false;
-        return !app.inTrash() and !list.isVirtual(o.listing.path) and !std.mem.eql(u8, o.listing.path, app.here.listing.path);
+        return !app.inTrash() and o.index == null and !list.isVirtual(o.listing.path) and !std.mem.eql(u8, o.listing.path, app.here.listing.path);
     }
 
     // ── Where we are ──
@@ -681,18 +695,29 @@ pub const App = struct {
             if (how == .same or f.how != .same and std.mem.eql(u8, f.path, path)) return;
             app.here.dropFetch();
         }
-        if (app.seek_fd < 0 or !app.extras.slow(path)) return app.arrive(path, app.read(path) catch return, how, null);
+        const slow = app.extras.slow(path);
+        const at = if (slow or list.isVirtual(path)) null else archive.split(app.types, path);
+        if (at) |s| if (app.known_(s.file)) |x| return app.arrive(path, x.listing(app.gpa, app.types, s.in) catch return, how, null, x.hold());
+        if (app.seek_fd < 0 or !slow and at == null) return app.arrive(path, app.read(path) catch return, how, null, null);
         var way = how;
         if (app.here.listing.path.len == 0) {
-            app.go(app.home, .history);
-            way = .history;
+            app.go(if (at) |s| fs.parentPath(s.file) orelse "/" else app.home, .history);
+            if (at == null) way = .history;
         }
-        app.here.fetch = Fetch.begin(path, way, app.now, app.seek_fd) catch return app.say("The computer ran out of memory", .{}, false);
+        app.here.fetch = Fetch.begin(path, way, at, if (at) |s| archive.sortOf(app.types.of(fs.baseName(s.file))) else .no, app.now, app.seek_fd) catch return app.say("The computer ran out of memory", .{}, false);
         app.dirty = true;
     }
-    /// The folder `path` has been read: shows it. `space` is given for a slow one, and is what is left there.
-    fn arrive(app: *App, path: []const u8, new_in: list.Listing, how: How, space: ??Space) void {
+    /// What is in the archive `file`, if some folder shown has it, and it is still the same.
+    fn known_(app: *const App, file: []const u8) ?*archive.Index {
+        for (app.tabs.items) |t| for (t.sides) |side| if (side) |p| if (p.index) |x| if (std.mem.eql(u8, x.path, file)) return if (x.fresh()) x else null;
+        return null;
+    }
+    /// The folder `path` has been read: shows it. `space` is given for a slow one, and is what is left there; `index`
+    /// for one in an archive, and is the pane's from now on.
+    fn arrive(app: *App, path: []const u8, new_in: list.Listing, how: How, space: ??Space, index_: ?*archive.Index) void {
         var new = new_in;
+        var index = index_;
+        defer if (index) |x| x.release();
         const was = app.gpa.dupe(u8, app.here.listing.path) catch return new.deinit();
         var held = false;
         defer if (!held) app.gpa.free(was);
@@ -731,6 +756,7 @@ pub const App = struct {
         var old = app.here.listing;
         defer old.deinit();
         app.here.listing = new;
+        std.mem.swap(?*archive.Index, &app.here.index, &index);
         if (app.here.search != null) std.mem.swap(std.ArrayList(list.Item), &app.here.mixed, &mixed);
         app.dirty = true;
         const panes_were = app.panes();
@@ -854,13 +880,18 @@ pub const App = struct {
                     continue;
                 }
                 // The phone went, or only this folder.
+                if (f.sort != .no and l.err != null) {
+                    l.deinit();
+                    app.go(f.above orelse app.home, .history);
+                    continue;
+                }
                 if (l.err) |e| if (e == error.NotFound) {
                     l.deinit();
                     app.go(if (f.above != null and app.extras.slow(f.above.?) and !drives.between(f.above.?)) f.above.? else app.home, .history);
                     continue;
                 };
             }
-            app.arrive(f.path, l, f.how, f.space);
+            app.arrive(f.path, l, f.how, if (f.sort != .no) null else f.space, f.takeIndex());
             if (f.pick.len > 0) app.pickName(f.pick);
             if (f.how == .same and f.stale) app.reload() else app.pickComing();
         };
@@ -923,7 +954,7 @@ pub const App = struct {
         // Two folders leave no room for a third.
         if (app.other() != null) return if (app.tabs.items[app.tab].sides[0].?.alone) .none else .places;
         if (p.alone) return .none;
-        if (p.place != null or p.slow or list.isVirtual(p.listing.path)) return .places;
+        if (p.place != null or p.slow or p.index != null or list.isVirtual(p.listing.path)) return .places;
         return if (p.beside != null) .columns else .none;
     }
 
@@ -942,7 +973,8 @@ pub const App = struct {
             .row_art = app.row_art,
             .info = app.wide,
             .preview = app.previews and p.looking and !two,
-            .makes = !app.isVirtual(),
+            .makes = p.index == null and !list.isVirtual(p.listing.path),
+            .extract = if (p.index != null) draw_mod.extractWide(app) else 0,
             .splits = app.several(),
             .tabs = app.tabs.items.len > 1,
             .side = if (two) @intFromBool(app.tabs.items[app.tab].sides[1] == p) else null,
@@ -1034,17 +1066,21 @@ pub const App = struct {
         const path = app.gpa.dupe(u8, app.here.listing.path) catch return;
         defer app.gpa.free(path);
         if (app.editing == .name and app.inHand()) return;
+        // An archive is read again only when it is another one now.
+        if (app.here.index) |x| if (x.fresh()) return app.pickComing();
         // Gone: the nearest folder above that is still there.
         var at: []const u8 = path;
-        if (!app.isVirtual() and !app.here.slow) while (true) {
+        if (app.here.index) |x| at = x.path;
+        const from = at;
+        if (!list.isVirtual(path) and !app.here.slow) while (true) {
             const z = app.gpa.dupeSentinel(u8, at, 0) catch return;
             defer app.gpa.free(z);
             if (fs.infoAt(linux.AT.FDCWD, z, 0)) |_| break else |err| if (err != error.NotFound) break;
             at = fs.parentPath(at) orelse break;
         };
         // The drive went, and the folder where drives are opened has nothing to see.
-        if (at.len != path.len and drives.between(at)) at = app.home;
-        if (at.len != path.len) return app.go(at, .history);
+        if (at.len != from.len and drives.between(at)) at = app.home;
+        if (at.len != from.len) return app.go(at, .history);
         app.go(path, .same);
         if (app.here.fetch == null) app.pickComing();
     }
@@ -1104,7 +1140,7 @@ pub const App = struct {
     }
 
     pub fn up(app: *App) void {
-        if (app.isVirtual()) return app.go(app.home, .new);
+        if (list.isVirtual(app.here.listing.path)) return app.go(app.home, .new);
         if (fs.parentPath(app.here.listing.path)) |p| app.go(p, .new);
     }
 
@@ -1346,6 +1382,14 @@ pub const App = struct {
     }
 
     pub fn act(app: *App, a: Act) Want {
+        if (app.inArchive()) switch (a) {
+            .cut, .rename, .discard, .folder, .star, .pin => {
+                app.say("Extract it first: nothing can be changed in an archive", .{}, false);
+                return .nothing;
+            },
+            .copy_path, .details, .terminal => return .nothing,
+            else => {},
+        };
         switch (a) {
             .open => return app.open(),
             .accept => return app.accept(),
@@ -1505,6 +1549,8 @@ pub const App = struct {
             .eject => |block| app.eject(block),
             .unlock_go => app.unlockIt(),
             .unlock_close => app.closeUnlock(),
+            .extract => app.extract(),
+            .compress => app.compress(),
             .undo => app.takeBack(),
             .transfers => app.transfers.open = !app.transfers.open,
             // Its line goes, and another one may come under the pointer: the second click of two was not for that.
@@ -1527,6 +1573,7 @@ pub const App = struct {
 
     /// Where programs are started: this folder, or home where it isn't one on a disk.
     pub fn base(app: *const App) []const u8 {
+        if (app.here.index) |x| return fs.parentPath(x.path) orelse "/";
         return if (app.isVirtual()) app.home else app.here.listing.path;
     }
 
@@ -1579,8 +1626,7 @@ pub const App = struct {
         switch (ask.about) {
             .clash => {
                 if (app.pending) |p| if (n < 2) {
-                    const t: jobs.Job.Transfer = .{ .from = p.from, .to = p.to, .clash = if (n == 0) .both else .replace };
-                    app.do(if (p.move) .{ .move = t } else .{ .copy = t });
+                    app.send(p.from, p.to, p.move, if (n == 0) .both else .replace);
                 };
                 app.dropPending();
             },
@@ -1605,10 +1651,14 @@ pub const App = struct {
     /// Enter, a double click, or Open in the menu.
     fn open(app: *App) Want {
         // A folder is gone into, whatever is asked for.
-        if (app.picked() == 1) for (app.here.listing.items) |*i| if (i.picked and opens(i)) {
+        if (app.picked() == 1) for (app.here.listing.items) |*i| if (i.picked and (opens(i) or app.unpacks(i))) {
             app.enter(i);
             return .nothing;
         };
+        if (app.inArchive()) {
+            app.lookInside();
+            return .nothing;
+        }
         const c = &(app.choosing orelse return .open);
         if (c.wantsFolder()) return .nothing;
         return app.accept();
@@ -1616,7 +1666,7 @@ pub const App = struct {
 
     /// The second click of two, at `p`.
     fn openAt(app: *App, p: [2]f32) Want {
-        if (app.looked()) |i| if (opens(i)) {
+        if (app.looked()) |i| if (opens(i) or app.unpacks(i)) {
             app.went = .{ .at = p, .when = app.now };
         };
         return app.open();
@@ -1625,6 +1675,12 @@ pub const App = struct {
     /// Whether `i` can be gone into here: a folder, but not one in the trash.
     fn opens(i: *const list.Item) bool {
         return i.folder and i.ref == null;
+    }
+
+    /// Whether `i` is an archive that can be gone into: one on a disk that is quick to read, and not for another app,
+    /// which wants the file.
+    fn unpacks(app: *const App, i: *const list.Item) bool {
+        return !i.folder and i.ref == null and app.choosing == null and !app.here.slow and app.here.index == null and archive.sortOf(i.kind) != .no;
     }
 
     fn enter(app: *App, i: *const list.Item) void {
@@ -1694,7 +1750,7 @@ pub const App = struct {
 
     /// Brings files from the clipboard into the folder `into`, the one shown when it was asked for.
     pub fn bring(app: *App, into: []const u8, paths: jobs.Paths, move: bool) void {
-        if (paths.len == 0 or list.isVirtual(into)) return;
+        if (paths.len == 0 or list.isVirtual(into) or !app.extras.slow(into) and archive.split(app.types, into) != null) return;
         app.dropPending();
         var arena: std.heap.ArenaAllocator = .init(app.gpa);
         const a = arena.allocator();
@@ -1712,7 +1768,7 @@ pub const App = struct {
         }
         const to = a.dupeSentinel(u8, into, 0) catch return arena.deinit();
         if (clashes == 0) {
-            app.do(if (move) .{ .move = .{ .from = from, .to = to } } else .{ .copy = .{ .from = from, .to = to } });
+            app.send(from, to, move, .both);
             return arena.deinit();
         }
         var ask: Ask = .{ .answers = &.{ "Keep both", "Replace", "Cancel" }, .about = .clash };
@@ -1724,6 +1780,108 @@ pub const App = struct {
         ask.len = s.len;
         app.ask = ask;
         app.pending = .{ .arena = arena, .from = from, .to = to, .move = move };
+        app.dirty = true;
+    }
+
+    /// Has files copied or moved; those in an archive come out of it.
+    fn send(app: *App, from: jobs.Paths, to: [:0]const u8, move: bool, clash: jobs.Clash) void {
+        if (from.len > 0 and !app.extras.slow(from[0])) if (archive.split(app.types, from[0])) |s| if (s.in.len > 0) return app.unpack(s.file, from, to, clash, false);
+        const t: jobs.Job.Transfer = .{ .from = from, .to = to, .clash = clash };
+        app.do(if (move) .{ .move = t } else .{ .copy = t });
+    }
+
+    // ── Archives ──
+
+    /// Takes `paths`, all in the archive `file`, out to the folder `to`; without any, everything.
+    fn unpack(app: *App, file: []const u8, paths: jobs.Paths, to: [:0]const u8, clash: jobs.Clash, look: bool) void {
+        var arena: std.heap.ArenaAllocator = .init(app.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var picks: std.ArrayList([:0]const u8) = .empty;
+        for (paths) |p| if (fs.isIn(p, file) and p.len > file.len + 1) picks.append(a, p[file.len + 1 ..]) catch return;
+        if (paths.len > 0 and picks.items.len == 0) return;
+        app.do(.{ .extract = .{
+            .from = a.dupeSentinel(u8, file, 0) catch return,
+            .sort = archive.sortOf(app.types.of(fs.baseName(file))),
+            .picks = picks.items,
+            .bytes = if (picks.items.len == 0) null else if (app.known_(file)) |x| x.weigh(@ptrCast(picks.items)) else null,
+            .to = to,
+            .clash = clash,
+            .look = look,
+        } });
+    }
+    /// The button and the menu: out of the archive that is shown, or the ones picked, each to the folder it is in.
+    fn extract(app: *App) void {
+        var arena: std.heap.ArenaAllocator = .init(app.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const paths = app.pickedPaths(a) catch return;
+        const x = app.here.index orelse {
+            for (app.here.order.items) |o| {
+                const i = &app.here.listing.items[o];
+                if (!i.picked or !app.unpacks(i)) continue;
+                const path = app.pathOf(a, i) catch return;
+                app.unpack(path, &.{}, a.dupeSentinel(u8, fs.parentPath(path) orelse continue, 0) catch return, .both, false);
+            }
+            return;
+        };
+        const to = a.dupeSentinel(u8, app.outside(x.path), 0) catch return;
+        // As when they are brought there: they are asked about names that are taken.
+        if (paths.len > 0) return app.bring(to, paths, false);
+        app.unpack(x.path, &.{}, to, .both, false);
+    }
+    /// Where what is in the archive `file` goes: beside it. One that came out of another archive lies in the cache, where
+    /// nobody would find it again.
+    fn outside(app: *const App, file: []const u8) []const u8 {
+        if (jobs.cache(app.worker.env)) |c| if (fs.isIn(file, c.slice())) return for (app.ownPlaces()) |p| {
+            if (p.own == .downloads) break p.path;
+        } else app.home;
+        return fs.parentPath(file) orelse "/";
+    }
+    /// The files picked in the archive are taken out for their programs to open.
+    fn lookInside(app: *App) void {
+        var arena: std.heap.ArenaAllocator = .init(app.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var files: std.ArrayList([:0]const u8) = .empty;
+        for (app.here.order.items) |o| {
+            const i = &app.here.listing.items[o];
+            if (i.picked and !i.folder) files.append(a, app.pathOf(a, i) catch return) catch return;
+        }
+        if (files.items.len > 20) return app.say("Extract them to open so many", .{}, false);
+        if (files.items.len > 0) app.unpack(app.here.index.?.path, files.items, "", .both, true);
+    }
+    fn compress(app: *App) void {
+        if (!app.packable()) return;
+        var arena: std.heap.ArenaAllocator = .init(app.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const paths = app.pickedPaths(a) catch return;
+        const one = if (app.looked()) |i| (if (i.folder) i.name else i.name[0..fs.stemEnd(i.name)]) else "Archive";
+        // Its ending may leave no room for so long a name.
+        const name = a.print("{s}.zip", .{if (one.len > 250) "Archive" else one}) catch return;
+        app.do(.{ .pack = .{ .from = paths, .to = a.dupeSentinel(u8, app.here.listing.path, 0) catch return, .name = name } });
+    }
+    /// Whether a zip file of what is picked can be made here.
+    fn packable(app: *const App) bool {
+        return app.picked() > 0 and !app.isVirtual() and !app.here.slow and app.choosing == null;
+    }
+    /// An archive has a password: it is asked for, or asked for once more.
+    fn seal(app: *App, r: jobs.Result) void {
+        var mine = r;
+        const name = fs.baseName(r.locked.?.from);
+        if (app.covered() or app.ask != null or app.choosing != null) {
+            var buf: [brief_most]u8 = undefined;
+            app.say("{s} needs a password", .{brief(&buf, name)}, false);
+            return mine.deinit();
+        }
+        app.closeMenu();
+        app.unlock = Unlock.create(app.gpa, r.locked.?.from, name) catch {
+            app.say("The computer ran out of memory", .{}, false);
+            return mine.deinit();
+        };
+        if (r.wrong) app.unlock.?.state = .wrong;
+        app.sealed = mine;
         app.dirty = true;
     }
 
@@ -1750,7 +1908,16 @@ pub const App = struct {
                 r.deinit();
                 continue;
             }
+            if (r.locked != null) {
+                app.seal(r);
+                continue;
+            }
             app.tell(&r);
+            if (r.look) {
+                for (r.places) |p| app.looks.append(app.gpa, app.gpa.dupeSentinel(u8, p, 0) catch continue) catch {};
+                r.deinit();
+                continue;
+            }
             if (r.unsure) {
                 // Nothing happened. It stays the next to undo, or to do again.
                 app.keep(if (r.again) &app.redo else &app.undo, r);
@@ -1814,6 +1981,8 @@ pub const App = struct {
                 .undo => "undo",
                 .mount => "open",
                 .eject => "eject",
+                .extract => "extract",
+                .pack => "compress",
             };
             if (r.trouble.count == 1) return app.say("Couldn't {s} {s}: {s}", .{ what, brief(&name, r.trouble.name()), fs.say(r.trouble.err) }, r.steps.len > 0);
             return app.say("Couldn't {s} {s} and {d} more: {s}", .{ what, brief(&name, r.trouble.name()), r.trouble.count - 1, fs.say(r.trouble.err) }, r.steps.len > 0);
@@ -1834,8 +2003,12 @@ pub const App = struct {
             // To where they were, or where they were dragged to.
             .restore => if (r.worked == 1) app.say("{s} is back in {s}", .{ brief(&name, r.name), app.called(into orelse return) }, true) else if (into) |in| app.say("{d} things are back in {s}", .{ r.worked, app.called(in) }, true) else app.say("{d} things are back where they were", .{r.worked}, true),
             // Only what went somewhere they don't see needs a word.
-            .copy, .move => if (into) |in| if (!std.mem.eql(u8, in, app.here.listing.path) and (app.other() == null or !std.mem.eql(u8, in, app.other().?.listing.path))) {
-                const verb = if (r.kind == .copy) "Copied" else "Moved";
+            .copy, .move, .extract => if (into) |in| if (!std.mem.eql(u8, in, app.here.listing.path) and (app.other() == null or !std.mem.eql(u8, in, app.other().?.listing.path))) {
+                const verb = switch (r.kind) {
+                    .copy => "Copied",
+                    .move => "Moved",
+                    else => "Extracted",
+                };
                 if (r.worked == 1) app.say("{s} {s} to {s}", .{ verb, brief(&name, r.name), app.called(in) }, r.steps.len > 0) else app.say("{s} {d} things to {s}", .{ verb, r.worked, app.called(in) }, r.steps.len > 0);
             },
             .rename_many => if (r.worked == 1) app.say("{s} has a new name", .{brief(&name, r.name)}, true) else app.say("{d} things have new names", .{r.worked}, true),
@@ -1965,6 +2138,13 @@ pub const App = struct {
     fn unlockIt(app: *App) void {
         const u = app.unlock orelse return;
         if (u.state == .opening or u.len == 0) return;
+        if (app.sealed) |*s| {
+            var again_ = s.locked.?;
+            again_.password = u.text();
+            app.do(.{ .extract = again_ });
+            // It comes back should it be wrong: what is in there may take long.
+            return app.closeUnlock();
+        }
         const d = app.driveOf(u.block) orelse return app.closeUnlock();
         u.state = .opening;
         app.mount(d, u.text());
@@ -1972,6 +2152,8 @@ pub const App = struct {
     pub fn closeUnlock(app: *App) void {
         const u = app.unlock orelse return;
         app.unlock = null;
+        if (app.sealed) |*s| s.deinit();
+        app.sealed = null;
         app.closed +%= 1;
         app.dirty = true;
         u.destroy();
@@ -2321,7 +2503,7 @@ pub const App = struct {
                 if (e.mods.shift) app.again(&app.redo, true) else app.takeBack();
             } else if (e.isKey(.y)) app.again(&app.redo, true) else if (e.isKey(.h)) _ = app.act(.hidden) else if (e.isKey(.n)) return if (e.mods.shift) app.act(.folder) else .window else if (e.isKey(.l)) {
                 app.editing = .path;
-                app.field.set(app.gpa, if (app.isVirtual()) "" else app.here.listing.path, std.math.maxInt(usize));
+                app.field.set(app.gpa, if (list.isVirtual(app.here.listing.path)) "" else app.here.listing.path, std.math.maxInt(usize));
             } else if (e.isKey(.f)) {
                 if (!app.seeking()) return app.act(.search);
                 app.here.guessed = true;
@@ -2353,7 +2535,7 @@ pub const App = struct {
         if (app.arrow(e, false)) return .nothing;
         switch (e.key) {
             .enter, .kp_enter => if (!held) return if (app.choosing != null and app.picked() == 0) app.accept() else app.open(),
-            .f2 => app.rename(),
+            .f2 => return app.act(.rename),
             .f3 => if (!held) app.toggleSplit(),
             .tab => if (!held) app.turn(),
             .f5 => app.reloadAll(),
@@ -2361,8 +2543,8 @@ pub const App = struct {
             .f11 => if (!held and app.panes() == .places and app.other() == null) return app.act(.preview),
             // Up and down in a list; in a grid these two only move.
             .left => if (!held) app.up(),
-            .right => if (!held) if (app.looked()) |i| if (opens(i)) app.enter(i),
-            .delete => if (!held) app.discard(),
+            .right => if (!held) if (app.looked()) |i| if (opens(i) or app.unpacks(i)) app.enter(i),
+            .delete => if (!held) return app.act(.discard),
             .backspace => if (app.here.find.text().len > 0) {
                 _ = app.findKey(e);
             } else if (app.here.searching) {
@@ -2433,6 +2615,8 @@ pub const App = struct {
             .close_tab => .{ .words = "Close tab", .hint = "Ctrl W" },
             .old_tab => .{ .words = if (app.gone.items.len > 0) "Reopen closed tab" else "Reopen last tabs", .hint = "Ctrl Shift T" },
             .in_tabs => .{ .words = "Open in new tab", .hint = "Ctrl Enter" },
+            .extract => .{ .words = if (app.inArchive()) "Extract" else "Extract here" },
+            .compress => .{ .words = "Compress" },
             .search => if (app.seeking()) .{ .words = "Close search", .hint = "Esc" } else .{ .words = "Search here", .hint = "Ctrl F" },
             .view => |v| if (v == .list) .{ .words = "List", .hint = "Ctrl 1" } else .{ .words = "Grid", .hint = "Ctrl 2" },
             .art => .{ .words = "Icon size" },
@@ -2587,6 +2771,12 @@ pub const App = struct {
         if (app.choosing == null and openers.len == 1) try l.append(a, .{ .words = try a.print("Open with {s}", .{openers[0].words}), .act = openers[0].act, .symbol = .outside });
         if (app.choosing == null and openers.len > 1) try l.append(a, .{ .words = "Open with", .act = .openers, .symbol = .outside, .more = true });
         if (app.several() and app.foldersOnly()) try l.append(a, app.line(.in_tabs, .plus));
+        if (app.inArchive()) {
+            try l.append(a, app.line(.extract, .extract));
+            try l.append(a, app.line(.copy, .copy));
+            l.items[l.items.len - 2].gap = true;
+            return;
+        }
         if (one != null and one.?.full != null) try l.append(a, .{ .words = "Show in folder", .act = .reveal, .symbol = .forward });
         const starred = for (try app.pickedPaths(a)) |p| {
             if (!app.extras.isStarred(p)) break false;
@@ -2607,6 +2797,10 @@ pub const App = struct {
             const to = app.called(app.other().?.listing.path);
             try l.append(a, .{ .words = try a.print("{s} to {s}", .{ if (how == .copy) "Copy" else "Move", to }), .act = .{ .across = how }, .symbol = .split });
         };
+        const archives = for (app.here.listing.items) |*i| {
+            if (i.picked and !app.unpacks(i)) break false;
+        } else true;
+        if (archives) try l.append(a, app.line(.extract, .extract)) else if (app.packable()) try l.append(a, app.line(.compress, .compress));
         try l.append(a, app.line(.rename, .edit));
         if (n > 1) l.items[l.items.len - 1].words = try a.print("Rename {d} {s}", .{ n, app.these() });
         try l.append(a, app.line(.discard, .trash));
@@ -2663,12 +2857,13 @@ pub const App = struct {
 
     /// Whether there is a file or folder here to give the details of.
     fn told(app: *const App) bool {
-        return app.choosing == null and !app.inTrash() and (app.picked() > 0 or !app.isVirtual());
+        return app.choosing == null and !app.inTrash() and !app.inArchive() and (app.picked() > 0 or !app.isVirtual());
     }
 
     fn folderLines(app: *App, a: std.mem.Allocator, l: *std.ArrayList(Line)) !void {
         if (app.inTrash()) return l.append(a, .{ .words = "Empty trash", .act = .empty, .symbol = .trash, .gap = l.items.len > 0 });
         const from = l.items.len;
+        if (app.inArchive() and app.picked() == 0) try l.append(a, app.line(.extract, .extract));
         if (!app.isVirtual()) {
             try l.append(a, app.line(.folder, .new_folder));
             if (app.can_paste) try l.append(a, app.line(.paste, .paste));
@@ -2676,7 +2871,7 @@ pub const App = struct {
         if (app.choosing == null) {
             const gap = l.items.len > from;
             if (!app.isVirtual()) try l.append(a, .{ .words = "Open a terminal here", .act = .terminal, .symbol = .terminal, .gap = gap });
-            if (app.pinnable(app.here.listing.path) and app.picked() == 0) {
+            if (!app.inArchive() and app.pinnable(app.here.listing.path) and app.picked() == 0) {
                 const pinned = app.extras.isPinned(app.here.listing.path);
                 try l.append(a, pinLine(.{ .pin = !pinned }, pinned));
             }
@@ -2738,7 +2933,7 @@ pub const App = struct {
     }
     /// Whether what is dragged could be pinned: folders, none of which has a place that isn't a pinned one.
     fn pinsAll(app: *const App, d: *const drag_mod.Drag) bool {
-        if (d.trashed or app.choosing != null) return false;
+        if (d.trashed or d.inside or app.choosing != null) return false;
         for (d.things) |*t| {
             if (!t.folder or !app.pinnable(t.path)) return false;
             for (app.places) |q| if (q.group != .pinned and std.mem.eql(u8, q.path, t.path)) return false;
@@ -2788,6 +2983,11 @@ pub const App = struct {
                     const from = l.items.len;
                     try app.fileLines(a, l, &.{});
                     l.items[from].gap = true;
+                    // With one line more it would cover its own button in a window of the usual height. A right click has it.
+                    for (l.items[from..], from..) |x, i| if (x.act == .compress) {
+                        _ = l.orderedRemove(i);
+                        break;
+                    };
                 }
             },
             .places => for (app.places, 0..) |p, i| try l.append(a, .{ .words = p.name, .act = .{ .go = p.path }, .symbol = p.symbol, .gap = i > 0 and p.group != app.places[i - 1].group, .picked = app.here.place == i }),
@@ -3285,7 +3485,7 @@ pub const App = struct {
     }
     fn gather(app: *const App, a: std.mem.Allocator, row: usize) !drag_mod.Drag {
         var things: std.ArrayList(drag_mod.Thing) = .empty;
-        var d: drag_mod.Drag = .{ .arena = undefined, .things = &.{}, .row = row, .size = app.size, .since = app.now, .trashed = app.inTrash() };
+        var d: drag_mod.Drag = .{ .arena = undefined, .things = &.{}, .row = row, .size = app.size, .since = app.now, .trashed = app.inTrash(), .inside = app.inArchive() };
         var in: Folder = .{};
         for (app.here.order.items) |o| {
             const i = &app.here.listing.items[o];

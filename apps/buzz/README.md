@@ -74,6 +74,23 @@ files, and copy, move, rename and delete as anywhere else. A few things differ, 
 
 This needs `gvfs` and `gvfs-mtp`. Cameras and iPhones may work with `gvfs-gphoto2` and `gvfs-afc`; nobody has tried yet.
 
+## Zip files and other archives
+
+Open a zip file and it shows like a folder: go into what is in it, search, and drag or copy out only what you need, or
+press **Extract** for what is selected, or for everything. It lands beside the archive. Many loose things get a folder of
+their own, nothing that is there is written over, and **Ctrl+Z** takes it back. **Extract here** in the right-click menu
+does the same without going in, and **Compress** makes a zip file of what is selected.
+
+- Zip, 7z, RAR, tar with any of its endings, and single `.gz`, `.xz`, `.bz2` and `.zst` files can be read.
+- A zip file with a password asks for it. 7z and RAR files with one can't be read.
+- A file opened inside an archive is a copy that can't be changed, and goes away after a day. Extract it to work on it.
+- An archive can't be changed. Other apps can't take files straight out of one: extract them first.
+- From a damaged one comes what is still whole, and Files says what was missing.
+
+Archives come from anywhere, so they are read as pictures are: by `libarchive` in a process of its own that can open
+nothing, write nothing and reach no network. What it says is only a wish: no name in an archive leads out of the folder
+it is unpacked to, also not by a link that came with it.
+
 ## Rename many files
 
 Select several files and press **F2**. What you type becomes the name of each, with a number behind it where they would be

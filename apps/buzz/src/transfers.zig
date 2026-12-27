@@ -142,6 +142,8 @@ pub fn state(t: *const Transfers, j: *const Now, buf: []u8) []const u8 {
     return switch (j.kind) {
         .copy => "Copying",
         .move => "Moving",
+        .extract => "Extracting",
+        .pack => "Compressing",
         .discard => "Moving to the trash",
         .erase, .destroy => "Deleting",
         .restore => "Putting back",

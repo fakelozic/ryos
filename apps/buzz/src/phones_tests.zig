@@ -3,6 +3,7 @@
 const std = @import("std");
 const zui = @import("zui");
 const app_mod = @import("app.zig");
+const archive = @import("archive.zig");
 const draw_mod = @import("draw.zig");
 const drives = @import("drives.zig");
 const fs = @import("shared").fs;
@@ -294,4 +295,24 @@ test "on a phone: new folders, new names, and deleting only after a question" {
     _ = g.r.b.clickOn(.{ .answer = 0 });
     try g.settle();
     try g.r.shows("Trip|two.jpg");
+}
+
+test "what is in an archive can go to a phone at once" {
+    var g: Rig = undefined;
+    try g.init();
+    defer g.deinit();
+    const app = &g.r.b.app;
+    archive.program = @import("test_paths").reader ++ "";
+    try g.open();
+    app.do(.{ .pack = .{ .from = &.{try g.r.at("docs/notes.txt")}, .to = try g.r.at("music"), .name = "notes.zip" } });
+    try g.settle();
+    app.bring(try g.r.at("run/gvfs/mtp:host=Pixel/Music"), &.{try g.r.at("music/notes.zip/notes.txt")}, false);
+    try g.settle();
+    try t.expect(g.r.has("run/gvfs/mtp:host=Pixel/Music/notes.txt"));
+    try g.note("Extracted notes.txt to Music");
+    // Nothing of it stays on the way.
+    const fd = try fs.openDir(linux.AT.FDCWD, try g.r.at(".cache/buzz/opened"), true);
+    defer fs.close(fd);
+    var names: fs.Names = .{ .fd = fd };
+    try t.expectEqual(null, try names.next());
 }

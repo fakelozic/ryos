@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const zui = @import("zui");
+const archive = @import("archive.zig");
 const helper = @import("helper.zig");
 
 const sys = zui.os.sys;
@@ -10,7 +11,10 @@ const linux = std.os.linux;
 
 pub const std_options: std.Options = .{ .signal_stack_size = 1 << 17 };
 
-pub fn main() void {
+pub fn main(init: std.process.Init.Minimal) void {
+    var args = init.args.iterate();
+    _ = args.skip();
+    if (args.next()) |a| if (std.mem.eql(u8, a, archive.argument)) archive.serve();
     helper.serve(read);
 }
 

@@ -108,6 +108,8 @@ pub const Drag = struct {
     since: u64,
     /// They come out of the trash.
     trashed: bool = false,
+    /// They are in an archive.
+    inside: bool = false,
     /// The folder they are in can't be written to: they can only be copied.
     stuck: bool = false,
     /// One of the places is held, or a folder that one is in.

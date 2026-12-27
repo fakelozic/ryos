@@ -25,6 +25,8 @@ pub const Ask = struct {
     view: View = .list,
     /// The folder can take new folders.
     makes: bool = true,
+    /// How wide the button is that takes things out of an archive; 0: there is none.
+    extract: f32 = 0,
     /// A second line above the bottom bar (a note while another app asks for a file).
     notes: bool = false,
     /// The places have a preview beside them too, where there is room.
@@ -76,6 +78,8 @@ pub const Layout = struct {
     path: Rect,
     search: Rect,
     new_folder: ?Rect,
+    /// The button that takes things out of an archive, in its place.
+    extract: ?Rect,
     /// The button for a second folder.
     second: ?Rect,
     tools_rule: ?f32,
@@ -331,6 +335,12 @@ pub fn of(a: Ask) Layout {
         end -= button;
         new_folder = .{ .x = end, .y = y, .w = button, .h = button };
     }
+    var extract: ?Rect = null;
+    if (a.extract > 0 and !small) {
+        end -= a.extract + 3;
+        extract = .{ .x = end, .y = (top - 26) / 2, .w = a.extract, .h = 26 };
+        end -= 3;
+    }
     end -= button;
 
     const floor = h - foot;
@@ -383,6 +393,7 @@ pub fn of(a: Ask) Layout {
         .path = .{ .x = x, .y = y, .w = @max(0, end - step - x), .h = button },
         .search = .{ .x = end, .y = y, .w = button, .h = button },
         .new_folder = new_folder,
+        .extract = extract,
         .second = second,
         .tools_rule = tools_rule,
         .more = more,

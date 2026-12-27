@@ -160,7 +160,7 @@ pub const Helper = struct {
 
 const Control = extern struct { header: linux.cmsghdr, fd: sys.fd_t };
 
-fn send(socket: sys.fd_t, bytes: []const u8, file: sys.fd_t) sys.Error!void {
+pub fn send(socket: sys.fd_t, bytes: []const u8, file: sys.fd_t) sys.Error!void {
     var iov = [_]std.posix.iovec_const{.{ .base = bytes.ptr, .len = bytes.len }};
     var control: Control = .{ .header = .{ .len = @offsetOf(Control, "fd") + @sizeOf(sys.fd_t), .level = linux.SOL.SOCKET, .type = linux.SCM.RIGHTS }, .fd = file };
     const msg: linux.msghdr_const = .{ .name = null, .namelen = 0, .iov = &iov, .iovlen = 1, .control = &control, .controllen = @sizeOf(Control), .flags = 0 };
@@ -181,7 +181,7 @@ pub fn serve(comptime read_file: Read) noreturn {
 
 fn work(comptime read_file: Read) !void {
     const memory = try sys.mapShared(1, most_bytes);
-    try cage.lock();
+    try cage.lock("buzz-pictures", 1 << 30);
     while (true) {
         var question: Ask = undefined;
         const file = try receive(0, std.mem.asBytes(&question)) orelse return;
@@ -195,7 +195,7 @@ fn work(comptime read_file: Read) !void {
 }
 
 /// Null when the other side has gone.
-fn receive(socket: sys.fd_t, bytes: []u8) !?sys.fd_t {
+pub fn receive(socket: sys.fd_t, bytes: []u8) !?sys.fd_t {
     var iov = [_]std.posix.iovec{.{ .base = bytes.ptr, .len = bytes.len }};
     var control: Control = undefined;
     var msg: linux.msghdr = .{ .name = null, .namelen = 0, .iov = &iov, .iovlen = 1, .control = &control, .controllen = @sizeOf(Control), .flags = 0 };

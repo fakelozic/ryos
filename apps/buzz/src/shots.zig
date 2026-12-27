@@ -18,7 +18,7 @@ const draw = zui.draw;
 const sys = zui.os.sys;
 const linux = std.os.linux;
 
-const State = enum { home, downloads, grid, menu, columns, folder, notes, picked, rename, rename_grid, hover, question, note, progress, search, nothing, path, bare, sorting, more, places, deep, trash, recent, disk, empty, failed, peek, peek_text, box, many, preview, preview_grid, small_icons, large_icons, small_rows, large_rows, large_columns, narrow_preview, wide_preview, wide_columns, drag_list, drag_grid, drag_place, drag_pin, lift, drag_copy, drag_path, drag_beside, drag_none, drag_in, drag_in_grid, tabs, split, split_grid, split_drag, split_many, find_below, find_kinds, new_names, new_replace, new_bad, drives, drive_menu, drive_unlock, drive_ejects, tip_copy, tip_folder, tip_back, tip_size, symbols, open_with, open, open_many, open_folder, open_folders, save };
+const State = enum { home, downloads, grid, menu, columns, folder, notes, picked, rename, rename_grid, hover, question, note, progress, search, nothing, path, bare, sorting, more, places, deep, trash, recent, disk, empty, failed, peek, peek_text, box, many, preview, preview_grid, small_icons, large_icons, small_rows, large_rows, large_columns, narrow_preview, wide_preview, wide_columns, drag_list, drag_grid, drag_place, drag_pin, lift, drag_copy, drag_path, drag_beside, drag_none, drag_in, drag_in_grid, tabs, split, split_grid, split_drag, split_many, find_below, find_kinds, new_names, new_replace, new_bad, drives, drive_menu, drive_unlock, drive_ejects, archive, archive_grid, archive_menu, compress_menu, archive_unlock, tip_copy, tip_folder, tip_back, tip_size, symbols, open_with, open, open_many, open_folder, open_folders, save };
 
 /// The Details window: what it shows, at which tab, and what is open in it.
 const About = enum { photo, photo_metadata, folder, link, broken, broken_permissions, video, script, script_permissions, script_menu, folder_permissions, folder_changed, system, system_permissions, system_linux, many, many_permissions, link_permissions, script_linux, script_sum, hover };
@@ -513,6 +513,42 @@ fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !
             }
             b.worker.held.items[0].progress.done.raw = 12_400_000_000;
             b.worker.held.items[1].progress.done.raw = 700_000_000;
+        },
+        .archive, .archive_grid, .archive_menu => {
+            app.view = if (state == .archive_grid) .grid else .list;
+            app.here.view = app.view;
+            const things = [_]@import("archive.zig").Index.Entry{
+                .{ .name = "assets/fonts/Inter.ttf", .folder = false, .link = false, .size = 804_000, .mtime = 1_790_000_000 },
+                .{ .name = "assets/images/coast.jpg", .folder = false, .link = false, .size = 2_400_000, .mtime = 1_790_000_000 },
+                .{ .name = "assets/images/hills.jpg", .folder = false, .link = false, .size = 1_900_000, .mtime = 1_790_000_000 },
+                .{ .name = "assets/index.html", .folder = false, .link = false, .size = 3_100, .mtime = 1_790_000_000 },
+                .{ .name = "assets/Inter.ttf", .folder = false, .link = false, .size = 804_000, .mtime = 1_790_000_000 },
+                .{ .name = "assets/cover.png", .folder = false, .link = false, .size = 1_200_000, .mtime = 1_790_000_000 },
+            };
+            const x = try std.heap.smp_allocator.create(@import("archive.zig").Index);
+            x.* = .{ .arena = .init(std.heap.smp_allocator), .path = try a.printSentinel("{s}/release-1.4.zip", .{downloads}, 0), .entries = try a.dupe(@import("archive.zig").Index.Entry, &things) };
+            try zui.os.private_file.replace(x.path, "");
+            const info = try @import("shared").fs.infoAt(std.os.linux.AT.FDCWD, x.path, 0);
+            x.mtime = info.mtime.sec;
+            x.ino = info.ino;
+            app.here.index = x;
+            app.go(try a.print("{s}/assets", .{x.path}), .new);
+            app.pickName("cover.png");
+            if (state == .archive_menu) {
+                const p = b.row(app.here.cursor.?);
+                _ = b.click(0x111, p[0], p[1]);
+                app.fileMenu(&.{}, p);
+            }
+        },
+        .compress_menu => {
+            app.go(downloads, .new);
+            for (app.here.listing.items) |*i| i.picked = i.folder;
+            app.fileMenu(&.{}, .{ 420, 120 });
+        },
+        .archive_unlock => {
+            app.go(downloads, .new);
+            app.unlock = try @import("unlock.zig").Unlock.create(b.gpa, "/x", "taxes 2025.zip");
+            b.write("quiet river");
         },
         .drives, .drive_menu, .drive_unlock, .drive_ejects => {
             const Drive = @import("drives.zig").Drive;

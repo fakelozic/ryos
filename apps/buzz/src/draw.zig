@@ -380,7 +380,7 @@ pub fn trail(app: *const App, buf: *[max_crumbs]Crumb) []Crumb {
     if (path.len == 0) return buf[0..0];
     var from: usize = 1;
     buf[0] = .{ .words = "Local Disk", .end = 1 };
-    if (app.isVirtual()) {
+    if (list.isVirtual(path)) {
         buf[0] = .{ .words = if (app.here.place) |p| app.places[p].name else "Trash", .end = path.len };
         return buf[0..1];
     }
@@ -409,7 +409,7 @@ pub fn trail(app: *const App, buf: *[max_crumbs]Crumb) []Crumb {
 fn barButtons(app: *const App, l: *const Layout, out: *Buttons) void {
     out.add(.{ .r = l.back, .act = .back, .how = .tool, .symbol = .back, .off = app.here.behind.items.len == 0 });
     if (l.forward) |r| out.add(.{ .r = r, .act = .forward, .how = .tool, .symbol = .forward, .off = app.here.ahead.items.len == 0 });
-    if (l.up) |r| out.add(.{ .r = r, .act = .up, .how = .tool, .symbol = .up, .off = fs.parentPath(app.here.listing.path) == null and !app.isVirtual() });
+    if (l.up) |r| out.add(.{ .r = r, .act = .up, .how = .tool, .symbol = .up, .off = fs.parentPath(app.here.listing.path) == null and !list.isVirtual(app.here.listing.path) });
     out.add(.{ .r = l.toggle, .act = .panes, .how = .tool, .symbol = .sidebar, .on = app.here.alone });
     if (app.seeking()) {
         const r = pathBox(app, l);
@@ -421,6 +421,7 @@ fn barButtons(app: *const App, l: *const Layout, out: *Buttons) void {
         out.add(.{ .r = l.search, .act = .search, .how = .tool, .symbol = .search });
     }
     if (l.new_folder) |r| out.add(.{ .r = r, .act = .folder, .how = .tool, .symbol = .new_folder });
+    if (l.extract) |r| out.add(.{ .r = r, .act = .extract, .how = .word, .words = "Extract", .on = true });
     if (l.second) |r| out.add(.{ .r = r, .act = .split, .how = .tool, .symbol = .split, .on = app.other() != null });
     out.add(.{ .r = l.more, .act = .more, .how = .tool, .symbol = .more });
     for (std.enums.values(window_buttons.Button)) |which| if (l.window.reach(which)) |r| out.add(.{ .r = r, .act = .{ .win = which }, .how = .window });
@@ -998,6 +999,7 @@ const small: text.Style = .{ .size = 12 };
 
 /// "3 items"; nothing while they aren't counted.
 fn contents(app: *const App, i: *const list.Item, buf: *[32]u8) []const u8 {
+    if (app.here.index != null) return if (i.inside) |n| many(buf, n, "item") else "";
     var path: [std.os.linux.PATH_MAX]u8 = undefined;
     return many(buf, app.extras.count(pathIn(app, &path, i) orelse return "", i.mtime, app.hidden) orelse return "", "item");
 }
@@ -1492,7 +1494,12 @@ fn manyRow(p: Pen, row: *const renames.Row, r: Rect) void {
     if (bad) p.fill(.{ .x = start, .y = mid, .w = at - start, .h = 1 }, ink);
 }
 
-// ── The password of a drive ──
+/// How wide the button is that takes things out of an archive.
+pub fn extractWide(app: *const App) f32 {
+    return @ceil(width(app, .{ .face = strong, .size = 12 }, "Extract")) + 2 * word_pad;
+}
+
+// ── The password of a drive or an archive ──
 
 const unlock_w = 360;
 const unlock_h = 154;
@@ -1607,12 +1614,16 @@ fn footButtons(app: *const App, l: *const Layout, out: *Buttons) void {
         quick[0] = .{ .copy, .copy };
         n = 1;
         const one = app.looked();
-        quick[n] = .{ .rename, .edit };
-        n += 1;
-        // The desktop's own folders are not thrown away by one click.
-        if (one == null or !isPlace(app, one.?)) {
-            quick[n] = .{ .discard, .trash };
+        if (app.inArchive()) {
+            // It can only be read.
+        } else {
+            quick[n] = .{ .rename, .edit };
             n += 1;
+            // The desktop's own folders are not thrown away by one click.
+            if (one == null or !isPlace(app, one.?)) {
+                quick[n] = .{ .discard, .trash };
+                n += 1;
+            }
         }
     }
     if (app.can_paste and !app.isVirtual()) {

@@ -31,6 +31,10 @@ pub const Error = error{
     OutOfMemory,
     /// A phone didn't do it, and phones don't say why.
     Refused,
+    /// An archive isn't what it should be; wants a password, or another one; or is locked in a way nobody here can open.
+    Damaged,
+    Password,
+    Secret,
     Failed,
 };
 
@@ -53,6 +57,9 @@ pub fn say(err: anyerror) []const u8 {
         error.OutOfMemory => "not enough memory",
         error.TooManyOpen => "too many files are open",
         error.Refused => "the phone didn't accept it",
+        error.Damaged => "the archive is damaged",
+        error.Password => "it needs a password",
+        error.Secret => "this kind of encryption isn't supported",
         else => "the file operation failed",
     };
 }
@@ -338,7 +345,7 @@ pub fn nextName(buf: *[256]u8, name: []const u8, folder: bool) Z {
     return std.fmt.bufPrintSentinel(buf, "{s}{s}{s}", .{ stem, num, ending }, 0) catch unreachable;
 }
 
-fn tempName(buf: *[32]u8) Z {
+pub fn tempName(buf: *[32]u8) Z {
     var r: [8]u8 = undefined;
     _ = linux.getrandom(&r, r.len, 0);
     return std.fmt.bufPrintSentinel(buf, ".buzz-{x}.part", .{std.mem.readInt(u64, &r, .little)}, 0) catch unreachable;
@@ -645,7 +652,7 @@ pub fn copy(w: *Work, from: fd_t, name: [*:0]const u8, to: fd_t, want: []const u
     };
 }
 
-fn dropTemp(dir: fd_t, temp: [*:0]const u8) void {
+pub fn dropTemp(dir: fd_t, temp: [*:0]const u8) void {
     var p: Progress = .{};
     var t: Trouble = .{};
     var w: Work = .{ .progress = &p, .trouble = &t, .buffer = &.{} };

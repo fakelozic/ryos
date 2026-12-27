@@ -45,6 +45,8 @@ pub const Item = struct {
     from: [:0]const u8 = "",
     /// In recent and starred: where it really is.
     full: ?[:0]const u8 = null,
+    /// A folder in an archive: how many things are in it.
+    inside: ?u32 = null,
     /// Found in a folder below the one shown: which, as seen from there.
     under: []const u8 = "",
 
@@ -159,7 +161,7 @@ pub const Listing = struct {
 };
 
 /// A name that is not proper UTF-8 gets � where it isn't; line breaks become spaces.
-fn showable(a: std.mem.Allocator, name: []const u8) ![]const u8 {
+pub fn showable(a: std.mem.Allocator, name: []const u8) ![]const u8 {
     const clean = for (name) |c| {
         if (c < 0x20 or c == 0x7f) break false;
     } else std.unicode.utf8ValidateSlice(name);

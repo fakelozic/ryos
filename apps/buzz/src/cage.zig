@@ -8,13 +8,11 @@ const zui = @import("zui");
 const sys = zui.os.sys;
 const linux = std.os.linux;
 
-/// Everything it may use, code and all.
-const most_memory = 1 << 30;
-
-/// Fails when the kernel can't: then no file is to be read.
-pub fn lock() sys.Error!void {
+/// Fails when the kernel can't: then no file is to be read. `name` is what the process is called in lists, and
+/// `most_memory` everything it may use, code and all.
+pub fn lock(name: [:0]const u8, most_memory: u64) sys.Error!void {
     // Its own file is /proc/self/exe, and it would be called "exe" in lists.
-    _ = linux.prctl(@backingInt(linux.PR.SET_NAME), @intFromPtr("buzz-pictures"), 0, 0, 0);
+    _ = linux.prctl(@backingInt(linux.PR.SET_NAME), @intFromPtr(name.ptr), 0, 0, 0);
     // Dies with the thread that started it.
     try control(.SET_PDEATHSIG, @backingInt(linux.SIG.KILL));
     // No crash dumps, and no other process of the user's may look inside.

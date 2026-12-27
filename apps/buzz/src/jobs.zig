@@ -6,6 +6,8 @@ const fs = @import("shared").fs;
 const trash_mod = @import("shared").trash;
 const drives = @import("drives.zig");
 const phones = @import("phones.zig");
+const archive = @import("archive.zig");
+const unpack = @import("unpack.zig");
 const Bus = @import("shared").bus.Bus;
 
 const linux = std.os.linux;
@@ -45,7 +47,25 @@ pub const Job = union(enum) {
     mount: Mount,
     /// Closes one, with everything written, so that it can be taken out.
     eject: Eject,
+    /// Takes files out of an archive.
+    extract: Extract,
+    /// Makes a zip file of some.
+    pack: Pack,
 
+    pub const Extract = struct {
+        from: [:0]const u8,
+        sort: archive.Sort,
+        /// What of it, by the paths in it; empty: everything.
+        picks: Paths = &.{},
+        /// How many bytes that is, where it is known.
+        bytes: ?u64 = null,
+        to: [:0]const u8,
+        clash: Clash = .both,
+        password: ?[]const u8 = null,
+        /// One file, only to be looked at: it goes to the cache, and can't be changed there.
+        look: bool = false,
+    };
+    pub const Pack = struct { from: Paths, to: [:0]const u8, name: []const u8 };
     pub const Mount = struct { block: []const u8, name: []const u8, password: ?[]const u8 = null };
     /// `path`: where it is open.
     pub const Eject = struct { block: []const u8, name: []const u8, path: [:0]const u8 };
@@ -139,8 +159,13 @@ pub const Result = struct {
     /// Why a drive couldn't be opened or closed, and what still uses it.
     why: ?drives.Why = null,
     out: drives.Out = .{},
-    /// Which drive that was.
+    /// Which drive that was, or which archive.
     block: []const u8 = "",
+    /// The archive has a password: this is what to ask for once more with it. `wrong`: there was one, but not that.
+    locked: ?Job.Extract = null,
+    wrong: bool = false,
+    /// A file was taken out only to be looked at, and is to be opened now.
+    look: bool = false,
 
     pub fn deinit(r: *Result) void {
         r.arena.deinit();
@@ -166,10 +191,38 @@ pub fn run(gpa: Gpa, trash: *const trash_mod.Trash, env: sys.Environ, job: Job, 
     return r;
 }
 
+/// Where what is only looked at lies, and what is on its way to a phone.
+pub fn cache(env: sys.Environ) ?sys.Path {
+    return sys.appFolder(env, "XDG_CACHE_HOME", ".cache", "buzz/opened") catch null;
+}
+fn openCache(env: sys.Environ) fs.Error!linux.fd_t {
+    const path = cache(env) orelse return error.Failed;
+    sys.makePath(path.slice(), 0o700) catch return error.Failed;
+    return fs.openDir(cwd, path.z(), true);
+}
+/// Deletes there what is older than a day: whatever opened it has read it by then.
+pub fn tidy(env: sys.Environ) void {
+    const path = cache(env) orelse return;
+    const dir = fs.openDir(cwd, path.z(), true) catch return;
+    defer fs.close(dir);
+    var now: linux.timespec = undefined;
+    _ = linux.clock_gettime(.REALTIME, &now);
+    var names: fs.Names = .{ .fd = dir };
+    while (names.next() catch null) |e| {
+        const i = fs.info(dir, e.name) catch continue;
+        if (now.sec - i.mtime.sec > std.time.s_per_day) fs.dropTemp(dir, e.name);
+    }
+}
+
 /// How many bytes a copy or a move will take. Only what is really copied takes time.
 fn weigh(job: Job, progress: *const fs.Progress) u64 {
     const t = switch (job) {
         .copy, .move => |t| t,
+        .pack => |p| {
+            var sum: u64 = 0;
+            for (p.from) |f| sum +|= fs.weigh(progress, cwd, f);
+            return sum;
+        },
         else => return 0,
     };
     const to = fs.infoAt(cwd, t.to, 0) catch null;
@@ -247,6 +300,25 @@ const Doing = struct {
                     if (!more) return;
                 }
             },
+            .extract => |*x| {
+                d.r.asked = 1;
+                d.r.look = x.look;
+                d.r.block = d.a.dupe(u8, x.from) catch "";
+                const how = d.extract(x);
+                how catch |err| if (err == error.Password) {
+                    d.r.wrong = x.password != null;
+                    var again = x.*;
+                    again.password = null;
+                    d.r.locked = (dupeJob(d.a, .{ .extract = again }) catch return d.r.trouble.add(x.from, error.OutOfMemory)).extract;
+                    return;
+                };
+                _ = d.one(if (x.picks.len == 1) x.picks[0] else x.from, how);
+            },
+            .pack => |*p| {
+                d.r.asked = 1;
+                d.work.progress.total.store(weigh(job, d.work.progress), .monotonic);
+                _ = d.one(p.name, d.pack(p));
+            },
             .mount => |m| {
                 d.drive(m.name, m.block);
                 if (phones.isPhone(m.block)) {
@@ -280,6 +352,112 @@ const Doing = struct {
             },
         }
     }
+    /// What goes wrong leaves nothing behind: it all goes to a folder of its own first, beside where it is to be.
+    fn extract(d: *Doing, x: *const Job.Extract) fs.Error!void {
+        const phone = phones.on(x.to);
+        const to = if (x.look or phone) try openCache(d.env) else try fs.openDir(cwd, x.to, true);
+        defer fs.close(to);
+        var temp_buf: [32]u8 = undefined;
+        const temp = fs.tempName(&temp_buf);
+        _ = try fs.ok(linux.mkdirat(to, temp, 0o700));
+        var kept = false;
+        defer if (!kept) fs.dropTemp(to, temp);
+        var in = try fs.openDir(to, temp, false);
+        defer fs.close(in);
+        const stem = archive.stem(fs.baseName(x.from));
+        if (x.look) {
+            // Its program may show the folder it is in: that is called like the archive.
+            const z = try d.a.dupeSentinel(u8, stem, 0);
+            _ = try fs.ok(linux.mkdirat(in, z, 0o700));
+            const inner = try fs.openDir(in, z, false);
+            fs.close(in);
+            in = inner;
+        }
+        const had = d.r.trouble.count;
+        try unpack.extract(d.trash.gpa, &d.work, .{ .file = x.from, .sort = x.sort, .picks = x.picks, .password = x.password, .bytes = x.bytes }, in);
+
+        var out: std.ArrayList([:0]const u8) = .empty;
+        // Opened once more: btrfs lists only what was there when a folder was opened.
+        const full = try fs.openDir(in, ".", false);
+        defer fs.close(full);
+        var names: fs.Names = .{ .fd = full };
+        while (try names.next()) |e| try out.append(d.a, try d.a.dupeSentinel(u8, e.name, 0));
+        if (out.items.len == 0 and d.r.trouble.count != had) return error.Failed;
+        if (x.look) {
+            for (out.items) |name| {
+                if (!(try fs.info(in, name)).is(linux.S.IFREG)) continue;
+                // What they changed here would be lost: only a copy of their own can be.
+                _ = linux.fchmodat(in, name, 0o444);
+                try d.places.append(d.a, try fs.joinPath(d.a, try d.pathTo(in, ""), name));
+            }
+            if (d.places.items.len == 0) return error.NotFound;
+            kept = true;
+            return;
+        }
+        // Many things from the top of an archive would lie among those that are there: they get a folder.
+        const folder_ = x.picks.len == 0 and out.items.len != 1;
+        if (phone) {
+            const w = d.writer();
+            if (folder_) {
+                if (!fs.goodName(stem)) return error.BadName;
+                try fs.rename(to, temp, to, try d.a.dupeSentinel(u8, stem, 0));
+            }
+            const from = try d.pathTo(to, if (folder_) stem else temp);
+            defer if (folder_) fs.erase(&d.work, cwd, from) catch {};
+            if (folder_) return d.places.append(d.a, try w.copy(from, x.to));
+            for (out.items) |name| {
+                const new = try w.copy(try fs.joinPath(d.a, from, name), x.to);
+                try d.places.append(d.a, new);
+            }
+            return;
+        }
+        if (folder_) {
+            _ = linux.fchmod(in, 0o755);
+            try d.put(to, temp, x.to, stem, true, .both);
+            kept = true;
+            return;
+        }
+        for (out.items) |name| try d.put(in, name, x.to, name, (try fs.info(in, name)).isDir(), x.clash);
+    }
+    fn pathTo(d: *Doing, dir: linux.fd_t, name: []const u8) fs.Error![:0]const u8 {
+        var link: [40]u8 = undefined;
+        var buf: [linux.PATH_MAX]u8 = undefined;
+        const n = try fs.ok(linux.readlinkat(cwd, std.fmt.bufPrintSentinel(&link, "/proc/self/fd/{d}", .{dir}, 0) catch unreachable, &buf, buf.len));
+        return if (name.len == 0) d.a.dupeSentinel(u8, buf[0..n], 0) else fs.joinPath(d.a, buf[0..n], name);
+    }
+    /// Gives what lies ready as `name` in `from` its place in `folder_path`.
+    fn put(d: *Doing, from: linux.fd_t, name: [:0]const u8, folder_path: [:0]const u8, want: []const u8, is_folder: bool, clash: Clash) fs.Error!void {
+        const to = try fs.openDir(cwd, folder_path, true);
+        defer fs.close(to);
+        var buf: [256]u8 = undefined;
+        var got: []const u8 = try fs.settle(from, name, to, want, is_folder, true, &buf);
+        if (clash == .replace and !std.mem.eql(u8, got, want)) {
+            if (d.discard(try fs.joinPath(d.a, folder_path, want))) {
+                if (fs.rename(to, try d.a.dupeSentinel(u8, got, 0), to, try d.a.dupeSentinel(u8, want, 0))) {
+                    got = want;
+                } else |_| {}
+            } else |err| d.r.trouble.add(want, err);
+        }
+        const new = try fs.joinPath(d.a, folder_path, got);
+        try d.steps.append(d.a, .{ .made = .{ .path = new, .id = idOf(new) } });
+        try d.places.append(d.a, new);
+    }
+    fn pack(d: *Doing, p: *const Job.Pack) fs.Error!void {
+        if (!fs.goodName(p.name)) return error.BadName;
+        const to = try fs.openDir(cwd, p.to, true);
+        defer fs.close(to);
+        var temp_buf: [32]u8 = undefined;
+        const temp = fs.tempName(&temp_buf);
+        const out: linux.fd_t = @intCast(try fs.ok(linux.openat(to, temp, .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .CLOEXEC = true }, 0o666)));
+        defer fs.close(out);
+        errdefer _ = linux.unlinkat(to, temp, 0);
+        const had = d.r.trouble.count;
+        try unpack.pack(d.trash.gpa, &d.work, p.from, out);
+        // An archive that lacks something would be trusted as if it had all.
+        if (d.r.trouble.count != had) return error.Failed;
+        try d.put(to, temp, p.to, p.name, false, .both);
+    }
+
     fn drive(d: *Doing, name: []const u8, block: []const u8) void {
         d.r.asked = 1;
         d.r.name = d.a.dupe(u8, name) catch "";
@@ -592,6 +770,17 @@ fn dupeJob(a: Gpa, job: Job) error{OutOfMemory}!Job {
         .folder => |x| return .{ .folder = .{ .in = try a.dupeSentinel(u8, x.in, 0), .name = try a.dupe(u8, x.name) } },
         .undo => |u| return .{ .undo = .{ .steps = try Step.dupe(a, u.steps), .again = u.again } },
         .mount => |m| return .{ .mount = .{ .block = try a.dupe(u8, m.block), .name = try a.dupe(u8, m.name), .password = if (m.password) |p| try a.dupe(u8, p) else null } },
+        .extract => |x| return .{ .extract = .{
+            .from = try a.dupeSentinel(u8, x.from, 0),
+            .sort = x.sort,
+            .picks = try dupePaths(a, x.picks),
+            .bytes = x.bytes,
+            .to = try a.dupeSentinel(u8, x.to, 0),
+            .clash = x.clash,
+            .password = if (x.password) |p| try a.dupe(u8, p) else null,
+            .look = x.look,
+        } },
+        .pack => |p| return .{ .pack = .{ .from = try dupePaths(a, p.from), .to = try a.dupeSentinel(u8, p.to, 0), .name = try a.dupe(u8, p.name) } },
         .eject => |e| return .{ .eject = .{ .block = try a.dupe(u8, e.block), .name = try a.dupe(u8, e.name), .path = try a.dupeSentinel(u8, e.path, 0) } },
     }
 }
@@ -634,7 +823,7 @@ pub const Worker = struct {
             return h.job == .mount or h.job == .eject;
         }
         fn long(h: *const Held) bool {
-            return if (h.disks) |d| d.len > 0 else h.job == .copy or h.job == .move;
+            return if (h.disks) |d| d.len > 0 else copies(h.job);
         }
     };
 
@@ -647,8 +836,13 @@ pub const Worker = struct {
         const a = h.arena.allocator();
         h.job = try dupeJob(a, job);
         h.paths = try pathsOf(a, h.job);
-        if (h.job == .copy) h.reads = h.job.copy.from.len;
-        if (h.job != .copy and h.job != .move) h.disks = &.{};
+        h.reads = switch (h.job) {
+            .copy => |t| t.from.len,
+            .pack => |p| p.from.len,
+            .extract => 1,
+            else => 0,
+        };
+        if (!copies(h.job)) h.disks = &.{};
         w.mutex.lockUncancelable(w.io);
         defer w.mutex.unlock(w.io);
         w.last +%= 1;
@@ -677,7 +871,11 @@ pub const Worker = struct {
         w.mutex.unlock(w.io);
 
         const r = run(w.gpa, w.trash, w.env, h.job, &h.progress);
-        if (h.job == .mount) if (h.job.mount.password) |p| std.crypto.secureZero(u8, @constCast(p));
+        if (switch (h.job) {
+            .mount => |m| m.password,
+            .extract => |x| x.password,
+            else => null,
+        }) |p| std.crypto.secureZero(u8, @constCast(p));
 
         w.mutex.lockUncancelable(w.io);
         for (w.held.items, 0..) |x, i| if (x == h) {
@@ -762,7 +960,10 @@ pub const Worker = struct {
         }
         /// Whether it is counted in bytes, and there is a speed to tell.
         pub fn bytes(n: *const Now) bool {
-            return n.kind == .copy or n.kind == .move;
+            return switch (n.kind) {
+                .copy, .move, .extract, .pack => true,
+                else => false,
+            };
         }
     };
     /// So many are told of at most.
@@ -776,6 +977,7 @@ pub const Worker = struct {
         for (w.held.items[0..n], out[0..n]) |h, *o| {
             const from: []const []const u8 = switch (h.job) {
                 .copy, .move, .rename_many => h.paths[0 .. h.paths.len / 2],
+                .extract, .pack => h.paths[0..h.reads],
                 else => h.paths,
             };
             o.* = .{
@@ -796,6 +998,8 @@ pub const Worker = struct {
                 },
                 .to = switch (h.job) {
                     .copy, .move => |t| .of(t.to),
+                    .extract => |x| .of(x.to),
+                    .pack => |p| .of(p.to),
                     else => .{},
                 },
                 .drive = switch (h.job) {
@@ -853,6 +1057,14 @@ pub const Worker = struct {
     }
 };
 
+/// Whether it reads and writes whole files, or may have to.
+fn copies(job: Job) bool {
+    return switch (job) {
+        .copy, .move, .extract, .pack => true,
+        else => false,
+    };
+}
+
 /// The files a job touches, and where it puts them: for a copy or a move the ones it takes, and then as many it makes.
 fn pathsOf(a: Gpa, job: Job) error{OutOfMemory}![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
@@ -880,14 +1092,25 @@ fn pathsOf(a: Gpa, job: Job) error{OutOfMemory}![]const []const u8 {
         },
         .mount => {},
         .eject => |e| try out.append(a, e.path),
+        .extract => |x| {
+            try out.append(a, x.from);
+            for (x.picks) |p| try out.append(a, try fs.joinPath(a, x.to, fs.baseName(p)));
+            if (x.picks.len == 0) try out.append(a, try fs.joinPath(a, x.to, archive.stem(fs.baseName(x.from))));
+        },
+        .pack => |p| {
+            for (p.from) |f| try out.append(a, f);
+            try out.append(a, try fs.joinPath(a, p.to, p.name));
+        },
     }
     return out.items;
 }
 
-/// The disks a copy or a move reads and writes; none where it only changes names.
+/// The disks a job reads and writes; none where it only changes names.
 fn disksOf(a: Gpa, job: Job) []const u64 {
-    const t = switch (job) {
+    const t: Job.Transfer = switch (job) {
         .copy, .move => |t| t,
+        .extract => |x| .{ .from = a.dupe([:0]const u8, &.{x.from}) catch return &.{}, .to = x.to },
+        .pack => |p| .{ .from = p.from, .to = p.to },
         else => return &.{},
     };
     var out: std.ArrayList(u64) = .empty;

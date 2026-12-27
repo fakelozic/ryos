@@ -1,11 +1,11 @@
-//! The password of a locked drive, while it is being typed. It is kept in one place that never moves and is wiped, not in
+//! The password of a locked drive or archive, while it is being typed. It is kept in one place that never moves and is wiped, not in
 //! a `Field`, which remembers what it said before.
 
 const std = @import("std");
 
 pub const Unlock = struct {
     gpa: std.mem.Allocator,
-    /// What the disk service calls the drive, and what it is called on the screen.
+    /// What the disk service calls the drive, or where the archive is; and what it is called on the screen.
     block: []const u8,
     name: []const u8,
     buf: [256]u8 = undefined,

@@ -41,6 +41,7 @@ const input = zui.input;
 const sys = zui.os.sys;
 const linux = std.os.linux;
 const zoom_mod = @import("zoom.zig");
+const archive = @import("archive.zig");
 const cwd = linux.AT.FDCWD;
 const ms = std.time.ns_per_ms;
 
@@ -185,6 +186,8 @@ pub const Main = struct {
         };
         if (d.carrier != .new) return;
         d.carrier = .us;
+        // The same: they can go to a folder in this window, but not to another app.
+        if (d.inside) return;
         var arena: std.heap.ArenaAllocator = .init(m.gpa);
         defer arena.deinit();
         m.offer(arena.allocator(), d) catch |err| switch (err) {
@@ -462,6 +465,8 @@ pub const Main = struct {
             .copy, .cut => {
                 const paths = try m.app.pickedPaths(a);
                 if (paths.len == 0) return;
+                // What is in an archive is no file yet: only a window of Buzz can do something with it.
+                const inside = m.app.inArchive();
                 var gnome: std.Io.Writer.Allocating = .init(a);
                 var uris: std.Io.Writer.Allocating = .init(a);
                 try gnome.writer.writeAll(if (w == .cut) "cut" else "copy");
@@ -470,7 +475,7 @@ pub const Main = struct {
                     try gnome.writer.print("\n{s}", .{u});
                     try uris.writer.print("{s}\r\n", .{u});
                 }
-                m.clip.copy(.{ .files = gnome.written(), .uris = uris.written(), .text = try std.mem.join(a, "\n", @ptrCast(paths)), .cut = w == .cut }, m.seat.lastSerial()) catch return;
+                m.clip.copy(.{ .files = gnome.written(), .uris = if (inside) null else uris.written(), .text = if (inside) null else try std.mem.join(a, "\n", @ptrCast(paths)), .cut = w == .cut }, m.seat.lastSerial()) catch return;
                 m.clipChanged();
                 if (w == .cut) m.app.markCut() else m.app.dropCut();
             },
@@ -632,7 +637,7 @@ pub const Main = struct {
         const move = cut or kind == .files and std.mem.eql(u8, lines.peek() orelse "", "cut");
         while (lines.next()) |line| if (try apps_mod.fromUri(a, line)) |path| try paths.append(a, path);
         if (paths.items.len == 0) return false;
-        if (list.isVirtual(p.to)) {
+        if (list.isVirtual(p.to) or !app.extras.slow(p.to) and archive.split(app.types, p.to) != null) {
             app.say("Files can't be pasted here", .{}, false);
             return true;
         }
@@ -685,12 +690,19 @@ pub const Main = struct {
 
     /// The programs for what is picked, going by the first file.
     fn openers(m: *Main, a: std.mem.Allocator, out: []*const apps_mod.App) ![]*const apps_mod.App {
-        if (m.app.inTrash()) return out[0..0];
+        if (m.app.inTrash() or m.app.inArchive()) return out[0..0];
         for (m.app.here.order.items) |o| {
             const i = &m.app.here.listing.items[o];
             if (!i.picked) continue;
             if (i.folder) return out[0..0];
-            return m.knownApps().openers(m.types, m.kindOf(try m.app.pathOf(a, i), i), out);
+            const all = m.knownApps().openers(m.types, m.kindOf(try m.app.pathOf(a, i), i), out);
+            // Archives are gone into here: that is what Open does.
+            var n: usize = 0;
+            for (all) |x| if (!arguments.isBuzz(x)) {
+                all[n] = x;
+                n += 1;
+            };
+            return all[0..n];
         }
         return out[0..0];
     }
@@ -745,6 +757,18 @@ pub const Main = struct {
         }
     }
 
+    /// Files taken out of an archive to be looked at.
+    fn openLooks(m: *Main) void {
+        var arena: std.heap.ArenaAllocator = .init(m.gpa);
+        defer arena.deinit();
+        const app = &m.app;
+        defer app.looks.clearRetainingCapacity();
+        for (app.looks.items) |path| {
+            defer app.gpa.free(path);
+            m.openAll(arena.allocator(), app.types.of(fs.baseName(path)) orelse facts.sniffed(path), &.{path}, arena.allocator().dupeSentinel(u8, app.home, 0) catch return);
+        }
+    }
+
     // ── The window ──
 
     /// Watches the folders shown, and the ones above them where those are shown too.
@@ -778,7 +802,7 @@ pub const Main = struct {
     fn watchPane(m: *Main, p: *const Pane) [2]i32 {
         // The kernel hears nothing of what happens there, and asking may take long.
         if (p.slow) return .{ -1, -1 };
-        const path = p.listing.path;
+        const path = if (p.index) |x| fs.parentPath(x.path) orelse "/" else p.listing.path;
         const add = linux.IN.MASK_ADD;
         var buf: [linux.PATH_MAX]u8 = undefined;
         if (std.mem.eql(u8, path, list.trash_path)) return .{ m.watchFolder(std.fmt.bufPrint(&buf, "{s}/files", .{m.app.trash.home}) catch return .{ -1, -1 }, watched | add), -1 };
@@ -872,6 +896,7 @@ pub const Main = struct {
         if (loop.ready(m.bell) != 0) {
             sys.drain(m.app.worker.wake);
             m.app.finished();
+            m.openLooks();
             if (m.app.phones_old) if (m.drives) |d| d.again();
             m.app.phones_old = false;
         }
@@ -1087,6 +1112,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     const first = args.next();
     // Before anything else: this process opens pictures nobody has checked.
     if (first) |f| if (std.mem.eql(u8, f, thumbs_mod.argument)) thumbs_mod.helper();
+    if (first) |f| if (std.mem.eql(u8, f, archive.argument)) archive.serve();
     const gpa = std.heap.c_allocator;
     var arena: std.heap.ArenaAllocator = .init(gpa);
     const a = arena.allocator();
@@ -1098,6 +1124,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     var exe_buf: [4096]u8 = undefined;
     const exe_len = fs.ok(linux.readlinkat(cwd, "/proc/self/exe", &exe_buf, exe_buf.len)) catch 0;
+
+    archive.program = try a.dupeSentinel(u8, exe_buf[0..exe_len], 0);
 
     // Where to begin: a folder, an address, or home, and what is picked there.
     var start: []const u8 = home;
@@ -1247,10 +1275,12 @@ pub fn main(init: std.process.Init.Minimal) !void {
         m.tabs_file = try std.fs.path.joinZ(a, &.{ dir.slice(), "tabs" });
         m.app.old_tabs = fs.exists(cwd, m.tabs_file.?);
     };
+    // A folder that takes long, or an archive, is read by a thread from the beginning.
+    m.app.seek_fd = try sys.eventFd();
     m.app.go(start, .new);
     if (m.app.here.listing.path.len == 0) m.app.go(home, .new);
     if (m.app.here.listing.path.len == 0) m.app.go("/", .new);
-    if (pick) |p| m.app.pickName(p);
+    if (pick) |p| if (m.app.here.fetch) |f| f.setPick(p) else m.app.pickName(p);
     if (asked) |q| {
         var c: app_mod.Choose = .{ .kind = q.kind, .accept = q.accept, .filters = q.filters, .filter = q.filter, .typing = q.kind == .save };
         c.name.set(gpa, q.name, fs.stemEnd(q.name));
@@ -1278,7 +1308,6 @@ pub fn main(init: std.process.Init.Minimal) !void {
     m.news = try loop.add(m.watch, linux.POLL.IN);
     _ = try loop.add(m.clip.fd, linux.POLL.IN);
     if (m.look.fd >= 0) m.looked = try loop.add(m.look.fd, linux.POLL.IN);
-    m.app.seek_fd = try sys.eventFd();
     m.finds = try loop.add(m.app.seek_fd, linux.POLL.IN);
     m.arrivals = .{ try loop.add(thumbs.fd, linux.POLL.IN), try loop.add(counts.fd, linux.POLL.IN) };
     // The kernel says so there when a disk is mounted or taken away.
@@ -1292,6 +1321,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     m.plugged = try loop.add(drives.fd, linux.POLL.IN);
     try loop.run(&m);
     m.keepTabs();
+    jobs.tidy(env);
 }
 
 test {
@@ -1329,6 +1359,7 @@ test {
     _ = @import("drives_tests.zig");
     _ = @import("phones.zig");
     _ = @import("phones_tests.zig");
+    _ = @import("archive_tests.zig");
     _ = @import("modes.zig");
     _ = @import("about_tests.zig");
     _ = @import("layout.zig");

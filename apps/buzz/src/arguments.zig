@@ -2,7 +2,7 @@
 //! shown, files are opened with their usual program, and neither keeps the terminal waiting.
 //!
 //!     buzz                 the home folder
-//!     buzz FOLDER...       a window for each
+//!     buzz FOLDER...       a window for each; an archive is one too
 //!     buzz FILE...         opens them, as Enter in Buzz does; without a window
 //!     buzz --pick PATH     shows it in the folder it is in
 //!
@@ -12,6 +12,7 @@
 const std = @import("std");
 const zui = @import("zui");
 const apps = @import("apps.zig");
+const archive = @import("archive.zig");
 const facts = @import("facts.zig");
 const fs = @import("shared").fs;
 const list = @import("list.zig");
@@ -58,7 +59,9 @@ pub fn plan(a: std.mem.Allocator, asked: []const [:0]const u8, here: []const u8,
             continue;
         }
         const kind = types.get().of(fs.baseName(path)) orelse facts.sniffed(path);
-        if (info.mode & 0o111 != 0 and apps.runs(kind)) {
+        if (archive.sortOf(kind) != .no) {
+            try windows.append(a, .{ .path = path });
+        } else if (info.mode & 0o111 != 0 and apps.runs(kind)) {
             try windows.append(a, pickedIn(path));
         } else try files.append(a, .{ .path = path, .kind = kind });
     }
@@ -104,7 +107,10 @@ fn ours(known: *const apps.Apps, types: *const Types, kind: []const u8) bool {
     var found: [1]*const apps.App = undefined;
     const all = known.openers(types, kind, &found);
     if (all.len == 0) return false;
-    var words = std.mem.tokenizeAny(u8, all[0].exec, " \"");
+    return isBuzz(all[0]);
+}
+pub fn isBuzz(app: *const apps.App) bool {
+    var words = std.mem.tokenizeAny(u8, app.exec, " \"");
     return std.mem.eql(u8, fs.baseName(words.next() orelse return false), "buzz");
 }
 

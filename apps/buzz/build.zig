@@ -61,6 +61,7 @@ pub fn build(b: *std.Build) void {
     const paths = b.addOptions();
     paths.addOptionPath("reader", reader.getEmittedBin());
     test_module.addOptions("test_paths", paths);
+    test_module.addAnonymousImport("buzz_desktop", .{ .root_source_file = b.path("packaging/buzz.desktop") });
     const runner: std.Build.Step.Compile.TestRunner = .{ .path = b.path("../shared/test_runner.zig"), .mode = .simple };
     const tests = b.addTest(.{ .root_module = test_module, .filters = filters, .test_runner = runner });
     const step = b.step("test", "Run every unit test");

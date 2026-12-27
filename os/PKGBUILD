@@ -57,6 +57,7 @@ package_ryo-apps() {
     ffmpeg      # Files: how long a film or a song is, and what is in it
     udisks2     # Files: USB sticks and other drives
     gvfs gvfs-mtp # Files: phones
+    libarchive # Files: zip files and other archives
   )
   cp -r "$startdir/apps/." "$pkgdir/"
 }
