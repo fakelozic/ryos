@@ -17,7 +17,11 @@ RyOS's terminal. It is young: what it can't do yet is in the [to-do list](TODO.m
   program runs in it, and is always equally wide.
 - Selecting with the mouse: a drag, two clicks for a word, three for a line. Past the upper or lower
   edge it goes on by itself.
-- A right click opens a menu with Copy and Paste. Ctrl+Shift+C and Ctrl+Shift+V do the same.
+- A right click opens a menu with Copy, Paste and Find. Ctrl+Shift+C, Ctrl+Shift+V and Ctrl+Shift+F do
+  the same.
+- Finding: every hit in all that was printed is marked while one types. Enter or ↑ goes to an older one,
+  Shift+Enter or ↓ to a newer one, Esc puts the box away and leaves the hit selected. Large and small
+  letters are the same. In a program that fills the window (less, vi) it finds what is on the screen.
 - Ctrl+= makes the letters larger, Ctrl+- smaller, Ctrl+0 as they were.
 - It asks before a tab or the window is closed in which something still runs, and before words are
   pasted that would run at once.
@@ -53,7 +57,8 @@ much is remembered to scroll back to, and whether the two questions are asked.
 - Letters that look alike are painted in one go, and only what changed is painted.
 - While a program prints without end, pictures take a quarter of the time at most.
 - A font for a letter ours hasn't is looked for beside the window: nothing waits for it.
-- When it is quiet, the lines out of sight are pressed together, a page at a time.
+- When it is quiet, the lines out of sight are pressed together, a page at a time. Finding reads them
+  without unpacking them for good, a few thousandths of a second at a time: 10 MB of lines take 9 ms.
 - At rest it does nothing at all: no timer, no blinking.
 
 `zig build bench -Doptimize=safe -- FILE...` says how long each step takes, without a window.

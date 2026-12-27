@@ -53,7 +53,7 @@ pub fn main(init: std.process.Init) !void {
             for (0..4) |i| {
                 if (i > 0) t.stream.nextSlice(bytes[end -| 6000..end]);
                 clock = sys.monoNs();
-                try t.state.update(gpa, &t.t);
+                try t.picture();
                 lap(&clock, &spent[1]);
                 var tabs = [_]*tab_mod.Tab{&t};
                 try look.paint(&list, size, &.{ .tabs = &tabs, .front = 0, .shown = &t, .over = .none, .above = .{}, .active = true, .maximized = false, .now = clock });
@@ -71,6 +71,25 @@ pub fn main(init: std.process.Init) !void {
         }
         const total = ms(spent[0]);
         std.debug.print("       {s:>10} {d:>8.0} {d:>8.1} |            {d:>7.3} {d:>7.3} {d:>7.3} {d:>7.3}\n", .{ std.fs.path.basename(path), @as(f64, @floatFromInt(bytes.len)) / 1e3 / total, total, per(spent[1], pictures), per(spent[2], pictures), per(spent[3], pictures), per(spent[4], pictures) });
+        // Looking for a word in what is still there: how long until all hits are known, and the longest piece.
+        if (std.c.getenv("BENCH_FIND")) |words| {
+            var find: @import("find.zig").Find = .{ .clear = look.clear() };
+            defer find.deinit(gpa, &t.t);
+            find.words.put(gpa, std.mem.span(words));
+            find.begin(gpa, &t.t, .older);
+            var all: u64 = 0;
+            var longest: u64 = 0;
+            while (find.busy) {
+                var one: u64 = 0;
+                var clock = sys.monoNs();
+                find.step(&t.t, 0);
+                lap(&clock, &one);
+                all += one;
+                longest = @max(longest, one);
+            }
+            var buf: [48]u8 = undefined;
+            std.debug.print("       finding \"{s}\": {s}, {d:.1} ms, the longest piece {d:.2} ms\n", .{ words, find.count(&buf), ms(all), ms(longest) });
+        }
         damage.invalidate();
         // To compare two versions: the last picture of each file.
         if (std.c.getenv("BENCH_PICTURES")) |folder| {

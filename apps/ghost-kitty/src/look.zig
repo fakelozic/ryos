@@ -8,6 +8,7 @@ const Tab = @import("tab.zig").Tab;
 const Grid = @import("tab.zig").Grid;
 const theme = @import("theme.zig");
 const fonts_mod = @import("fonts.zig");
+const find = @import("find.zig");
 
 const draw = zui.draw;
 const text = zui.text;
@@ -52,8 +53,10 @@ pub const Hit = union(enum) {
     cell,
     copy,
     paste,
+    find,
     /// The menu's edge, or a question's.
     menu,
+    finder: Finder.Part,
     yes,
     no,
     notice,
@@ -66,6 +69,18 @@ pub const Question = struct {
     /// The words it is about.
     quote: ?[]const u8 = null,
     yes: []const u8,
+};
+
+/// The box in which one says what to look for.
+pub const Finder = struct {
+    field: *const zui.Field,
+    typing: bool,
+    /// Which hit it is at, and of how many.
+    count: []const u8,
+    /// At the lower edge.
+    low: bool,
+
+    pub const Part = enum { box, field, older, newer, close };
 };
 
 pub const Look = struct {
@@ -162,7 +177,7 @@ pub const Look = struct {
 
     pub fn menuBox(l: *const Look, at: [2]f32) Rect {
         const w = l.menu_w;
-        const h = 2 * menu_row + 10;
+        const h = menu_rows.len * menu_row + 10;
         return .{ .x = @max(@min(@round(at[0]), l.size[0] - w - 6), 0), .y = @max(@min(@round(at[1]), l.size[1] - h - 6), 0), .w = w, .h = h };
     }
 
@@ -186,7 +201,53 @@ pub const Look = struct {
     }
 
     /// What is open over the letters.
-    pub const Above = struct { menu: ?[2]f32 = null, question: ?*const Question = null, notice: ?[]const u8 = null };
+    pub const Above = struct { menu: ?[2]f32 = null, question: ?*const Question = null, notice: ?[]const u8 = null, finder: ?Finder = null };
+
+    const FinderAt = struct { box: Rect, field: Rect, older: Rect, newer: Rect, close: Rect };
+    const finder_h = 36;
+
+    fn finderAt(l: *const Look, count: []const u8, low: bool) FinderAt {
+        const w = @min(340, l.size[0] - 24);
+        const box: Rect = .{ .x = l.size[0] - 12 - w, .y = if (low) l.size[1] - 12 - finder_h else bar + pad, .w = w, .h = finder_h };
+        // Six from the edge all around, so that its corner follows the box's.
+        const close: Rect = .{ .x = box.right() - 6 - 24, .y = box.y + 6, .w = 24, .h = 24 };
+        const newer: Rect = .{ .x = close.x - 4 - 24, .y = close.y, .w = 24, .h = 24 };
+        const older: Rect = .{ .x = newer.x - 24, .y = close.y, .w = 24, .h = 24 };
+        const x = box.x + 10 + icon + 8;
+        const counted = if (count.len > 0) @ceil(l.width(small, count)) + 10 else 0;
+        return .{ .box = box, .field = .{ .x = x, .y = box.y, .w = @max(older.x - 8 - counted - x, 0), .h = box.h }, .older = older, .newer = newer, .close = close };
+    }
+
+    /// The first letter and the first row that the box leaves free at the upper edge.
+    pub fn clear(l: *const Look) find.Spot {
+        const box = l.finderAt("", false).box;
+        const from = l.inside(box.x, box.y + box.h);
+        return .{ .x = @intFromFloat(@max(@floor(from[0] / l.w), 0)), .y = @intFromFloat(@ceil(from[1] / l.h)) };
+    }
+
+    /// How far left its words are pushed, so that the caret stays in the field.
+    fn fieldLeft(l: *const Look, d: *const Finder, r: Rect) f32 {
+        return r.x - @max(0, l.width(small, d.field.text()[0..d.field.caret]) - r.w + 2);
+    }
+
+    /// Where in its words a click at `x` puts the caret.
+    pub fn caretAt(l: *const Look, d: *const Finder, x: f32) usize {
+        const s = d.field.text();
+        const left = l.fieldLeft(d, l.finderAt(d.count, d.low).field);
+        var best: usize = 0;
+        var near = std.math.inf(f32);
+        var i: usize = 0;
+        while (true) {
+            const far = @abs(left + l.width(small, s[0..i]) - x);
+            if (far < near) {
+                near = far;
+                best = i;
+            }
+            if (i >= s.len) return best;
+            i += 1;
+            while (i < s.len and s[i] & 0xc0 == 0x80) i += 1;
+        }
+    }
 
     pub fn hit(l: *const Look, x: f32, y: f32, above: Above) Hit {
         if (above.question) |q| {
@@ -197,9 +258,14 @@ pub const Look = struct {
             const box = l.menuBox(at);
             if (!box.contains(x, y)) return .none;
             const row = (y - box.y - 5) / menu_row;
-            return if (row < 0 or row >= 2) .menu else if (row < 1) .copy else .paste;
+            return if (row < 0 or row >= menu_rows.len) .menu else if (row < 1) .copy else if (row < 2) .paste else .find;
         }
         if (above.notice) |words| if (l.noticeBox(words).contains(x, y)) return .notice;
+        if (above.finder) |*d| {
+            const at = l.finderAt(d.count, d.low);
+            for ([_]Rect{ at.older, at.newer, at.close }, [_]Finder.Part{ .older, .newer, .close }) |r, part| if (r.contains(x, y)) return .{ .finder = part };
+            if (at.box.contains(x, y)) return .{ .finder = if (x < at.older.x - 4) .field else .box };
+        }
         if (y >= bar) return .cell;
         if (WindowButtons.under(&.{ .width = l.size[0] }, x, y)) |b| return .{ .button = b };
         if (l.tabs == 0) return .bar;
@@ -239,7 +305,9 @@ pub const Look = struct {
         }
         l.arrange(s.tabs, w - starts - own.room() - 40 - plus_w, resized, s.now);
         try l.paintTabs(list, s);
-        if (s.shown) |tab| try l.paintLetters(list, tab, s.active and s.above.question == null);
+        const elsewhere = s.above.question != null or if (s.above.finder) |*d| d.typing else false;
+        if (s.shown) |tab| try l.paintLetters(list, tab, s.active and !elsewhere);
+        if (s.above.finder) |*d| try l.paintFinder(list, d, s.over, s.active and s.above.question == null);
         if (s.above.notice) |words| try l.paintNotice(list, words, s.over == .notice);
         if (s.above.menu) |at| try l.paintMenu(list, at, s.over, s.tabs[s.front].t.screens.active.selection != null);
         if (s.above.question) |q| try l.paintQuestion(list, q, s.over);
@@ -312,7 +380,7 @@ pub const Look = struct {
         try svg(list, "M12 5v14M5 12h14", r.x + 8, r, 1.26 * small, if (s.over == .plus) hot else c.muted());
     }
 
-    const menu_rows = [_][2][]const u8{ .{ "Copy", "Ctrl+Shift+C" }, .{ "Paste", "Ctrl+Shift+V" } };
+    const menu_rows = [_][2][]const u8{ .{ "Copy", "Ctrl+Shift+C" }, .{ "Paste", "Ctrl+Shift+V" }, .{ "Find", "Ctrl+Shift+F" } };
 
     fn sheet(l: *const Look, list: *draw.List, box: Rect) !void {
         try list.box(box, .{ .radius = 11, .exponent = curve, .fill = l.scheme.sheet(), .border = .{ .width = 1, .color = l.scheme.line() } }, .{ .dy = 8, .blur = 24, .color = Color.black.withAlpha(if (l.scheme.light()) 0.18 else 0.4) });
@@ -323,8 +391,8 @@ pub const Look = struct {
         const box = l.menuBox(at);
         try list.element(key(.menu, 0));
         try l.sheet(list, box);
-        const can = [_]bool{ can_copy, true };
-        const under = [_]bool{ over == .copy, over == .paste };
+        const can = [_]bool{ can_copy, true, true };
+        const under = [_]bool{ over == .copy, over == .paste, over == .find };
         for (menu_rows, can, under, 0..) |row, able, here, i| {
             const r: Rect = .{ .x = box.x + 5, .y = box.y + 5 + menu_row * f(i), .w = box.w - 10, .h = menu_row };
             const on = able and here;
@@ -366,6 +434,37 @@ pub const Look = struct {
         const x = r.right() - 10 - icon;
         _ = try l.put(list, r.x + 12, r, small, c.ink(), words, x - 8 - r.x - 12);
         try svg(list, "M7 7l10 10M17 7 7 17", x, r, icon, if (over) .hex(c.accent) else c.muted());
+    }
+
+    fn paintFinder(l: *const Look, list: *draw.List, d: *const Finder, over: Hit, active: bool) !void {
+        const c = &l.scheme;
+        const at = l.finderAt(d.count, d.low);
+        const part: ?Finder.Part = if (over == .finder) over.finder else null;
+        try list.element(key(.finder, 0));
+        try list.box(at.box, .{ .radius = 11, .exponent = curve, .fill = c.sheet(), .border = .{ .width = 1, .color = c.line() } }, .{ .dy = 4, .blur = 14, .color = Color.black.withAlpha(0.25) });
+        try svg(list, "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M15.3 15.3 20 20", at.box.x + 10, at.box, icon, c.muted());
+
+        try list.element(key(.finder, 1));
+        const on = d.typing and active;
+        const r = at.field;
+        const s = d.field.text();
+        try list.pushClip(.{ .x = r.x - 1, .y = r.y, .w = r.w + 2, .h = r.h });
+        if (s.len == 0) _ = try l.put(list, r.x + 2, r, small, c.faint(), "Find", null);
+        const left = l.fieldLeft(d, r);
+        const picked = d.field.range();
+        const from = left + l.width(small, s[0..picked[0]]);
+        const mid = r.y + r.h / 2;
+        if (on and picked[0] != picked[1]) try list.box(.{ .x = from, .y = mid - 9, .w = left + l.width(small, s[0..picked[1]]) - from, .h = 18 }, .{ .radius = 2, .fill = Color.hex(c.accent).withAlpha(0.32) }, null);
+        _ = try l.put(list, left, r, small, c.ink(), s, null);
+        if (on and picked[0] == picked[1]) try list.box(.{ .x = @round(from), .y = mid - 8, .w = 1, .h = 16 }, .{ .fill = c.ink() }, null);
+        try list.popClip();
+        if (d.count.len > 0) _ = try l.put(list, r.right() + 10, r, small, c.muted(), d.count, null);
+
+        for ([_]Rect{ at.older, at.newer, at.close }, [_]Finder.Part{ .older, .newer, .close }, [_][]const u8{ "M6 15l6-6 6 6", "M6 9l6 6 6-6", "M7 7l10 10M17 7 7 17" }, 2..) |b, which, path, i| {
+            try list.element(key(.finder, i));
+            if (part == which) try curved(list, b, 5, c.picked());
+            try svg(list, path, b.x + (b.w - icon) / 2, b, icon, if (part == which) .hex(c.accent) else c.muted());
+        }
     }
 
     /// Words in the middle of a row.
@@ -418,9 +517,9 @@ pub const Look = struct {
 
     fn paintLetters(l: *const Look, list: *draw.List, tab: *Tab, active: bool) !void {
         const s = &tab.state;
-        for (s.row_data.items(.cells), s.row_data.items(.selection), 0..) |cells, marked, y| {
+        for (s.row_data.items(.cells), s.row_data.items(.selection), s.row_data.items(.highlights), 0..) |cells, marked, *hits, y| {
             try list.element(key(.row, y));
-            const row: Row = .{ .l = l, .s = s, .raw = cells.items(.raw), .styles = cells.items(.style), .marked = marked, .y = y, .top = bar + pad + l.h * f(y) };
+            const row: Row = .{ .l = l, .s = s, .raw = cells.items(.raw), .styles = cells.items(.style), .marked = marked, .hits = hits.items, .y = y, .top = bar + pad + l.h * f(y) };
             try row.grounds(list);
             try row.letters(list, cells.items(.grapheme), active);
         }
@@ -444,6 +543,8 @@ const Row = struct {
     styles: []const vt.Style,
     /// The first and the last that are selected.
     marked: ?[2]u16,
+    /// What was found in it.
+    hits: []const vt.RenderState.Highlight,
     y: usize,
     top: f32,
 
@@ -460,6 +561,31 @@ const Row = struct {
         return x >= m[0] and x <= m[1];
     }
 
+    /// The hit a letter belongs to.
+    fn hitAt(r: *const Row, x: usize) ?find.Mark {
+        // The second half of a wide letter goes with the first.
+        const from = if (x > 0 and r.raw[x].wide == .spacer_tail) x - 1 else x;
+        var any: ?find.Mark = null;
+        for (r.hits) |h| if (from >= h.range[0] and from <= h.range[1]) {
+            any = @fromBackingInt(h.tag);
+            if (any == .current) break;
+        };
+        return any;
+    }
+
+    /// The ground that lies over a letter's own: of a hit, or of the selection.
+    inline fn over(r: *const Row, x: usize) ?Color {
+        // Most rows have none, and this is asked for every letter.
+        return if (r.hits.len == 0 and r.marked == null) null else r.overAt(x);
+    }
+
+    fn overAt(r: *const Row, x: usize) ?Color {
+        const hit = r.hitAt(x);
+        if (hit == .current) return .hex(r.l.scheme.accent);
+        if (r.selected(x)) return .hex(r.l.scheme.selection);
+        return if (hit != null) r.l.scheme.found() else null;
+    }
+
     /// The backgrounds, one box for all that are alike. They come first: letters may reach over their cell.
     fn grounds(r: *const Row, list: *draw.List) !void {
         var x: usize = 0;
@@ -473,7 +599,7 @@ const Row = struct {
     }
 
     fn groundOf(r: *const Row, x: usize) ?Color {
-        if (r.selected(x)) return .hex(r.l.scheme.selection);
+        if (r.over(x)) |ground| return ground;
         const c = &r.raw[x];
         // Most have none.
         if (c.style_id == 0 and c.content_tag != .bg_color_palette and c.content_tag != .bg_color_rgb) return null;
@@ -508,8 +634,12 @@ const Row = struct {
             }
             var fg = ink;
             const cell: Rect = .{ .x = r.at(x), .y = r.top, .w = if (c.wide == .wide) 2 * l.w else l.w, .h = l.h };
-            // What a program wrote on a ground of its own may not be seen on that of the selection.
-            if (r.selected(x) and draw.color.contrast(fg, .hex(l.scheme.selection)) < 2.5) fg = l.scheme.ink();
+            // What a program wrote on a ground of its own may not be seen on this one.
+            if (r.over(x)) |ground| if (r.hitAt(x) == .current) {
+                fg = .hex(l.scheme.background);
+            } else if (draw.color.contrast(fg, ground) < 2.5) {
+                fg = l.scheme.ink();
+            };
             if (cursor == x) try r.paintCursor(list, cell, active, &fg);
             if (known.flags.underline != .none) try list.box(.{ .x = cell.x, .y = cell.y + cell.h - 2, .w = cell.w, .h = 1 }, .{ .fill = fg }, null);
             if (known.flags.strikethrough) try list.box(.{ .x = cell.x, .y = cell.y + @round(cell.h / 2), .w = cell.w, .h = 1 }, .{ .fill = fg }, null);
@@ -563,7 +693,7 @@ fn f(n: usize) f32 {
     return @floatFromInt(n);
 }
 
-fn key(kind: enum(u8) { bar, tab, menu, row, scroll, question, notice }, n: u64) u64 {
+fn key(kind: enum(u8) { bar, tab, menu, row, scroll, question, notice, finder }, n: u64) u64 {
     return @as(u64, @backingInt(kind)) << 48 | n;
 }
 

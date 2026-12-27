@@ -2,6 +2,7 @@
 //! is the window: its loop, the keys and the mouse. `tab.zig` is a program and what it printed,
 //! `look.zig` draws.
 
+const builtin = @import("builtin");
 const std = @import("std");
 const zui = @import("zui");
 const vt = @import("vt");
@@ -11,6 +12,7 @@ const config = @import("config.zig");
 const fonts_mod = @import("fonts.zig");
 const Helper = @import("helper.zig").Helper;
 const drop = @import("drop.zig");
+const Find = @import("find.zig").Find;
 
 const Tab = tab_mod.Tab;
 const Look = look_mod.Look;
@@ -29,6 +31,7 @@ pub const std_options: std.Options = .{ .signal_stack_size = zui.os.signal_stack
 
 extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, over: c_int) c_int;
 extern "c" fn unsetenv(name: [*:0]const u8) c_int;
+extern "c" fn malloc_trim(pad: usize) c_int;
 
 const most_pasted = 1 << 24;
 /// Two clicks within this are one double click.
@@ -44,6 +47,8 @@ const pull_ns = 25 * std.time.ns_per_ms;
 const tidy_ns = std.time.ns_per_s;
 /// A new tab's prompt comes out of the letters of the tab before it in this time.
 const fade_ns = 120 * std.time.ns_per_ms;
+/// So long a search goes on before keys and programs are looked after again.
+const find_ns = 4 * std.time.ns_per_ms;
 
 const Main = struct {
     gpa: std.mem.Allocator,
@@ -68,6 +73,8 @@ const Main = struct {
     paste_slot: ?usize = null,
     /// The tab the paste is for.
     paste_to: u64 = 0,
+    /// It is for the words that tab is looked through for, not for its program.
+    paste_find: bool = false,
     /// It wasn't copied but dropped here: files, or words. Whoever it is from hears once it is read.
     dropped: ?input.clipboard.Kind = null,
     letters: *fonts_mod.Letters,
@@ -115,6 +122,9 @@ const Main = struct {
     detail_buf: [160]u8 = undefined,
     notice_buf: [120]u8 = undefined,
     notice_len: usize = 0,
+    count_buf: [48]u8 = undefined,
+    /// What was looked for last, in any tab.
+    sought: std.ArrayList(u8) = .empty,
     /// When the selection goes on, while the mouse holds it past the edge.
     pull_at: u64 = 0,
     /// Where the left button went down among the letters; a selection starts once it moves on.
@@ -247,7 +257,12 @@ const Main = struct {
     }
 
     fn above(m: *Main) look_mod.Look.Above {
-        return .{ .menu = m.menu, .question = if (m.ask != null) &m.question else null, .notice = if (m.notice_len > 0) m.notice_buf[0..m.notice_len] else null };
+        return .{ .menu = m.menu, .question = if (m.ask != null) &m.question else null, .notice = if (m.notice_len > 0) m.notice_buf[0..m.notice_len] else null, .finder = m.finder() };
+    }
+
+    fn finder(m: *Main) ?look_mod.Finder {
+        const f = if (m.tab().find) |*f| f else return null;
+        return .{ .field = &f.words, .typing = f.typing, .count = f.count(&m.count_buf), .low = f.low };
     }
 
     /// Says something at the lower edge, until it is clicked away.
@@ -337,6 +352,7 @@ const Main = struct {
     fn commit(m: *Main) void {
         const c = m.seat.takeCommit() orelse return;
         if (m.tabs.items.len == 0 or c.surface != m.window.surface.id or m.ask != null) return;
+        if (m.finding()) |f| return m.seek(f, .{ .typed = c.text() });
         m.typed(c.text());
     }
 
@@ -371,6 +387,7 @@ const Main = struct {
                 if (k.isKey(.v)) return m.paste();
                 if (k.isKey(.t)) return m.open();
                 if (k.isKey(.w)) return m.askClose(m.front);
+                if (k.isKey(.f)) return m.openFind();
             }
             if (k.mods.ctrl and !k.mods.alt) {
                 // With Shift it is "+" on many keyboards; "_" is something programs know.
@@ -389,6 +406,10 @@ const Main = struct {
                 .page_down => return m.scroll(@as(isize, m.grid.rows) - 1),
                 else => {},
             };
+        }
+        if (m.finding()) |f| {
+            if (k.down()) m.findKey(f, k, if (written) |*c| c.text() else "");
+            return;
         }
         const physical = keyOf(k.key);
         const label: u21 = if (k.label >= ' ' and k.label < 0x7f) @intCast(k.label) else 0;
@@ -419,6 +440,94 @@ const Main = struct {
         if (k.down()) m.typed(w.buffered()) else t.send(w.buffered());
     }
 
+    // ── Finding ──
+
+    /// The search what is typed goes to, if it goes to one.
+    fn finding(m: *Main) ?*Find {
+        const f = if (m.tab().find) |*f| f else return null;
+        return if (f.typing) f else null;
+    }
+
+    /// Opens the box, with the words of last time in it for more of the same. They are marked, but nothing
+    /// moves until one asks for a hit.
+    fn openFind(m: *Main) void {
+        const t = m.tab();
+        m.changed = true;
+        if (t.find == null) {
+            t.find = .{};
+            t.find.?.words.set(m.gpa, m.sought.items, m.sought.items.len);
+            t.find.?.begin(m.gpa, &t.t, null);
+        }
+        t.find.?.typing = true;
+        t.find.?.words.pickAll();
+    }
+
+    /// Puts the box away. The hit it was at stays selected.
+    fn closeFind(m: *Main) void {
+        const t = m.tab();
+        if (t.find) |*f| f.select(&t.t);
+        t.endFind();
+        m.over = m.look.hit(m.at[0], m.at[1], m.above());
+        // The lines it looked at are pressed together again.
+        m.tidy_at = sys.monoNs() + tidy_ns;
+        m.changed = true;
+    }
+
+    /// What is done to the words; other words are looked for at once.
+    fn seek(m: *Main, f: *Find, what: union(enum) { typed: []const u8, pasted: []const u8, key: *const input.KeyEvent }) void {
+        const was = f.words.changes;
+        switch (what) {
+            // A key like Enter may come with a letter that isn't one.
+            .typed => |s| if (s.len > 0 and s[0] >= ' ' and s[0] != 0x7f) f.words.put(m.gpa, s),
+            .pasted => |s| f.words.paste(m.gpa, s),
+            .key => |k| _ = zui.runner.fieldKey(&f.words, m.gpa, k),
+        }
+        m.changed = true;
+        if (f.words.changes == was) return;
+        f.begin(m.gpa, &m.tab().t, .older);
+        m.sought.clearRetainingCapacity();
+        m.sought.appendSlice(m.gpa, f.words.text()) catch {};
+    }
+
+    fn findKey(m: *Main, f: *Find, k: *const input.KeyEvent, written: []const u8) void {
+        m.changed = true;
+        switch (k.key) {
+            .escape => return m.closeFind(),
+            .enter, .kp_enter => return f.go(if (k.mods.shift) .newer else .older),
+            .up => return f.go(.older),
+            .down => return f.go(.newer),
+            else => {},
+        }
+        if (k.mods.ctrl and !k.mods.alt and k.isKey(.v)) return m.paste();
+        m.seek(f, if (written.len > 0 and !k.mods.ctrl and !k.mods.alt) .{ .typed = written } else .{ .key = k });
+    }
+
+    fn findPress(m: *Main, part: look_mod.Finder.Part, again: bool) void {
+        const f = if (m.tab().find) |*f| f else return;
+        m.changed = true;
+        switch (part) {
+            .box => {},
+            .field => {
+                f.typing = true;
+                if (again) f.words.pickAll() else f.words.place(m.look.caretAt(&m.finder().?, m.at[0]), false);
+            },
+            .older => f.go(.older),
+            .newer => f.go(.newer),
+            .close => m.closeFind(),
+        }
+    }
+
+    /// Goes on with the search in the tab in front.
+    fn findMore(m: *Main, loop: *surface.Loop, now: u64) void {
+        const t = m.tab();
+        const f = if (t.find) |*f| f else return;
+        f.clear = m.look.clear();
+        if (!f.busy) return;
+        f.step(&t.t, find_ns);
+        m.changed = true;
+        if (f.busy) loop.wakeAt(now);
+    }
+
     fn scroll(m: *Main, rows: isize) void {
         m.tab().t.scrollViewport(.{ .delta = rows });
         m.changed = true;
@@ -433,6 +542,7 @@ const Main = struct {
     fn paste(m: *Main) void {
         m.dropPaste();
         m.paste_to = m.tab().id;
+        m.paste_find = m.finding() != null;
         switch (m.clipboard.paste(.text, most_pasted) catch .none) {
             .none => {},
             .now => |s| {
@@ -448,6 +558,10 @@ const Main = struct {
         const t = for (m.tabs.items) |t| {
             if (t.id == m.paste_to) break t;
         } else return;
+        if (m.paste_find) {
+            if (t == m.tab()) if (m.finding()) |f| m.seek(f, .{ .pasted = words });
+            return;
+        }
         if (!m.config.ask_paste or !t.wouldRun(words)) return m.pasteNow(words);
         const kept = m.gpa.dupe(u8, words) catch return;
         const lines = 1 + std.mem.countScalar(u8, std.mem.trimEnd(u8, kept, "\r\n"), '\n');
@@ -500,6 +614,7 @@ const Main = struct {
             .dropped => {
                 m.dropPaste();
                 m.paste_to = m.tab().id;
+                m.paste_find = false;
                 m.dropped = kind;
                 m.pasted = if (kind) |k| m.clipboard.readIncoming(k, most_pasted) catch null else null;
                 if (m.pasted == null) m.dropPaste();
@@ -532,7 +647,7 @@ const Main = struct {
         }
         const t = m.tab();
         const tells = m.ask == null and t.t.flags.mouse_event != .none and !m.seat.keyboard.mods.shift;
-        const shape: input.Shape = input.Shape.forEdge(m.edge) orelse if (over == .cell and !tells) .text else .default;
+        const shape: input.Shape = input.Shape.forEdge(m.edge) orelse if (over == .cell and !tells or over == .finder and over.finder == .field) .text else .default;
         if (p.surface == own or p.entered) _ = try m.seat.setCursor(shape);
 
         for (p.buttons()) |b| if (b.pressed) try m.press(b.code, p.time, tells) else m.release(b.code);
@@ -583,6 +698,7 @@ const Main = struct {
             if (code == button.left) switch (over) {
                 .copy => m.copy(),
                 .paste => m.paste(),
+                .find => m.openFind(),
                 else => {},
             };
             m.over = m.look.hit(m.at[0], m.at[1], m.above());
@@ -604,11 +720,20 @@ const Main = struct {
             .tab => |i| if (code == button.left) m.show(i) else if (code == button.middle) m.askClose(i),
             .tab_close => |i| if (code == button.left) m.askClose(i),
             .plus => if (code == button.left) try m.open(),
+            .finder => |part| if (code == button.left) {
+                m.clicked = time;
+                m.findPress(part, again);
+            },
             .bar => if (code == button.left) {
                 m.clicked = time;
                 if (again) try m.window.setMaximized(!m.window.states.maximized) else try m.window.move(m.seat.id, m.seat.lastSerial());
             },
             .cell => {
+                // The box stays, but what is typed is the program's again.
+                if (m.finding()) |f| {
+                    f.typing = false;
+                    m.changed = true;
+                }
                 if (tells) {
                     m.told = switch (code) {
                         button.left => .left,
@@ -706,6 +831,7 @@ const Main = struct {
         try m.pasting(loop, now);
         try m.listen(loop, now);
         if (m.closing) return loop.stop();
+        m.findMore(loop, now);
         if (m.letters.step(now)) m.changed = true;
         try m.frame(loop, now);
         if (m.font_slot) |i| loop.remove(i);
@@ -765,6 +891,8 @@ const Main = struct {
         } else null;
         if (loose == null and m.helper.shared == null) {
             m.tidy_at = null;
+            // What was given back lies in pieces between the rest, and is only then the system's again.
+            if (comptime builtin.abi.isGnu()) _ = malloc_trim(0);
             return;
         }
         if (now < at) return loop.wakeAt(at);
@@ -869,7 +997,7 @@ const Main = struct {
             const shown: ?*Tab = for (m.tabs.items) |one| {
                 if (one.id == m.before) break one;
             } else null;
-            if (shown) |one| if (one.unfinished(now)) |at| loop.wakeAt(at) else try one.state.update(m.gpa, &one.t);
+            if (shown) |one| if (one.unfinished(now)) |at| loop.wakeAt(at) else try one.picture();
             try m.look.paint(&m.list, size, &.{ .tabs = m.tabs.items, .front = m.front, .shown = shown, .over = m.over, .above = m.above(), .active = m.active, .maximized = m.window.states.maximized, .now = now });
             // For letters no font here has. The window goes on, and shows them once there is one.
             const found = m.letters.step(now);
@@ -1058,6 +1186,7 @@ pub fn main(init: std.process.Init) !void {
         m.gone.deinit(gpa);
         m.dropPaste();
         m.unask();
+        m.sought.deinit(gpa);
         m.clipboard.deinit();
         m.damage.deinit();
         m.list.deinit();
@@ -1082,6 +1211,7 @@ test {
     _ = @import("theme.zig");
     _ = @import("helper.zig");
     _ = drop;
+    _ = @import("find.zig");
     _ = fonts_mod;
     _ = look_mod;
 }

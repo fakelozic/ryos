@@ -37,6 +37,10 @@ pub const Scheme = struct {
     pub fn hover(s: *const Scheme) Color {
         return s.between(0.095);
     }
+    /// Behind words that were looked for. The one it is at has the accent itself behind it.
+    pub fn found(s: *const Scheme) Color {
+        return color(s.background).mix(color(s.accent), 0.25);
+    }
     pub fn line(s: *const Scheme) Color {
         return s.between(0.17);
     }
@@ -186,5 +190,13 @@ test "the letters of every scheme can be read, the grey too" {
             if (got < least) std.debug.print("{s} {d}: {d:.1}\n", .{ s.name, i, got });
             try std.testing.expect(got >= least);
         }
+    }
+}
+
+test "what was found can be read in every scheme" {
+    for (&all) |*s| {
+        // Rose Pine's own light accent is a pale one.
+        try std.testing.expect(zui.draw.color.contrast(.hex(s.background), .hex(s.accent)) >= @as(f32, if (std.mem.eql(u8, s.name, "rose-pine-dawn")) 3.8 else 4.5));
+        try std.testing.expect(zui.draw.color.contrast(.hex(s.foreground), s.found()) >= 4.5);
     }
 }

@@ -7,6 +7,7 @@ const vt = @import("vt");
 const config = @import("config.zig");
 const theme = @import("theme.zig");
 const Helper = @import("helper.zig").Helper;
+const find = @import("find.zig");
 
 const sys = zui.os.sys;
 const linux = std.os.linux;
@@ -36,6 +37,8 @@ const named_ns = 300 * std.time.ns_per_ms;
 /// A program that draws in one go says when it begins and when it is done. Nobody waits longer than this
 /// for its end.
 const drawing_ns = 150 * std.time.ns_per_ms;
+/// So long a picture waits for a search.
+const find_ns = std.time.ns_per_ms;
 
 /// A window's size in letters, and one letter's in pixels.
 pub const Grid = struct { cols: u16, rows: u16, w: u16, h: u16 };
@@ -85,6 +88,8 @@ pub const Tab = struct {
     pressed: u64 = 0,
     /// Its colours are those of a light window.
     light: bool = false,
+    /// While something is looked for in it.
+    find: ?find.Find = null,
 
     /// Starts `argv` in `place`. The tab keeps its place in memory: the stream points into it.
     pub fn open(gpa: std.mem.Allocator, io: std.Io, id: u64, start: Start, place: ?[*:0]const u8, grid: Grid, scheme: *const theme.Scheme) !*Tab {
@@ -119,6 +124,7 @@ pub const Tab = struct {
     /// Closing its terminal ends the program (SIGHUP). Who waits for it is the caller's.
     pub fn close(tab: *Tab) void {
         sys.close(tab.fd);
+        tab.endFind();
         tab.stream.deinit();
         tab.state.deinit(tab.gpa);
         tab.t.deinit(tab.gpa);
@@ -316,6 +322,20 @@ pub const Tab = struct {
         tab.stream.handler.resize(.{ .cols = grid.cols, .rows = grid.rows, .cell_size_px = .{ .width = grid.w, .height = grid.h } }) catch return;
         const size: Size = .{ .rows = grid.rows, .cols = grid.cols, .x = grid.w *| grid.cols, .y = grid.h *| grid.rows };
         _ = linux.ioctl(tab.fd, linux.T.IOCSWINSZ, @intFromPtr(&size));
+    }
+
+    /// What is seen of it, for the next picture.
+    pub fn picture(tab: *Tab) !void {
+        // Hits just printed are marked at once; the rest is found beside the pictures.
+        if (tab.find) |*f| f.step(&tab.t, find_ns);
+        try tab.state.update(tab.gpa, &tab.t);
+        for (tab.state.row_data.items(.highlights)) |*marks| marks.clearRetainingCapacity();
+        if (tab.find) |*f| f.mark(tab.gpa, &tab.state);
+    }
+
+    pub fn endFind(tab: *Tab) void {
+        if (tab.find) |*f| f.deinit(tab.gpa, &tab.t);
+        tab.find = null;
     }
 
     // ── Selecting ──
