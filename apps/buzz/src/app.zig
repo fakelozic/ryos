@@ -2585,7 +2585,7 @@ pub const App = struct {
         app.bare = false;
         if (app.menu) |*m| {
             if (p) |x| app.pointMenu(m, x);
-        } else if (p) |x| if (app.edging == null) {
+        } else if (p) |x| if (app.edging == null and !(app.lift != null and app.lift.?.out)) {
             if (draw_mod.hit(app, x)) |b| {
                 hot = b.r;
                 app.bare = draw_mod.tipOf(app, &b) != null;

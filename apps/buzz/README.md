@@ -33,7 +33,31 @@ Click a file or folder once to select it, and twice to open it. In the sidebar a
 
 Right-click a folder and choose **Pin** to keep it in the sidebar, or **Unpin** to take it out again. RyOS shows the
 pinned folders in its app menu too. They are the bookmarks of GTK apps (`~/.config/gtk-3.0/bookmarks`), so you also
-find them in the windows for opening and saving of other apps.
+find them in the windows for opening and saving of other apps. Or drag a folder between two places in the sidebar: a line
+shows where it will stand. Dragging a pinned folder changes the order. Right-click **Music** or another place you don't
+use and choose **Hide**; right-click an empty part of the sidebar to bring hidden places back.
+
+## Tabs, and two folders side by side
+
+**Ctrl+T** opens a tab, and a click with the middle button opens a folder in one. **Ctrl+Shift+T** brings back the tab
+closed last, or in a new window the tabs of the last one. **F3** shows a second folder beside the first; **Tab** goes from
+one to the other, and files can be dragged across or sent there from their menu.
+
+## Search
+
+**Ctrl+F**, or typing a name, looks in this folder and in all the folders below it, and says where each file lies. Type an
+ending such as `.iso` to find files that end so, or choose **Pictures**, **Documents** and so on in the search field.
+
+## Copy several things at once
+
+Jobs for different disks run at the same time; those for one disk wait for each other, which is quicker. Click the dots at
+the bottom to see how fast they go, and to pause, stop or start one.
+
+## Rename many files
+
+Select several files and press **F2**. What you type becomes the name of each, with a number behind it where they would be
+the same. **Number**, **Date taken** and **Old name** put those into the names, **Replace** changes a part of them. The new
+names stand beside the old ones before anything happens, a name that is taken is never used, and **Ctrl+Z** undoes it all.
 
 ## Open and save in other apps
 
@@ -73,7 +97,10 @@ and checks `rpm`, `pacman` or `dpkg` for the package that supplied a file.
 | Use a list or grid when columns are hidden | Ctrl+1, Ctrl+2 |
 | Toggle the preview pane in Places | F11 |
 | Open a new window or create a folder | Ctrl+N, Ctrl+Shift+N |
-| Rename the selection | F2 |
+| Rename the selection, one or many | F2 |
+| Open, close or bring back a tab | Ctrl+T, Ctrl+W, Ctrl+Shift+T |
+| Go to the next tab, or to the first, second… | Ctrl+Tab, Alt+1, Alt+2… |
+| Show two folders, and go to the other one | F3, Tab |
 | Copy the selected path | Ctrl+Shift+C |
 | Undo or redo a supported operation | Ctrl+Z, Ctrl+Shift+Z |
 | Refresh the folder | F5 |

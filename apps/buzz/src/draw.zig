@@ -315,7 +315,7 @@ fn paintButton(p: Pen, b: Button, lit_: bool, open: bool, into: bool) void {
         .accept => {
             p.plate(b.r, 5, c.picked.withAlpha(if (b.off) 0.5 else 1));
             if (lit) p.plate(b.r, 5, c.hover);
-            _ = p.write(.{ .face = strong, .size = 12 }, b.r.x + accept_pad, mid, c.ink.withAlpha(if (b.off) 0.45 else 1), b.words, null);
+            _ = p.write(.{ .face = strong, .size = 12 }, b.r.x + accept_pad, mid, c.hot_ink.withAlpha(if (b.off) 0.45 else 1), b.words, null);
         },
         .slider => {
             const on = lit or p.app.sliding != null;
@@ -891,7 +891,7 @@ fn items(p: Pen) void {
     const now = trash_mod.localTime(@intCast(zui.os.sys.wallNs() / std.time.ns_per_s));
     // What is dragged away looks as cut files do; what is copied stays as it is.
     const hand = app.inHand();
-    const away = if (app.drag) |*d| hand and d.row != null and !d.copies(app.mods.ctrl) else false;
+    const away = if (app.drag) |*d| hand and d.row != null and !d.copies(app.mods.ctrl) and !(d.over != null and d.over.?.at == .pin) else false;
     const under_it = app.under == null or app.under == app.here;
     const into: ?usize = if (!under_it) null else if (taker(app)) |at| (if (at == .row) at.row else null) else null;
     var row = (l.lineAt(l.items.y, top) orelse 0) * l.across;

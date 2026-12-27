@@ -408,6 +408,7 @@ pub const Main = struct {
         m.app.previews = m.kept.preview;
         m.app.wide = m.kept.info;
         m.app.hidden_places = m.kept.hidden;
+        if (m.kept.hidden.count() > 0) m.app.places_old = true;
     }
 
     /// Keeps the folders of the tabs for a later window, which can open them again. One folder alone is
@@ -1153,7 +1154,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
             .fonts = &fonts,
             .renderer = &renderer,
             .thumbs = &thumbs,
-            .places = try places_mod.all(a, home, config[0], &.{}, &.{}),
+            .places = try places_mod.all(a, home, config[0], &.{}, &.{}, .empty),
             .zoom = if (zoom) |z| zoom_mod.parse(z) orelse 1 else 1,
         }, paths.items);
     }
