@@ -24,7 +24,7 @@ const Icons = @import("icons.zig").Icons;
 const Field = zui.Field;
 const fieldKey = zui.runner.fieldKey;
 const Space = @import("extras.zig").Space;
-const Symbol = @import("symbols.zig").Name;
+const Symbol = @import("shared").signs.Name;
 const draw_mod = @import("draw.zig");
 const drag_mod = @import("drag.zig");
 

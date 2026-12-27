@@ -1363,5 +1363,4 @@ test {
     _ = @import("modes.zig");
     _ = @import("about_tests.zig");
     _ = @import("layout.zig");
-    _ = @import("symbols.zig");
 }

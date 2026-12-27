@@ -12,6 +12,8 @@ pub const light = @import("light.zig");
 pub const bus = @import("bus.zig");
 /// The app's own icon in its title bar.
 pub const logo = @import("logo.zig");
+/// The small signs on buttons and rows.
+pub const signs = @import("signs.zig");
 
 test {
     _ = fs;
@@ -19,4 +21,5 @@ test {
     _ = light;
     _ = bus;
     _ = logo;
+    _ = signs;
 }

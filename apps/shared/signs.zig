@@ -1,5 +1,9 @@
-//! The small symbols on buttons and menu lines, stroked: SVG path data on a 24 × 24 field, made into
+//! The small signs on buttons, places and menu lines of Files and Text Editor: SVG path data on a 24 × 24 field, made into
 //! points while compiling.
+//!
+//! One look for both, and of one family with the signs on the panel: thin lines in one colour, and a body filled softly
+//! with the same colour, so that a folder is a thing and an arrow is only an arrow. They never take a second colour.
+//! What only points somewhere, or does something without being a thing, has no body.
 //!
 //! They are shown 16 pixels wide, so their lines lie in the middle of one of those: at 1.5 × n + 0.75
 //! (2.25, 3.75, … 21.75). None of these is the middle of the field, so an arrow's stem stands half a
@@ -12,10 +16,23 @@ const draw = zui.draw;
 /// A window's or a screen's outline, for the symbols that are one.
 const frame = "M4.5 3.75h15a2.25 2.25 0 0 1 2.25 2.25v12a2.25 2.25 0 0 1-2.25 2.25h-15a2.25 2.25 0 0 1-2.25-2.25V6a2.25 2.25 0 0 1 2.25-2.25";
 const folder = "M2.25 18V6a2.25 2.25 0 0 1 2.25-2.25h4.3q1.2 0 1.9.9l1.6 2.1h7.2a2.25 2.25 0 0 1 2.25 2.25v9a2.25 2.25 0 0 1-2.25 2.25h-15a2.25 2.25 0 0 1-2.25-2.25";
+const front = "M10.5 8.25H18a2.25 2.25 0 0 1 2.25 2.25V18a2.25 2.25 0 0 1-2.25 2.25h-7.5a2.25 2.25 0 0 1-2.25-2.25v-7.5a2.25 2.25 0 0 1 2.25-2.25z";
 /// The sheet in front, and what shows of the one behind it.
 const sheets = "M10.5 8.25H18a2.25 2.25 0 0 1 2.25 2.25V18a2.25 2.25 0 0 1-2.25 2.25h-7.5a2.25 2.25 0 0 1-2.25-2.25v-7.5a2.25 2.25 0 0 1 2.25-2.25M15.75 8.25V6a2.25 2.25 0 0 0-2.25-2.25H6a2.25 2.25 0 0 0-2.25 2.25v7.5a2.25 2.25 0 0 0 2.25 2.25h2.25";
 
 const crate = "M6.75 9.75H4.5a1.5 1.5 0 0 0-1.5 1.5v7.5a1.5 1.5 0 0 0 1.5 1.5h13.5a1.5 1.5 0 0 0 1.5-1.5v-7.5a1.5 1.5 0 0 0-1.5-1.5h-2.25M3 15.75h4.5q.75 2.25 3.75 2.25q3 0 3.75-2.25h4.5";
+
+const sheet = "M12.75 2.25H7.5a2.25 2.25 0 0 0-2.25 2.25v15a2.25 2.25 0 0 0 2.25 2.25h9a2.25 2.25 0 0 0 2.25-2.25V8.25zM12.75 2.25v6h6";
+const flap = "M2.25 18l2.5-6.200q.55-1.300 1.950-1.300h13.400q1.900 0 1.300 1.800l-2 6.200q-.55 1.750-2.400 1.750H4.500a2.25 2.25 0 0 1-2.25-2.25";
+
+const Drawn = struct { line: []const u8, soft: []const u8 };
+/// All it encloses is its body. Lines in it must be single ones: a bent one would enclose something too.
+fn whole(comptime d: []const u8) Drawn {
+    return .{ .line = d, .soft = d };
+}
+fn body(comptime d: []const u8, comptime soft: []const u8) Drawn {
+    return .{ .line = d, .soft = soft };
+}
 
 const outlines = .{
     .back = "M15 5l-7 7 7 7",
@@ -24,55 +41,64 @@ const outlines = .{
     .down = "M5.25 13.5l6 6 6-6M11.25 19.5v-15",
     .expand = "M5 9l7 7 7-7",
     .close = "M6 6l12 12M18 6L6 18",
-    .sidebar = frame ++ "M8.25 3.75v16.5",
-    .search = "M17.25 10.5a6.75 6.75 0 1 1-13.5 0 6.75 6.75 0 1 1 13.5 0M15.5 15.5l5.5 5.5",
-    .folder = folder,
-    .new_folder = folder ++ "M8.25 14.25h6m-3-3v6",
+    .sidebar = body(frame ++ "M8.25 3.75v16.5", "M2.25 3.75h6v16.5h-6z"),
+    .search = body("M17.25 10.5a6.75 6.75 0 1 1-13.5 0 6.75 6.75 0 1 1 13.5 0M15.5 15.5l5.5 5.5", "M17.25 10.5a6.75 6.75 0 1 1-13.5 0 6.75 6.75 0 1 1 13.5 0"),
+    .folder = whole(folder),
+    .new_folder = whole(folder ++ "M8.25 14.25h6m-3-3v6"),
     .list = "M8.25 3.75h12M8.25 11.25h12M8.25 18.75h12M3.75 3.75h.1M3.75 11.25h.1M3.75 18.75h.1",
-    .grid = "M3.75 3.75h6v6h-6zM14.25 3.75h6v6h-6zM3.75 14.25h6v6h-6zM14.25 14.25h6v6h-6z",
-    .home = "M2.25 11.25L12 3l9.75 8.25M5.25 9v9a2.25 2.25 0 0 0 2.25 2.25h9a2.25 2.25 0 0 0 2.25-2.25V9M9.75 20.25v-6h4.5v6",
-    .recent = "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6.8V12l3.3 2.1",
-    .star = "M11.55 3.05h.9l2.55 6h6.75l-4.8 4.8 1.65 7.2L12 17.6 5.4 21.05l1.65-7.2-4.8-4.8h6.75z",
-    .pin = "M7.8 3h8.4l-1.200 6.600 3.360 3.360a.84.84 0 0 1-.6 1.440H6.240a.84.84 0 0 1-.6-1.440L9 9.600ZM12 14.400v6.600",
-    .desktop = "M4.5 3.75h15a2.25 2.25 0 0 1 2.25 2.25v7.5a2.25 2.25 0 0 1-2.25 2.25h-15a2.25 2.25 0 0 1-2.25-2.25V6a2.25 2.25 0 0 1 2.25-2.25M12 15.75v4.5M8.25 20.25h7.5",
-    .documents = "M12.75 2.25H7.5a2.25 2.25 0 0 0-2.25 2.25v15a2.25 2.25 0 0 0 2.25 2.25h9a2.25 2.25 0 0 0 2.25-2.25V8.25zM12.75 2.25v6h6M9.4 12.75h5.2M9.4 17.25h5.2",
+    .grid = whole("M3.75 3.75h6v6h-6zM14.25 3.75h6v6h-6zM3.75 14.25h6v6h-6zM14.25 14.25h6v6h-6z"),
+    .home = body("M2.25 11.25L12 3l9.75 8.25M5.25 9v9a2.25 2.25 0 0 0 2.25 2.25h9a2.25 2.25 0 0 0 2.25-2.25V9M9.75 20.25v-6h4.5v6", "M5.25 8.6L12 3l6.75 5.6v9.4a2.25 2.25 0 0 1-2.25 2.25h-9a2.25 2.25 0 0 1-2.25-2.25z"),
+    .recent = whole("M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6.8V12l3.3 2.1"),
+    .star = whole("M12.00 2.90L14.59 9.04L21.23 9.60L16.18 13.96L17.70 20.45L12.00 17.00L6.30 20.45L7.82 13.96L2.77 9.60L9.41 9.04z"),
+    .pin = whole("M7.8 3h8.4l-1.200 6.600 3.360 3.360a.84.84 0 0 1-.6 1.440H6.240a.84.84 0 0 1-.6-1.440L9 9.600ZM12 14.400v6.600"),
+    .desktop = whole("M4.5 3.75h15a2.25 2.25 0 0 1 2.25 2.25v7.5a2.25 2.25 0 0 1-2.25 2.25h-15a2.25 2.25 0 0 1-2.25-2.25V6a2.25 2.25 0 0 1 2.25-2.25M12 15.75v4.5M8.25 20.25h7.5"),
+    .documents = whole("M12.75 2.25H7.5a2.25 2.25 0 0 0-2.25 2.25v15a2.25 2.25 0 0 0 2.25 2.25h9a2.25 2.25 0 0 0 2.25-2.25V8.25zM12.75 2.25v6h6M9.4 12.75h5.2M9.4 17.25h5.2"),
     .downloads = "M11.25 3v11.6M6 9.75L11.25 15l5.25-5.25M2.25 15.75V18a2.25 2.25 0 0 0 2.25 2.25H18a2.25 2.25 0 0 0 2.25-2.25v-2.25",
-    .pictures = "M6 3.75h12a2.25 2.25 0 0 1 2.25 2.25v12a2.25 2.25 0 0 1-2.25 2.25H6a2.25 2.25 0 0 1-2.25-2.25V6a2.25 2.25 0 0 1 2.25-2.25M5.25 20.25l9-9 6 6M9.64 8.36a.9 .9 0 1 1-1.28 1.28 .9 .9 0 1 1 1.28-1.28M9 9h.1",
-    .music = "M8.25 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0V5.25l12-2.25v12.75a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
-    .videos = frame ++ "M9.75 8.25l6 3.75-6 3.75z",
+    .pictures = whole("M6 3.75h12a2.25 2.25 0 0 1 2.25 2.25v12a2.25 2.25 0 0 1-2.25 2.25H6a2.25 2.25 0 0 1-2.25-2.25V6a2.25 2.25 0 0 1 2.25-2.25M5.25 20.25l9-9 6 6M9.64 8.36a.9 .9 0 1 1-1.28 1.28 .9 .9 0 1 1 1.28-1.28M9 9h.1"),
+    .music = body("M8.25 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0V5.25l12-2.25v12.75a3 3 0 1 1-6 0 3 3 0 1 1 6 0", "M8.25 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0M20.25 15.75a3 3 0 1 1-6 0 3 3 0 1 1 6 0"),
+    .videos = whole(frame ++ "M9.75 8.25l6 3.75-6 3.75z"),
     .code = "M7 7l-5 5 5 5M17 7l5 5-5 5M14 4l-4 16",
-    .trash = "M3 6.75h18M8.25 6.75V4.5a2.25 2.25 0 0 1 2.25-2.25h3a2.25 2.25 0 0 1 2.25 2.25v2.25M5.25 6.75V19.5a2.25 2.25 0 0 0 2.25 2.25h9a2.25 2.25 0 0 0 2.25-2.25V6.75M9.75 11.25v6M14.25 11.25v6",
-    .disk = "M2.25 11.25l2.8-6q.7-1.5 2.3-1.5h9.3q1.6 0 2.3 1.5l2.8 6V18a2.25 2.25 0 0 1-2.25 2.25h-15a2.25 2.25 0 0 1-2.25-2.25zM2.25 11.25h19.5M6.75 15.75h.1M9.75 15.75h.1",
+    .trash = whole("M3 6.75h18M8.25 6.75V4.5a2.25 2.25 0 0 1 2.25-2.25h3a2.25 2.25 0 0 1 2.25 2.25v2.25M5.25 6.75V19.5a2.25 2.25 0 0 0 2.25 2.25h9a2.25 2.25 0 0 0 2.25-2.25V6.75M9.75 11.25v6M14.25 11.25v6"),
+    .disk = whole("M2.25 11.25l2.8-6q.7-1.5 2.3-1.5h9.3q1.6 0 2.3 1.5l2.8 6V18a2.25 2.25 0 0 1-2.25 2.25h-15a2.25 2.25 0 0 1-2.25-2.25zM2.25 11.25h19.5M6.75 15.75h.1M9.75 15.75h.1"),
     // A box, and what goes into it or comes out.
     .compress = "M11.25 2.25v9M7.5 7.5l3.75 3.75L15 7.5" ++ crate,
     .extract = "M11.25 11.25v-9M7.5 6l3.75-3.75L15 6" ++ crate,
-    .copy = sheets,
-    .paste = "M8.25 3.75H7.5a2.25 2.25 0 0 0-2.25 2.25v13.5a2.25 2.25 0 0 0 2.25 2.25h9a2.25 2.25 0 0 0 2.25-2.25V6a2.25 2.25 0 0 0-2.25-2.25h-.75M8.25 2.25h7.5v4.5h-7.5zM9.4 12.75h5.2M9.4 17.25h2.6",
-    .edit = "M3.75 20.25l1-4.3L16 4.7q1.4-1.4 2.85 0l.45.45q1.4 1.45 0 2.85L8.05 19.25zM13.5 20.25h6.75",
-    .show = "M2 12Q12-3 22 12 12 27 2 12M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+    .copy = body(sheets, front),
+    .paste = whole("M8.25 3.75H7.5a2.25 2.25 0 0 0-2.25 2.25v13.5a2.25 2.25 0 0 0 2.25 2.25h9a2.25 2.25 0 0 0 2.25-2.25V6a2.25 2.25 0 0 0-2.25-2.25h-.75M8.25 2.25h7.5v4.5h-7.5zM9.4 12.75h5.2M9.4 17.25h2.6"),
+    .edit = body("M3.75 20.25l1-4.3L16 4.7q1.4-1.4 2.85 0l.45.45q1.4 1.45 0 2.85L8.05 19.25zM13.5 20.25h6.75", "M3.75 20.25l1-4.3L16 4.7q1.4-1.4 2.85 0l.45.45q1.4 1.45 0 2.85L8.05 19.25z"),
+    .show = body("M2 12Q12-3 22 12 12 27 2 12M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0", "M2 12Q12-3 22 12 12 27 2 12"),
     .restore = "M3.75 5.25v6h6M3.75 11.25a8.3 8.3 0 1 1 2 7",
     .check = "M4 12l5 5L20 6",
     .sort = "M3.75 5.25h9M3.75 11.25h6M3.75 17.25h3M17.25 5.25v13.5M13.5 15l3.75 3.75L21 15",
     .more = "M5 12h.01M12 12h.01M19 12h.01",
     .cut = "M5.3 3.05h1.5a2.25 2.25 0 0 1 2.25 2.25v1.5a2.25 2.25 0 0 1-2.25 2.25h-1.5a2.25 2.25 0 0 1-2.25-2.25v-1.5a2.25 2.25 0 0 1 2.25-2.25M5.3 15.05h1.5a2.25 2.25 0 0 1 2.25 2.25v1.5a2.25 2.25 0 0 1-2.25 2.25h-1.5a2.25 2.25 0 0 1-2.25-2.25v-1.5a2.25 2.25 0 0 1 2.25-2.25M8.4 8.4L19.55 19.55M8.4 15.7L19.55 4.55",
-    .terminal = frame ++ "M6.75 9l3 3-3 3M12.75 15.75h4.5",
-    .window = frame ++ "M2.25 8.25h19.5",
-    .copy_path = sheets ++ "M12.6 17l3.3-5.5",
-    .info = "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11.2v5.4M12 7.6l.01.01",
-    .person = "M11.45 3.45h1.1a3.25 3.375 0 0 1 3.25 3.375v1.1a3.25 3.375 0 0 1-3.25 3.375h-1.1a3.25 3.375 0 0 1-3.25-3.375v-1.1a3.25 3.375 0 0 1 3.25-3.375M3.55 21.75v-2.3a6 3.9 0 0 1 6-3.9h4.9a6 3.9 0 0 1 6 3.9v2.3",
-    .people = "M9.05 3.45h1.1a3.3 3.375 0 0 1 3.3 3.375v1.1a3.3 3.375 0 0 1-3.3 3.375h-1.1a3.3 3.375 0 0 1-3.3-3.375v-1.1a3.3 3.375 0 0 1 3.3-3.375M2.85 21.75v-2.3a5.25 3.9 0 0 1 5.25-3.9h3a5.25 3.9 0 0 1 5.25 3.9v2.3M16.5 3.75a3.85 3.7 0 0 1 2.4 3.075v1.1a3.85 3.7 0 0 1-2.4 3.075M18.6 15.8q3.15.9 3.15 3.65v2.3",
-    .globe = "M11.05 3.55h.6a8.8 8.8 0 0 1 8.8 8.8v.6a8.8 8.8 0 0 1-8.8 8.8h-.6a8.8 8.8 0 0 1-8.8-8.8v-.6a8.8 8.8 0 0 1 8.8-8.8M2.25 12.65h18.2M11.35 3.55a4 9.1 0 0 1 4 9.1 4 9.1 0 0 1-4 9.1 4 9.1 0 0 1-4-9.1 4 9.1 0 0 1 4-9.1",
+    .terminal = whole(frame ++ "M6.75 9l3 3-3 3M12.75 15.75h4.5"),
+    .window = whole(frame ++ "M2.25 8.25h19.5"),
+    .copy_path = body(sheets ++ "M12.6 17l3.3-5.5", front),
+    .info = whole("M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11.2v5.4M12 7.6l.01.01"),
+    .person = whole("M11.45 3.45h1.1a3.25 3.375 0 0 1 3.25 3.375v1.1a3.25 3.375 0 0 1-3.25 3.375h-1.1a3.25 3.375 0 0 1-3.25-3.375v-1.1a3.25 3.375 0 0 1 3.25-3.375M3.55 21.75v-2.3a6 3.9 0 0 1 6-3.9h4.9a6 3.9 0 0 1 6 3.9v2.3"),
+    .people = body("M9.05 3.45h1.1a3.3 3.375 0 0 1 3.3 3.375v1.1a3.3 3.375 0 0 1-3.3 3.375h-1.1a3.3 3.375 0 0 1-3.3-3.375v-1.1a3.3 3.375 0 0 1 3.3-3.375M2.85 21.75v-2.3a5.25 3.9 0 0 1 5.25-3.9h3a5.25 3.9 0 0 1 5.25 3.9v2.3M16.5 3.75a3.85 3.7 0 0 1 2.4 3.075v1.1a3.85 3.7 0 0 1-2.4 3.075M18.6 15.8q3.15.9 3.15 3.65v2.3", "M9.05 3.45h1.1a3.3 3.375 0 0 1 3.3 3.375v1.1a3.3 3.375 0 0 1-3.3 3.375h-1.1a3.3 3.375 0 0 1-3.3-3.375v-1.1a3.3 3.375 0 0 1 3.3-3.375M2.85 21.75v-2.3a5.25 3.9 0 0 1 5.25-3.9h3a5.25 3.9 0 0 1 5.25 3.9v2.3z"),
+    .globe = whole("M11.05 3.55h.6a8.8 8.8 0 0 1 8.8 8.8v.6a8.8 8.8 0 0 1-8.8 8.8h-.6a8.8 8.8 0 0 1-8.8-8.8v-.6a8.8 8.8 0 0 1 8.8-8.8M2.25 12.65h18.2M11.35 3.55a4 9.1 0 0 1 4 9.1 4 9.1 0 0 1-4 9.1 4 9.1 0 0 1-4-9.1 4 9.1 0 0 1 4-9.1"),
     .link = "M7 17L17.25 6.75M8.25 6.75h9v9",
-    .split = frame ++ "M11.25 3.75v16.5",
+    .split = body(frame ++ "M11.25 3.75v16.5", "M11.25 3.75h10.5v16.5h-10.5z"),
     .minus = "M4.5 11.25h13.5",
     .plus = "M11.25 4.5v13.5M4.5 11.25h13.5",
-    .usb = "M6.75 9.75h10.5v9.75a2.25 2.25 0 0 1-2.25 2.25h-6a2.25 2.25 0 0 1-2.25-2.25zM8.25 9.75V2.25h7.5v7.5M11.25 5.25h1.5",
-    .card = "M7.5 2.25h6.3q.9 0 1.6.65l2.7 2.6q.65.65.65 1.55V19.500a2.25 2.25 0 0 1-2.25 2.25h-9a2.25 2.25 0 0 1-2.25-2.25v-15a2.25 2.25 0 0 1 2.25-2.25M9.75 5.25v3M12.75 5.25v3",
-    .disc = "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M14.250 12a2.250 2.250 0 1 1-4.500 0 2.250 2.250 0 1 1 4.500 0",
-    .lock = "M6.750 9.750h10.500a2.250 2.250 0 0 1 2.250 2.250v6.750a2.250 2.250 0 0 1-2.250 2.250H6.750a2.250 2.250 0 0 1-2.250-2.250V12a2.250 2.250 0 0 1 2.250-2.250M8.250 9.750V6.750a3.750 3.750 0 0 1 7.500 0v3",
-    .phone = "M9 2.25h6a2.25 2.25 0 0 1 2.25 2.25v15a2.25 2.25 0 0 1-2.25 2.25H9a2.25 2.25 0 0 1-2.25-2.25v-15a2.25 2.25 0 0 1 2.25-2.25M11.25 18.75h1.5",
-    .eject = "M12 4.5l7.5 8.25h-15zM4.5 18.75h15",
+    .usb = whole("M6.75 9.75h10.5v9.75a2.25 2.25 0 0 1-2.25 2.25h-6a2.25 2.25 0 0 1-2.25-2.25zM8.25 9.75V2.25h7.5v7.5M11.25 5.25h1.5"),
+    .card = whole("M7.5 2.25h6.3q.9 0 1.6.65l2.7 2.6q.65.65.65 1.55V19.500a2.25 2.25 0 0 1-2.25 2.25h-9a2.25 2.25 0 0 1-2.25-2.25v-15a2.25 2.25 0 0 1 2.25-2.25M9.75 5.25v3M12.75 5.25v3"),
+    .disc = whole("M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M14.250 12a2.250 2.250 0 1 1-4.500 0 2.250 2.250 0 1 1 4.500 0"),
+    .lock = body("M6.750 9.750h10.500a2.250 2.250 0 0 1 2.250 2.250v6.750a2.250 2.250 0 0 1-2.250 2.250H6.750a2.250 2.250 0 0 1-2.250-2.250V12a2.250 2.250 0 0 1 2.250-2.250M8.250 9.750V6.750a3.750 3.750 0 0 1 7.500 0v3", "M4.5 9.75h15v11.25h-15z"),
+    .phone = whole("M9 2.25h6a2.25 2.25 0 0 1 2.25 2.25v15a2.25 2.25 0 0 1-2.25 2.25H9a2.25 2.25 0 0 1-2.25-2.25v-15a2.25 2.25 0 0 1 2.25-2.25M11.25 18.75h1.5"),
+    .eject = body("M12 4.5l7.5 8.25h-15zM4.5 18.75h15", "M12 4.5l7.5 8.25h-15z"),
     .outside = "M13.5 3.75h6.75v6.75M20.25 3.75l-9 9M18.75 14.25V18a2.25 2.25 0 0 1-2.25 2.25H6a2.25 2.25 0 0 1-2.25-2.25V7.5a2.25 2.25 0 0 1 2.25-2.25h3.75",
+    // Text Editor's own.
+    .opened = body("M2.25 18V6a2.25 2.25 0 0 1 2.25-2.25h4.3q1.2 0 1.9.9l1.6 2.1h5.7a2.25 2.25 0 0 1 2.25 2.25v1.5" ++ flap, flap),
+    .new_file = whole(sheet ++ "M12 11.25v6M9 14.25h6"),
+    .markdown = whole(frame ++ "M7.5 15.75v-7.5M7.5 8.25l4.5 4.5M12 12.75l4.5-4.5M16.5 8.25v7.5"),
+    .help = whole("M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 16.8v.1M9.6 9.6a2.4 2.4 0 1 1 3.6 2.1q-1.2.7-1.2 2.0"),
+    .collapse = "M5 16l7-7 7 7",
+    .sun = body("M16.5 12a4.5 4.5 0 1 1-9 0 4.5 4.5 0 1 1 9 0M12 2.25v1.5M12 20.25v1.5M2.25 12h1.5M20.25 12h1.5M5.1 5.1l1.1 1.1M17.8 17.8l1.1 1.1M5.1 18.900l1.1-1.1M17.8 6.200l1.1-1.1", "M16.5 12a4.5 4.5 0 1 1-9 0 4.5 4.5 0 1 1 9 0"),
+    .moon = whole("M20.700 14.100A9 9 0 0 1 9.900 3.300a9 9 0 1 0 10.800 10.800z"),
+    .zen = "M9 3.75H6a2.25 2.25 0 0 0-2.25 2.25v3M3.75 15v3a2.25 2.25 0 0 0 2.25 2.25h3M15 20.25h3a2.25 2.25 0 0 0 2.25-2.25v-3M20.25 9V6a2.25 2.25 0 0 0-2.25-2.25h-3",
 };
 
 pub const Name = std.meta.FieldEnum(@TypeOf(outlines));
@@ -98,22 +124,56 @@ const Outline = struct {
     }
 };
 
+const Sign = struct { line: Outline, soft: ?Outline = null };
+
 const table = made: {
-    @setEvalBranchQuota(1_000_000);
-    var t: std.EnumArray(Name, Outline) = .initUndefined();
-    for (std.enums.values(Name)) |n| t.set(n, trace(@field(outlines, @tagName(n))));
+    @setEvalBranchQuota(2_000_000);
+    var t: std.EnumArray(Name, Sign) = .initUndefined();
+    for (std.enums.values(Name)) |n| {
+        const d = @field(outlines, @tagName(n));
+        t.set(n, if (@TypeOf(d) == Drawn) .{ .line = trace(d.line), .soft = trace(d.soft) } else .{ .line = trace(d) });
+    }
     break :made t;
 };
 
-/// Draws symbol `n` in the square `box`, its straight lines on whole pixels.
-pub fn stroke(canvas: *draw.Canvas, n: Name, box: draw.Rect, color: draw.Color) void {
-    const o = table.getPtrConst(n);
+/// How much of its colour a body has.
+const softly = 0.22;
+
+fn styleOf(n: Name, wide: f32, color: draw.Color, scale: f32) draw.canvas.PathStyle {
     const width: f32 = switch (n) {
         .more => 3.6,
         .link => 3.2,
         else => 1.75,
     };
-    canvas.symbol(box, .{ field, field }, o.points[0..o.count], o.ends[0..o.strokes], .{ .stroke = color, .stroke_width = width * box.w / field, .sharp = sharpness(n, width * box.w / field * canvas.scale.factor()) });
+    return .{ .stroke = color, .stroke_width = width * wide / field, .sharp = sharpness(n, width * wide / field * scale) };
+}
+fn softOf(style: draw.canvas.PathStyle, color: draw.Color) draw.canvas.PathStyle {
+    return .{ .fill = color.withAlpha(color.a * softly), .sharp = style.sharp };
+}
+
+/// Draws sign `n` in the square `box`, its straight lines on whole pixels.
+pub fn stroke(canvas: *draw.Canvas, n: Name, box: draw.Rect, color: draw.Color) void {
+    const q = table.getPtrConst(n);
+    const style = styleOf(n, box.w, color, canvas.scale.factor());
+    if (q.soft) |*o| canvas.symbol(box, .{ field, field }, o.points[0..o.count], o.ends[0..o.strokes], softOf(style, color));
+    canvas.symbol(box, .{ field, field }, q.line.points[0..q.line.count], q.line.ends[0..q.line.strokes], style);
+}
+
+/// The same into a list of what to draw. `scale`: device pixels in a unit.
+pub fn add(list: *draw.List, n: Name, box: draw.Rect, color: draw.Color, scale: f32) error{OutOfMemory}!void {
+    const q = table.getPtrConst(n);
+    const style = styleOf(n, box.w, color, scale);
+    if (q.soft) |*o| try addOne(list, o, box, softOf(style, color));
+    try addOne(list, &q.line, box, style);
+}
+fn addOne(list: *draw.List, o: *const Outline, box: draw.Rect, style: draw.canvas.PathStyle) error{OutOfMemory}!void {
+    var parts: [16][]const [2]f32 = undefined;
+    var from: u32 = 0;
+    for (o.ends[0..o.strokes], 0..) |end, i| {
+        parts[i] = o.points[from..end];
+        from = end;
+    }
+    try list.path(box, .{ field, field }, parts[0..o.strokes], style);
 }
 
 /// Straight lines a whole number of pixels thick have no grey beside them. Halfway there where that
@@ -121,7 +181,7 @@ pub fn stroke(canvas: *draw.Canvas, n: Name, box: draw.Rect, color: draw.Color) 
 /// words. Round and slanted ones have grey beside them whatever they are, and would only get fainter.
 fn sharpness(n: Name, thick: f32) f32 {
     return switch (n) {
-        .back, .forward, .expand, .close, .search, .recent, .star, .pin, .code, .edit, .show, .restore, .check, .cut, .info, .person, .people, .globe, .link => 0.5,
+        .back, .forward, .expand, .close, .search, .recent, .star, .pin, .code, .edit, .show, .restore, .check, .cut, .info, .person, .people, .globe, .link, .collapse, .help, .moon => 0.5,
         else => if (@max(1, @round(thick)) < 0.8 * thick) 0.75 else 1,
     };
 }
@@ -263,10 +323,24 @@ test "a symbol's outline is what its path says" {
 
 test "every symbol is short enough for the quick stroke, and stays on its field" {
     for (std.enums.values(Name)) |n| {
-        const o = table.getPtrConst(n);
+        const q = table.getPtrConst(n);
         // More than 64 segments and zui strokes it the slow way.
-        try std.testing.expect(o.count - o.strokes <= 64);
-        for (o.points[0..o.count]) |p| for (p) |v| try std.testing.expect(v > 0 and v < field);
+        try std.testing.expect(q.line.count - q.line.strokes <= 64);
+        for ([_]?*const Outline{ &q.line, if (q.soft) |*o| o else null }) |one| if (one) |o| {
+            for (o.points[0..o.count]) |p| for (p) |v| try std.testing.expect(v > 0 and v < field);
+        };
+    }
+}
+
+test "a body is filled softly, in the colour of its lines" {
+    var pixels: [32 * 32]u32 = undefined;
+    var canvas: draw.Canvas = .init(&pixels, 32, 32, .argb8888, .one);
+    for ([_]Name{ .folder, .back }, [_]bool{ true, false }) |n, filled| {
+        canvas.clear(canvas.whole(), .black);
+        stroke(&canvas, n, .{ .x = 0, .y = 0, .w = 32, .h = 32 }, .white);
+        // Below the middle there is no line of either.
+        const got = pixels[20 * 32 + 20] & 0xff;
+        try std.testing.expect(if (filled) got > 40 and got < 70 else got == 0);
     }
 }
 
