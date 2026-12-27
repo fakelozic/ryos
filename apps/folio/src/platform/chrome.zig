@@ -39,9 +39,10 @@ const outline: draw.Color = draw.Color.white.withAlpha(0.09);
 pub const decorations: surface.toplevel.Decorations = .client;
 
 /// Whether the corners are cut: only while the window floats. Maximized, tiled or full screen it
-/// meets the screen's edges, and square corners belong there.
+/// meets the screen's edges, and square corners belong there. Never on RyOS, which rounds every window
+/// and draws its edge itself.
 pub fn rounded(t: *const surface.Toplevel) bool {
-    return t.states.floating();
+    return surface.Chrome.rounded(t);
 }
 
 /// The `xdg_toplevel.ResizeEdge` a press at (`x`, `y`), in logical window pixels, would resize
