@@ -3,7 +3,7 @@
 //! you go. `screen.zig` draws it with zui.Ui; this file is its loop, which zui.run's would be but
 //! for what tally adds: its own corners and edges, the zoom (Ctrl + − 0), the modes (Ctrl+1
 //! Basic, Ctrl+2 Science, which change the window's width), the clipboard, the wheel over the
-//! history, and the desktop's light or dark colours.
+//! history and the last sums, and the desktop's light or dark colours.
 //!
 //! `tally "340+15%"` opens with that sum already in it.
 
@@ -26,7 +26,7 @@ const Ui = zui.Ui;
 /// Less memory in every thread (see `zui.os.signal_stack_size`).
 pub const std_options: std.Options = .{ .signal_stack_size = zui.os.signal_stack_size };
 
-/// How far one notch of a mouse wheel moves the history, in its own pixels: a little under two
+/// How far one notch of a mouse wheel moves the history or the last sums, in its own pixels: a little under two
 /// of its rows, as GTK's `pow(page, 2/3)` gives for a list this tall.
 const wheel_step: f32 = 48;
 

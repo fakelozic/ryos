@@ -284,7 +284,6 @@ pub const App = struct {
     card_open: bool = false,
     card_t: Tween = .init(0, 220, glide),
     tile_on: [theme.looks]Tween = .{ .init(1, 250, ease_out), .init(0, 250, ease_out), .init(0, 250, ease_out) },
-    live_t: Tween = .init(1, 220, ease_out),
     toast_t: Tween = .init(0, 220, ease_out),
     /// The mode switch's pill: 0 on Basic, 1 on Science.
     switch_t: Tween = .init(0, 220, glide),
@@ -303,6 +302,13 @@ pub const App = struct {
     list_scroll: f32 = 0,
     /// The farthest it scrolls, as the last frame found it.
     list_max: f32 = 0,
+    /// How far the last sums over the display are scrolled back from the newest, and the farthest
+    /// they go, as the last frame found it.
+    rows_scroll: f32 = 0,
+    rows_max: f32 = 0,
+    /// When this window was opened (`history.nowMs`). The display shows the sums since then: the
+    /// older ones are in the history beside it.
+    opened: i64 = 0,
     /// The newest sum arrived in the column: when, and how far it pushed the others down.
     arrive_at: ?u64 = null,
     arrive_dy: f32 = 0,
@@ -378,6 +384,14 @@ pub const App = struct {
         app.data_dir = dir;
         app.known = history.loadSeen(app.gpa, dir, &app.saved, &app.hist);
         app.settled = false;
+        app.opened = history.nowMs();
+        // An answer is in the history, so the display begins empty. A sum that was still being typed
+        // is nowhere else, and stays.
+        const calc = &app.saved.calc;
+        if (calc.done) {
+            calc.len = 0;
+            calc.done = false;
+        }
     }
 
     /// Shows the basic keys or the science keys too (KCalc's modes). From the next frame they
@@ -425,14 +439,27 @@ pub const App = struct {
         return engine.plain(v, buf);
     }
 
-    /// The wheel turned by `dy` logical pixels with the pointer at (`x`, `y`): the history column
-    /// scrolls if it is there, as far as the last frame found it goes. True if anything moved.
+    /// The wheel turned by `dy` logical pixels with the pointer at (`x`, `y`): what is under it
+    /// scrolls, the history column or the last sums over the display, as far as the last frame
+    /// found it goes. True if anything moved.
     pub fn wheel(app: *App, x: f32, y: f32, dy: f32) bool {
         const g = app.geo orelse return false;
-        if (!g.list.contains(x, y)) return false;
-        const before = app.list_scroll;
-        app.list_scroll = std.math.clamp(app.list_scroll + dy, 0, app.list_max);
-        return app.list_scroll != before;
+        if (g.list.contains(x, y)) return move(&app.list_scroll, dy, app.list_max);
+        // The newest of these is the lowest, so they go the other way.
+        if (g.main.contains(x, y) and y < g.grid.y) return move(&app.rows_scroll, -dy, app.rows_max);
+        return false;
+    }
+    fn move(scroll: *f32, by: f32, most: f32) bool {
+        const before = scroll.*;
+        scroll.* = std.math.clamp(before + by, 0, most);
+        return scroll.* != before;
+    }
+
+    /// The sums the display shows: those worked out since the window was opened.
+    pub fn since(app: *const App, all: []const history.Entry) []const history.Entry {
+        var i = all.len;
+        while (i > 0 and all[i - 1].ms >= app.opened) i -= 1;
+        return all[i..];
     }
 };
 
@@ -531,9 +558,9 @@ pub const Geo = struct {
     /// The room left and right of the keys, and under them.
     const side = 16;
     const under = 14;
-    /// From the window's top to the keys: as designed (three last sums show over the sum), and at
-    /// the least (the sum and the line under it).
-    const disp_h = 158;
+    /// From the window's top to the keys: as designed (nine last sums show over the sum, and the
+    /// window is 600 high), and at the least (the sum and the line under it).
+    const disp_h = 321;
     const disp_least = 120;
 
     /// The keys' grid at their own size.
@@ -756,7 +783,7 @@ pub fn view(ui: *Ui, app: *App, env: Env) void {
     lightBehind(ui, app, g, weights[@backingInt(theme.Look.glow)], dark_t, env.own);
     column(ui, app, g, &pal);
     const sw = switchRects(ui, g);
-    display(ui, app, g, &pal, sw[0]);
+    display(ui, app, g, &pal);
     modeSwitch(ui, app, g, &pal, sw);
     if (ui.windowButtons(.{ .width = g.win.w }, .{ .ink = pal.muted, .lit = pal.ink, .plate = faded(pal.ink, 0.08), .active = app.window.active, .maximized = app.window.maximized })) |which| app.button_asked = which;
     keypad(ui, app, g, &pal);
@@ -850,7 +877,6 @@ fn settleTracks(app: *App, dark: bool) void {
         w.jump(v);
         on.jump(v);
     }
-    app.live_t.jump(if (app.saved.calc.done) 0 else 1);
     app.switch_t.jump(if (s.keys == .science) 1 else 0);
     app.sci_t.jump(if (s.keys == .science) 1 else 0);
 }
@@ -1166,7 +1192,6 @@ fn pressKey(ui: *Ui, app: *App, g: Geo, key: engine.Key, at: u64) void {
     if (key != .equals) {
         var answered: ?f64 = null;
         _ = calc.press(key, &answered);
-        app.live_t.setAt(if (calc.done) 0 else 1, at, ui.motion, 0);
         return;
     }
     if (calc.len == 0 or calc.done) return;
@@ -1182,14 +1207,17 @@ fn pressKey(ui: *Ui, app: *App, g: Geo, key: engine.Key, at: u64) void {
     var answered: ?f64 = null;
     if (calc.press(.equals, &answered) != .answered) return;
     const v = answered.?;
-    app.hist.add(sum, v, history.nowMs()) catch {};
+    const now = history.nowMs();
+    // The clock was set back: this sum is one of this window's too.
+    app.opened = @min(app.opened, now);
+    app.hist.add(sum, v, now) catch {};
     const items = app.hist.items();
     const new_day = items.len < 2 or history.Day.of(items[items.len - 2].ms).n != history.Day.of(items[items.len - 1].ms).n;
     app.tape = .{ .at = at, .sum_size = sum_size, .res_size = res_size };
-    app.live_t.jump(0);
     app.arrive_at = at;
     app.arrive_dy = itemHeight(ui, app.saved.settings.look) + if (new_day) dayHeight(ui) else 0;
     app.list_scroll = 0;
+    app.rows_scroll = 0;
     app.save();
 }
 
@@ -1229,10 +1257,12 @@ const big_answer = 46;
 const res_base = 22;
 /// "Click to copy" and "Copied" in that line: a caption, as small as a last sum's row.
 const note_size = 13;
-/// A last sum's row in the display: the sum, then its answer after it.
+/// A last sum's row in the display: the sum, "=", and its answer.
 const drow_sum = 14;
 const drow_answer = 16;
-const drow_gap = 10;
+/// The space on each side of the "=".
+const drow_gap = 6;
+const drow_equals = "=";
 
 fn dispFace(look: theme.Look) Face {
     return if (look == .dot) .mono else .display;
@@ -1247,7 +1277,7 @@ fn drowHeight(ui: *Ui, look: theme.Look) f32 {
     return 2 + @max(lineOf(ui, style(f, drow_sum)), lineOf(ui, style(f, drow_answer)));
 }
 
-fn display(ui: *Ui, app: *App, g: Geo, pal: *const theme.Palette, avoid: Rect) void {
+fn display(ui: *Ui, app: *App, g: Geo, pal: *const theme.Palette) void {
     const look = app.saved.settings.look;
     const calc = &app.saved.calc;
     const face = dispFace(look);
@@ -1306,7 +1336,7 @@ fn display(ui: *Ui, app: *App, g: Geo, pal: *const theme.Palette, avoid: Rect) v
     ui.list.pushClip(clip) catch |e| ui.fail(e);
     defer ui.list.popClip() catch |e| ui.fail(e);
 
-    lastSums(ui, app, g, rows_area, pal, tape_p, avoid);
+    lastSums(ui, app, g, rows_area, pal, tape_p);
 
     element(ui, "expr");
     const es = style(face, expr_size);
@@ -1366,13 +1396,13 @@ fn copiedNow(ui: *Ui, app: *App, answer: bool) f32 {
     return app.copied_t.get(ui);
 }
 
-/// The last sums over the sum being typed, newest lowest, each "sum  answer"; a click puts its
-/// answer in. Older ones fade out at the top.
-/// A row that would run into `avoid` (the mode switch) is left out: it is the oldest shown, under
-/// the fade.
-fn lastSums(ui: *Ui, app: *App, g: Geo, area: Rect, pal: *const theme.Palette, tape_p: f32, avoid: Rect) void {
+/// The last sums over the sum being typed, newest lowest, each "sum = answer"; a click puts its
+/// answer in. Only those since the window was opened: the history beside them has all. The wheel
+/// goes back to the older ones, and where there are more, they fade out at that end.
+fn lastSums(ui: *Ui, app: *App, g: Geo, area: Rect, pal: *const theme.Palette, tape_p: f32) void {
     const look = app.saved.settings.look;
     const f = rowFace(look);
+    app.rows_max = 0;
     if (area.h <= 0) return;
     // While Clear's wipe runs, what it is wiping fades out here (and back in for the undo).
     var source = &app.hist;
@@ -1381,16 +1411,20 @@ fn lastSums(ui: *Ui, app: *App, g: Geo, area: Rect, pal: *const theme.Palette, t
         if (!app.wipe.?.back) source = &app.undo;
         shown = 1 - w;
     }
-    const items = source.items();
+    const items = app.since(source.items());
+    // Their places among all of them, which the history beside them counts by too.
+    const first = source.items().len - items.len;
     const row_h = drowHeight(ui, look);
+    app.rows_max = @max(row_h * @as(f32, @floatFromInt(items.len)) - area.h, 0);
+    app.rows_scroll = std.math.clamp(app.rows_scroll, 0, app.rows_max);
     const ss = style(f, drow_sum);
     const as = style(f, drow_answer);
-    const live_a = app.live_t.get(ui);
+    const equals_w = drow_gap + text.measure(ui.fonts, ss, drow_equals) + drow_gap;
     // While = moves, the older rows rise from one row lower.
     const rise = if (app.tape != null) row_h * (1 - tape_p) else 0;
 
     ui.list.pushClip(area) catch |e| ui.fail(e);
-    var y = area.bottom();
+    var y = area.bottom() + app.rows_scroll;
     var i = items.len;
     var amount_buf: [engine.max_signed]u8 = undefined;
     while (i > 0 and y > area.y - row_h) {
@@ -1400,34 +1434,40 @@ fn lastSums(ui: *Ui, app: *App, g: Geo, area: Rect, pal: *const theme.Palette, t
         const bottom = y + if (newest) 0 else rise;
         const r: Rect = .{ .x = area.x, .y = bottom - row_h, .w = area.w, .h = row_h };
         y -= row_h;
-        if (r.bottom() <= area.y) continue;
+        if (r.bottom() <= area.y or r.y >= area.bottom()) continue;
         const amount = engine.signed(e.value, &amount_buf);
         const aw = text.measure(ui.fonts, as, amount);
-        const left = area.right() - aw - drow_gap - text.measure(ui.fonts, ss, e.sum);
-        if (r.y < avoid.bottom() + 2 and left < avoid.right() + 12) continue;
-        const h = handleN(ui, "drow", i, r);
+        // Only what is seen of it can be pressed.
+        const top = @max(r.y, area.y);
+        const h = handleN(ui, "drow", first + i, .{ .x = r.x, .y = top, .w = r.w, .h = @min(r.bottom(), area.bottom()) - top });
         if (clicked(ui, h, r) and shown == 1) pressKey(ui, app, g, .{ .use = e.value }, ui.eventTime());
-        elementN(ui, "drow", @bitCast(e.ms +% @as(i64, @intCast(i))));
-        const a: f32 = if (newest) live_a else 1;
+        elementN(ui, "drow", @bitCast(e.ms +% @as(i64, @intCast(first + i))));
+        // The newest answer comes in while the sum flies to its place before it.
+        const a: f32 = if (newest) tape_p else 1;
         const ink = if (h.hovered) pal.ink else faded(pal.ink, 0.88);
         rightLine(ui, as, amount, area.right(), r.bottom(), row_h, faded(ink, a * shown));
+        rightLine(ui, ss, drow_equals, area.right() - aw - drow_gap, r.bottom(), row_h, faded(pal.muted, a * shown));
         // The newest sum is drawn flying while = moves it (below).
         if (!(newest and app.tape != null))
-            rightLine(ui, ss, e.sum, area.right() - aw - drow_gap, r.bottom(), row_h, faded(pal.muted, shown));
+            rightLine(ui, ss, e.sum, area.right() - aw - equals_w, r.bottom(), row_h, faded(pal.muted, shown));
     }
-    // Older sums fade out at the top.
+    // Where the wheel would show more, above or below, they fade out.
     element(ui, "fade");
-    var grad: draw.Gradient = .{ .rect = .{ .x = area.x, .y = area.y, .w = area.w, .h = @min(24, area.h) }, .angle = 180, .stop_count = 2 };
-    grad.stops[0] = .{ .at = 0, .color = pal.bg };
-    grad.stops[1] = .{ .at = 1, .color = pal.bg.withAlpha(0) };
-    ui.list.gradient(grad) catch |err| ui.fail(err);
+    for ([_]f32{ app.rows_max - app.rows_scroll, app.rows_scroll }, [_]bool{ true, false }) |more, above| {
+        const h = @min(24, @min(more, area.h));
+        if (h <= 0) continue;
+        var grad: draw.Gradient = .{ .rect = .{ .x = area.x, .y = if (above) area.y else area.bottom() - h, .w = area.w, .h = h }, .angle = if (above) 180 else 0, .stop_count = 2 };
+        grad.stops[0] = .{ .at = 0, .color = pal.bg };
+        grad.stops[1] = .{ .at = 1, .color = pal.bg.withAlpha(0) };
+        ui.list.gradient(grad) catch |err| ui.fail(err);
+    }
     ui.list.popClip() catch |e| ui.fail(e);
 
     // The newest sum, shrinking into its row from where it was.
     if (app.tape) |t| if (items.len > 0) {
         const e = items[items.len - 1];
         const amount = engine.signed(e.value, &amount_buf);
-        const to_right = area.right() - text.measure(ui.fonts, as, amount) - drow_gap;
+        const to_right = area.right() - text.measure(ui.fonts, as, amount) - equals_w;
         const from_line = 1.22 * t.sum_size;
         // It was the line above the old answer line, which ended at the display's bottom.
         const from_bottom = g.disp.bottom() - 1.2 * t.res_size;
@@ -1813,7 +1853,7 @@ fn toast(ui: *Ui, app: *App, g: Geo, pal: *const theme.Palette) void {
     const tf: Face = if (dot) .mono else .text;
     const bf: Face = if (dot) .mono else .medium;
     const card_w = @max(g.tape.w - 16, 0);
-    const pad_l: f32 = 14;
+    const pad_l: f32 = 12;
     const pad_r: f32 = if (dot) 8 else 4;
     const btn_pad: f32 = if (dot) 12 else 10;
     const bs = style(bf, 13);
@@ -1823,10 +1863,10 @@ fn toast(ui: *Ui, app: *App, g: Geo, pal: *const theme.Palette) void {
     const room = card_w - pad_l - 8 - btn_w - pad_r;
     const title = style(tf, fitSize(ui, tf, "History cleared", 13, 10, room));
     const sub = style(tf, 11);
-    const pad_t: f32 = 12;
-    const pad_b: f32 = if (dot) 18 else 12;
-    const words_h = lineOf(ui, title) + 2 + lineOf(ui, sub);
-    const btn_h = 7 + lineOf(ui, bs) + 7;
+    const pad_t: f32 = 7;
+    const pad_b: f32 = if (dot) 15 else 8;
+    const words_h = lineOf(ui, title) + lineOf(ui, sub);
+    const btn_h = 5 + lineOf(ui, bs) + 5;
     const inner_h = @max(words_h, btn_h);
     const panel: Rect = .{
         .x = g.tape.x + 8,
@@ -1845,7 +1885,7 @@ fn toast(ui: *Ui, app: *App, g: Geo, pal: *const theme.Palette) void {
     }
 
     element(ui, "toast");
-    const radius: f32 = if (dot) 18 else 14;
+    const radius: f32 = if (dot) 14 else 11;
     const exponent: f32 = if (dot) 4 else draw.circle_exponent;
     const shadow: draw.Shadow = .{ .dy = 8, .blur = 24, .color = Color.black.withAlpha((if (dot) @as(f32, 0.3) else 0.28) * a) };
     box(ui, panel, .{ .radius = radius, .exponent = exponent, .fill = faded(switch (look) {
@@ -1857,9 +1897,9 @@ fn toast(ui: *Ui, app: *App, g: Geo, pal: *const theme.Palette) void {
     leftLine(ui, title, "History cleared", panel.x + pad_l, ty, null, faded(pal.ink, a));
     var n_buf: [32]u8 = undefined;
     const n_words = std.fmt.bufPrint(&n_buf, "{d} {s}", .{ app.toast_n, if (app.toast_n == 1) "sum" else "sums" }) catch "";
-    leftLine(ui, sub, n_words, panel.x + pad_l, ty + lineOf(ui, title) + 2, null, faded(pal.ink, 0.6 * a));
+    leftLine(ui, sub, n_words, panel.x + pad_l, ty + lineOf(ui, title), null, faded(pal.ink, 0.6 * a));
     if (dot) {
-        box(ui, br, .{ .radius = 10, .exponent = 4, .fill = faded(pal.eq, (if (hovered) @as(f32, 0.85) else 1) * a) }, null);
+        box(ui, br, .{ .radius = 8, .exponent = 4, .fill = faded(pal.eq, (if (hovered) @as(f32, 0.85) else 1) * a) }, null);
     } else if (hovered) {
         box(ui, br, .{ .radius = br.h / 2, .exponent = draw.circle_exponent, .fill = faded(accent, 0.12 * a) }, null);
     }
@@ -1923,6 +1963,33 @@ fn undoClear(app: *App, ui: *Ui) void {
 }
 
 // ── tests ────────────────────────────────────────────────────────────────────────────────────
+
+test "the display shows the sums since the window was opened, and an answer isn't kept in it" {
+    var app: App = .init(std.testing.allocator);
+    defer app.deinit();
+    for ([_]i64{ 10, 20, 30, 40 }) |at| try app.hist.add("1+1", 2, at);
+    app.opened = 30;
+    try std.testing.expectEqual(2, app.since(app.hist.items()).len);
+    app.opened = 41;
+    try std.testing.expectEqual(0, app.since(app.hist.items()).len);
+
+    const dirs = zui.os.private_file.testing_dir;
+    const dir = try dirs.make("tally-open");
+    defer dirs.removeTree(dir.slice()) catch {};
+    for ([_][]const u8{ "90+90=", "90+9" }, [_]usize{ 0, 4 }) |typed, left| {
+        var first: App = .init(std.testing.allocator);
+        defer first.deinit();
+        first.load(dir.slice());
+        first.saved.calc = .{};
+        _ = engine.typeKeys(&first.saved.calc, typed);
+        first.save();
+        var second: App = .init(std.testing.allocator);
+        defer second.deinit();
+        second.load(dir.slice());
+        try std.testing.expectEqual(left, second.saved.calc.len);
+        try std.testing.expect(!second.saved.calc.done and second.opened > 0);
+    }
+}
 
 test "the keys sit in their columns, inside the window, none on another" {
     const g = Geo.of(sizeFor(.science), 14, .science);

@@ -354,7 +354,9 @@ pub const Scene = struct {
     dark: bool = true,
     /// It is RyOS, in these colours.
     colors: ?zui.dbus.portal.Colors = null,
-    size: [2]u32 = view_mod.start_size,
+    /// Tall enough for all of a page. What a scene or a test clicks by its place is there in this size; the size the
+    /// window opens with has scenes of its own ("opens-…").
+    size: [2]u32 = .{ 980, 1000 },
     scale: zui.draw.Scale = .one,
     seconds: u64 = 70,
     /// What was recorded before the window opened.
@@ -368,6 +370,12 @@ const Span = struct { gap: u32 = 0, seconds: u32 = 0 };
 const partly = [_]Span{ .{ .seconds = 1100 }, .{ .gap = 700, .seconds = 800 }, .{ .gap = 240 } };
 
 pub const scenes = [_]Scene{
+    // As large as the window opens.
+    .{ .name = "opens-activity", .size = view_mod.start_size },
+    .{ .name = "opens-overview", .size = view_mod.start_size, .page = .overview },
+    .{ .name = "opens-hardware", .size = view_mod.start_size, .dark = false, .run = hardwareCpu },
+    .{ .name = "opens-services", .size = view_mod.start_size, .mood = .served, .run = servicesPage },
+    .{ .name = "opens-inspect", .size = view_mod.start_size, .run = inspectApp },
     .{ .name = "activity" },
     .{ .name = "light", .dark = false },
     // In RyOS, in Pond.

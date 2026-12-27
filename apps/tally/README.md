@@ -3,6 +3,9 @@
 Tally appears as **Calculator** in the RyOS app menu. Type an expression or click
 the keys to see a running result. Press **Enter** to add it to the history.
 
+The sums since you opened the window stay over the one you type, and the mouse wheel
+goes back through them. The history on the left keeps them all.
+
 ## Build and run
 
 From this directory, use Zig 0.17.1 on Linux. Launch the window in a Wayland session.
@@ -30,6 +33,6 @@ zig build test
 | Ctrl+=, Ctrl+−, Ctrl+0 | Zoom in, zoom out or reset zoom |
 | Ctrl+W or Ctrl+Q | Close the window |
 
-Tally saves the history, current expression, angle mode, appearance, keypad and zoom
+Tally saves the history, an unfinished expression, angle mode, appearance, keypad and zoom
 in `$XDG_DATA_HOME/tally/tally.txt` (usually `~/.local/share/tally/tally.txt`).
 See the [calculation rules](src/engine.zig) and [history format](src/history.zig).

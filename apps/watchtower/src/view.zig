@@ -19,7 +19,7 @@ const Pal = look.Pal;
 const put = look.put;
 const style = look.style;
 
-pub const start_size: [2]u32 = .{ 980, 1000 };
+pub const start_size: [2]u32 = .{ 900, 700 };
 pub const min_size: [2]u32 = .{ 620, 680 };
 
 /// The same in every app.

@@ -105,6 +105,9 @@ pub const scenes = [_]Scene{
     .{ .name = "glow-wipe", .look = .glow, .run = clearMid },
     .{ .name = "glow-undo", .look = .glow, .run = clearDone },
     .{ .name = "glow-undo-light", .look = .glow, .dark = false, .run = clearDone },
+    .{ .name = "glow-rows", .look = .glow, .run = manyRows },
+    .{ .name = "glow-rows-back", .look = .glow, .run = rowsBack },
+    .{ .name = "glow-rows-back-light", .look = .glow, .dark = false, .run = rowsBack },
     .{ .name = "glow-empty", .look = .glow, .empty = true },
     .{ .name = "glow-small", .look = .glow, .size = screen.minFor(.basic) },
     .{ .name = "glow-wide", .look = .glow, .size = .{ 980, 620 } },
@@ -377,6 +380,23 @@ fn scrolled(p: *Play) !void {
     const g = p.geo();
     for (0..30) |i| try p.app.hist.add("3×7", 21 + @as(f64, @floatFromInt(i)), history.nowMs() - 100_000 * @as(i64, @intCast(30 - i)));
     _ = p.app.wheel(g.list.x + 10, g.list.y + 10, 160);
+    try p.frame();
+}
+
+/// Twelve sums one after the other, as they are worked out: some go on with the last answer.
+fn manyRows(p: *Play) !void {
+    p.app.hist.clear();
+    p.app.opened = history.nowMs();
+    try p.key(0);
+    for ([_][]const u8{ "90+90=", "60+60=", "60+3=", "60+30=", "+90=", "1499*12=", "-20%=", "12*8=", "7/2=", "340+15%=", "2^10=", "99+1=" }) |sum| {
+        try p.type_(sum);
+        try p.wait(400);
+    }
+}
+fn rowsBack(p: *Play) !void {
+    try manyRows(p);
+    const d = p.geo().disp;
+    _ = p.app.wheel(d.x + 20, d.y + 60, -48);
     try p.frame();
 }
 
@@ -922,6 +942,35 @@ test "a press off the answer's own letters copies nothing; Copied goes with its 
     try p.type_("=");
     try p.wait(100);
     try std.testing.expectEqual(screen.Note.none, app.note);
+}
+
+test "the wheel goes back through the last sums, to the first one and no farther, and a new sum is in sight again" {
+    var h: Harness = undefined;
+    var fonts = fonts_mod.forTests();
+    var app: screen.App = undefined;
+    try play(std.testing.allocator, .{ .name = "t", .empty = true, .run = manyRows }, &h, &fonts, &app);
+    defer h.deinit();
+    defer app.deinit();
+    var p: Play = .{ .h = &h, .app = &app, .env = .{}, .size = screen.sizeFor(.basic) };
+    const d = p.geo().disp;
+    const x = d.x + 20;
+    const y = d.y + 60;
+    // The newest is the lowest: down has nowhere to go.
+    try std.testing.expect(app.rows_max > 0 and !app.wheel(x, y, 48));
+    // Over the keys nothing scrolls.
+    try std.testing.expect(!app.wheel(x, p.geo().grid.y + 10, -48));
+    try std.testing.expect(app.wheel(x, y, -1e6));
+    try p.frame();
+    try std.testing.expectEqual(app.rows_max, app.rows_scroll);
+    try std.testing.expectEqual(0, app.list_scroll);
+    try std.testing.expect(!app.wheel(x, y, -48));
+    // The first one is whole at the top, under the title bar: a click puts its answer in.
+    try p.key(0);
+    try p.tap(d.right() - 10, zui.ui.WindowButtons.bar + 8);
+    try std.testing.expectEqual(180, app.saved.calc.value().?);
+    try p.type_("+1=");
+    try p.settle();
+    try std.testing.expectEqual(0, app.rows_scroll);
 }
 
 test "the wheel stops at the ends without asking for a frame" {
