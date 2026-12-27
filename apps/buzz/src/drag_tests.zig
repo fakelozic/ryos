@@ -521,6 +521,41 @@ test "drag: the list stands still under what is held" {
     try note(b, "aaa has changed, so nothing was moved");
 }
 
+test "drag: carried by the desktop, the window is painted again only when something in it changes" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    const app = &b.app;
+    app.view = .list;
+    try take(b, "notes.txt");
+    const music = named(b, "music");
+    const docs = named(b, "docs");
+    app.carriedTo(.{ music[0], music[1] }, app.now);
+    try paint(b);
+    try lit(b, .move);
+    app.dirty = false;
+    // All over the same folder.
+    for (0..100) |i| {
+        app.now += ms;
+        app.carriedTo(.{ music[0] + @as(f32, @floatFromInt(i % 40)), music[1] + @as(f32, @floatFromInt(i % 5)) }, app.now);
+    }
+    try expect(!app.dirty);
+    // Onto the next one, off it, and to the list's end.
+    const l = app.layout();
+    for ([_][2]f32{ docs, .{ l.items.x + 20, l.items.bottom() - 60 }, .{ l.items.x + 20, l.items.bottom() - 61 }, music }, [_]bool{ true, true, false, true }) |p, changes| {
+        app.dirty = false;
+        app.now += ms;
+        app.carriedTo(p, app.now);
+        try expectEqual(changes, app.dirty);
+        if (changes) try paint(b);
+    }
+    app.now += drag_mod.seen_ns;
+    try expect(app.carriedIn(true, app.now));
+    b.settle();
+    try expect(r.has("music/notes.txt"));
+}
+
 test "drag: at its ends the list scrolls, and nothing is lit while it does" {
     var r: Room = undefined;
     try r.init();

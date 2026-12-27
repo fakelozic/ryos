@@ -129,6 +129,12 @@ pub const Drag = struct {
         return !d.trashed and (d.stuck or if (d.carrier == .desktop) d.copy else ctrl);
     }
 
+    /// What the window shows of where the pointer is.
+    pub fn visible(d: *const Drag) struct { at: ?Over.At, no: ?No, trash: bool, edge: ?Edge } {
+        const o = if (d.over) |*o| o else null;
+        return .{ .at = if (o) |x| x.at else null, .no = if (o) |x| x.no else null, .trash = o != null and o.?.trash, .edge = if (d.edge) |e| e.which else null };
+    }
+
     /// What the folder under the pointer would do; null: there is none.
     pub fn answer(d: *const Drag, ctrl: bool) ?Answer {
         const a = d.would(ctrl) orelse return null;

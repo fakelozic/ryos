@@ -2354,16 +2354,16 @@ pub const App = struct {
         if (d.carrier != .desktop) {
             d.copy = app.mods.ctrl;
             d.carrier = .desktop;
+            app.dirty = true;
         }
         app.pointer = null;
         app.down = false;
-        app.dirty = true;
         app.point();
     }
     /// The desktop carries it over the window, at `p`.
     pub fn carriedTo(app: *App, p: [2]f32, now: u64) void {
         app.now = now;
-        app.carriedOff();
+        if (app.drag.?.carrier != .desktop) app.carriedOff();
         app.pointer = p;
         app.point();
     }
@@ -2390,8 +2390,15 @@ pub const App = struct {
         return app.drop();
     }
 
-    /// Finds the folder under what is dragged.
+    /// Finds the folder under what is dragged. The window is painted again only if that is another one, or
+    /// a list begins to move: a mouse says where it is up to a thousand times a second.
     fn aim(app: *App) void {
+        const d = &app.drag.?;
+        const was = d.visible();
+        app.lookUnder();
+        if (!std.meta.eql(was, d.visible())) app.dirty = true;
+    }
+    fn lookUnder(app: *App) void {
         const d = &app.drag.?;
         app.hover = null;
         app.hot = null;
