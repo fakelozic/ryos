@@ -1,6 +1,6 @@
 # ghost-kitty
 
-RyOS's terminal. It is young: what it can't do yet is in the [to-do list](TODO.md).
+RyOS's terminal, version 0.1. It is young: what it can't do yet is in the [to-do list](TODO.md).
 
 - The window, the letters and the tabs are drawn by [zui](https://github.com/fakelozic/zui), without
   the graphics card. The tabs are those of Folio.

@@ -1221,7 +1221,8 @@ fn keyOf(k: input.Key) vt.input.Key {
     };
 }
 
-const usage = "Usage: ghost-kitty [-e PROGRAM ARG...]\nA terminal.\n";
+const version = @import("build_options").version ++ "";
+const usage = "Usage: ghost-kitty [-e PROGRAM ARG...]\nA terminal. This is version " ++ version ++ ".\n";
 
 pub fn main(init: std.process.Init) !void {
     const began = sys.monoNs();
@@ -1242,13 +1243,16 @@ pub fn main(init: std.process.Init) !void {
         argv = try init.arena.allocator().allocSentinel(?[*:0]const u8, 1, null);
         const shell = env.get("SHELL") orelse "";
         argv[0] = if (shell.len == 0) "/bin/sh" else (try init.arena.allocator().dupeSentinel(u8, shell, 0)).ptr;
+    } else if (args.len == 2 and std.mem.eql(u8, args[1], "--version")) {
+        return sys.writeAll(1, "ghost-kitty " ++ version ++ "\n");
     } else return sys.writeAll(2, usage);
 
     // For the programs in it; what another terminal said of itself isn't true here.
     _ = setenv("TERM", "xterm-256color", 1);
     _ = setenv("COLORTERM", "truecolor", 1);
     _ = setenv("TERM_PROGRAM", "ghost-kitty", 1);
-    for ([_][*:0]const u8{ "TERM_PROGRAM_VERSION", "GHOSTTY_RESOURCES_DIR", "KITTY_WINDOW_ID", "KONSOLE_VERSION" }) |old| _ = unsetenv(old);
+    _ = setenv("TERM_PROGRAM_VERSION", version, 1);
+    for ([_][*:0]const u8{ "GHOSTTY_RESOURCES_DIR", "KITTY_WINDOW_ID", "KONSOLE_VERSION" }) |old| _ = unsetenv(old);
     // The shell before everything else: it takes longest, and gets ready while the fonts are found and the
     // window is made. It hears of its true size long before it asks.
     const start: tab_mod.Start = .{ .argv = argv, .shell = args.len == 1, .scrollback = wanted.scrollback, .cursor = wanted.cursor };

@@ -18,6 +18,9 @@ pub fn build(b: *std.Build) void {
     // Without its C++ parts: nearly as fast (measured 2026-12-27), and then nothing but libc is needed. Built as
     // Ghostty builds it for itself, for speed: all output goes through it.
     module.addImport("vt", b.dependency("ghostty", .{ .target = target, .optimize = if (optimize == .safe) .fast else optimize, .simd = false }).module("ghostty-vt"));
+    const options = b.addOptions();
+    options.addOption([]const u8, "version", @import("zui").packageVersion(b, @embedFile("build.zig.zon")));
+    module.addOptions("build_options", options);
     const exe = b.addExecutable(.{ .name = "ghost-kitty", .root_module = module });
     exe.pie = true;
     b.installArtifact(exe);
