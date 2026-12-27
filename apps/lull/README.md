@@ -1,6 +1,6 @@
-# <img src="packaging/lull.svg" width="64" height="64" align="middle" alt=""> lull
+# <img src="packaging/lull.svg" width="64" height="64" align="middle" alt=""> Focus Sounds
 
-lull loops a focus sound without gaps and remembers your position between sessions.
+Focus Sounds, whose program is called `lull`, loops a focus sound without gaps and remembers your position between sessions.
 Play an Opus file from the window, control it with media keys or from the tray,
 and keep a floating focus timer above your work.
 

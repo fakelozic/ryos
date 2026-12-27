@@ -9,24 +9,24 @@ network. What you see and touch is made here, in Zig:
 | Part | State |
 |---|---|
 | [Ryokenstein](https://github.com/fakelozic/ryokenstein), the desktop: the compositor [ryo-cage](https://github.com/fakelozic/ryokenstein/blob/main/ryo-cage/README.md) and the shell [ryo-style](https://github.com/fakelozic/ryokenstein/blob/main/ryo-style/glow/README.md) with panel, dock, launcher, notifications, Settings, lock and login screen | Being built and tried out. It has a repository of its own. |
-| [os](os/PROGRESS.md), which installs all of it on Arch Linux, with a [way back](os/BACK.md) after a bad update | Works in a virtual machine. |
+| [os](os/README.md), which installs all of it on Arch Linux, with a [way back](os/BACK.md) after a bad update | Works in a virtual machine. |
 | The [desktop apps](#desktop-apps) in this repository | Usable today, in an existing Wayland session. |
 
-The terminal will be [ghost-kitty](apps/ghost-kitty/README.md). A first experiment of it runs; until it is good it is
-[Ghostty](https://ghostty.org), which is written in Zig too.
+The terminal is [Ghost Kitty](apps/ghost-kitty/README.md), made with the library of [Ghostty](https://ghostty.org), which is
+written in Zig too.
 
 ## Desktop apps
 
 | App | Desktop name | What you can do |
 |---|---|---|
 | [Buzz](apps/buzz/README.md) | Files | Browse folders, preview files and inspect metadata and permissions with Alt+Enter. |
-| [Glance](apps/glance/README.md) | glance | Browse pictures in a folder, zoom in and rotate the view. |
+| [Glance](apps/glance/README.md) | Image Viewer | Browse pictures in a folder, zoom in and rotate the view. |
 | [Tally](apps/tally/README.md) | Calculator | Switch between basic and scientific keys and reuse previous results. |
 | [Noon](apps/noon/README.md) | Clock | Compare time zones, set alarms, start a timer and track elapsed time. |
 | [Scout](apps/scout/README.md) | Search | Find apps, files and folders by name. On KDE, use Meta+Space with the desktop entry installed. |
-| [Watchtower](apps/watchtower/README.md) | Watchtower | See what uses the processor, memory, graphics card, disk and network, and look back over the last hour. |
-| [Folio](apps/folio/README.md) | Folio | Write Markdown and plain-text notes with or without Vim keys, search a folder of notes and read them without the markup. |
-| [Lull](apps/lull/README.md) | lull | Loop a focus sound without gaps, from the window or the tray, and keep a floating focus timer above your work. |
+| [Watchtower](apps/watchtower/README.md) | System Monitor | See what uses the processor, memory, graphics card, disk and network, and look back over the last hour. |
+| [Folio](apps/folio/README.md) | Text Editor | Write Markdown and plain-text notes with or without Vim keys, search a folder of notes and read them without the markup. |
+| [Lull](apps/lull/README.md) | Focus Sounds | Loop a focus sound without gaps, from the window or the tray, and keep a floating focus timer above your work. |
 
 ### Build one app
 
