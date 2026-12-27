@@ -13,6 +13,9 @@ const look = @import("look.zig");
 const shrink = @import("shrink.zig");
 const symbols = @import("symbols.zig");
 const trash_mod = @import("shared").trash;
+const light = @import("shared").light;
+const transfers = @import("transfers.zig");
+const jobs_mod = @import("jobs.zig");
 
 const App = app_mod.App;
 const Act = app_mod.Act;
@@ -116,9 +119,9 @@ pub const Button = struct {
     r: Rect,
     act: Act,
     /// How it is drawn: in the bar, in the path, a place, a folder beside this one, a heading, in
-    /// the bottom bar, a word there, a picture in the preview, one of the window's own, or a tab and
-    /// what closes it.
-    how: enum { tool, crumb, place, beside, heading, small, word, accept, picture, slider, window, tab, close },
+    /// the bottom bar, a word there, a picture in the preview, one of the window's own, a tab and
+    /// what closes it, or how far the work is.
+    how: enum { tool, crumb, place, beside, heading, small, word, accept, picture, slider, window, tab, close, jobs },
     symbol: ?Symbol = null,
     size: f32 = 16,
     words: []const u8 = "",
@@ -161,7 +164,7 @@ pub fn buttons(app: *const App, l: *const Layout, out: *Buttons) void {
 pub fn hit(app: *const App, p: [2]f32) ?Button {
     const l = app.layout();
     var b: Buttons = .{};
-    if (app.peek) b.add(closeButton(app)) else buttons(app, &l, &b);
+    if (app.peek) b.add(closeButton(app)) else if (inCard(app, p)) jobButtons(app, &b) else buttons(app, &l, &b);
     for (b.all()) |x| if (x.r.contains(p[0], p[1]) and (if (x.in) |in| in.contains(p[0], p[1]) else true)) return x;
     return null;
 }
@@ -184,7 +187,10 @@ pub fn tipOf(app: *const App, b: *const Button) ?app_mod.Said {
 pub fn find(app: *const App, act: Act) ?Rect {
     const l = app.layout();
     var b: Buttons = .{};
-    if (app.peek) b.add(closeButton(app)) else buttons(app, &l, &b);
+    if (app.peek) b.add(closeButton(app)) else {
+        jobButtons(app, &b);
+        buttons(app, &l, &b);
+    }
     for (b.all()) |x| if (if (act == .go) x.act == .go and std.mem.eql(u8, x.act.go, act.go) else std.meta.eql(x.act, act)) return x.r;
     return null;
 }
@@ -289,6 +295,20 @@ fn paintButton(p: Pen, b: Button, lit_: bool, open: bool, into: bool) void {
         .word => {
             if (over) |fill| p.plate(b.r, 5, fill);
             _ = p.write(.{ .face = strong, .size = 12 }, b.r.x + word_pad, mid, if (b.on) c.hot else if (lit) c.ink else c.label, b.words, null);
+        },
+        .jobs => {
+            if (if (b.on) c.button else over) |fill| p.plate(b.r, 5, fill);
+            const t = &p.app.transfers;
+            var x = b.r.x + 8;
+            const part = t.part();
+            if (jobDots(p.l) > 0) {
+                dots(p, .{ .x = x, .y = mid - dot, .w = jobDots(p.l), .h = 2 * dot }, part orelse 0);
+                x += jobDots(p.l) + 10;
+            }
+            var buf: [16]u8 = undefined;
+            // The words after it stay where they are.
+            if (part) |much| p.writeEnd(job_style, x + percent_w, mid, c.label, std.fmt.bufPrint(&buf, "{d} %", .{@as(u32, @trunc(much * 100))}) catch "");
+            _ = p.write(.{ .face = strong, .size = 12 }, x + percent_w + 10, mid, if (lit or b.on) c.ink else c.hot, b.words, null);
         },
         .accept => {
             p.plate(b.r, 5, c.picked.withAlpha(if (b.off) 0.5 else 1));
@@ -1223,7 +1243,6 @@ fn footButtons(app: *const App, l: *const Layout, out: *Buttons) void {
     const strip = if (note) |*n| n else &f;
     if (app.choosing) |*c| {
         if (what == .note and app.note_undo) strip.word(app, l.foot_gap, "Undo", .undo, true);
-        if (what == .busy) strip.word(app, l.foot_gap, "Stop", .stop, true);
         f.add(@ceil(width(app, .{ .face = strong, .size = 12 }, c.accept)) + 2 * accept_pad, between_small, .{ .r = undefined, .act = .accept, .how = .accept, .words = c.accept, .off = !ready(app) });
         f.word(app, l.foot_gap, "Cancel", .cancel, false);
         if (!l.over(.w655)) return if (hasFilter(app)) filterButton(app, l, &f);
@@ -1266,8 +1285,150 @@ fn footButtons(app: *const App, l: *const Layout, out: *Buttons) void {
         n -= 1;
         f.add(28, if (n == 0) l.foot_gap else between_small, .{ .r = undefined, .act = quick[n][0], .how = .small, .symbol = quick[n][1] });
     }
+    if (app.transfers.shown(app.now)) {
+        const n_jobs = app.transfers.jobsNow().len;
+        const words_ = jobs_words[@min(n_jobs, jobs_words.len - 1)];
+        const wide = jobDots(l) + @as(f32, if (jobDots(l) > 0) 10 else 0) + percent_w + 10 + @ceil(width(app, .{ .face = strong, .size = 12 }, words_));
+        f.add(wide + 16, l.foot_gap, .{ .r = undefined, .act = .transfers, .how = .jobs, .words = words_, .on = app.transfers.open });
+    }
     if (what == .note and app.note_undo) f.word(app, l.foot_gap, "Undo", .undo, true);
-    if (what == .busy) f.word(app, l.foot_gap, "Stop", .stop, true);
+}
+
+// ── What is going on ──
+
+const jobs_words = blk: {
+    var out: [jobs_mod.Worker.most + 1][]const u8 = undefined;
+    for (&out, 0..) |*o, i| o.* = if (i == 1) "1 job" else std.fmt.comptimePrint("{d} jobs", .{i});
+    break :blk out;
+};
+const job_style: text.Style = .{ .size = 12, .tabular = true };
+const percent_w = 38;
+/// From dot to dot.
+const dot = 7;
+fn jobDots(l: *const Layout) f32 {
+    return if (l.over(.w655)) 12 * dot else 0;
+}
+
+/// Two rows of dots, `part` of them lit, filled from the left.
+fn dots(p: Pen, r: Rect, part: f32) void {
+    const k = p.canvas.scale.factor();
+    // A whole number of pixels: every dot looks the same.
+    const pitch = @max(2, @round(dot * k)) / k;
+    const columns: usize = @trunc(@max(1, @floor(r.w / pitch)));
+    const lit: usize = @trunc(@round(part * @as(f32, @floatFromInt(2 * columns))));
+    const x0 = p.canvas.scale.snap(r.x) / k;
+    const y0 = p.canvas.scale.snap(r.y) / k;
+    for (0..2 * columns) |i| {
+        const on = i < lit;
+        const size = pitch * @as(f32, if (on) 0.68 else 0.4);
+        const x = x0 + (@as(f32, @floatFromInt(i / 2)) + 0.5) * pitch;
+        const y = y0 + (@as(f32, @floatFromInt(1 - i % 2)) + 0.5) * pitch;
+        p.plate(.{ .x = x - size / 2, .y = y - size / 2, .w = size, .h = size }, size / 2, if (on) p.c.hot else p.c.faint.withAlpha(0.4));
+    }
+}
+
+const job_h = 78;
+const job_pad = 16;
+const speed_h = 104;
+
+/// The card over the files, and how many jobs it has room for.
+fn jobCard(app: *const App) ?struct { r: Rect, n: usize, speed: bool } {
+    if (!app.transfers.open) return null;
+    const all = app.transfers.jobsNow();
+    const l = app.layout();
+    const speed = for (all) |*j| {
+        if (j.bytes()) break true;
+    } else false;
+    const head: f32 = 46 + @as(f32, if (speed) speed_h else 0);
+    const bottom = l.note.y - 8;
+    const room = bottom - l.bar.bottom() - 8 - head - job_pad / 2;
+    const n = @min(all.len, @as(usize, @trunc(@max(1, room / job_h))));
+    const h = head + @as(f32, @floatFromInt(n)) * job_h + job_pad / 2;
+    const w = @min(340, app.size[0] - 16);
+    return .{ .r = .{ .x = app.size[0] - w - 8, .y = bottom - h, .w = w, .h = h }, .n = n, .speed = speed };
+}
+pub fn inCard(app: *const App, at: [2]f32) bool {
+    return if (jobCard(app)) |c| c.r.contains(at[0], at[1]) else false;
+}
+fn jobAt(r: Rect, speed: bool, i: usize) Rect {
+    return .{ .x = r.x + job_pad, .y = r.y + 46 + @as(f32, if (speed) speed_h else 0) + @as(f32, @floatFromInt(i)) * job_h, .w = r.w - 2 * job_pad, .h = job_h };
+}
+
+fn jobButtons(app: *const App, out: *Buttons) void {
+    const card = jobCard(app) orelse return;
+    out.add(.{ .r = .{ .x = card.r.right() - 38, .y = card.r.y + 10, .w = 28, .h = 28 }, .act = .transfers, .how = .small, .symbol = .close, .size = 14 });
+    for (app.transfers.jobsNow()[0..card.n], 0..) |*j, i| {
+        const r = jobAt(card.r, card.speed, i);
+        var f: FromRight = .{ .x = r.right() + word_pad, .y = r.y + 42, .out = out };
+        f.word(app, 0, "Stop", .{ .stop = j.id }, true);
+        if (j.paused) f.word(app, 0, "Continue", .{ .carry_on = j.id }, false) else if (j.since == null and j.for_disk) f.word(app, 0, "Start now", .{ .hurry = j.id }, false) else if (j.since != null and j.bytes()) f.word(app, 0, "Pause", .{ .pause = j.id }, false);
+    }
+}
+
+fn jobsCard(p: Pen) void {
+    const app = p.app;
+    const c = p.c;
+    const t = &app.transfers;
+    const card = jobCard(app) orelse return;
+    const all = t.jobsNow();
+    p.canvas.shadow(card.r, 9, round, .{ .blur = 24, .dy = 8, .color = c.shadow });
+    p.canvas.box(card.r, .{ .radius = 9, .exponent = round, .fill = c.popup, .border = c.raised(1) });
+    const x = card.r.x + job_pad;
+    var buf: [300]u8 = undefined;
+    const w = p.write(.{ .face = strong, .size = 14 }, x, card.r.y + 24, c.ink, "Transfers", null);
+    // Where to, when it is one place for all.
+    const to = all[0].to.text();
+    const same = for (all) |*j| {
+        if (!std.mem.eql(u8, j.to.text(), to)) break false;
+    } else to.len > 0;
+    const more = all.len - card.n;
+    const said = if (more > 0) std.fmt.bufPrint(&buf, "and {d} more", .{more}) catch "" else if (same) std.fmt.bufPrint(&buf, "to {s}", .{app.called(to)}) catch "" else "";
+    _ = p.write(small, x + w + 10, card.r.y + 24.5, c.secondary, said, card.r.right() - 44 - x - w - 10);
+    if (card.speed) speedAt(p, .{ .x = x, .y = card.r.y + 46, .w = card.r.w - 2 * job_pad, .h = speed_h - 14 });
+    for (all[0..card.n], 0..) |*j, i| {
+        const r = jobAt(card.r, card.speed, i);
+        const much = transfers.amount(j, &buf);
+        const mw = width(app, job_style, much);
+        p.writeEnd(job_style, r.right(), r.y + 9, c.label, much);
+        var name: [32]u8 = undefined;
+        _ = p.write(.{ .face = strong, .size = 13 }, r.x, r.y + 9, c.ink, transfers.name(j, &name), r.w - mw - 16);
+        dots(p, .{ .x = r.x, .y = r.y + 23, .w = r.w, .h = 2 * dot }, j.part() orelse 0);
+        var state: [64]u8 = undefined;
+        _ = p.write(job_style, r.x, r.y + 55, c.secondary, transfers.state(t, j, &state), r.w * 0.6);
+    }
+    var b: Buttons = .{};
+    jobButtons(app, &b);
+    paintButtons(p, b.all());
+}
+
+/// How fast it goes: the number, and System Monitor's light for the last half minute.
+fn speedAt(p: Pen, r: Rect) void {
+    const app = p.app;
+    const c = p.c;
+    const t = &app.transfers;
+    var buf: [32]u8 = undefined;
+    const s = transfers.speedWords(t, &buf);
+    const w = p.write(.{ .face = medium, .size = 24, .tabular = true }, r.x, r.y + 12, c.ink, s[0], null);
+    const w2 = p.write(.{ .face = medium, .size = 13 }, r.x + w + 5, r.y + 16, c.label, s[1], null);
+    _ = p.write(.{ .face = medium, .size = 13 }, r.x + w + 5 + w2, r.y + 16, c.label, "/s", null);
+
+    if (t.known == 0) return;
+    const box = (Rect{ .x = r.x, .y = r.y + 32, .w = r.w, .h = r.h - 32 }).snapped(p.canvas.scale);
+    const d = box.snap(p.canvas.scale);
+    var most: f32 = 1;
+    for (t.all) |v| most = @max(most, v);
+    var pic: light.Picture = .{ .width = d.width(), .height = d.height(), .scale = p.canvas.scale.factor(), .light = c.light, .tint = if (look.accent(app.look)) |a| .{ .own = a } else .orange, .side = 4, .steps = transfers.steps, .blank = transfers.steps - t.known, .base = 6, .top = 6, .fine = 0.5, .paper = c.popup };
+    for (0..transfers.steps) |i| {
+        pic.all[i] = t.all[i] / most;
+        // The first of them, where there are more.
+        pic.one[i] = @min(pic.all[i], t.first[i] / most) * 0.6;
+    }
+    if (app.wave == null) app.wave = .{ .gpa = app.gpa };
+    const painter = &app.wave.?;
+    painter.paint(&pic) catch return;
+    p.canvas.image(box, 0, 2, .{ .pixels = painter.pixels, .width = pic.width, .height = pic.height }, 1);
+    const y = box.bottom() - pic.base - pic.all[transfers.steps - 1] * (box.h - pic.base - pic.top);
+    p.plate(.{ .x = box.right() - 4 - 2.5, .y = y - 2.5, .w = 5, .h = 5 }, 2.5, if (c.light) c.cool else c.ink);
 }
 
 fn isPlace(app: *const App, i: *const list.Item) bool {
@@ -1323,7 +1484,6 @@ fn foot(p: Pen) void {
     switch (what) {
         .ask => _ = p.write(.{ .face = nav, .size = 12.5 }, x, mid, p.c.ink, app.ask.?.words[0..app.ask.?.len], end - x),
         .note => _ = p.write(small, x, mid, p.c.label, app.note[0..app.note_len], end - x),
-        .busy => busy(p, line, mid, end),
         .files => {},
     }
     if (what != .files and app.choosing == null or what == .ask) return;
@@ -1384,28 +1544,6 @@ fn dragged(p: Pen, d: *const drag_mod.Drag, x: f32, mid: f32, end: f32, buf: *[4
 }
 
 /// How far a long job is: in words, and as a line along the top of the bar.
-fn busy(p: Pen, line: Rect, mid: f32, end: f32) void {
-    const now = p.app.worker.now() orelse return;
-    const done = @min(now.done, now.total);
-    if (now.total > 0) p.fill(.{ .y = line.y, .w = line.w * @as(f32, @floatCast(@as(f64, @floatFromInt(done)) / @as(f64, @floatFromInt(now.total)))), .h = 2 }, p.c.hot);
-    const verb = switch (now.kind) {
-        .copy => "Copying",
-        .move => "Moving",
-        .discard => "Moving to the trash",
-        .erase => "Deleting",
-        .restore => "Putting back",
-        .undo => "Undoing",
-        else => "Working",
-    };
-    const x = p.l.foot_pad[0];
-    const w = p.write(small, x, mid, p.c.label, verb, end - x);
-    if ((now.kind != .copy and now.kind != .move) or now.total == 0) return;
-    var a: [32]u8 = undefined;
-    var b: [32]u8 = undefined;
-    var buf: [80]u8 = undefined;
-    _ = p.write(.{ .size = 12, .tabular = true }, x + w + 12, mid, p.c.secondary, std.fmt.bufPrint(&buf, "{s} of {s}", .{ list.size(&a, done), list.size(&b, now.total) }) catch "", @max(0, end - x - w - 12));
-}
-
 // ── The menu ──
 
 const menu_row = 31;
@@ -1643,6 +1781,7 @@ pub fn paint(app: *App, canvas: *draw.Canvas) void {
     }
     if (saveName(app, &l)) |f| field(p, f, app.choosing.?.typing);
     if (t < 1) p.fill(.{ .y = l.bar.bottom(), .w = app.size[0], .h = l.note.y - l.bar.bottom() }, p.c.canvas.withAlpha(0.2 * (1 - t)));
+    jobsCard(p);
     tip(p, b.all());
     carried(p);
     menu(p);

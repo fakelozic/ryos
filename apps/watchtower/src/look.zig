@@ -12,31 +12,9 @@ const Ui = zui.Ui;
 const Rect = draw.Rect;
 const Color = draw.Color;
 
-/// The warm colour a person can choose beside the blue, away from RyOS.
-pub const Warm = enum { orange, pink };
-
-/// What the window is coloured with: blue and one of the two, or what RyOS itself is coloured with.
-pub const Tint = union(enum) {
-    orange,
-    pink,
-    own: draw.glow.Accent,
-
-    pub fn of(warm: Warm, own: ?draw.glow.Accent) Tint {
-        if (own) |a| return .{ .own = a };
-        return switch (warm) {
-            .orange => .orange,
-            .pink => .pink,
-        };
-    }
-    /// Another one for each, for what is kept of a picture.
-    pub fn key(t: Tint) u32 {
-        return switch (t) {
-            .orange => 0,
-            .pink => 1,
-            .own => |a| @truncate(std.hash.Wyhash.hash(3, std.mem.asBytes(&[_]u32{ a.hot, a.cool, a.blue, a.deep, a.warm })) | 2),
-        };
-    }
-};
+/// The warm colour a person can choose beside the blue, away from RyOS, and what the window is coloured with.
+pub const Warm = @import("shared").light.Warm;
+pub const Tint = @import("shared").light.Tint;
 
 pub const Pal = struct {
     light: bool,
@@ -325,5 +303,13 @@ test "the parts of a whole can be told apart, whatever colours the desktop has" 
                 try std.testing.expect(@abs(x.r - y.r) + @abs(x.g - y.g) + @abs(x.b - y.b) > 0.04);
             };
         }
+    }
+}
+
+test "the light is mixed for the window's own paper" {
+    for ([_]bool{ false, true }) |light| {
+        const bg = Pal.of(light, .orange).bg;
+        const paper = @import("shared").light.windowPaper(light);
+        for ([_]f32{ bg.r, bg.g, bg.b }, paper) |a, b| try std.testing.expectEqual(@round(a * 255), b);
     }
 }

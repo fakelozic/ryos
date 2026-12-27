@@ -168,6 +168,8 @@ fn shoot(init: std.process.Init, home: []const u8, s: Shot, path: []const u8) !v
     var b: bench.Bench = undefined;
     try b.init(gpa, home, &.{"/usr/share/icons"}, home);
     defer b.deinit();
+    // The ones made up for a picture never end.
+    defer b.worker.held.clearRetainingCapacity();
     // Sizes and paths in the desktop's own monospace font; without one, in Inter.
     b.fonts.count -= 1;
     if (zui.text.desktop.load(&b.fonts, .of(init.minimal.environ), &.{.{ .kind = .mono }}, std.time.ns_per_s)) |_| {} else |_| {}
@@ -449,9 +451,25 @@ fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !
             app.say("holiday.jpg is in the trash", .{}, true);
         },
         .progress => {
-            b.worker.busy = .copy;
-            b.worker.progress.done.store(620_000_000, .monotonic);
-            b.worker.progress.total.store(1_480_000_000, .monotonic);
+            // As if they went on: nothing is copied for a picture.
+            const Made = struct { []const u8, u64, u64, ?u64 };
+            for ([_]Made{ .{ "Photos 2026", 12_400_000_000, 19_300_000_000, 1 }, .{ "ryos-live.iso", 700_000_000, 1_800_000_000, 1 }, .{ "release-1.4.zip", 0, 96_500_000, null } }, 1..) |m, id| {
+                const h = try a.create(@import("jobs.zig").Worker.Held);
+                const paths = try a.dupe([]const u8, &.{ m[0], try a.print("/run/media/backup/{s}", .{m[0]}) });
+                h.* = .{ .id = @intCast(id), .arena = .init(a), .job = .{ .copy = .{ .from = &.{}, .to = "/run/media/Backup" } }, .paths = paths, .reads = 1, .disks = &.{@intCast(@min(id, 2))}, .since = m[3] };
+                h.progress.done.raw = m[1];
+                h.progress.total.raw = m[2];
+                try b.worker.held.append(b.gpa, h);
+            }
+            app.transfers.open = true;
+            for (0..40) |i| {
+                app.now += 500 * std.time.ns_per_ms;
+                const wave: u64 = @trunc(1000 + 300 * @sin(@as(f32, @floatFromInt(i)) / 4));
+                for (b.worker.held.items[0..2], [_]u64{ 90_000, 17_000 }) |h, pace| h.progress.done.raw += pace * (wave + @as(u64, if (i > 22 and i < 28) 0 else 400));
+                app.transfers.look(app.worker, app.now);
+            }
+            b.worker.held.items[0].progress.done.raw = 12_400_000_000;
+            b.worker.held.items[1].progress.done.raw = 700_000_000;
         },
         .search => b.write("in"),
         .nothing => b.write("winter"),

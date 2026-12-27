@@ -24,6 +24,9 @@ pub fn build(b: *std.Build) void {
                 .stack_protector = if (o != .debug) true else null,
             });
             m.addImport("zui", lib);
+            const shared = owner.createModule(.{ .root_source_file = owner.path("../shared/root.zig") });
+            shared.addImport("zui", lib);
+            m.addImport("shared", shared);
             m.addAnonymousImport("watchtower.svg", .{ .root_source_file = owner.path("packaging/watchtower.svg") });
             return m;
         }
@@ -45,7 +48,7 @@ pub fn build(b: *std.Build) void {
     b.step("probe", "Print what the reader sees, or draw it into a PNG").dependOn(&look.step);
 
     const filters = b.option([]const []const u8, "test-filter", "Run only the tests whose names contain this") orelse &.{};
-    const tests = b.addTest(.{ .root_module = module, .filters = filters });
+    const tests = b.addTest(.{ .root_module = module, .filters = filters, .test_runner = .{ .path = b.path("../shared/test_runner.zig"), .mode = .simple } });
     const test_step = b.step("test", "Run every unit test, and build the app");
     test_step.dependOn(&b.addRunArtifact(tests).step);
     test_step.dependOn(&exe.step);

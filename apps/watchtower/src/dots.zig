@@ -4,7 +4,7 @@
 
 const std = @import("std");
 const zui = @import("zui");
-const glow = @import("glow.zig");
+const glow = @import("shared").light;
 
 const draw = zui.draw;
 const Rect = draw.Rect;

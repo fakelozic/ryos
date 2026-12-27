@@ -1,5 +1,4 @@
-//! What the window asks to have done with files, done one after another on a thread of its own,
-//! and how to take each of them back.
+//! What the window asks to have done with files, done on threads beside it, and how to take each of them back.
 
 const std = @import("std");
 const zui = @import("zui");
@@ -139,7 +138,8 @@ pub fn run(gpa: Gpa, trash: *const trash_mod.Trash, job: Job, progress: *fs.Prog
     };
     defer gpa.free(buffer);
     doing.work = .{ .progress = progress, .trouble = &r.trouble, .buffer = buffer };
-    doing.all(job);
+    // It may have been stopped before its turn came.
+    if (!progress.stop.load(.monotonic)) doing.all(job);
     r.steps = doing.steps.items;
     r.places = doing.places.items;
     r.stopped = progress.stop.load(.monotonic);
@@ -412,7 +412,8 @@ fn dupeJob(a: Gpa, job: Job) error{OutOfMemory}!Job {
     }
 }
 
-/// Does jobs in the order they come. `wake` (an eventfd) is written after each.
+/// Does jobs, each on a thread of its own, and writes `wake` (an eventfd) after each. They begin in the order they came,
+/// and several go on at once where they don't get in each other's way (`Worker.may`).
 pub const Worker = struct {
     gpa: Gpa,
     trash: *const trash_mod.Trash,
@@ -420,51 +421,108 @@ pub const Worker = struct {
     io: std.Io,
 
     mutex: std.Io.Mutex = .init,
+    /// A job came or went, or may go on.
     more: std.Io.Condition = .init,
-    queue: std.ArrayList(Held) = .empty,
+    /// Those that aren't done, the oldest first.
+    held: std.ArrayList(*Held) = .empty,
     results: std.ArrayList(Result) = .empty,
-    /// The job going on, for `progress`.
-    busy: ?std.meta.Tag(Job) = null,
-    since: u64 = 0,
-    progress: fs.Progress = .{},
-    quit: bool = false,
-    thread: ?std.Thread = null,
+    last: u32 = 0,
 
-    const Held = struct { arena: std.heap.ArenaAllocator, job: Job };
+    pub const Held = struct {
+        id: u32,
+        arena: std.heap.ArenaAllocator,
+        job: Job,
+        /// What it touches, and would have to itself.
+        paths: []const []const u8,
+        /// So many of them, the first ones, it only reads.
+        reads: usize = 0,
+        /// The disks it keeps busy: none for one that only changes names, null while nobody has looked.
+        disks: ?[]const u64 = null,
+        /// They don't want to wait for the disk.
+        eager: bool = false,
+        /// When it began; null: it waits.
+        since: ?u64 = null,
+        progress: fs.Progress = .{},
+        thread: ?std.Thread = null,
 
-    /// Gives it a job to do. The thread starts with the first one.
+        fn long(h: *const Held) bool {
+            return if (h.disks) |d| d.len > 0 else h.job == .copy or h.job == .move;
+        }
+    };
+
+    /// Gives it a job to do.
     pub fn add(w: *Worker, job: Job) !void {
-        var arena: std.heap.ArenaAllocator = .init(w.gpa);
-        errdefer arena.deinit();
-        const mine = try dupeJob(arena.allocator(), job);
+        const h = try w.gpa.create(Held);
+        errdefer w.gpa.destroy(h);
+        h.* = .{ .id = undefined, .arena = .init(w.gpa), .job = undefined, .paths = &.{} };
+        errdefer h.arena.deinit();
+        const a = h.arena.allocator();
+        h.job = try dupeJob(a, job);
+        h.paths = try pathsOf(a, h.job);
+        if (h.job == .copy) h.reads = h.job.copy.from.len;
+        if (h.job != .copy and h.job != .move) h.disks = &.{};
         w.mutex.lockUncancelable(w.io);
         defer w.mutex.unlock(w.io);
-        try w.queue.append(w.gpa, .{ .arena = arena, .job = mine });
-        errdefer _ = w.queue.pop();
-        if (w.thread == null) w.thread = try std.Thread.spawn(.{ .stack_size = 8 << 20 }, loop, .{w});
-        w.more.signal(w.io);
+        w.last +%= 1;
+        h.id = w.last;
+        // There is room for its result, so that none is lost.
+        try w.results.ensureUnusedCapacity(w.gpa, w.held.items.len + 1);
+        try w.held.append(w.gpa, h);
+        errdefer _ = w.held.pop();
+        h.thread = try std.Thread.spawn(.{ .stack_size = 8 << 20 }, go, .{ w, h });
     }
 
-    fn loop(w: *Worker) void {
-        while (true) {
+    fn go(w: *Worker, h: *Held) void {
+        // A disk that doesn't answer keeps only this thread.
+        if (h.disks == null) {
+            const disks = disksOf(h.arena.allocator(), h.job);
             w.mutex.lockUncancelable(w.io);
-            while (w.queue.items.len == 0 and !w.quit) w.more.waitUncancelable(w.io, &w.mutex);
-            if (w.queue.items.len == 0) return w.mutex.unlock(w.io);
-            var held = w.queue.orderedRemove(0);
-            w.busy = held.job;
-            w.since = sys.monoNs();
-            w.progress = .{};
+            h.disks = disks;
+            w.more.broadcast(w.io);
             w.mutex.unlock(w.io);
-
-            var r = run(w.gpa, w.trash, held.job, &w.progress);
-            held.arena.deinit();
-
-            w.mutex.lockUncancelable(w.io);
-            w.busy = null;
-            w.results.append(w.gpa, r) catch r.deinit();
-            w.mutex.unlock(w.io);
-            sys.wake(w.wake);
         }
+        w.mutex.lockUncancelable(w.io);
+        while (!w.may(h) and !h.progress.stop.load(.monotonic)) w.more.waitUncancelable(w.io, &w.mutex);
+        h.since = sys.monoNs();
+        w.mutex.unlock(w.io);
+
+        const r = run(w.gpa, w.trash, h.job, &h.progress);
+
+        w.mutex.lockUncancelable(w.io);
+        for (w.held.items, 0..) |x, i| if (x == h) {
+            _ = w.held.orderedRemove(i);
+            break;
+        };
+        w.results.appendAssumeCapacity(r);
+        w.more.broadcast(w.io);
+        // Nobody else has it any more. The window never waits for the thread itself.
+        h.thread.?.detach();
+        h.arena.deinit();
+        w.gpa.destroy(h);
+        sys.wake(w.wake);
+        w.mutex.unlock(w.io);
+    }
+
+    /// Whether `h` can begin: nothing that came before it touches the same files; of those that only change names, one goes
+    /// after the other; and a disk copies one thing at a time, as two at once are slower than one after the other.
+    pub fn may(w: *const Worker, h: *const Held) bool {
+        for (w.held.items) |x| {
+            if (x == h) return true;
+            if (overlap(x, h)) return false;
+            if (x.long() != h.long()) continue;
+            if (!h.long()) return false;
+            if (h.eager or x.progress.pause.load(.monotonic) != 0) continue;
+            const mine = h.disks orelse return false;
+            for (x.disks orelse return false) |d| if (std.mem.findScalar(u64, mine, d) != null) return false;
+        }
+        return true;
+    }
+    fn overlap(a: *const Held, b: *const Held) bool {
+        for (a.paths, 0..) |x, i| for (b.paths, 0..) |y, j| {
+            if (i < a.reads and j < b.reads) continue;
+            if (fs.isIn(x, y) or fs.isIn(y, x)) return true;
+        };
+        return false;
     }
 
     /// A finished job's result, oldest first. The caller deinits it.
@@ -474,29 +532,161 @@ pub const Worker = struct {
         return if (w.results.items.len > 0) w.results.orderedRemove(0) else null;
     }
 
-    pub const Now = struct { kind: std.meta.Tag(Job), since: u64, done: u64, total: u64, waiting: usize };
+    /// A job as it is now.
+    pub const Now = struct {
+        id: u32,
+        kind: std.meta.Tag(Job),
+        since: ?u64,
+        done: u64,
+        total: u64,
+        paused: bool,
+        /// It waits only for a disk that is busy: they may have it begin all the same.
+        for_disk: bool,
+        /// What it is called: the one thing, or how many.
+        name: Name,
+        /// The folder it goes to.
+        to: Name,
+        count: usize,
 
-    /// What it is doing, if anything.
-    pub fn now(w: *Worker) ?Now {
+        pub const Name = struct {
+            buf: [256]u8 = undefined,
+            len: usize = 0,
+
+            fn of(s: []const u8) Name {
+                var n: Name = .{ .len = @min(s.len, 256) };
+                @memcpy(n.buf[0..n.len], s[0..n.len]);
+                return n;
+            }
+            pub fn text(n: *const Name) []const u8 {
+                return n.buf[0..n.len];
+            }
+        };
+
+        /// How much of it is done, 0 to 1; null while that isn't known.
+        pub fn part(n: *const Now) ?f32 {
+            return if (n.total == 0) null else @floatCast(@min(1, @as(f64, @floatFromInt(n.done)) / @as(f64, @floatFromInt(n.total))));
+        }
+        /// Whether it is counted in bytes, and there is a speed to tell.
+        pub fn bytes(n: *const Now) bool {
+            return n.kind == .copy or n.kind == .move;
+        }
+    };
+    /// So many are told of at most.
+    pub const most = 24;
+
+    /// The jobs that aren't done, the oldest first.
+    pub fn list(w: *Worker, out: *[most]Now) []const Now {
         w.mutex.lockUncancelable(w.io);
         defer w.mutex.unlock(w.io);
-        return .{ .kind = w.busy orelse return null, .since = w.since, .done = w.progress.done.load(.monotonic), .total = w.progress.total.load(.monotonic), .waiting = w.queue.items.len };
+        const n = @min(out.len, w.held.items.len);
+        for (w.held.items[0..n], out[0..n]) |h, *o| {
+            const from: []const []const u8 = switch (h.job) {
+                .copy, .move => h.paths[0 .. h.paths.len / 2],
+                else => h.paths,
+            };
+            o.* = .{
+                .id = h.id,
+                .kind = h.job,
+                .since = h.since,
+                .done = h.progress.done.load(.monotonic),
+                .total = h.progress.total.load(.monotonic),
+                .paused = h.progress.pause.load(.monotonic) != 0,
+                .for_disk = h.since == null and h.long() and for (w.held.items) |x| {
+                    if (x == h) break true;
+                    if (overlap(x, h)) break false;
+                } else true,
+                .name = if (from.len > 0) .of(fs.baseName(from[0])) else .{},
+                .to = switch (h.job) {
+                    .copy, .move => |t| .of(t.to),
+                    else => .{},
+                },
+                .count = from.len,
+            };
+        }
+        return out[0..n];
+    }
+    /// Whether anything is going on, or waits.
+    pub fn busy(w: *Worker) bool {
+        w.mutex.lockUncancelable(w.io);
+        defer w.mutex.unlock(w.io);
+        return w.held.items.len > 0;
     }
 
-    /// Stops the job going on; what it had finished stays, and can be undone.
-    pub fn stop(w: *Worker) void {
-        w.progress.stop.store(true, .monotonic);
+    /// Stops job `id`; what it had finished stays, and can be undone.
+    pub fn stop(w: *Worker, id: u32) void {
+        w.mutex.lockUncancelable(w.io);
+        defer w.mutex.unlock(w.io);
+        if (w.find(id)) |h| h.progress.end();
+        w.more.broadcast(w.io);
+    }
+    /// Has job `id` wait, or go on. While it waits, the next one on its disk may begin.
+    pub fn pause(w: *Worker, id: u32, wait: bool) void {
+        w.mutex.lockUncancelable(w.io);
+        defer w.mutex.unlock(w.io);
+        if (w.find(id)) |h| h.progress.hold(wait);
+        w.more.broadcast(w.io);
+    }
+    /// Job `id` no longer waits for its disk.
+    pub fn hurry(w: *Worker, id: u32) void {
+        w.mutex.lockUncancelable(w.io);
+        defer w.mutex.unlock(w.io);
+        if (w.find(id)) |h| h.eager = true;
+        w.more.broadcast(w.io);
+    }
+    fn find(w: *const Worker, id: u32) ?*Held {
+        for (w.held.items) |h| if (h.id == id) return h;
+        return null;
     }
 
-    /// Waits until everything asked for is done: closing the window must not cut a copy short.
+    /// Waits until everything asked for is done, also what was paused: closing the window must not cut a copy short.
     pub fn deinit(w: *Worker) void {
         w.mutex.lockUncancelable(w.io);
-        w.quit = true;
-        w.more.signal(w.io);
+        for (w.held.items) |h| h.progress.hold(false);
+        while (w.held.items.len > 0) w.more.waitUncancelable(w.io, &w.mutex);
         w.mutex.unlock(w.io);
-        if (w.thread) |t| t.join();
-        w.queue.deinit(w.gpa);
+        w.held.deinit(w.gpa);
         for (w.results.items) |*r| r.deinit();
         w.results.deinit(w.gpa);
     }
 };
+
+/// The files a job touches, and where it puts them: for a copy or a move the ones it takes, and then as many it makes.
+fn pathsOf(a: Gpa, job: Job) error{OutOfMemory}![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    switch (job) {
+        .copy, .move => |t| {
+            for (t.from) |p| try out.append(a, p);
+            for (t.from) |p| try out.append(a, try fs.joinPath(a, t.to, fs.baseName(p)));
+        },
+        .discard => |paths| for (paths) |p| try out.append(a, p),
+        .restore => |backs| for (backs) |b| try out.append(a, b.path),
+        .erase => |refs| for (refs) |r| try out.append(a, r.name),
+        .rename => |x| {
+            try out.append(a, x.path);
+            try out.append(a, try fs.joinPath(a, fs.parentPath(x.path) orelse "/", x.name));
+        },
+        .folder => |x| try out.append(a, try fs.joinPath(a, x.in, x.name)),
+        .undo => |u| for (u.steps) |s| switch (s) {
+            .made => |m| try out.append(a, m.path),
+            .moved => |m| for ([_][]const u8{ m.from, m.to }) |p| try out.append(a, p),
+            .discarded => |d| try out.append(a, d.path),
+        },
+    }
+    return out.items;
+}
+
+/// The disks a copy or a move reads and writes; none where it only changes names.
+fn disksOf(a: Gpa, job: Job) []const u64 {
+    const t = switch (job) {
+        .copy, .move => |t| t,
+        else => return &.{},
+    };
+    var out: std.ArrayList(u64) = .empty;
+    const to = (fs.infoAt(cwd, t.to, 0) catch return &.{}).dev;
+    for (t.from) |p| {
+        const from = (fs.info(cwd, p) catch continue).dev;
+        if (job == .move and from == to) continue;
+        for ([_]u64{ to, from }) |d| if (std.mem.findScalar(u64, out.items, d) == null) out.append(a, d) catch {};
+    }
+    return out.items;
+}

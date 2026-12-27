@@ -137,10 +137,7 @@ pub const Bench = struct {
     /// Waits until the thread has done everything.
     pub fn settle(b: *Bench) void {
         for (0..20_000) |_| {
-            b.worker.mutex.lockUncancelable(b.worker.io);
-            const busy = b.worker.busy != null or b.worker.queue.items.len > 0;
-            b.worker.mutex.unlock(b.worker.io);
-            if (!busy) break;
+            if (!b.worker.busy()) break;
             zui.os.sys.sleepNs(std.time.ns_per_ms / 4);
         }
         b.app.finished();

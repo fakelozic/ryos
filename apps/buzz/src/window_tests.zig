@@ -127,10 +127,7 @@ const Window = struct {
     fn settle(w: *Window) !void {
         const worker = &w.room.b.worker;
         for (0..20_000) |_| {
-            worker.mutex.lockUncancelable(worker.io);
-            const busy = worker.busy != null or worker.queue.items.len > 0;
-            worker.mutex.unlock(worker.io);
-            if (!busy) break;
+            if (!worker.busy()) break;
             sys.sleepNs(ms / 4);
         } else return error.Slow;
         w.m.app.finished();
@@ -378,7 +375,7 @@ test "files cut in Dolphin are moved, copied ones copied" {
         try w.key(.v, true);
         try w.give(uri_list, try w.address("photo 2.jpg\r\n"));
         // Nothing happens until it is known which.
-        try testing.expect(w.room.b.worker.now() == null and w.m.pasting != null);
+        try testing.expect(!w.room.b.worker.busy() and w.m.pasting != null);
         if (c[0]) |mark| try w.give(kde_cut, mark) else try w.ignore(kde_cut);
         try w.settle();
         try w.has(&.{"docs/photo 2.jpg"}, &.{});
@@ -429,7 +426,7 @@ test "an app that closes early or never answers is asked for the next kind, then
     // And nothing at all.
     try w.ignore(uri_list);
     try w.ignore(plain);
-    try testing.expect(w.room.b.worker.now() == null and w.m.app.ask == null);
+    try testing.expect(!w.room.b.worker.busy() and w.m.app.ask == null);
     try w.over();
     try testing.expectEqual(fds, try openFds());
 }

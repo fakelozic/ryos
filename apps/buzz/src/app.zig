@@ -8,6 +8,7 @@ const layout_mod = @import("layout.zig");
 const list = @import("list.zig");
 const look_mod = @import("look.zig");
 const places_mod = @import("places.zig");
+const transfers_mod = @import("transfers.zig");
 const trash_mod = @import("shared").trash;
 const pane_mod = @import("pane.zig");
 const Pane = pane_mod.Pane;
@@ -110,7 +111,13 @@ pub const Act = union(enum) {
     /// The first folders of the path, which had no room.
     fold: usize,
     undo,
-    stop,
+    /// The card with what is going on.
+    transfers,
+    /// Ends a job, has it wait or go on, or begin though its disk is busy.
+    stop: u32,
+    pause: u32,
+    carry_on: u32,
+    hurry: u32,
     answer: u8,
     accept,
     cancel,
@@ -242,6 +249,10 @@ pub const App = struct {
     types: *const Types,
     trash: *const trash_mod.Trash,
     worker: *jobs.Worker,
+    /// What it is doing, as last asked.
+    transfers: transfers_mod.Transfers = .{},
+    /// The light in their card.
+    wave: ?@import("shared").light.Painter = null,
     home: []const u8,
     extras: Extras,
     /// What the side pane lists.
@@ -349,6 +360,7 @@ pub const App = struct {
         app.dropComing();
         app.scaled.deinit();
         if (app.light) |*l| l.deinit();
+        if (app.wave) |*x| x.deinit();
         for (app.tabs.items) |t| for (t.sides) |side| if (side) |p| p.destroy(app.gpa);
         app.tabs.deinit(app.gpa);
         for (app.gone.items) |g| g.free(app.gpa);
@@ -376,8 +388,8 @@ pub const App = struct {
     }
     /// When the window should look again though nothing happened.
     pub fn wake(app: *App, now: u64) ?u64 {
-        if (app.worker.now() != null) return now + 60 * ms;
-        var first: ?u64 = null;
+        // What goes on is told four times a second.
+        var first: ?u64 = if (app.worker.busy()) now + 250 * ms else null;
         for ([_]?u64{
             if (app.menu) |*m| (if (m.beside) |b| (if (b.left > 0) b.left + linger_ns else null) else null) else null,
             if (app.note_len > 0) app.note_until else null,
@@ -708,7 +720,7 @@ pub const App = struct {
             .splits = app.several(),
             .tabs = app.tabs.items.len > 1,
             .side = if (two) @intFromBool(app.tabs.items[app.tab].sides[1] == p) else null,
-            .notes = app.choosing != null and (now == .note or now == .busy),
+            .notes = app.choosing != null and now == .note,
         });
     }
 
@@ -1075,6 +1087,7 @@ pub const App = struct {
 
     pub fn do(app: *App, job: jobs.Job) void {
         app.worker.add(job) catch app.say("The computer ran out of memory", .{}, false);
+        app.transfers.look(app.worker, app.now);
         app.dirty = true;
     }
 
@@ -1213,7 +1226,11 @@ pub const App = struct {
             // Once it is let go of (`mouse`).
             .win => {},
             .undo => app.takeBack(),
-            .stop => app.worker.stop(),
+            .transfers => app.transfers.open = !app.transfers.open,
+            .stop => |id| app.worker.stop(id),
+            .pause => |id| app.worker.pause(id, true),
+            .carry_on => |id| app.worker.pause(id, false),
+            .hurry => |id| app.worker.hurry(id),
             .answer => |n| return app.answer(n),
         }
         return .nothing;
@@ -1410,7 +1427,9 @@ pub const App = struct {
         app.again(&app.undo, false);
     }
     fn again(app: *App, from: *std.ArrayList(Kept), redo: bool) void {
-        if (app.worker.now() != null) return;
+        // Another one may be under way that this would have to come after.
+        app.transfers.look(app.worker, app.now);
+        for (app.transfers.jobsNow()) |*j| if (!j.bytes()) return;
         var k = from.pop() orelse return app.say("{s}", .{@as([]const u8, if (redo) "Nothing to do again" else "Nothing to undo")}, false);
         defer k.r.deinit();
         app.note_len = 0;
@@ -1419,6 +1438,7 @@ pub const App = struct {
 
     /// Takes in what the thread has finished. Call it when it wakes us.
     pub fn finished(app: *App) void {
+        defer app.transfers.look(app.worker, app.now);
         while (app.worker.take()) |r_in| {
             var r = r_in;
             app.tell(&r);
@@ -1832,7 +1852,9 @@ pub const App = struct {
             } else if (app.here.searching) {
                 app.here.searching = false;
             } else if (!held) app.up(),
-            .escape => if (app.worker.now() != null) app.worker.stop() else if (app.note_len > 0) {
+            .escape => if (app.transfers.open) {
+                app.transfers.open = false;
+            } else if (app.note_len > 0) {
                 app.note_len = 0;
             } else if (app.seeking()) {
                 _ = app.act(.search);
@@ -2218,12 +2240,11 @@ pub const App = struct {
     // ── The bottom bar ──
 
     /// What the bottom bar is about.
-    pub const Showing = enum { ask, busy, note, files };
+    pub const Showing = enum { ask, note, files };
     pub fn showing(app: *const App) Showing {
         if (app.ask != null) return .ask;
         // What is dragged, and where to.
         if (app.drag != null) return .files;
-        if (app.worker.now()) |n| if (app.now -| n.since > 250 * ms) return .busy;
         if (app.note_len > 0 and app.note_until > app.now) return .note;
         return .files;
     }
@@ -2247,7 +2268,7 @@ pub const App = struct {
             if (draw_mod.hit(app, x)) |b| {
                 hot = b.r;
                 app.bare = draw_mod.tipOf(app, &b) != null;
-            } else if (!app.peek) {
+            } else if (!app.peek and !draw_mod.inCard(app, x)) {
                 const mine = app.here;
                 app.here = under;
                 defer app.here = mine;
@@ -2345,7 +2366,7 @@ pub const App = struct {
         if (f.pressed(b.middle)) return app.middle(p);
         if (!left and !right) return .nothing;
         app.dirty = true;
-        if (app.menu == null and !app.peek and app.elsewhere()) {
+        if (app.menu == null and !app.peek and !draw_mod.inCard(app, p) and app.elsewhere()) {
             app.turn();
             // Its name is not a button yet: this press only took it in hand.
             if (!app.layout().items.contains(p[0], p[1])) return .nothing;
@@ -2368,6 +2389,8 @@ pub const App = struct {
             app.peek = false;
             return .nothing;
         }
+        // Nothing under the card is meant.
+        if (draw_mod.inCard(app, p) and (right or draw_mod.hit(app, p) == null)) return .nothing;
         const l = app.layout();
         if (left and app.onEdge(&l, p)) {
             app.takeEdge(&l, p[0]);
@@ -2718,7 +2741,7 @@ pub const App = struct {
         app.hover = null;
         app.hot = null;
         app.bare = false;
-        const p = app.pointer orelse {
+        const p = (if (app.pointer) |x| (if (draw_mod.inCard(app, x)) null else x) else null) orelse {
             d.over = null;
             d.edge = null;
             return;
@@ -2835,7 +2858,7 @@ pub const App = struct {
         const steps: f32 = @floatFromInt(f.scroll.steps120[1]);
         const by = if (steps != 0) steps / 120 * l.usual_high * 3 else f.scroll.dy;
         if (app.menu != null) return app.scrollMenu(by);
-        if (app.peek) return;
+        if (app.peek or draw_mod.inCard(app, p)) return;
         if (l.foot.contains(p[0], p[1])) {
             const over = draw_mod.hit(app, p) orelse return;
             if (over.act != .art or steps == 0) return;
@@ -2874,6 +2897,7 @@ pub const App = struct {
 
     pub fn paint(app: *App, canvas: *zui.draw.Canvas, now: u64) void {
         app.now = now;
+        app.transfers.look(app.worker, now);
         if (app.note_len > 0 and now >= app.note_until) app.note_len = 0;
         if (app.menu) |*m| if (m.beside) |b| if (b.left > 0 and now >= b.left + linger_ns) {
             m.beside = null;

@@ -195,12 +195,28 @@ pub const Progress = struct {
     stop: std.atomic.Value(bool) = .init(false),
     done: std.atomic.Value(u64) = .init(0),
     total: std.atomic.Value(u64) = .init(0),
+    /// 1 while it is to wait: the thread sleeps between two pieces of its work until this changes.
+    pause: std.atomic.Value(u32) = .init(0),
 
-    fn check(p: *const Progress) Error!void {
-        if (p.stop.load(.monotonic)) return error.Stopped;
+    fn check(p: *Progress) Error!void {
+        while (true) {
+            if (p.stop.load(.monotonic)) return error.Stopped;
+            if (p.pause.load(.monotonic) == 0) return;
+            _ = linux.futex_4arg(&p.pause.raw, .{ .cmd = .WAIT, .private = true }, 1, null);
+        }
     }
     fn add(p: *Progress, n: u64) void {
         _ = p.done.fetchAdd(n, .monotonic);
+    }
+    /// Has it wait, or go on.
+    pub fn hold(p: *Progress, wait: bool) void {
+        p.pause.store(@intFromBool(wait), .monotonic);
+        if (!wait) _ = linux.futex_3arg(&p.pause.raw, .{ .cmd = .WAKE, .private = true }, 1);
+    }
+    /// Ends it for good, also while it waits.
+    pub fn end(p: *Progress) void {
+        p.stop.store(true, .monotonic);
+        p.hold(false);
     }
 };
 

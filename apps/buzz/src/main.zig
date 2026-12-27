@@ -916,7 +916,7 @@ pub const Main = struct {
         }
         const s = &m.window.surface;
         if (m.app.wake(at)) |t| {
-            if (t <= at or m.app.worker.now() != null) m.app.dirty = true;
+            if (t <= at or m.app.worker.busy()) m.app.dirty = true;
             // A time that has passed only asks for a frame. While the window can't draw one
             // (suspended, or a frame callback still out), the compositor's next message wakes the
             // loop: waking for a past time would spin it (window_tests.zig).
@@ -1264,6 +1264,8 @@ test {
     _ = @import("view_tests.zig");
     _ = @import("drag_tests.zig");
     _ = @import("tabs_tests.zig");
+    _ = @import("worker_tests.zig");
+    _ = @import("transfers.zig");
     _ = @import("preview_tests.zig");
     _ = @import("window_tests.zig");
     _ = @import("data_tests.zig");

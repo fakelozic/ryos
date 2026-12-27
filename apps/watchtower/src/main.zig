@@ -562,7 +562,6 @@ test {
     _ = view;
     _ = @import("icon_theme.zig");
     _ = @import("icons.zig");
-    _ = @import("glow.zig");
     _ = @import("scenes.zig");
     _ = facts;
     _ = @import("dots.zig");

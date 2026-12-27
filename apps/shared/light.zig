@@ -6,9 +6,36 @@
 //! (`watchtower-1.1.html`, "paint"). The small ones on "Overview" and "Hardware" are the same, finer.
 
 const std = @import("std");
-const Color = @import("zui").draw.Color;
-const Tint = @import("look.zig").Tint;
-const Pal = @import("look.zig").Pal;
+const zui = @import("zui");
+const draw = zui.draw;
+const Color = draw.Color;
+
+/// The warm colour a person can choose beside the blue, away from RyOS.
+pub const Warm = enum { orange, pink };
+
+/// What the window is coloured with: blue and one of the two, or what RyOS itself is coloured with.
+pub const Tint = union(enum) {
+    orange,
+    pink,
+    own: draw.glow.Accent,
+
+    pub fn of(warm: Warm, own: ?draw.glow.Accent) Tint {
+        if (own) |a| return .{ .own = a };
+        return switch (warm) {
+            .orange => .orange,
+            .pink => .pink,
+        };
+    }
+    /// Another one for each, for what is kept of a picture.
+    pub fn key(t: Tint) u32 {
+        return switch (t) {
+            .orange => 0,
+            .pink => 1,
+            .own => |a| @truncate(std.hash.Wyhash.hash(3, std.mem.asBytes(&[_]u32{ a.hot, a.cool, a.blue, a.deep, a.warm })) | 2),
+        };
+    }
+};
+
 
 /// The most steps across.
 pub const most = 128;
@@ -52,10 +79,9 @@ pub const Picture = struct {
 
 const Ink = struct { paper: [3]f32, blue: [3]f32, deep: [3]f32, dark: f32, low: f32 };
 
-/// What it lies on: the window itself.
-fn windowPaper(light: bool) [3]f32 {
-    const c = Pal.of(light, .orange).bg;
-    return .{ @round(c.r * 255), @round(c.g * 255), @round(c.b * 255) };
+/// What it lies on where nothing else is said: the window of System Monitor, whose colours these are.
+pub fn windowPaper(light: bool) [3]f32 {
+    return if (light) .{ 0xf2, 0xf4, 0xf5 } else .{ 0x18, 0x1b, 0x1d };
 }
 
 const light_ink: Ink = .{ .paper = windowPaper(true), .blue = .{ 38, 57, 215 }, .deep = .{ 13, 15, 62 }, .dark = 0.9, .low = 0.56 };
