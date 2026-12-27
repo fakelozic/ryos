@@ -153,11 +153,11 @@ test "the preview stands still while the slider moves, and while its picture is 
         // As a new window finds them, with only the folder's own small pictures there.
         g.thumbs.deinit();
         try g.open();
-        app.view = .grid;
+        app.here.view = .grid;
         app.art = layout.stops[0];
-        app.looking = false;
-        app.listing.items[0].picked = false;
-        app.cursor = null;
+        app.here.looking = false;
+        app.here.listing.items[0].picked = false;
+        app.here.cursor = null;
         try g.settle();
         _ = b.clickRow(0x110, app.rowNamed(try a.print("z{d}.png", .{i})).?);
         app.pointer = null;
@@ -178,7 +178,7 @@ test "the preview stands still while the slider moves, and while its picture is 
         if (i == 3) try testing.expectEqual(@as(usize, @trunc(31 * scale.factor())), box[1] - box[0]);
         for ([_]layout.View{ .grid, .list }) |view| for (0..layout.stopsOf(view).len + 1) |n| {
             const stops = layout.stopsOf(view);
-            app.view = view;
+            app.here.view = view;
             (if (view == .grid) &app.art else &app.row_art).* = stops[n % stops.len];
             var going = true;
             while (going) : (going = try g.more()) {

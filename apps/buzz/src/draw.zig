@@ -116,8 +116,9 @@ pub const Button = struct {
     r: Rect,
     act: Act,
     /// How it is drawn: in the bar, in the path, a place, a folder beside this one, a heading, in
-    /// the bottom bar, a word there, a picture in the preview, or one of the window's own.
-    how: enum { tool, crumb, place, beside, heading, small, word, accept, picture, slider, window },
+    /// the bottom bar, a word there, a picture in the preview, one of the window's own, or a tab and
+    /// what closes it.
+    how: enum { tool, crumb, place, beside, heading, small, word, accept, picture, slider, window, tab, close },
     symbol: ?Symbol = null,
     size: f32 = 16,
     words: []const u8 = "",
@@ -130,7 +131,7 @@ pub const Button = struct {
 };
 
 pub const Buttons = struct {
-    buf: [192]Button = undefined,
+    buf: [240]Button = undefined,
     n: usize = 0,
 
     fn add(b: *Buttons, button: Button) void {
@@ -147,9 +148,10 @@ pub const Buttons = struct {
 pub fn buttons(app: *const App, l: *const Layout, out: *Buttons) void {
     barButtons(app, l, out);
     sideButtons(app, l, out);
+    tabButtons(app, l, out);
     if (l.headings.h > 0) for (std.enums.values(list.Sort.Key)) |k| if (headingAt(app, l, k)) |r| {
         const s = app.sorted();
-        out.add(.{ .r = r, .act = .{ .sort = k }, .how = .heading, .words = heading(app, k), .on = s.key == k, .size = 14, .symbol = if (s.key != k) null else if ((k == .name) == !s.back) .up else .down });
+        out.add(.{ .r = r, .act = .{ .sort = k }, .how = .heading, .words = headingWords(app, l, k), .on = s.key == k, .size = 14, .symbol = if (s.key != k) null else if ((k == .name) == !s.back) .up else .down });
     };
     if (tiles(app, l)) |t| for (t.items[0..t.n], t.at[0..t.n]) |i, r| out.add(.{ .r = r, .act = .{ .pick = i }, .how = .picture, .in = l.info });
     footButtons(app, l, out);
@@ -206,7 +208,9 @@ fn taker(app: *const App) ?drag_mod.Over.At {
     return if (a == .yes) d.over.?.at else null;
 }
 
-fn paintButton(p: Pen, b: Button, lit: bool, open: bool, into: bool) void {
+fn paintButton(p: Pen, b: Button, lit_: bool, open: bool, into: bool) void {
+    // A tab and its cross light up together.
+    const lit = lit_ or b.how == .tab and p.app.menu == null and p.app.hot != null and std.meta.eql(p.app.hot.?, tabClose(b.r));
     const c = p.c;
     const over: ?Color = if (open) c.button else if (lit) c.hover else null;
     const mid = b.r.y + b.r.h / 2;
@@ -253,8 +257,27 @@ fn paintButton(p: Pen, b: Button, lit: bool, open: bool, into: bool) void {
         },
         .heading => {
             if (over) |fill| p.plate(b.r, 5, fill);
-            const w = p.write(.{ .face = medium, .size = 12 }, b.r.x + 5, mid, if (b.on or lit) c.label else c.secondary, b.words, null);
+            // Of two folders side by side, the one in hand says so.
+            const name = p.l.split and b.act.sort == .name;
+            if (name) p.mark(b.r.offset(-4, 0));
+            const w = p.write(.{ .face = if (name) strong else medium, .size = 12 }, b.r.x + 5, mid, if (name) c.ink else if (b.on or lit) c.label else c.secondary, b.words, b.r.w - 9 - @as(f32, if (b.symbol != null) 20 else 0));
             if (b.symbol) |s| p.symbol(s, .{ .x = b.r.x + 5 + w + 6, .y = b.r.y, .w = 14, .h = b.r.h }, 14, c.hot);
+        },
+        .tab => {
+            const all: Rect = .{ .x = b.r.x, .y = b.r.y, .w = b.r.w + if (b.words.len > 0) @as(f32, tab_close) else 0, .h = b.r.h };
+            if (into) p.target(all.inset(layout_mod.plate), 5) else if (lit and !b.on) p.plate(all.inset(layout_mod.plate), 5, c.hover);
+            const at = if (b.words.len > 0) b.r.x + tab_pad else b.r.x + (b.r.w - 16) / 2;
+            const x = at + if (b.words.len > 0) @as(f32, 16 + 7) else 16;
+            p.symbol(b.symbol.?, .{ .x = at, .y = b.r.y, .w = 16, .h = b.r.h }, 15, if (b.on or into) c.hot else c.secondary);
+            const w = p.write(.{ .face = if (b.on) strong else nav, .size = 13 }, x, mid, if (b.on or lit) c.ink else c.label, b.words, b.r.right() - x);
+            if (b.on) p.plate(.{ .x = at, .y = b.r.bottom() - 4, .w = x + w - at, .h = 2 }, 1, c.hot);
+        },
+        .close => {
+            // Only while the pointer is at its tab.
+            const tab: Rect = .{ .x = p.l.tabs.x, .y = b.r.y, .w = b.r.x - p.l.tabs.x, .h = b.r.h };
+            const near = lit or if (p.app.hot) |h| h.y == tab.y and h.right() == b.r.x and p.app.menu == null else false;
+            if (lit) p.plate(.{ .x = b.r.x, .y = mid - 10, .w = 20, .h = 20 }, 4, c.button);
+            if (near) p.symbol(.close, .{ .x = b.r.x, .y = b.r.y, .w = 20, .h = b.r.h }, 13, if (lit) c.ink else c.label);
         },
         .small => {
             if (if (b.on) c.button else over) |fill| p.plate(b.r, 5, fill);
@@ -282,7 +305,7 @@ fn paintButton(p: Pen, b: Button, lit: bool, open: bool, into: bool) void {
             p.plate(.{ .x = at - knob / 2, .y = mid - knob / 2, .w = knob, .h = knob }, knob / 2, if (on) c.ink else c.label);
         },
         .picture => {
-            const i = &p.app.listing.items[b.act.pick];
+            const i = &p.app.here.listing.items[b.act.pick];
             var buf: [std.os.linux.PATH_MAX]u8 = undefined;
             if (pathIn(p.app, &buf, i)) |path| if (p.app.extras.picture(i, path, unhurried(p, p.px(@max(b.r.w, b.r.h) * 1.5)))) |image| cover(p, image, b.r, 0, false) else p.fill(b.r, c.rail);
             if (lit) p.fill(b.r, c.canvas.withAlpha(0.15));
@@ -320,13 +343,13 @@ fn crumbPad(l: *const Layout) f32 {
 
 /// The folders on the way to this one, from home or from the disk it is on.
 pub fn trail(app: *const App, buf: *[max_crumbs]Crumb) []Crumb {
-    const path = app.listing.path;
+    const path = app.here.listing.path;
     // Not one folder could be opened, not even "/".
     if (path.len == 0) return buf[0..0];
     var from: usize = 1;
     buf[0] = .{ .words = "Local Disk", .end = 1 };
     if (app.isVirtual()) {
-        buf[0] = .{ .words = if (app.place) |p| app.places[p].name else "Trash", .end = path.len };
+        buf[0] = .{ .words = if (app.here.place) |p| app.places[p].name else "Trash", .end = path.len };
         return buf[0..1];
     }
     if (fs.isIn(path, app.home)) {
@@ -352,10 +375,10 @@ pub fn trail(app: *const App, buf: *[max_crumbs]Crumb) []Crumb {
 }
 
 fn barButtons(app: *const App, l: *const Layout, out: *Buttons) void {
-    out.add(.{ .r = l.back, .act = .back, .how = .tool, .symbol = .back, .off = app.behind.items.len == 0 });
-    if (l.forward) |r| out.add(.{ .r = r, .act = .forward, .how = .tool, .symbol = .forward, .off = app.ahead.items.len == 0 });
-    if (l.up) |r| out.add(.{ .r = r, .act = .up, .how = .tool, .symbol = .up, .off = fs.parentPath(app.listing.path) == null and !app.isVirtual() });
-    out.add(.{ .r = l.toggle, .act = .panes, .how = .tool, .symbol = .sidebar, .on = app.alone });
+    out.add(.{ .r = l.back, .act = .back, .how = .tool, .symbol = .back, .off = app.here.behind.items.len == 0 });
+    if (l.forward) |r| out.add(.{ .r = r, .act = .forward, .how = .tool, .symbol = .forward, .off = app.here.ahead.items.len == 0 });
+    if (l.up) |r| out.add(.{ .r = r, .act = .up, .how = .tool, .symbol = .up, .off = fs.parentPath(app.here.listing.path) == null and !app.isVirtual() });
+    out.add(.{ .r = l.toggle, .act = .panes, .how = .tool, .symbol = .sidebar, .on = app.here.alone });
     if (app.seeking()) {
         const r = pathBox(app, l);
         out.add(.{ .r = .{ .x = r.right() - 26, .y = r.y + 1, .w = 24, .h = 24 }, .act = .search, .how = .small, .symbol = .close, .size = 14 });
@@ -364,6 +387,7 @@ fn barButtons(app: *const App, l: *const Layout, out: *Buttons) void {
         out.add(.{ .r = l.search, .act = .search, .how = .tool, .symbol = .search });
     }
     if (l.new_folder) |r| out.add(.{ .r = r, .act = .folder, .how = .tool, .symbol = .new_folder });
+    if (l.second) |r| out.add(.{ .r = r, .act = .split, .how = .tool, .symbol = .split, .on = app.other() != null });
     out.add(.{ .r = l.more, .act = .more, .how = .tool, .symbol = .more });
     for (std.enums.values(window_buttons.Button)) |which| if (l.window.reach(which)) |r| out.add(.{ .r = r, .act = .{ .win = which }, .how = .window });
 }
@@ -407,7 +431,7 @@ fn crumbs(app: *const App, l: *const Layout, out: *Buttons) void {
         const tiny = i == 0 and small_root and !last;
         // The last one gives way when even that is too much.
         const r: Rect = .{ .x = x, .y = l.path.y, .w = if (tiny) house else if (last) @max(0, @min(cw, l.path.right() - x)) else cw, .h = l.path.h };
-        out.add(.{ .r = r, .act = .{ .go = app.listing.path[0..c.end] }, .how = .crumb, .words = c.words, .on = last, .symbol = if (!tiny) null else if (std.mem.eql(u8, c.words, "Home")) .home else .disk });
+        out.add(.{ .r = r, .act = .{ .go = app.here.listing.path[0..c.end] }, .how = .crumb, .words = c.words, .on = last, .symbol = if (!tiny) null else if (std.mem.eql(u8, c.words, "Home")) .home else .disk });
         x += r.w + between;
     }
 }
@@ -429,7 +453,7 @@ fn bar(p: Pen) void {
     p.canvas.box(r, .{ .radius = 5, .exponent = round, .fill = p.c.canvas, .border = .{ .width = 1, .color = p.c.hot } });
     p.symbol(.search, .{ .x = r.x + 8, .y = r.y, .w = 14, .h = r.h }, 14, p.c.secondary);
     const f = finding(app, l).?;
-    if (app.find.text().len > 0) return typed(p, f, true);
+    if (app.here.find.text().len > 0) return typed(p, f, true);
     const mid = r.y + r.h / 2;
     var buf: [300]u8 = undefined;
     var tb: [max_crumbs]Crumb = undefined;
@@ -455,7 +479,7 @@ fn editing(app: *App, l: *const Layout) ?FieldAt {
         .no => return null,
         .path => return inBox(&app.field, pathBox(app, l), 7, .{ .size = navSize(l) }),
         .name => {
-            const r = l.item(app.cursor orelse return null).offset(0, -app.top());
+            const r = l.item(app.here.cursor orelse return null).offset(0, -app.top());
             const n = l.nameIn(r);
             const style = nameStyle(l, false);
             if (l.view == .grid) return inBox(&app.field, .{ .x = r.x + 3, .y = n.y - 4, .w = r.w - 6, .h = 25 }, 6, style);
@@ -469,8 +493,8 @@ fn editing(app: *App, l: *const Layout) ?FieldAt {
 fn finding(app: *App, l: *const Layout) ?FieldAt {
     if (app.editing == .path or !app.seeking()) return null;
     const r = pathBox(app, l);
-    const end = app.find.caret == app.find.text().len;
-    return .{ .field = &app.find, .box = .{ .x = r.x, .y = r.y, .w = r.w - 28, .h = r.h }, .x = r.x + 28, .w = r.w - 58, .style = .{ .size = navSize(l) }, .off = if (end) 1 else 0 };
+    const end = app.here.find.caret == app.here.find.text().len;
+    return .{ .field = &app.here.find, .box = .{ .x = r.x, .y = r.y, .w = r.w - 28, .h = r.h }, .x = r.x + 28, .w = r.w - 58, .style = .{ .size = navSize(l) }, .off = if (end) 1 else 0 };
 }
 
 /// The name to save under.
@@ -547,19 +571,19 @@ fn sideButtons(app: *const App, l: *const Layout, out: *Buttons) void {
         .places => {
             var buf: [@import("places.zig").most]layout_mod.Group = undefined;
             const groups = app.groups(&buf);
-            for (app.places, 0..) |place, i| out.add(.{ .r = l.placeAt(groups, i).offset(0, -app.side_top), .act = .{ .go = place.path }, .how = .place, .symbol = place.symbol, .size = if (l.over(.w345)) 16 else 14, .words = place.name, .on = app.place == i, .in = l.side });
+            for (app.places, 0..) |place, i| out.add(.{ .r = l.placeAt(groups, i).offset(0, -app.here.side_top), .act = .{ .go = place.path }, .how = .place, .symbol = place.symbol, .size = if (l.over(.w345)) 16 else 14, .words = place.name, .on = app.here.place == i, .in = l.side });
         },
         .columns => {
             if (l.side.w == 0) return;
-            const above = fs.parentPath(app.listing.path).?;
+            const above = fs.parentPath(app.here.listing.path).?;
             const root = std.mem.eql(u8, above, "/");
             const title = if (std.mem.eql(u8, above, app.home)) "Home" else if (root) "Local Disk" else fs.baseName(above);
-            out.add(.{ .r = l.siblingAt(0).offset(0, -app.side_top), .act = .{ .beside = 0 }, .how = .beside, .symbol = .back, .words = title, .in = l.side });
-            for (app.beside.?.names, 1..) |name, i| {
-                const r = l.siblingAt(i).offset(0, -app.side_top);
+            out.add(.{ .r = l.siblingAt(0).offset(0, -app.here.side_top), .act = .{ .beside = 0 }, .how = .beside, .symbol = .back, .words = title, .in = l.side });
+            for (app.here.beside.?.names, 1..) |name, i| {
+                const r = l.siblingAt(i).offset(0, -app.here.side_top);
                 if (r.bottom() < l.side.y) continue;
                 if (r.y > l.side.bottom()) break;
-                out.add(.{ .r = r, .act = .{ .beside = i }, .how = .beside, .words = name, .on = std.mem.eql(u8, name, fs.baseName(app.listing.path)), .in = l.side });
+                out.add(.{ .r = r, .act = .{ .beside = i }, .how = .beside, .words = name, .on = std.mem.eql(u8, name, fs.baseName(app.here.listing.path)), .in = l.side });
             }
         },
     }
@@ -578,7 +602,7 @@ fn side(p: Pen) void {
         const b = p.app.places[i];
         if (a.group == b.group or b.group == .disks) continue;
         var buf: [@import("places.zig").most]layout_mod.Group = undefined;
-        const r = l.placeAt(p.app.groups(&buf), i).offset(0, -p.app.side_top);
+        const r = l.placeAt(p.app.groups(&buf), i).offset(0, -p.app.here.side_top);
         p.line(.{ .x = r.x + 10, .y = r.y - 10, .w = r.w - 20, .h = 1 }, .top, p.c.line);
     }
 }
@@ -606,6 +630,40 @@ fn sideLight(p: Pen) void {
     for (disks..groups.len) |i| p.plate(rowPlate(l.placeAt(groups, i)), 5, p.c.solid);
 }
 
+// ── The tabs ──
+
+/// From a tab's edge to its icon, and the room for its cross at the other end.
+const tab_pad = 10;
+const tab_close = 24;
+/// A tab this wide has room for most names.
+const tab_usual = 190;
+/// Narrower than this it has only its icon, and at the least this.
+const tab_named = 76;
+const tab_least = 32;
+
+fn tabClose(tab: Rect) Rect {
+    return .{ .x = tab.right(), .y = tab.y, .w = tab_close, .h = tab.h };
+}
+
+fn tabButtons(app: *const App, l: *const Layout, out: *Buttons) void {
+    if (l.tabs.h == 0) return;
+    const n = app.tabs.items.len;
+    const plus = 30;
+    const room = l.tabs.w - plus - 10;
+    // Where even their icons have no room, those round the one shown stand there.
+    const fit: usize = @min(n, @as(usize, @trunc(@max(1, room / tab_least))));
+    const first = @min(app.tab -| fit / 2, n - fit);
+    const w = @floor(@min(tab_usual, room / @as(f32, @floatFromInt(fit))));
+    const close: f32 = if (w >= tab_named) tab_close else 0;
+    for (app.tabs.items[first..][0..fit], first..) |*t, i| {
+        const r: Rect = .{ .x = l.tabs.x + 4 + @as(f32, @floatFromInt(i - first)) * w, .y = l.tabs.y, .w = w - close, .h = l.tabs.h };
+        const path = t.here().listing.path;
+        out.add(.{ .r = r, .act = .{ .tab = i }, .how = .tab, .words = if (close > 0) app.called(path) else "", .on = i == app.tab, .symbol = if (t.other() != null) .split else if (std.mem.eql(u8, path, list.trash_path)) .trash else .folder });
+        if (close > 0) out.add(.{ .r = tabClose(r), .act = .{ .close_tab = i }, .how = .close });
+    }
+    out.add(.{ .r = .{ .x = l.tabs.x + 4 + @as(f32, @floatFromInt(fit)) * w + 2, .y = l.tabs.y + 4, .w = 28, .h = 28 }, .act = .new_tab, .how = .small, .symbol = .plus });
+}
+
 // ── The files ──
 
 /// What the column is of. In the trash and in recent the age is another one.
@@ -613,19 +671,29 @@ pub fn heading(app: *const App, k: list.Sort.Key) []const u8 {
     return switch (k) {
         .name => "Name",
         .size => "Size",
-        .when => if (app.inTrash()) "Deleted" else if (std.mem.eql(u8, app.listing.path, list.recent_path)) "Used" else "Modified",
+        .when => if (app.inTrash()) "Deleted" else if (std.mem.eql(u8, app.here.listing.path, list.recent_path)) "Used" else "Modified",
     };
 }
 
+/// Of two folders side by side, each has its own name over it.
+fn headingWords(app: *const App, l: *const Layout, k: list.Sort.Key) []const u8 {
+    return if (l.split and k == .name) app.called(app.here.listing.path) else heading(app, k);
+}
+
 fn headingAt(app: *const App, l: *const Layout, k: list.Sort.Key) ?Rect {
+    // Icons stand in no columns.
+    if (l.view == .grid and k != .name) return null;
     const row = l.item(0);
-    const w = 10 + width(app, .{ .face = medium, .size = 12 }, heading(app, k)) + @as(f32, if (app.sorted().key == k) 20 else 0);
+    const named = l.split and k == .name;
+    const w = (if (named) @as(f32, 14) else 10) + width(app, .{ .face = if (named) strong else medium, .size = 12 }, headingWords(app, l, k)) + @as(f32, if (app.sorted().key == k) 20 else 0);
     const x = switch (k) {
         .name => l.headings.x + l.edge - 5,
         .size => if (l.size_w > 0) l.sizeEnd(row) + 5 - w else return null,
         .when => if (l.when_w > 0) l.whenEnd(row) + 5 - w else return null,
     };
-    return .{ .x = x, .y = l.headings.y + (l.headings.h - 1 - 27) / 2, .w = w, .h = 27 };
+    // A long name stops before the next column.
+    const end = if (!named) x + w else if (l.view == .grid) l.headings.right() - 10 else l.nameIn(row).right() - 24;
+    return .{ .x = x, .y = l.headings.y + (l.headings.h - 1 - 27) / 2, .w = @min(w, end - x), .h = 27 };
 }
 
 fn nameStyle(l: *const Layout, folder: bool) text.Style {
@@ -639,7 +707,7 @@ fn nameStyle(l: *const Layout, folder: bool) text.Style {
 
 fn iconOf(app: *App, i: *const list.Item, buf: *[256]u8) [4][]const u8 {
     if (i.folder) {
-        if (i.ref == null and i.full == null) for (app.places) |p| if (std.mem.eql(u8, fs.baseName(p.path), i.name) and std.mem.eql(u8, fs.parentPath(p.path) orelse "", app.listing.path)) {
+        if (i.ref == null and i.full == null) for (app.places) |p| if (std.mem.eql(u8, fs.baseName(p.path), i.name) and std.mem.eql(u8, fs.parentPath(p.path) orelse "", app.here.listing.path)) {
             return .{ p.icon[0], "folder", "", "" };
         };
         return .{ "folder", "inode-directory", "", "" };
@@ -729,15 +797,17 @@ fn items(p: Pen) void {
     const l = p.l;
     const c = p.c;
     if (l.headings.h > 0) p.line(l.headings, .bottom, c.fine);
-    const n = app.order.items.len;
+    const n = app.here.order.items.len;
     if (n == 0) return empty(p);
     const was = p.clip(l.items);
     defer p.canvas.clip = was;
     const top = app.top();
     const now = trash_mod.localTime(@intCast(zui.os.sys.wallNs() / std.time.ns_per_s));
     // What is dragged away looks as cut files do; what is copied stays as it is.
-    const away = if (app.drag) |*d| d.row != null and !d.copies(app.mods.ctrl) else false;
-    const into: ?usize = if (taker(app)) |at| (if (at == .row) at.row else null) else null;
+    const hand = app.inHand();
+    const away = if (app.drag) |*d| hand and d.row != null and !d.copies(app.mods.ctrl) else false;
+    const under_it = app.under == null or app.under == app.here;
+    const into: ?usize = if (!under_it) null else if (taker(app)) |at| (if (at == .row) at.row else null) else null;
     var row = (l.lineAt(l.items.y, top) orelse 0) * l.across;
     while (row < n) : (row += 1) {
         const r = l.item(row).offset(0, -top);
@@ -745,16 +815,17 @@ fn items(p: Pen) void {
         const i = app.item(row);
         const plate = if (l.view == .grid) r else rowPlate(r);
         if (into == row) p.target(plate, 5) else if (i.picked) {
-            p.plate(plate, 5, c.picked);
-            if (l.view == .list) p.mark(plate);
-        } else if (app.hover == row and app.sweep == null and app.menu == null) p.plate(plate, 5, c.hover);
+            // At the side that isn't in hand it is only remembered.
+            p.plate(plate, 5, if (hand) c.picked else c.hover);
+            if (hand and l.view == .list) p.mark(plate);
+        } else if (under_it and app.hover == row and app.sweep == null and app.menu == null) p.plate(plate, 5, c.hover);
 
         const dim: f32 = if (away and i.picked or app.isCut(i)) 0.45 else if (i.name[0] == '.') 0.7 else 1;
         face(p, i, l.iconIn(r), dim);
         const mid = r.y + r.h / 2;
         const name = l.nameIn(r);
         const style = nameStyle(l, i.folder);
-        const typing = app.editing == .name and app.cursor == row;
+        const typing = hand and app.editing == .name and app.here.cursor == row;
         if (l.view == .grid) {
             if (!typing) under(p, style, name, c.ink.withAlpha(dim), i.shown);
             continue;
@@ -774,16 +845,29 @@ fn items(p: Pen) void {
         }
         if (l.when_w > 0) p.writeEnd(words, l.whenEnd(r), mid, beside, age(i, now, &buf));
     }
-    if (app.sweep) |from| if (app.pointer) |at| {
+    if (hand) if (app.sweep) |from| if (app.pointer) |at| {
         const y = from[1] - top;
         const box: Rect = .fromCorners(@min(from[0], at[0]), @min(y, at[1]), @max(from[0], at[0]), @max(y, at[1]));
         if (box.w > 4 or box.h > 4) p.canvas.box(box, .{ .radius = 3, .exponent = round, .fill = c.hot.withAlpha(0.08), .border = .{ .width = 1, .color = c.hot.withAlpha(0.5) } });
     };
     if (app.barOf(l)) |t| {
-        const on = app.grab != null or if (app.pointer) |at| at[0] >= t.x and l.items.contains(at[0], at[1]) else false;
+        const on = hand and app.grab != null or if (app.pointer) |at| at[0] >= t.x and l.items.contains(at[0], at[1]) else false;
         const w: f32 = if (on) 5 else 3;
         p.plate(.{ .x = t.right() - 2 - w, .y = t.y, .w = w, .h = t.h }, w / 2, c.secondary.withAlpha(if (on) 0.5 else 0.25));
     }
+}
+
+/// Over the folder at the other side: its name, and how much is in it.
+fn resting(p: Pen) void {
+    const l = p.l;
+    const mid = l.headings.y + (l.headings.h - 1) / 2;
+    var buf: [32]u8 = undefined;
+    const much = many(&buf, p.app.here.order.items.len, "item");
+    const right = if (l.view == .grid) l.headings.right() - l.rowEnd() else l.sizeEnd(l.item(0));
+    const w = width(p.app, small, much);
+    _ = p.write(small, right - w, mid, p.c.secondary, much, null);
+    const x = l.headings.x + l.edge;
+    _ = p.write(.{ .face = medium, .size = 12 }, x, mid, p.c.secondary, p.app.called(p.app.here.listing.path), right - w - 16 - x);
 }
 
 const words: text.Style = .{ .size = 12.5, .tabular = true };
@@ -820,10 +904,10 @@ fn under(p: Pen, style: text.Style, r: Rect, color: Color, s: []const u8) void {
 
 fn empty(p: Pen) void {
     const app = p.app;
-    const s = if (app.listing.err) |e| fs.say(e) else if (app.find.text().len > 0) "No matches" else if (app.inTrash()) "Trash is empty" else "No items";
+    const s = if (app.here.listing.err) |e| fs.say(e) else if (app.here.find.text().len > 0) "No matches" else if (app.inTrash()) "Trash is empty" else "No items";
     const r = p.l.items;
     const y = r.y + (r.h - 57) / 2;
-    p.symbol(if (app.find.text().len > 0) .search else .folder, .{ .x = r.x, .y = y, .w = r.w, .h = 28 }, 28, p.c.secondary);
+    p.symbol(if (app.here.find.text().len > 0) .search else .folder, .{ .x = r.x, .y = y, .w = r.w, .h = 28 }, 28, p.c.secondary);
     const w = @min(width(app, .{}, s), r.w - 20);
     _ = p.write(.{}, r.x + (r.w - w) / 2, y + 47.5, p.c.secondary, s, r.w - 20);
 }
@@ -848,16 +932,16 @@ const Tiles = struct { items: [3]u32, at: [3]Rect, n: usize };
 
 /// A folder with pictures in it shows two or three of them until something is picked.
 fn tiles(app: *const App, l: *const Layout) ?Tiles {
-    if (l.info.w == 0 or app.picked() > 0 or app.find.text().len > 0) return null;
+    if (l.info.w == 0 or app.picked() > 0 or app.here.find.text().len > 0) return null;
     var t: Tiles = .{ .items = undefined, .at = undefined, .n = 0 };
-    for (app.order.items) |o| if (app.extras.pictured(&app.listing.items[o])) {
+    for (app.here.order.items) |o| if (app.extras.pictured(&app.here.listing.items[o])) {
         t.items[t.n] = o;
         t.n += 1;
         if (t.n == 3) break;
     };
     if (t.n < 2) return null;
     const r = infoBox(l);
-    const y = r.y + title_h(l) + 5 - app.info_top;
+    const y = r.y + title_h(l) + 5 - app.here.info_top;
     if (t.n == 2) {
         const w = (r.w - 3) / 2;
         t.at = .{ .{ .x = r.x, .y = y, .w = w, .h = w }, .{ .x = r.x + w + 3, .y = y, .w = w, .h = w }, undefined };
@@ -899,7 +983,7 @@ fn info(p: Pen) void {
     const was = p.clip(.{ .x = l.info.x + 1, .y = l.info.y, .w = l.info.w - 1, .h = l.info.h });
     defer p.canvas.clip = was;
     var r = infoBox(l);
-    r.y -= p.app.info_top;
+    r.y -= p.app.here.info_top;
     _ = detail(p, r, null);
 }
 
@@ -918,7 +1002,7 @@ fn detail(p: Pen, r: Rect, large: ?[2]f32) f32 {
     y += if (tiles(app, l)) |t| t.at[0].h else art(p, .{ .x = r.x, .y = y, .w = r.w }, one, large);
 
     var name_buf: [32]u8 = undefined;
-    const path = app.listing.path;
+    const path = app.here.listing.path;
     const name = if (one) |i| i.shown else if (several) many(&name_buf, app.picked(), "item") else fs.baseName(path);
     y += if (large == null) 15 else 16;
     y += block(p, .{ .face = strong, .size = if (l.over(.w520)) 14 else 12.5 }, .{ .x = r.x, .y = y, .w = r.w }, 19, 4, c.ink, name, false);
@@ -937,10 +1021,10 @@ fn detail(p: Pen, r: Rect, large: ?[2]f32) f32 {
         facts[n] = .{ "Kind", if (one) |i| app.extras.kind(&kind, i) else "Folder" };
         n += 1;
     }
-    facts[n] = if (one != null and !one.?.folder or several) .{ "Size", list.size(&size, sizeOf(app)) } else .{ "Contents", if (one) |i| contents(app, i, &size) else many(&size, app.order.items.len, "item") };
+    facts[n] = if (one != null and !one.?.folder or several) .{ "Size", list.size(&size, sizeOf(app)) } else .{ "Contents", if (one) |i| contents(app, i, &size) else many(&size, app.here.order.items.len, "item") };
     n += 1;
     if (!several) {
-        facts[n] = .{ if (one != null) heading(app, .when) else "Modified", if (one) |i| age(i, now, &when) else list.date(&when, trash_mod.localTime(app.listing.mtime), now) };
+        facts[n] = .{ if (one != null) heading(app, .when) else "Modified", if (one) |i| age(i, now, &when) else list.date(&when, trash_mod.localTime(app.here.listing.mtime), now) };
         n += 1;
     }
     var where: [std.os.linux.PATH_MAX]u8 = undefined;
@@ -962,7 +1046,7 @@ fn detail(p: Pen, r: Rect, large: ?[2]f32) f32 {
 
 fn sizeOf(app: *const App) u64 {
     var sum: u64 = 0;
-    for (app.listing.items) |i| if (i.picked and !i.folder) {
+    for (app.here.listing.items) |i| if (i.picked and !i.folder) {
         sum += i.size;
     };
     return sum;
@@ -1188,7 +1272,7 @@ fn footButtons(app: *const App, l: *const Layout, out: *Buttons) void {
 
 fn isPlace(app: *const App, i: *const list.Item) bool {
     if (!i.folder or i.full != null) return false;
-    for (app.places) |p| if (std.mem.eql(u8, fs.baseName(p.path), i.name) and std.mem.eql(u8, fs.parentPath(p.path) orelse "", app.listing.path)) return true;
+    for (app.places) |p| if (std.mem.eql(u8, fs.baseName(p.path), i.name) and std.mem.eql(u8, fs.parentPath(p.path) orelse "", app.here.listing.path)) return true;
     return false;
 }
 
@@ -1265,9 +1349,9 @@ fn status(p: Pen, x: f32, mid: f32, end: f32, buf: *[400]u8) void {
     if (app.drag) |*d| if (d.row != null or taker(app) != null) return dragged(p, d, x, mid, end, buf);
     var size: [32]u8 = undefined;
     var room: [2][32]u8 = undefined;
-    const first = if (app.looked()) |i| i.shown else if (app.picked() > 0) many(buf, app.picked(), "item") else many(buf, app.order.items.len, if (app.find.text().len > 0) "match" else "item");
+    const first = if (app.looked()) |i| i.shown else if (app.picked() > 0) many(buf, app.picked(), "item") else many(buf, app.here.order.items.len, if (app.here.find.text().len > 0) "match" else "item");
     var more: [100]u8 = undefined;
-    const second: []const u8 = if (app.looked()) |i| (if (i.folder) contents(app, i, &size) else list.size(&size, i.size)) else if (app.picked() > 0) (if (sizeOf(app) > 0) list.size(&size, sizeOf(app)) else "") else if (app.space) |s| std.fmt.bufPrint(&more, "{s} free of {s}", .{ list.size(&room[0], s.free), list.size(&room[1], s.total) }) catch "" else "";
+    const second: []const u8 = if (app.looked()) |i| (if (i.folder) contents(app, i, &size) else list.size(&size, i.size)) else if (app.picked() > 0) (if (sizeOf(app) > 0) list.size(&size, sizeOf(app)) else "") else if (app.here.space) |s| std.fmt.bufPrint(&more, "{s} free of {s}", .{ list.size(&room[0], s.free), list.size(&room[1], s.total) }) catch "" else "";
     const tail = if (second.len > 0) 21 + width(app, small, second) else 0;
     const w = p.write(small, x, mid, p.c.secondary, first, @max(0, end - x - tail));
     if (second.len == 0 or x + w + tail > end + 1) return;
@@ -1513,7 +1597,7 @@ pub fn tipBox(app: *const App, l: *const Layout, b: Rect, s: app_mod.Said) Rect 
     const h = 26;
     return .{
         .x = @max(6, @min(@round(b.x + (b.w - w) / 2), app.size[0] - w - 6)),
-        .y = if (b.y < l.bar.bottom()) l.bar.bottom() + 6 else l.foot.y - 6 - h,
+        .y = if (b.y < l.bar.bottom()) l.bar.bottom() + 6 else if (b.y < l.tabs.bottom()) l.tabs.bottom() + 6 else l.foot.y - 6 - h,
         .w = w,
         .h = h,
     };
@@ -1529,8 +1613,20 @@ pub fn paint(app: *App, canvas: *draw.Canvas) void {
     defer app.scaled.trim();
     canvas.clear(canvas.whole(), p.c.canvas);
     items(p);
+    if (app.other()) |o| {
+        const hand = app.here;
+        app.here = o;
+        defer app.here = hand;
+        const theirs = app.layout();
+        var q = p;
+        q.l = &theirs;
+        items(q);
+        resting(q);
+        p.line(if (theirs.pane.x > l.pane.x) l.pane else theirs.pane, .right, p.c.line);
+    }
+    if (l.tabs.h > 0) p.line(l.tabs, .bottom, p.c.line);
     // Let go anywhere in it, for the folder shown.
-    if (taker(app)) |at| if (at == .shown) canvas.box(l.items.inset(2), .{ .radius = 9, .exponent = round, .border = .{ .width = 1, .color = p.c.hot.withAlpha(0.75) } });
+    if (taker(app)) |at| if (at == .shown) canvas.box(app.layoutOf(app.under orelse app.here).items.inset(2), .{ .radius = 9, .exponent = round, .border = .{ .width = 1, .color = p.c.hot.withAlpha(0.75) } });
     side(p);
     info(p);
     // New panes come in out of the background.

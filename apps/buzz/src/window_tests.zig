@@ -352,7 +352,7 @@ test "files land in the folder that was open when they were pasted" {
     try w.give(uri_list, try w.address("photo 2.jpg\r\n"));
     try w.settle();
     try w.has(&.{"docs/photo 2.jpg"}, &.{"music/photo 2.jpg"});
-    try testing.expectEqual(0, w.m.app.order.items.len);
+    try testing.expectEqual(0, w.m.app.here.order.items.len);
     try w.over();
 
     // One with that name is there: the question says where, and the answer counts there too.
@@ -484,7 +484,7 @@ test "text goes into the field it was asked for, or nowhere" {
         try w.key(.escape, false);
         if (again) try w.key(.f2, false);
         try w.give(plain, "late");
-        try testing.expectEqual(0, app.find.text().len);
+        try testing.expectEqual(0, app.here.find.text().len);
         if (again) try testing.expectEqualStrings("notes.txt", app.field.text()) else try w.key(.f2, false);
     }
     try w.key(.escape, false);
@@ -493,10 +493,10 @@ test "text goes into the field it was asked for, or nowhere" {
     try w.key(.v, true);
     try w.go("docs");
     try w.give(plain, "notes");
-    try testing.expectEqual(0, app.find.text().len);
+    try testing.expectEqual(0, app.here.find.text().len);
     try w.key(.v, true);
     try w.give(plain, "notes");
-    try testing.expectEqualStrings("notes", app.find.text());
+    try testing.expectEqualStrings("notes", app.here.find.text());
     try w.over();
 }
 
@@ -637,7 +637,8 @@ test "the view and the order are kept for the next window" {
     try w.key(.digit_2, true);
     try w.pass();
     try testing.expectEqualStrings("grid name 66\n", trash_mod.readWhole(a, path).?);
-    w.m.app.sort = .{ .key = .size, .back = true };
+    // As clicks on its heading do: the smallest first, then the largest.
+    for (0..2) |_| _ = w.m.app.act(.{ .sort = .size });
     try w.pass();
     try testing.expectEqualStrings("grid size back 66\n", trash_mod.readWhole(a, path).?);
     w.m.app.art = 128;
@@ -658,14 +659,14 @@ test "the view and the order are kept for the next window" {
     try w.pass();
     try testing.expectEqualStrings("grid size back 128 alone rows=48 preview=310\n", trash_mod.readWhole(a, path).?);
     // The next window finds it all.
-    w.m.app.view = .list;
-    w.m.app.sort = .{};
+    w.m.app.here.view = .list;
+    w.m.app.here.sort = .{};
     w.m.app.art = 66;
     w.m.app.row_art = 26;
     w.m.app.previews = true;
     w.m.app.wide = null;
     w.m.recall(path);
-    try testing.expect(w.m.app.view == .grid and w.m.app.sort.key == .size and w.m.app.sort.back and w.m.app.art == 128 and w.m.app.row_art == 48 and !w.m.app.previews and w.m.app.wide == 310);
+    try testing.expect(w.m.app.here.view == .grid and w.m.app.here.sort.key == .size and w.m.app.here.sort.back and w.m.app.art == 128 and w.m.app.row_art == 48 and !w.m.app.previews and w.m.app.wide == 310);
     w.m.app.row_art = 26;
     w.m.app.wide = null;
     w.m.app.art = 66;
@@ -707,7 +708,7 @@ test "at rest the loop sleeps, whatever is shown" {
                 app.pickName("docs");
                 try w.key(.down, false);
                 try w.key(.down, false);
-                try testing.expect(app.looking and app.layout().info.w > 0);
+                try testing.expect(app.here.looking and app.layout().info.w > 0);
             },
             // The words beside a button, which come by themselves.
             6 => {

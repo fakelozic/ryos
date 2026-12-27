@@ -33,7 +33,7 @@ fn findPlaces(r: *Room) !void {
     r.b.app.reload();
 }
 fn at(r: *Room, name: []const u8) !void {
-    try expectEqualStrings(std.mem.trimEnd(u8, try r.at(name), "/"), r.b.app.listing.path);
+    try expectEqualStrings(std.mem.trimEnd(u8, try r.at(name), "/"), r.b.app.here.listing.path);
 }
 fn paint(b: *bench.Bench) !void {
     const w: usize = @trunc(b.app.size[0]);
@@ -65,7 +65,7 @@ test "one click picks a folder, two open it" {
     const b = &r.b;
     for ([_]layout.View{ .list, .grid }) |view| {
         b.app.go(r.home, .new);
-        b.app.view = view;
+        b.app.here.view = view;
         b.app.now += 1000 * ms;
         const p = b.row(0);
         b.press(left, p[0], p[1]);
@@ -162,7 +162,7 @@ test "a place has the places beside it, any other folder its own neighbours and 
     try expectEqual(.places, b.app.layout().panes);
     b.app.go(try r.at("docs"), .new);
     try expectEqual(.columns, b.app.layout().panes);
-    try expectEqualStrings("docs", b.app.beside.?.names[0]);
+    try expectEqualStrings("docs", b.app.here.beside.?.names[0]);
     // To the one beside it, and to the one both are in.
     _ = b.clickOn(.{ .beside = 3 });
     try at(&r, "music");
@@ -174,11 +174,11 @@ test "a place has the places beside it, any other folder its own neighbours and 
     _ = b.clickOn(.{ .go = try r.at("Downloads") });
     try at(&r, "Downloads");
     try expectEqual(.places, b.app.layout().panes);
-    try expectEqualStrings("Downloads", b.app.places[b.app.place.?].name);
+    try expectEqualStrings("Downloads", b.app.places[b.app.here.place.?].name);
     _ = try fs.ok(linux.symlinkat(try r.at("Downloads"), linux.AT.FDCWD, try r.at("docs/link")));
     b.app.go(try r.at("docs/link"), .new);
     try expectEqual(.places, b.app.layout().panes);
-    try expectEqualStrings("Downloads", b.app.places[b.app.place.?].name);
+    try expectEqualStrings("Downloads", b.app.places[b.app.here.place.?].name);
     b.app.go(try r.at("docs/link/new"), .new);
     try expectEqual(.columns, b.app.layout().panes);
     for ([_][]const u8{ list.recent_path, list.starred_path, list.trash_path, "/" }) |p| {
@@ -219,24 +219,24 @@ test "a heading sorts, a second click turns it round, and other folders follow" 
     try r.file("big.txt", &@as([900]u8, @splat(120)));
     b.app.reload();
     _ = b.clickOn(.{ .sort = .size });
-    try expectEqual(list.Sort{ .key = .size }, b.app.sort);
+    try expectEqual(list.Sort{ .key = .size }, b.app.here.sort);
     try expectEqualStrings("big.txt", b.app.item(2).name);
     _ = b.clickOn(.{ .sort = .size });
-    try expectEqualStrings("big.txt", b.app.item(b.app.order.items.len - 1).name);
+    try expectEqualStrings("big.txt", b.app.item(b.app.here.order.items.len - 1).name);
     try expect(b.app.item(0).folder);
     b.app.go(try r.at("docs"), .new);
     try expectEqual(list.Sort{ .key = .size, .back = true }, b.app.sorted());
     // By the bottom bar too.
     _ = b.clickOn(.sorting);
     _ = try choose(b, "Modified");
-    try expectEqual(list.Sort{ .key = .when }, b.app.sort);
+    try expectEqual(list.Sort{ .key = .when }, b.app.here.sort);
     // Recent and the trash start with the newest; what is chosen there stays there.
-    b.app.sort = .{ .key = .name };
+    b.app.here.sort = .{ .key = .name };
     b.app.go(list.trash_path, .new);
     try expectEqual(list.Sort{ .key = .when }, b.app.sorted());
     _ = b.clickOn(.{ .sort = .size });
     try expectEqual(list.Sort{ .key = .size }, b.app.sorted());
-    try expectEqual(list.Sort{ .key = .name }, b.app.sort);
+    try expectEqual(list.Sort{ .key = .name }, b.app.here.sort);
     b.app.go(r.home, .new);
     try expectEqual(list.Sort{ .key = .name }, b.app.sorted());
 }
@@ -254,20 +254,20 @@ test "the arrows in a grid, and in a list" {
     const across = b.app.layout().across;
     try expectEqual(5, across);
     b.key(.right, false);
-    try expectEqual(0, b.app.cursor.?);
+    try expectEqual(0, b.app.here.cursor.?);
     b.key(.right, false);
-    try expectEqual(1, b.app.cursor.?);
+    try expectEqual(1, b.app.here.cursor.?);
     b.key(.down, false);
-    try expectEqual(1 + across, b.app.cursor.?);
+    try expectEqual(1 + across, b.app.here.cursor.?);
     b.key(.left, false);
-    try expectEqual(across, b.app.cursor.?);
+    try expectEqual(across, b.app.here.cursor.?);
     b.key(.up, false);
-    try expectEqual(0, b.app.cursor.?);
+    try expectEqual(0, b.app.here.cursor.?);
     try at(&r, "");
     b.key(.end, false);
-    try expectEqual(13, b.app.cursor.?);
+    try expectEqual(13, b.app.here.cursor.?);
     b.key(.down, false);
-    try expectEqual(13, b.app.cursor.?);
+    try expectEqual(13, b.app.here.cursor.?);
     // A box in the grid takes what it touches.
     const l = b.app.layout();
     const one = l.item(5);
@@ -337,7 +337,7 @@ test "Space looks closer" {
     b.write("photo");
     _ = b.app.key(&space, b.app.now);
     try expect(!b.app.peek);
-    try expectEqualStrings("photo ", b.app.find.text());
+    try expectEqualStrings("photo ", b.app.here.find.text());
 }
 
 test "searching by Ctrl+F, by the button and by just typing" {
@@ -396,7 +396,7 @@ test "stars: given, shown, kept when renamed, taken" {
     try expect(r.has("docs/letter.txt"));
     try r.shows("music|[letter.txt]");
     // Nothing can be put here.
-    b.app.bring(b.app.listing.path, &.{try r.at("photo 2.jpg")}, true);
+    b.app.bring(b.app.here.listing.path, &.{try r.at("photo 2.jpg")}, true);
     _ = b.app.key(&.{ .key = .n, .state = .pressed, .mods = .{ .ctrl = true, .shift = true } }, b.app.now);
     b.settle();
     try expect(r.has("photo 2.jpg") and b.app.ask == null and b.app.editing == .no and b.app.note_len == 0);
@@ -454,11 +454,11 @@ test "a name is changed where it stands, in every view" {
     const b = &r.b;
     for ([_][]const u8{ "", "", "docs" }, 0..) |in, n| {
         b.app.go(std.mem.trimEnd(u8, try r.at(in), "/"), .new);
-        b.app.view = if (n == 1) .grid else .list;
+        b.app.here.view = if (n == 1) .grid else .list;
         b.app.reload();
         const name = try r.arena.allocator().print("notes.txt", .{});
         b.app.pickName(name);
-        const row = b.app.cursor.?;
+        const row = b.app.here.cursor.?;
         b.key(.f2, false);
         const cell = b.app.layout().item(row);
         const f = draw_mod.fieldAt(&b.app, .{ b.row(row)[0], if (n == 1) cell.bottom() - 30 else b.row(row)[1] }) orelse return error.TestUnexpectedResult;
@@ -601,13 +601,13 @@ test "no button lies on another, whatever is shown, down to the smallest window"
         b.app.size = .{ w, 300 };
         b.app.go(path, .new);
         for (std.enums.values(layout.View)) |v| for (0..6) |state| {
-            b.app.view = v;
+            b.app.here.view = v;
             b.app.note_len = 0;
             b.app.ask = null;
-            b.app.find.set(gpa, "", 0);
-            b.app.searching = false;
-            b.app.alone = state == 1;
-            if (state == 2 and b.app.order.items.len > 0) b.key(.home, false);
+            b.app.here.find.set(gpa, "", 0);
+            b.app.here.searching = false;
+            b.app.here.alone = state == 1;
+            if (state == 2 and b.app.here.order.items.len > 0) b.key(.home, false);
             if (state == 3) b.app.say("photo 2.jpg is in the trash", .{}, true);
             if (state == 4) b.key(.f, true);
             if (state == 5) b.app.ask = .{ .answers = &.{ "Keep both", "Replace", "Cancel" }, .about = .clash };
@@ -653,7 +653,7 @@ test "a folder's pictures: two or three beside it, a click picks one" {
     b.app.go(try r.at("docs"), .new);
     try paint(b);
     try expectEqual(4, b.fake.asked); // two in the list, two beside it
-    const i = b.app.order.items[2];
+    const i = b.app.here.order.items[2];
     _ = b.clickOn(.{ .pick = i });
     try expectEqualStrings("b.jpg", b.app.looked().?.name);
     try expectEqual(null, draw_mod.find(&b.app, .{ .pick = i }));
@@ -780,7 +780,7 @@ test "a folder is pinned from its line, from inside it, and unpinned at the side
     const all = try places.all(r.arena.allocator(), r.home, r.home, &.{}, &.{.{ .path = try r.at("docs"), .name = "docs" }});
     b.app.go(r.home, .new);
     b.app.places = all;
-    b.app.place = places.find(all, b.app.listing.path);
+    b.app.here.place = places.find(all, b.app.here.listing.path);
     try expect(all[3].group == .pinned);
     const side = draw_mod.find(&b.app, .{ .go = all[3].path }).?;
     _ = b.click(right, side.x + 30, side.y + 10);
@@ -805,7 +805,7 @@ test "a bar's corner is never cut by the window's" {
     const b = &r.b;
     const draw = zui.draw;
     const chrome: zui.surface.Chrome = .{};
-    b.app.view = .grid;
+    b.app.here.view = .grid;
     for ([_][2]f32{ .{ 958, 600 }, .{ 801, 421 }, .{ 800, 560 }, .{ 655, 460 }, .{ 520, 400 }, .{ 360, 300 } }) |size| {
         b.app.size = size;
         b.app.choosing = null;
@@ -1001,7 +1001,7 @@ test "a double click opens the file it began on, though the preview moves it" {
     for (0..60) |i| try r.file(try r.arena.allocator().print("z{d:0>2}", .{i}), "");
     for ([_]layout.View{ .grid, .list }) |view| for ([_]usize{ 4, 9, 33 }) |n| {
         app.go(list.recent_path, .new);
-        app.view = view;
+        app.here.view = view;
         app.go(r.home, .new);
         app.now += 1000 * ms;
         const l = app.layout();
@@ -1074,13 +1074,13 @@ test "the slider makes the icons larger and smaller" {
         try expectEqual(was, art.*);
         // The file looked at stays where it was, whatever the size.
         app.pickName("z60");
-        app.show(app.cursor.?);
+        app.show(app.here.cursor.?);
         app.now += 1000 * ms;
-        const y = app.layout().item(app.cursor.?).y - app.top();
+        const y = app.layout().item(app.here.cursor.?).y - app.top();
         for ([_]f32{ 2, 30, 50, 70, 94 }) |to| {
             b.press(left, s.x + to, mid);
             app.now += 1000 * ms;
-            try testing.expectApproxEqAbs(y, app.layout().item(app.cursor.?).y - app.top(), 1);
+            try testing.expectApproxEqAbs(y, app.layout().item(app.here.cursor.?).y - app.top(), 1);
             try b.apart();
         }
         // The grid and the lists have each their own size.
@@ -1158,7 +1158,7 @@ test "the preview's edge is dragged, and goes no further than is good" {
         const usual = app.layout().info;
         try expect(usual.w > 0);
         app.scrollTo(400, false);
-        const picked = app.cursor;
+        const picked = app.here.cursor;
         // The files' scroll bar is left of the line, so there it is the bar that is taken.
         b.move(usual.x - 2, 300);
         try expectEqual(.default, app.shape());
@@ -1206,19 +1206,19 @@ test "the preview's edge is dragged, and goes no further than is good" {
         }
         // The files stay where they are, and what is picked stays picked.
         if (n != 1) try expectEqual(first, app.layout().lineAt(app.layout().items.y, app.top()).?);
-        try expectEqual(picked, app.cursor);
+        try expectEqual(picked, app.here.cursor);
         // In a grid the file looked at does, however many are beside it.
         app.show(app.rowNamed("z60").?);
         app.now += 1000 * ms;
         _ = b.clickRow(left, app.rowNamed("z60").?);
         app.now += 1000 * ms;
-        const y = app.layout().item(app.cursor.?).y - app.top();
+        const y = app.layout().item(app.here.cursor.?).y - app.top();
         const held = app.layout().info.x + 2;
         const across = app.layout().across;
         _ = b.button(left, true, held, 300);
         for ([_]f32{ -60, -130, 100 }) |by| {
             b.move(held + by, 300);
-            try expectEqual(y, app.layout().item(app.cursor.?).y - app.top());
+            try expectEqual(y, app.layout().item(app.here.cursor.?).y - app.top());
             if (n == 1 and by == -130) try expect(app.layout().across < across);
         }
         b.move(held, 300);
@@ -1292,16 +1292,16 @@ test "the preview's edge without a scroll bar, and when the preview goes while i
     // Scrolled to its end, it still is when it gets shorter.
     app.size[1] = 260;
     var l = app.layout();
-    app.info_top = draw_mod.infoDeepest(app, &l);
+    app.here.info_top = draw_mod.infoDeepest(app, &l);
     app.now += 1000 * ms;
     _ = b.button(left, true, l.info.x, 150);
     b.move(l.info.x + 50, 150);
     _ = b.button(left, false, l.info.x + 50, 150);
-    try expect(app.info_top > 0);
+    try expect(app.here.info_top > 0);
     l = app.layout();
-    try expectEqual(draw_mod.infoDeepest(app, &l), app.info_top);
+    try expectEqual(draw_mod.infoDeepest(app, &l), app.here.info_top);
     app.size[1] = 600;
-    app.info_top = 0;
+    app.here.info_top = 0;
     app.wide = null;
     // A grab the compositor takes away ends it.
     app.now += 1000 * ms;
@@ -1437,7 +1437,7 @@ test "every button that is only a symbol says what it does, near it and inside t
             1 => b.key(.home, false),
             2 => _ = b.clickOn(.search),
             3 => app.choosing = .{ .kind = .open, .accept = "Open" },
-            else => app.view = if (app.view == .grid) .list else .grid,
+            else => app.here.view = if (app.here.view == .grid) .list else .grid,
         }
         const l = app.layout();
         var all: draw_mod.Buttons = .{};
@@ -1462,7 +1462,7 @@ test "every button that is only a symbol says what it does, near it and inside t
     // A menu's line says the same as the button for it.
     app.choosing = null;
     app.size = .{ 958, 600 };
-    app.view = .list;
+    app.here.view = .list;
     app.go(r.home, .new);
     app.pickName("notes.txt");
     _ = b.clickOn(.more);
@@ -1483,7 +1483,7 @@ test "details are offered for files and folders, not in the trash or to an app t
     const enter: zui.input.KeyEvent = .{ .key = .enter, .state = .pressed, .mods = .{ .alt = true } };
     // With something picked, and for the folder itself.
     for ([_]bool{ true, false }) |picked| {
-        for (b.app.listing.items) |*i| i.picked = picked;
+        for (b.app.here.listing.items) |*i| i.picked = picked;
         b.app.fileMenu(&.{}, .{ 300, 200 });
         try expect(has(b, "Details"));
         try expectEqual(.details, try choose(b, "Details"));
@@ -1506,9 +1506,9 @@ test "details are offered for files and folders, not in the trash or to an app t
     b.key(.delete, false);
     b.settle();
     b.app.go(list.trash_path, .new);
-    try expectEqual(1, b.app.listing.items.len);
+    try expectEqual(1, b.app.here.listing.items.len);
     for ([_]bool{ false, true }) |picked| {
-        b.app.listing.items[0].picked = picked;
+        b.app.here.listing.items[0].picked = picked;
         b.app.fileMenu(&.{}, .{ 300, 200 });
         try expect(!has(b, "Details"));
         b.app.closeMenu();
@@ -1548,7 +1548,7 @@ test "memory that runs out while a folder is read leaves rows that are there" {
             // With hidden files shown first, the last row's number is one too high once they go.
             if (way == .hide) r.b.key(.h, true);
             app.pickName("photo 10.jpg");
-            try expectEqual(app.order.items.len - 1, app.cursor.?);
+            try expectEqual(app.here.order.items.len - 1, app.here.cursor.?);
             // The folder gets shorter than the row the keyboard is at.
             for ([_][]const u8{ "notes.txt", "photo 2.jpg", "photo 10.jpg" }) |n| _ = try fs.ok(linux.unlinkat(linux.AT.FDCWD, try r.at(n), 0));
             var failing: testing.FailingAllocator = .init(gpa, .{ .fail_index = fail });
@@ -1559,8 +1559,8 @@ test "memory that runs out while a folder is read leaves rows that are there" {
                 .hide => r.b.key(.h, true),
             }
             app.gpa = gpa;
-            for (app.order.items) |i| try expect(i < app.listing.items.len);
-            if (app.cursor) |c| try expect(c < app.order.items.len);
+            for (app.here.order.items) |i| try expect(i < app.here.listing.items.len);
+            if (app.here.cursor) |c| try expect(c < app.here.order.items.len);
             try paint(&r.b);
             if (!failing.has_induced_failure) break;
         }
@@ -1574,11 +1574,11 @@ test "a window in which no folder at all could be opened is drawn empty" {
     try r.init();
     defer r.deinit();
     const app = &r.b.app;
-    app.listing.deinit();
-    app.listing = .{ .arena = .init(gpa), .path = "" };
-    app.order.clearRetainingCapacity();
-    app.place = null;
-    app.cursor = null;
+    app.here.listing.deinit();
+    app.here.listing = .{ .arena = .init(gpa), .path = "" };
+    app.here.order.clearRetainingCapacity();
+    app.here.place = null;
+    app.here.cursor = null;
     for ([_][2]f32{ .{ 660, 460 }, .{ 360, 300 }, .{ 1200, 800 } }) |size| {
         app.size = size;
         try paint(&r.b);

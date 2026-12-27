@@ -32,7 +32,7 @@ fn findPlaces(r: *Room) !void {
     r.b.app.places = try places.all(r.b.arena.allocator(), r.home, r.home, &.{}, &.{});
     r.b.app.reload();
 }
-fn paint(b: *bench.Bench) !void {
+pub fn paint(b: *bench.Bench) !void {
     const w: usize = @trunc(b.app.size[0]);
     const h: usize = @trunc(b.app.size[1]);
     const px = try gpa.alloc(u32, w * h);
@@ -40,7 +40,7 @@ fn paint(b: *bench.Bench) !void {
     var canvas: zui.draw.Canvas = .init(px, w, h, .argb8888, .one);
     b.app.paint(&canvas, b.app.now);
 }
-fn named(b: *bench.Bench, name: []const u8) [2]f32 {
+pub fn named(b: *bench.Bench, name: []const u8) [2]f32 {
     return b.row(b.app.rowNamed(name) orelse std.debug.panic("no {s}", .{name}));
 }
 fn button(b: *bench.Bench, act: app_mod.Act) [2]f32 {
@@ -48,7 +48,7 @@ fn button(b: *bench.Bench, act: app_mod.Act) [2]f32 {
     return .{ r.x + r.w / 2, r.y + r.h / 2 };
 }
 /// Presses on `name`, and takes it a little way off.
-fn take(b: *bench.Bench, name: []const u8) !void {
+pub fn take(b: *bench.Bench, name: []const u8) !void {
     const p = named(b, name);
     b.app.mods = .{};
     b.app.now += 1000 * ms;
@@ -58,22 +58,22 @@ fn take(b: *bench.Bench, name: []const u8) !void {
     try expect(b.app.drag != null);
 }
 /// Moves what is held to `to`, and shows it there.
-fn over(b: *bench.Bench, to: [2]f32) !void {
+pub fn over(b: *bench.Bench, to: [2]f32) !void {
     b.app.now += 200 * ms;
     b.move(to[0], to[1]);
     try paint(b);
     b.app.now += drag_mod.seen_ns;
 }
-fn drop(b: *bench.Bench) void {
+pub fn drop(b: *bench.Bench) void {
     const p = b.app.pointer.?;
     expectEqual(.nothing, b.button(left, false, p[0], p[1])) catch unreachable;
     expect(b.app.drag == null and b.app.held == null) catch unreachable;
     b.settle();
 }
-fn lit(b: *bench.Bench, want: ?drag_mod.Kind) !void {
+pub fn lit(b: *bench.Bench, want: ?drag_mod.Kind) !void {
     try expectEqual(want, if (b.app.drag.?.over) |o| o.lit else null);
 }
-fn note(b: *bench.Bench, want: []const u8) !void {
+pub fn note(b: *bench.Bench, want: []const u8) !void {
     try expectEqualStrings(want, b.app.note[0..b.app.note_len]);
 }
 
@@ -83,7 +83,7 @@ test "drag: a file goes into the folder that lit up, says so, and comes back" {
         try r.init();
         defer r.deinit();
         const b = &r.b;
-        b.app.view = view;
+        b.app.here.view = view;
         try take(b, "notes.txt");
         try over(b, named(b, "music"));
         try lit(b, .move);
@@ -196,7 +196,7 @@ test "drag: a shaky click is a click" {
     _ = b.button(left, false, p[0], q[1] + 8);
     b.settle();
     try expect(r.has("notes.txt"));
-    try expectEqualStrings(r.home, b.app.listing.path);
+    try expectEqualStrings(r.home, b.app.here.listing.path);
 }
 
 test "drag: thrown onto a folder, a file is held though the hand lies still by then" {
@@ -261,21 +261,21 @@ test "drag: a press moves nothing; the preview comes when the button is up" {
     for (0..30) |i| try r.file(try std.fmt.allocPrint(r.arena.allocator(), "f{d:0>2}.txt", .{i}), "x");
     const b = &r.b;
     b.app.reload();
-    b.app.view = .grid;
+    b.app.here.view = .grid;
     b.app.size = .{ 700, 500 };
     // One that the bottom cuts off.
-    const row = for (0..b.app.order.items.len) |n| {
+    const row = for (0..b.app.here.order.items.len) |n| {
         const i = b.app.layout().item(n);
         if (i.y < b.app.layout().items.bottom() - 20 and i.bottom() > b.app.layout().items.bottom() + 5) break n;
     } else unreachable;
     const was = b.app.layout().item(row);
     const p: [2]f32 = .{ was.x + 20, was.y + 8 };
     _ = b.button(left, true, p[0], p[1]);
-    try expect(b.app.item(row).picked and !b.app.looking);
-    try expectEqual(0, b.app.target);
+    try expect(b.app.item(row).picked and !b.app.here.looking);
+    try expectEqual(0, b.app.here.target);
     try expectEqual(was, b.app.layout().item(row));
     _ = b.button(left, false, p[0], p[1]);
-    try expect(b.app.looking and b.app.target > 0 and b.app.layout().info.w > 0);
+    try expect(b.app.here.looking and b.app.here.target > 0 and b.app.layout().info.w > 0);
     // The second click opens it, though all has moved.
     b.app.now += 150 * ms;
     try expectEqual(.open, b.button(left, true, p[0], p[1]));
@@ -479,7 +479,7 @@ test "drag: every way out leaves all as it was" {
         b.app.size = size;
         try expect(r.has("notes.txt") and !r.has("music/notes.txt"));
         try expect(b.app.menu == null and b.app.undo.items.len == 0 and !b.app.moving(b.app.now + 1000 * ms));
-        try expectEqualStrings(r.home, b.app.listing.path);
+        try expectEqualStrings(r.home, b.app.here.listing.path);
     }
 }
 
@@ -527,7 +527,7 @@ test "drag: carried by the desktop, the window is painted again only when someth
     defer r.deinit();
     const b = &r.b;
     const app = &b.app;
-    app.view = .list;
+    app.here.view = .list;
     try take(b, "notes.txt");
     const music = named(b, "music");
     const docs = named(b, "docs");
@@ -584,18 +584,18 @@ test "drag: at its ends the list scrolls, and nothing is lit while it does" {
     try expect(!b.app.moving(b.app.now));
     b.app.now += rest;
     try expect(b.app.moving(b.app.now));
-    var was = b.app.target;
+    var was = b.app.here.target;
     for (0..10) |_| {
         b.app.now += 16 * ms;
         try paint(b);
-        try expect(b.app.target > was and b.app.target - was < 20);
+        try expect(b.app.here.target > was and b.app.here.target - was < 20);
         try expectEqual(null, b.app.drag.?.over);
-        was = b.app.target;
+        was = b.app.here.target;
     }
     // A picture that took long doesn't make it jump.
     b.app.now += 900 * ms;
     try paint(b);
-    try expect(b.app.target - was < 61);
+    try expect(b.app.here.target - was < 61);
     // Out of there it stops, and what is under the pointer lights up.
     try over(b, .{ x, l.items.y + 200 });
     try expect(!b.app.moving(b.app.now) and b.app.wake(b.app.now) == null);
@@ -607,7 +607,7 @@ test "drag: at its ends the list scrolls, and nothing is lit while it does" {
         try paint(b);
     }
     b.app.now += 16 * ms;
-    try expectEqual(l.deepest(b.app.order.items.len), b.app.target);
+    try expectEqual(l.deepest(b.app.here.order.items.len), b.app.here.target);
     try expect(!b.app.moving(b.app.now));
     // The wheel works too, and while the list glides nothing is lit.
     try over(b, .{ x, l.items.y + 200 });
@@ -626,33 +626,33 @@ test "drag: at its ends the list scrolls, and nothing is lit while it does" {
     b.app.size = .{ 360, 300 };
     try paint(b);
     const n = b.app.layout();
-    try expectEqual(0, b.app.side_top);
-    b.app.target = 0;
-    b.app.scroll.jump(0);
+    try expectEqual(0, b.app.here.side_top);
+    b.app.here.target = 0;
+    b.app.here.scroll.jump(0);
     try take(b, "d00");
-    was = b.app.target;
+    was = b.app.here.target;
     const q: [2]f32 = .{ n.side.x + n.side.w / 2, n.side.bottom() - 4 };
     try over(b, q);
-    try expectEqual(0, b.app.side_top);
+    try expectEqual(0, b.app.here.side_top);
     b.app.now += rest;
     try paint(b);
     b.app.now += 16 * ms;
     try paint(b);
-    try expect(b.app.side_top > 0 and b.app.side_top < 40 and b.app.drag.?.over == null);
+    try expect(b.app.here.side_top > 0 and b.app.here.side_top < 40 and b.app.drag.?.over == null);
     for (0..200) |_| {
         b.app.now += 16 * ms;
         try paint(b);
     }
     // At its end it rests.
-    try expect(b.app.side_top > 40);
+    try expect(b.app.here.side_top > 40);
     try expect(!b.app.moving(b.app.now) and b.app.wake(b.app.now) == null);
     try over(b, .{ q[0], n.side.y + 4 });
     for (0..200) |_| {
         b.app.now += 16 * ms;
         try paint(b);
     }
-    try expectEqual(0, b.app.side_top);
-    try expectEqual(was, b.app.target);
+    try expectEqual(0, b.app.here.side_top);
+    try expectEqual(was, b.app.here.target);
     b.key(.escape, false);
 }
 
@@ -660,7 +660,7 @@ test "drag: at its ends the list scrolls, and nothing is lit while it does" {
 /// have theirs there too.
 fn thrown(r: *Room) usize {
     var n: usize = 0;
-    for (r.b.app.listing.items) |i| n += @intFromBool(std.mem.startsWith(u8, i.from, r.home));
+    for (r.b.app.here.listing.items) |i| n += @intFromBool(std.mem.startsWith(u8, i.from, r.home));
     return n;
 }
 
@@ -810,10 +810,10 @@ fn random(seed: u64) !void {
             b.settle();
         };
         // The home folder is the one most seen: there is most in it.
-        if (n % 4 == 0 or !std.mem.startsWith(u8, b.app.listing.path, r.home) or b.app.order.items.len == 0) b.app.go(try r.at(([_][]const u8{ "", "", "docs", "music" })[rng.uintLessThan(usize, 4)]), .new);
-        if (std.mem.endsWith(u8, b.app.listing.path, "/")) b.app.go(r.home, .new);
-        b.app.view = if (rng.boolean()) .grid else .list;
-        const count = b.app.order.items.len;
+        if (n % 4 == 0 or !std.mem.startsWith(u8, b.app.here.listing.path, r.home) or b.app.here.order.items.len == 0) b.app.go(try r.at(([_][]const u8{ "", "", "docs", "music" })[rng.uintLessThan(usize, 4)]), .new);
+        if (std.mem.endsWith(u8, b.app.here.listing.path, "/")) b.app.go(r.home, .new);
+        b.app.here.view = if (rng.boolean()) .grid else .list;
+        const count = b.app.here.order.items.len;
         if (count == 0) continue;
         b.app.mods = .{};
         if (rng.uintLessThan(u8, 4) == 0) for (0..count) |i| {

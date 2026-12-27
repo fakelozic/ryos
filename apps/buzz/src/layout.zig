@@ -35,7 +35,18 @@ pub const Ask = struct {
     row_art: f32 = usual_row,
     /// How wide the preview was made; null: as it usually is.
     info: ?f32 = null,
+    /// There are several tabs: they stand in a line of their own over the files.
+    tabs: bool = false,
+    /// There is a button for a second folder, where the window is `roomy`.
+    splits: bool = false,
+    /// Two folders stand side by side, in a `roomy` window, and the boxes are for the left one (0) or the right.
+    side: ?u1 = null,
 };
+
+/// Whether two folders side by side have room in a window this wide.
+pub fn roomy(w: f32) bool {
+    return w > 655;
+}
 
 /// How large a grid's icons can be, and how large they are at first.
 pub const stops = [_]f32{ 48, 56, usual, 80, 96, 112, 128, 144, 160, 176, 192 };
@@ -65,12 +76,16 @@ pub const Layout = struct {
     path: Rect,
     search: Rect,
     new_folder: ?Rect,
+    /// The button for a second folder.
+    second: ?Rect,
     tools_rule: ?f32,
     more: Rect,
     /// Minimize, maximize and close.
     window: zui.ui.WindowButtons,
 
     // ── Between the bars ──
+    /// The line with the tabs, over the files and the preview; nothing high with only one.
+    tabs: Rect,
     /// The places, or the folder above; its last pixel is a line.
     side: Rect,
     /// The files, with their headings.
@@ -84,6 +99,9 @@ pub const Layout = struct {
     usual_info: f32,
     /// How tall the preview's title is: the headings', also beside a grid, which has none.
     title: f32,
+
+    /// One of two folders side by side: it has its name over it, also in a grid.
+    split: bool,
 
     // ── The bottom ──
     note: Rect,
@@ -195,7 +213,7 @@ pub const Layout = struct {
         return if (l.over(.w345)) l.edge - side_inset else 2;
     }
 
-    fn rowEnd(l: *const Layout) f32 {
+    pub fn rowEnd(l: *const Layout) f32 {
         if (l.panes == .columns) return l.rowPad();
         return if (l.over(.w345)) l.edge - gap else 2;
     }
@@ -303,6 +321,11 @@ pub fn of(a: Ask) Layout {
         tools_rule = end - 5;
         end -= 9;
     }
+    var second: ?Rect = null;
+    if (a.splits and roomy(w)) {
+        end -= button;
+        second = .{ .x = end, .y = y, .w = button, .h = button };
+    }
     var new_folder: ?Rect = null;
     if (a.makes and !small) {
         end -= button;
@@ -317,9 +340,14 @@ pub fn of(a: Ask) Layout {
     const preview = a.preview and a.panes == .places and (wide == .full or wide == .w800);
     const usual_info = if (columns or preview) @round(w * at(wide, .{ 0.34, 0.32, 0.30, 0.40, 0.40 })) else 0;
     const info_w = if (a.info != null and usual_info > 0) within(a.info.?, usual_info, w - side_w, small) else usual_info;
-    const pane: Rect = .fromCorners(side_w, mid.y, @max(side_w, w - info_w), mid.bottom());
+    const tabs: Rect = .{ .x = side_w, .y = mid.y, .w = w - side_w, .h = if (a.tabs) @min(top, mid.h) else 0 };
+    var pane: Rect = .fromCorners(side_w, tabs.bottom(), @max(side_w, w - info_w), mid.bottom());
+    if (a.side) |which| {
+        const half = @round(pane.w / 2);
+        pane = if (which == 0) .{ .x = pane.x, .y = pane.y, .w = half, .h = pane.h } else .{ .x = pane.x + half, .y = pane.y, .w = pane.w - half, .h = pane.h };
+    }
     const title = at(wide, .{ 35, 33, 33, 33, 33 });
-    const heading = if (view == .grid) 0 else title;
+    const heading = if (view == .grid and a.side == null) 0 else title;
     const items: Rect = .fromCorners(pane.x, pane.y + heading, pane.right(), @max(pane.y + heading, pane.bottom()));
 
     // A row grows with its icon, which leaves the names room.
@@ -355,16 +383,19 @@ pub fn of(a: Ask) Layout {
         .path = .{ .x = x, .y = y, .w = @max(0, end - step - x), .h = button },
         .search = .{ .x = end, .y = y, .w = button, .h = button },
         .new_folder = new_folder,
+        .second = second,
         .tools_rule = tools_rule,
         .more = more,
         .window = own,
+        .tabs = tabs,
         .side = .{ .y = mid.y, .w = side_w, .h = mid.h },
         .pane = pane,
         .headings = .{ .x = pane.x, .y = pane.y, .w = pane.w, .h = heading },
         .items = items,
-        .info = .{ .x = pane.right(), .y = mid.y, .w = info_w, .h = mid.h },
+        .info = .{ .x = w - info_w, .y = tabs.bottom(), .w = info_w, .h = mid.bottom() - tabs.bottom() },
         .usual_info = usual_info,
         .title = title,
+        .split = a.side != null,
         .note = note,
         .foot = .{ .y = floor, .w = w, .h = foot },
         .foot_gap = if (small) 3 else 10,
@@ -377,9 +408,10 @@ pub fn of(a: Ask) Layout {
         .place_gap = at(wide, .{ 13, 11, 8, 8, 5 }),
         .side_pad = if (wide == .full or wide == .w800) .{ 10, 8 } else .{ 8, 5 },
         // The preview says both; the size stays while the names have room beside it.
-        .size_w = if (columns or preview and pane.w < 360) 0 else at(wide, .{ 104, 77, 82, 0, 0 }),
-        .when_w = if (columns or preview and pane.w < 640) 0 else at(wide, .{ 174, 138, 0, 0, 0 }),
-        .column_gap = at(wide, .{ 18, 10, 6, 6, 6 }),
+        // Of two folders, each says as much as it has room for.
+        .size_w = if (columns or preview and pane.w < 360 or a.side != null and pane.w < 330) 0 else if (a.side != null) 82 else at(wide, .{ 104, 77, 82, 0, 0 }),
+        .when_w = if (columns or preview and pane.w < 640 or a.side != null and pane.w < 470) 0 else if (a.side != null) 138 else at(wide, .{ 174, 138, 0, 0, 0 }),
+        .column_gap = if (a.side != null) 10 else at(wide, .{ 18, 10, 6, 6, 6 }),
         .icon = icon,
         .icon_gap = if (columns) at(wide, .{ 8, 8, 5, 5, 5 }) else at(wide, .{ 11, 9, 9, 6, 6 }),
         .across = across,
@@ -421,6 +453,27 @@ test "the design's boxes at 958 × 600" {
     try expectEqual(36, g.items.y);
 }
 
+test "two folders share the room, under one line of tabs" {
+    for ([_][2]f32{ .{ 958, 600 }, .{ 1400, 900 }, .{ 656, 460 }, .{ 801, 500 } }) |size| for (std.enums.values(View)) |view| for ([_]bool{ false, true }) |tabs| {
+        const l = of(.{ .size = size, .view = view, .tabs = tabs, .side = 0 });
+        const r = of(.{ .size = size, .view = .list, .tabs = tabs, .side = 1 });
+        try expectEqual(l.side, r.side);
+        try expectEqual(l.tabs, r.tabs);
+        try expectEqual(@as(f32, if (tabs) 36 else 0), l.tabs.h);
+        try expectEqual(l.tabs.bottom(), l.pane.y);
+        try expectEqual(l.side.right(), l.pane.x);
+        try expectEqual(l.pane.right(), r.pane.x);
+        try expectEqual(size[0], r.pane.right());
+        try testing.expect(@abs(l.pane.w - r.pane.w) <= 1);
+        // Both have a name over them, and the files begin on one height.
+        try expectEqual(l.items.y, r.items.y);
+        for ([_]Layout{ l, r }) |x| for (0..3) |i| {
+            try testing.expect(x.item(i).x >= x.items.x and x.item(i).right() <= x.items.right());
+            try testing.expect(x.view == .grid or x.nameIn(x.item(i)).w > 100);
+        };
+    };
+}
+
 test "what gives way as the window narrows" {
     for ([_]struct { f32, bool, bool, bool, usize }{ .{ 801, true, true, true, 4 }, .{ 800, true, true, true, 4 }, .{ 655, true, false, false, 3 }, .{ 520, false, false, false, 2 }, .{ 345, false, false, false, 2 } }) |c| {
         const l = of(.{ .size = .{ c[0], 600 }, .view = .grid });
@@ -438,7 +491,7 @@ test "at every size the boxes stay in the window, in order, and apart" {
     const sizes = [_][2]f32{ .{ 958, 600 }, .{ 800, 500 }, .{ 655, 460 }, .{ 520, 400 }, .{ 360, 300 }, .{ 345, 300 }, .{ 240, 200 }, .{ 1920.5, 1040.25 } };
     for (sizes) |s| for (std.enums.values(Panes)) |panes| for (std.enums.values(View)) |view| for ([_]bool{ false, true }) |b| {
         const l = of(.{ .size = s, .panes = panes, .view = view, .makes = b, .notes = b });
-        const row = [_]?Rect{ l.back, l.forward, l.up, l.toggle, l.path, l.search, l.new_folder, l.more };
+        const row = [_]?Rect{ l.back, l.forward, l.up, l.toggle, l.path, l.search, l.new_folder, l.second, l.more };
         var x: f32 = 0;
         for (row) |maybe| if (maybe) |r| {
             if (r.w == 0) continue; // no room for a path at 240

@@ -24,7 +24,7 @@ fn say(what: []const u8, times: []u64) void {
 /// Every photo in the folder has a picture of its own, its longest side `long`, as the real ones
 /// come: no two rows read the same memory.
 fn photos(a: std.mem.Allocator, b: *bench.Bench, long: u32) !void {
-    for (b.app.listing.items, 0..) |i, n| if (std.mem.endsWith(u8, i.name, ".jpg")) {
+    for (b.app.here.listing.items, 0..) |i, n| if (std.mem.endsWith(u8, i.name, ".jpg")) {
         const px = try a.alloc(u32, long * (long * 2 / 3));
         for (px, 0..) |*p, at| p.* = 0xff000000 | @as(u32, @truncate((at + n) *% 0x01030507)) >> 8;
         try b.fake.pictures.put(b.gpa, i.name, .{ .pixels = px, .width = long, .height = long * 2 / 3 });
@@ -59,8 +59,8 @@ fn redraws(gpa: std.mem.Allocator, b: *bench.Bench, what: []const u8, moves: enu
                 started = sys.monoNs();
                 b.move(@min(at[0], l.items.right() - 80), at[1]);
             } else {
-                b.app.target = @floatFromInt(i * 7);
-                b.app.scroll.jump(b.app.target);
+                b.app.here.target = @floatFromInt(i * 7);
+                b.app.here.scroll.jump(b.app.here.target);
             }
             const at = if (moves == .drag) started else sys.monoNs();
             b.app.paint(&canvas, b.app.now);
@@ -114,7 +114,7 @@ pub fn main(init: std.process.Init) !void {
     defer b.deinit();
     b.app.size = .{ width, height };
     b.app.now = 1 << 40;
-    b.app.view = .grid;
+    b.app.here.view = .grid;
     {
         // The window's two buffers, and what it draws.
         const px = try gpa.alloc(u32, 2 * width * height);
@@ -137,11 +137,11 @@ pub fn main(init: std.process.Init) !void {
             b.app.go(folder, .new);
             t.* = sys.monoNs() - at;
         }
-        b.app.view = v.view;
+        b.app.here.view = v.view;
         b.app.row_art = v.rows;
         b.app.now += std.time.ns_per_s;
         var buf: [64]u8 = undefined;
-        say(try std.fmt.bufPrint(&buf, "{s}: open {d} files", .{ v.name, b.app.listing.items.len }), &times);
+        say(try std.fmt.bufPrint(&buf, "{s}: open {d} files", .{ v.name, b.app.here.listing.items.len }), &times);
         // A photo, so that the preview beside the columns has one to show.
         _ = b.clickRow(0x110, 0);
         try redraws(gpa, &b, v.name, .files);
@@ -160,11 +160,11 @@ pub fn main(init: std.process.Init) !void {
         _ = std.os.linux.rmdir(path);
     };
     for ([_]View{ .list, .grid }) |view| {
-        b.app.view = view;
+        b.app.here.view = view;
         b.app.go(downloads, .new);
         for (100..600) |n| b.app.item(n).picked = true;
-        b.app.target = b.app.layout().item(100).y - 200;
-        b.app.scroll.jump(b.app.target);
+        b.app.here.target = b.app.layout().item(100).y - 200;
+        b.app.here.scroll.jump(b.app.here.target);
         b.app.now += std.time.ns_per_s;
         const p = b.row(100);
         _ = b.button(0x110, true, p[0], p[1]);
@@ -172,8 +172,8 @@ pub fn main(init: std.process.Init) !void {
         const at = sys.monoNs();
         b.move(p[0] + 9, p[1]);
         std.debug.print("  {d} files taken hold of in {d:.2} ms\n", .{ b.app.drag.?.things.len, @as(f64, @floatFromInt(sys.monoNs() - at)) / std.time.ns_per_ms });
-        b.app.target = 0;
-        b.app.scroll.jump(0);
+        b.app.here.target = 0;
+        b.app.here.scroll.jump(0);
         try redraws(gpa, &b, if (view == .list) "list, 500 files dragged" else "grid, 500 files dragged", .drag);
         b.app.letGo();
     }

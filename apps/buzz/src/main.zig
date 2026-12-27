@@ -22,6 +22,7 @@ const icon_theme = @import("icon_theme.zig");
 const jobs = @import("jobs.zig");
 const list = @import("list.zig");
 const look = @import("look.zig");
+const Pane = @import("pane.zig").Pane;
 const places_mod = @import("places.zig");
 const Counts = @import("counts.zig").Counts;
 const Kept = @import("kept.zig").Kept;
@@ -106,12 +107,15 @@ pub const Main = struct {
     share: ?Share = null,
     /// inotify, what it watches, and when to look after it said something.
     watch: linux.fd_t,
-    watching: i32 = -1,
-    watching_above: i32 = -1,
+    watching: [2]i32 = @splat(-1),
+    watching_above: [2]i32 = @splat(-1),
     /// The folders that files dragged out of a list (Recent, Starred) are in: another window may
     /// move them, and then they leave the list, or bring them back.
     watching_from: [8]i32 = @splat(-1),
+    /// The folder in hand, and the one beside it, with a zero after each.
     watched_path: std.ArrayList(u8) = .empty,
+    /// Where the folders of the last window's tabs are kept.
+    tabs_file: ?[:0]const u8 = null,
     look_at: u64 = 0,
     /// Disks came or went: the places are to be found again.
     other_disks: bool = false,
@@ -395,10 +399,37 @@ pub const Main = struct {
         }
         m.app.view = m.kept.view;
         m.app.sort = m.kept.sort;
+        m.app.here.view = m.kept.view;
+        m.app.here.sort = m.kept.sort;
         m.app.art = m.kept.art;
         m.app.row_art = m.kept.row_art;
         m.app.previews = m.kept.preview;
         m.app.wide = m.kept.info;
+    }
+
+    /// Keeps the folders of the tabs for a later window, which can open them again. One folder alone is
+    /// nothing to bring back, and leaves what an earlier window kept.
+    pub fn keepTabs(m: *Main) void {
+        const tabs = m.app.tabs.items;
+        if (m.tabs_file == null or tabs.len == 1 and tabs[0].other() == null) return;
+        var out: std.Io.Writer.Allocating = .init(m.gpa);
+        defer out.deinit();
+        for (tabs) |t| out.writer.print("{s}\x00{s}\x00{d}\x00", .{ t.sides[0].?.listing.path, if (t.sides[1]) |p| p.listing.path else "", t.at }) catch return;
+        keep(m.tabs_file, out.written());
+    }
+    /// Opens them, once.
+    fn bringTabs(m: *Main) void {
+        const file = m.tabs_file orelse return;
+        m.app.old_tabs = false;
+        const bytes = trash_mod.readWhole(m.gpa, file) orelse return;
+        defer m.gpa.free(bytes);
+        _ = linux.unlink(file);
+        var it = std.mem.splitScalar(u8, bytes, 0);
+        while (it.next()) |first| {
+            const second = it.next() orelse return;
+            const at = it.next() orelse return;
+            if (first.len > 0) m.app.openGone(.{ .paths = .{ first, if (second.len > 0) second else null }, .at = @intFromBool(std.mem.eql(u8, at, "1")) });
+        }
     }
 
     /// Keeps `bytes` for the next window.
@@ -415,6 +446,7 @@ pub const Main = struct {
         switch (w) {
             .nothing => {},
             .close => m.closing = true,
+            .old_tabs => m.bringTabs(),
             .drag => try m.window.move(m.seat.id, m.seat.lastSerial()),
             .maximize => try m.window.setMaximized(!m.window.states.maximized),
             .minimize => try m.window.minimize(),
@@ -441,7 +473,7 @@ pub const Main = struct {
                 m.app.say("Path copied", .{}, false);
             },
             .copy_text, .cut_text => {
-                m.clip.copy(.{ .text = m.app.find.picked() }, m.seat.lastSerial()) catch return;
+                m.clip.copy(.{ .text = m.app.here.find.picked() }, m.seat.lastSerial()) catch return;
                 m.clipChanged();
                 if (w == .cut_text) m.app.cutText();
             },
@@ -451,7 +483,7 @@ pub const Main = struct {
                 const paths = try m.app.chosen(a);
                 try ask.writeAnswer(&out.writer, .{ .paths = @ptrCast(paths), .filter = m.app.choosing.?.filter });
                 sys.writeAll(1, out.written()) catch {};
-                const in = if (m.app.isVirtual()) fs.parentPath(paths[0]) else m.app.listing.path;
+                const in = if (m.app.isVirtual()) fs.parentPath(paths[0]) else m.app.here.listing.path;
                 if (in) |folder| keep(m.chosen_file, folder);
                 // Whoever asked need not wait for a copy that is still going on.
                 sys.close(1);
@@ -459,7 +491,7 @@ pub const Main = struct {
             },
             .open => try m.open(a, null),
             .open_with => try m.open(a, m.app.choice),
-            .window => _ = apps_mod.start(a, m.env, &.{ m.exe, try a.dupeSentinel(u8, m.app.listing.path, 0) }, false, null),
+            .window => _ = apps_mod.start(a, m.env, &.{ m.exe, try a.dupeSentinel(u8, m.app.here.listing.path, 0) }, false, null),
             .details => m.details(a) catch m.app.say("Details didn't open", .{}, false),
             .terminal => if (!apps_mod.start(a, m.env, &.{}, true, try a.dupeSentinel(u8, m.app.base(), 0))) m.app.say("There is no terminal here I know", .{}, false),
             .menu => {
@@ -475,7 +507,7 @@ pub const Main = struct {
     /// Opens a window that tells everything of what is picked, or of the folder.
     fn details(m: *Main, a: std.mem.Allocator) !void {
         var paths = try m.app.pickedPaths(a);
-        if (paths.len == 0) paths = &.{try a.dupeSentinel(u8, m.app.listing.path, 0)};
+        if (paths.len == 0) paths = &.{try a.dupeSentinel(u8, m.app.here.listing.path, 0)};
         const names = try sys.sharedMemory("buzz-details", 0);
         defer sys.close(names);
         for (paths) |p| try sys.writeAll(names, p[0 .. p.len + 1]);
@@ -490,7 +522,7 @@ pub const Main = struct {
     fn paste(m: *Main) !void {
         m.endPaste();
         // Made first: Zig writes such a value in place, and one that fails halfway would count as there.
-        const to = try m.gpa.dupe(u8, m.app.listing.path);
+        const to = try m.gpa.dupe(u8, m.app.here.listing.path);
         m.pasting = .{ .to = to, .spot = m.app.spot() };
         try m.askFor(if (m.app.editing == .no) .files else .text);
     }
@@ -578,7 +610,7 @@ pub const Main = struct {
         if (s.len == 0) return false;
         if (kind == .text) {
             // The field may be closed by now, or the folder to search left.
-            const there = std.meta.eql(p.spot, app.spot()) and (p.spot.what != .find or std.mem.eql(u8, p.to, app.listing.path));
+            const there = std.meta.eql(p.spot, app.spot()) and (p.spot.what != .find or std.mem.eql(u8, p.to, app.here.listing.path));
             if (there) app.pasteText(s);
             return true;
         }
@@ -645,8 +677,8 @@ pub const Main = struct {
     /// The programs for what is picked, going by the first file.
     fn openers(m: *Main, a: std.mem.Allocator, out: []*const apps_mod.App) ![]*const apps_mod.App {
         if (m.app.inTrash()) return out[0..0];
-        for (m.app.order.items) |o| {
-            const i = &m.app.listing.items[o];
+        for (m.app.here.order.items) |o| {
+            const i = &m.app.here.listing.items[o];
             if (!i.picked) continue;
             if (i.folder) return out[0..0];
             return m.knownApps().openers(m.types, m.kindOf(try m.app.pathOf(a, i), i), out);
@@ -670,8 +702,8 @@ pub const Main = struct {
         var files: std.ArrayList([:0]const u8) = .empty;
         var kind: ?[]const u8 = null;
         var n: usize = 0;
-        for (app.order.items) |o| {
-            const i = &app.listing.items[o];
+        for (app.here.order.items) |o| {
+            const i = &app.here.listing.items[o];
             if (!i.picked) continue;
             const path = paths[n];
             n += 1;
@@ -706,33 +738,49 @@ pub const Main = struct {
 
     // ── The window ──
 
-    /// Watches the folder shown, and the one above it where that is shown too.
+    /// Watches the folders shown, and the ones above them where those are shown too.
     fn follow(m: *Main) void {
-        if (std.mem.eql(u8, m.watched_path.items, m.app.listing.path)) return;
+        const other = m.app.other();
+        const path = m.app.here.listing.path;
+        const beside = if (other) |o| o.listing.path else "";
+        const had = m.watched_path.items;
+        if (had.len == path.len + beside.len + 2 and std.mem.startsWith(u8, had, path) and had[path.len] == 0 and std.mem.eql(u8, had[path.len + 1 ..][0..beside.len], beside)) return;
         m.watched_path.clearRetainingCapacity();
-        m.watched_path.appendSlice(m.gpa, m.app.listing.path) catch return;
-        for ([_]i32{ m.watching, m.watching_above }) |w| if (w >= 0) {
+        for ([_][]const u8{ path, beside }) |x| {
+            m.watched_path.appendSlice(m.gpa, x) catch return m.watched_path.clearRetainingCapacity();
+            m.watched_path.append(m.gpa, 0) catch return m.watched_path.clearRetainingCapacity();
+        }
+        for (m.watching ++ m.watching_above) |w| if (w >= 0) {
             _ = linux.inotify_rm_watch(m.watch, w);
         };
         m.leaveFrom();
-        m.watching = -1;
-        m.watching_above = -1;
-        const path = m.app.listing.path;
-        var buf: [linux.PATH_MAX]u8 = undefined;
-        if (std.mem.eql(u8, path, list.trash_path)) {
-            m.watching = m.watchFolder(std.fmt.bufPrint(&buf, "{s}/files", .{m.app.trash.home}) catch return, watched);
-        } else if (m.app.isVirtual()) {
-            // A list kept in a file, which is replaced as a whole.
-            const file = (if (std.mem.eql(u8, path, list.recent_path)) recent.file(m.env) else m.app.extras.stars.file()) orelse return;
-            m.watching = m.watchFolder(fs.parentPath(file.slice()) orelse return, linux.IN.MOVED_TO | linux.IN.CLOSE_WRITE | linux.IN.ONLYDIR);
-        } else {
-            m.watching = m.watchFolder(path, watched);
-            if (m.app.beside != null) m.watching_above = m.watchFolder(fs.parentPath(path).?, linux.IN.CREATE | linux.IN.DELETE | linux.IN.MOVED_FROM | linux.IN.MOVED_TO | linux.IN.ONLYDIR);
-        }
-        const name = if (m.app.place) |p| m.app.places[p].name else if (m.app.inTrash()) "Trash" else fs.baseName(path);
+        m.watching = @splat(-1);
+        m.watching_above = @splat(-1);
+        // One of them may lie in the other: what is heard of a folder is what either needs.
+        for ([_]?*Pane{ m.app.here, other }, 0..) |side, n| if (side) |p| {
+            m.watching[n], m.watching_above[n] = m.watchPane(p);
+        };
+        const name = if (m.app.here.place) |p| m.app.places[p].name else if (m.app.inTrash()) "Trash" else fs.baseName(path);
         const title = m.gpa.dupeSentinel(u8, name, 0) catch return;
         defer m.gpa.free(title);
         if (m.title == null) m.window.setTitle(title) catch {};
+    }
+
+    fn watchPane(m: *Main, p: *const Pane) [2]i32 {
+        const path = p.listing.path;
+        const add = linux.IN.MASK_ADD;
+        var buf: [linux.PATH_MAX]u8 = undefined;
+        if (std.mem.eql(u8, path, list.trash_path)) return .{ m.watchFolder(std.fmt.bufPrint(&buf, "{s}/files", .{m.app.trash.home}) catch return .{ -1, -1 }, watched | add), -1 };
+        if (list.isVirtual(path)) {
+            // A list kept in a file, which is replaced as a whole.
+            const file = (if (std.mem.eql(u8, path, list.recent_path)) recent.file(m.env) else m.app.extras.stars.file()) orelse return .{ -1, -1 };
+            return .{ m.watchFolder(fs.parentPath(file.slice()) orelse return .{ -1, -1 }, linux.IN.MOVED_TO | linux.IN.CLOSE_WRITE | linux.IN.ONLYDIR | add), -1 };
+        }
+        const above = if (p.beside == null) null else fs.parentPath(path);
+        return .{
+            m.watchFolder(path, watched | add),
+            if (above) |x| m.watchFolder(x, linux.IN.CREATE | linux.IN.DELETE | linux.IN.MOVED_FROM | linux.IN.MOVED_TO | linux.IN.ONLYDIR | add) else -1,
+        };
     }
 
     fn watchFrom(m: *Main, things: []const drag_mod.Thing) void {
@@ -745,7 +793,7 @@ pub const Main = struct {
             last = in;
             const w = m.watchFolder(in, linux.IN.MOVED_FROM | linux.IN.DELETE | linux.IN.MOVED_TO | linux.IN.ONLYDIR | linux.IN.MASK_ADD);
             // The list's own file may be in that folder: it is watched already, and stays so.
-            if (w < 0 or w == m.watching) continue;
+            if (w < 0 or std.mem.findScalar(i32, &m.watching, w) != null) continue;
             m.watching_from[n] = w;
             n += 1;
             if (n == m.watching_from.len) return;
@@ -776,7 +824,7 @@ pub const Main = struct {
             while (at < n) {
                 const e: *align(1) const linux.inotify_event = @ptrCast(&buf[at]);
                 at += @sizeOf(linux.inotify_event) + e.len;
-                if (e.wd != m.watching_above or e.wd == m.watching or e.mask & linux.IN.ISDIR != 0) any = true;
+                if (std.mem.findScalar(i32, &m.watching_above, e.wd) == null or std.mem.findScalar(i32, &m.watching, e.wd) != null or e.mask & linux.IN.ISDIR != 0) any = true;
             }
         }
     }
@@ -790,7 +838,7 @@ pub const Main = struct {
         m.app.places = all;
         m.places.deinit();
         m.places = arena;
-        if (m.app.listing.path.len > 0) m.app.reload();
+        if (m.app.here.listing.path.len > 0) m.app.reloadAll();
     }
 
     pub fn update(m: *Main, loop: *surface.Loop) !void {
@@ -844,7 +892,7 @@ pub const Main = struct {
         if (m.look_at != 0) {
             if (at >= m.look_at) {
                 m.look_at = 0;
-                m.app.reload();
+                m.app.reloadAll();
             } else loop.wakeAt(m.look_at);
         }
         m.app.catchUp();
@@ -864,8 +912,7 @@ pub const Main = struct {
         const size = m.window.size();
         const now_size = [2]f32{ @as(f32, @floatFromInt(size[0])) / m.zoom, @as(f32, @floatFromInt(size[1])) / m.zoom };
         if (!std.meta.eql(now_size, m.app.size)) {
-            m.app.size = now_size;
-            m.app.closeMenu();
+            m.app.sized(now_size);
         }
         const s = &m.window.surface;
         if (m.app.wake(at)) |t| {
@@ -1138,7 +1185,6 @@ pub fn main(init: std.process.Init.Minimal) !void {
             .worker = &worker,
             .home = home,
             .extras = .{ .gpa = gpa, .env = env, .thumbs = &thumbs, .counts = &counts, .stars = &starred, .pins = &pins },
-            .listing = .{ .arena = .init(gpa), .path = "" },
         },
         .display = &display,
         .seat = &seat,
@@ -1158,6 +1204,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     defer m.app.deinit();
     defer m.endPaste();
     defer m.endGuest();
+    try m.app.addTab();
     m.app.now = sys.monoNs();
     m.look.settle(zui.dbus.look.limit_ns);
     m.app.look = m.look.now;
@@ -1168,9 +1215,13 @@ pub fn main(init: std.process.Init.Minimal) !void {
         if (trash_mod.readWhole(a, path)) |bytes| m.zoom = zoom_mod.parse(bytes) orelse 1;
         m.recall(try std.fs.path.joinZ(a, &.{ dir.slice(), "view" }));
     }
+    if (asked == null) if (sys.appFolder(env, "XDG_STATE_HOME", ".local/state", "buzz") catch null) |dir| {
+        m.tabs_file = try std.fs.path.joinZ(a, &.{ dir.slice(), "tabs" });
+        m.app.old_tabs = fs.exists(cwd, m.tabs_file.?);
+    };
     m.app.go(start, .new);
-    if (m.app.listing.path.len == 0) m.app.go(home, .new);
-    if (m.app.listing.path.len == 0) m.app.go("/", .new);
+    if (m.app.here.listing.path.len == 0) m.app.go(home, .new);
+    if (m.app.here.listing.path.len == 0) m.app.go("/", .new);
     if (pick) |p| m.app.pickName(p);
     if (asked) |q| {
         var c: app_mod.Choose = .{ .kind = q.kind, .accept = q.accept, .filters = q.filters, .filter = q.filter, .typing = q.kind == .save };
@@ -1179,7 +1230,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         m.chosen_file = chosen_file;
         m.title = try a.dupeSentinel(u8, if (q.title.len > 0) q.title else q.accept, 0);
         // The filter counts from the start.
-        m.app.go(m.app.listing.path, .same);
+        m.app.go(m.app.here.listing.path, .same);
     }
 
     try m.window.init(&display, .{
@@ -1203,6 +1254,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     // The kernel says so there when a disk is mounted or taken away.
     if (sys.open("/proc/self/mountinfo", .{ .CLOEXEC = true }, 0)) |fd| m.mounts = try loop.add(fd, linux.POLL.PRI) else |_| {}
     try loop.run(&m);
+    m.keepTabs();
 }
 
 test {
@@ -1211,6 +1263,7 @@ test {
     _ = @import("app_tests.zig");
     _ = @import("view_tests.zig");
     _ = @import("drag_tests.zig");
+    _ = @import("tabs_tests.zig");
     _ = @import("preview_tests.zig");
     _ = @import("window_tests.zig");
     _ = @import("data_tests.zig");

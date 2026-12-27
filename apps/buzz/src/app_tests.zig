@@ -54,7 +54,7 @@ pub const Room = struct {
     pub fn shows(r: *Room, want: []const u8) !void {
         var out: std.ArrayList(u8) = .empty;
         const a = r.arena.allocator();
-        for (r.b.app.order.items, 0..) |_, i| {
+        for (r.b.app.here.order.items, 0..) |_, i| {
             const it = r.b.app.item(i);
             if (i > 0) try out.append(a, '|');
             try out.appendSlice(a, if (it.picked) try a.print("[{s}]", .{it.shown}) else it.shown);
@@ -118,7 +118,7 @@ test "throwing away, bringing back" {
     // In the trash: put one back, delete the other for good.
     b.app.go(list.trash_path, .new);
     var mine: usize = 0;
-    for (b.app.listing.items) |i| mine += @intFromBool(std.mem.startsWith(u8, i.from, r.home));
+    for (b.app.here.listing.items) |i| mine += @intFromBool(std.mem.startsWith(u8, i.from, r.home));
     try testing.expectEqual(2, mine);
 }
 
@@ -170,7 +170,7 @@ test "while a name is being looked for, keys leave the file it found and the fol
     b.settle();
     try r.shows(found);
     try testing.expectEqualStrings("Click a file or press Down to choose it first", b.app.note[0..b.app.note_len]);
-    try testing.expect(r.has("photo 2.jpg") and std.mem.eql(u8, b.app.listing.path, r.home));
+    try testing.expect(r.has("photo 2.jpg") and std.mem.eql(u8, b.app.here.listing.path, r.home));
     // Gone to with a key it is theirs, until more is typed.
     b.key(.down, false);
     try r.shows("photo 2.jpg|[photo 10.jpg]");
@@ -201,55 +201,55 @@ test "the search is a line of text: caret, selection, undo; the files under it s
     b.settle();
     try testing.expect(!r.has("notes.txt"));
     // In a grid the arrows, Home and End would move among the files, too.
-    for ([_]@TypeOf(b.app.view){ .list, .grid }) |view| {
-        b.app.view = view;
+    for ([_]@TypeOf(b.app.here.view){ .list, .grid }) |view| {
+        b.app.here.view = view;
         b.write("photo 2");
         try r.shows("[photo 2.jpg]");
         for ([_]zui.input.Key{ .left, .left }) |k| b.key(k, false);
-        try testing.expectEqual(5, b.app.find.caret);
+        try testing.expectEqual(5, b.app.here.find.caret);
         b.key(.delete, false); // the blank
-        try testing.expectEqualStrings("photo2", b.app.find.text());
+        try testing.expectEqualStrings("photo2", b.app.here.find.text());
         b.write(" ");
         try r.shows("[photo 2.jpg]");
         b.key(.home, false);
-        try testing.expectEqual(0, b.app.find.caret);
+        try testing.expectEqual(0, b.app.here.find.caret);
         for (0..6) |_| b.key(.delete, false);
-        try testing.expectEqualStrings("2", b.app.find.text());
+        try testing.expectEqualStrings("2", b.app.here.find.text());
         try r.shows("[photo 2.jpg]");
         // Emptied by Delete, and Delete again: the box stays, nothing is thrown away.
         for (0..3) |_| b.key(.delete, false);
-        try testing.expectEqualStrings("", b.app.find.text());
+        try testing.expectEqualStrings("", b.app.here.find.text());
         try testing.expect(b.app.seeking());
         // Back to the first letter and on: never the files' own undo.
         for (0..20) |_| b.key(.z, true);
-        try testing.expectEqualStrings("", b.app.find.text());
+        try testing.expectEqualStrings("", b.app.here.find.text());
         for (0..20) |_| _ = modded(b, .z, .{ .ctrl = true, .shift = true });
-        try testing.expectEqualStrings("", b.app.find.text());
+        try testing.expectEqualStrings("", b.app.here.find.text());
         for (0..2) |_| b.key(.z, true);
         b.settle();
-        try testing.expect(b.app.find.text().len > 0 and !r.has("notes.txt"));
+        try testing.expect(b.app.here.find.text().len > 0 and !r.has("notes.txt"));
         b.key(.end, false);
         b.write(" x");
         b.key(.backspace, true);
         b.key(.a, true);
-        try testing.expectEqualStrings(b.app.find.text(), b.app.find.picked());
+        try testing.expectEqualStrings(b.app.here.find.text(), b.app.here.find.picked());
         // Copying is for the words that are selected, not for the file that was found.
         try testing.expectEqual(.copy_text, modded(b, .c, .{ .ctrl = true }));
         try testing.expectEqual(.cut_text, modded(b, .x, .{ .ctrl = true }));
         b.app.cutText();
-        try testing.expectEqualStrings("", b.app.find.text());
+        try testing.expectEqualStrings("", b.app.here.find.text());
         b.write("deep");
         b.key(.a, true);
         b.write("mus");
         try r.shows("[music]");
         _ = modded(b, .left, .{ .shift = true });
-        try testing.expectEqualStrings("s", b.app.find.picked());
+        try testing.expectEqualStrings("s", b.app.here.find.picked());
         b.key(.escape, false); // what Buzz said about Delete
         b.key(.escape, false);
         try testing.expect(!b.app.seeking());
     }
     b.settle();
-    try testing.expect(r.has("photo 2.jpg") and r.has("photo 10.jpg") and r.has("music") and std.mem.eql(u8, b.app.listing.path, r.home));
+    try testing.expect(r.has("photo 2.jpg") and r.has("photo 10.jpg") and r.has("music") and std.mem.eql(u8, b.app.here.listing.path, r.home));
 }
 
 test "Delete throws nothing away while the search has the keys, however it got them" {
@@ -272,7 +272,7 @@ test "Delete throws nothing away while the search has the keys, however it got t
                 b.key(.down, false);
                 const f = draw_mod.fieldAt(&b.app, .{ b.app.layout().path.x + 40, b.app.layout().path.y + 10 }).?;
                 if (w == .again) b.key(.f, true) else b.press(0x110, f.x + 1, f.box.y + 5);
-                try testing.expectEqual(@as(usize, if (w == .again) 5 else 0), b.app.find.caret);
+                try testing.expectEqual(@as(usize, if (w == .again) 5 else 0), b.app.here.find.caret);
             },
         }
         try testing.expectEqual(1, b.app.picked());
@@ -287,7 +287,7 @@ test "Delete throws nothing away while the search has the keys, however it got t
     }
     // A copy that is done picks what came, but the keys stay where they were.
     b.write("photo");
-    b.app.bring(b.app.listing.path, &.{try r.at("photo 2.jpg")}, false);
+    b.app.bring(b.app.here.listing.path, &.{try r.at("photo 2.jpg")}, false);
     b.settle();
     try testing.expect(r.has("photo 2 (2).jpg"));
     try r.shows("photo 2.jpg|[photo 2 (2).jpg]|photo 10.jpg");
@@ -312,24 +312,24 @@ test "copy, cut, rename, new folder" {
     // Into a folder that has one by that name: a question, and Replace.
     const from = [_][:0]const u8{ try r.at("notes.txt"), try r.at("photo 2.jpg") };
     b.app.go(try r.at("docs"), .new);
-    b.app.bring(b.app.listing.path, &from, false);
+    b.app.bring(b.app.here.listing.path, &from, false);
     try testing.expectEqualStrings("notes.txt is already here", b.app.ask.?.words[0..b.app.ask.?.len]);
     b.key(.escape, false);
     b.settle();
     try r.shows("deep|notes.txt");
-    b.app.bring(b.app.listing.path, &from, false);
+    b.app.bring(b.app.here.listing.path, &from, false);
     b.key(.enter, false);
     b.settle();
     try r.shows("deep|notes.txt|[notes (2).txt]|[photo 2.jpg]");
     b.key(.z, true);
     b.settle();
     try r.shows("deep|notes.txt");
-    b.app.bring(b.app.listing.path, &from, true);
+    b.app.bring(b.app.here.listing.path, &from, true);
     _ = b.app.key(&.{ .key = .enter, .state = .pressed }, b.app.now);
     b.settle();
     try testing.expect(!r.has("notes.txt") and r.has("docs/notes (2).txt"));
     // A copy beside the original.
-    b.app.bring(b.app.listing.path, &.{try r.at("docs/photo 2.jpg")}, false);
+    b.app.bring(b.app.here.listing.path, &.{try r.at("docs/photo 2.jpg")}, false);
     b.settle();
     try testing.expect(r.has("docs/photo 2 (2).jpg"));
     // Rename: the ending stays unless it is meant.
@@ -358,7 +358,7 @@ test "copy, cut, rename, new folder" {
     b.app.go(try r.at("docs/trip"), .new);
     _ = linux.unlinkat(cwd, try r.at("docs/trip"), linux.AT.REMOVEDIR);
     b.app.reload();
-    try testing.expectEqualStrings(try r.at("docs"), b.app.listing.path);
+    try testing.expectEqualStrings(try r.at("docs"), b.app.here.listing.path);
 }
 
 // Four tests, so that they can run side by side with -Dtest-filter.
@@ -394,7 +394,7 @@ fn random(seed: usize) !void {
     for (0..700) |_| {
         b.app.now += rng.uintLessThan(u64, 300) * ms;
         // Stay in the room: this is a real disk.
-        const inside = std.mem.startsWith(u8, b.app.listing.path, r.home) or b.app.isVirtual() and !b.app.inTrash();
+        const inside = std.mem.startsWith(u8, b.app.here.listing.path, r.home) or b.app.isVirtual() and !b.app.inTrash();
         if (!inside) b.app.go(r.home, .new);
         const x = rng.float(f32) * b.app.size[0];
         const y = rng.float(f32) * b.app.size[1];
@@ -437,15 +437,15 @@ fn random(seed: usize) !void {
         };
         switch (want) {
             .menu => b.app.fileMenu(&.{"Something"}, .{ x, y }),
-            .open => if (b.app.picked() == 1 and !b.app.inTrash()) for (b.app.order.items) |o| {
-                const i = b.app.listing.items[o];
+            .open => if (b.app.picked() == 1 and !b.app.inTrash()) for (b.app.here.order.items) |o| {
+                const i = b.app.here.listing.items[o];
                 if (i.picked and i.folder) {
                     try r.open();
                     break;
                 }
             },
             .cut => b.app.markCut(),
-            .paste => b.app.bring(b.app.listing.path, &.{ try r.at("docs"), try r.at("notes.txt") }, rng.boolean()),
+            .paste => b.app.bring(b.app.here.listing.path, &.{ try r.at("docs"), try r.at("notes.txt") }, rng.boolean()),
             else => {},
         }
         if (rng.uintLessThan(u8, 4) == 0) b.settle();
@@ -462,7 +462,7 @@ pub fn asks(r: *Room, kind: @FieldType(app_mod.Choose, "kind"), name: []const u8
     var c: app_mod.Choose = .{ .kind = kind, .accept = "Go", .filters = filters, .typing = kind == .save };
     c.name.set(gpa, name, fs.stemEnd(name));
     r.b.app.choosing = c;
-    r.b.app.go(r.b.app.listing.path, .same);
+    r.b.app.go(r.b.app.here.listing.path, .same);
 }
 
 pub fn press(r: *Room, k: zui.input.Key) app_mod.Want {

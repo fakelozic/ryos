@@ -18,7 +18,7 @@ const draw = zui.draw;
 const sys = zui.os.sys;
 const linux = std.os.linux;
 
-const State = enum { home, downloads, grid, menu, columns, folder, notes, picked, rename, rename_grid, hover, question, note, progress, search, nothing, path, bare, sorting, more, places, deep, trash, recent, disk, empty, failed, peek, peek_text, box, many, preview, preview_grid, small_icons, large_icons, small_rows, large_rows, large_columns, narrow_preview, wide_preview, wide_columns, drag_list, drag_grid, drag_place, drag_copy, drag_path, drag_beside, drag_none, drag_in, drag_in_grid, tip_copy, tip_folder, tip_back, tip_size, symbols, open_with, open, open_many, open_folder, open_folders, save };
+const State = enum { home, downloads, grid, menu, columns, folder, notes, picked, rename, rename_grid, hover, question, note, progress, search, nothing, path, bare, sorting, more, places, deep, trash, recent, disk, empty, failed, peek, peek_text, box, many, preview, preview_grid, small_icons, large_icons, small_rows, large_rows, large_columns, narrow_preview, wide_preview, wide_columns, drag_list, drag_grid, drag_place, drag_copy, drag_path, drag_beside, drag_none, drag_in, drag_in_grid, tabs, split, split_grid, split_drag, split_many, tip_copy, tip_folder, tip_back, tip_size, symbols, open_with, open, open_many, open_folder, open_folders, save };
 
 /// The Details window: what it shows, at which tab, and what is open in it.
 const About = enum { photo, photo_metadata, folder, link, broken, broken_permissions, video, script, script_permissions, script_menu, folder_permissions, folder_changed, system, system_permissions, system_linux, many, many_permissions, link_permissions, script_linux, script_sum, hover };
@@ -318,8 +318,36 @@ fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !
     switch (state) {
         .home, .downloads, .folder, .deep, .empty, .trash => {},
         .grid => {
-            app.view = .grid;
+            app.here.view = .grid;
             app.pickName("Downloads");
+        },
+        .tabs, .split, .split_grid, .split_drag, .split_many => {
+            if (state == .tabs or state == .split_many) {
+                app.openTab(try a.print("{s}/Pictures", .{home}), true);
+                app.openTab(wallpapers, true);
+            }
+            if (state == .tabs) {
+                const r = draw_mod.find(app, .{ .tab = 0 }).?;
+                b.move(r.x + 30, r.y + 18);
+                return;
+            }
+            _ = app.act(.split);
+            app.go(if (state == .split_many) downloads else wallpapers, .new);
+            app.turn();
+            if (state == .split_grid) for (app.tabs.items[app.tab].sides) |p| {
+                p.?.view = .grid;
+            };
+            app.pickName(if (state == .split_many) "Glass.jpg" else "Soft light.png");
+            if (state == .split_drag) {
+                const l = app.layoutOf(app.other().?);
+                const from = b.row(app.rowNamed("Soft light.png").?);
+                _ = b.button(0x110, true, from[0] - 100, from[1]);
+                app.now += 150 * std.time.ns_per_ms;
+                b.move(from[0] - 80, from[1]);
+                const to = l.item(0);
+                b.move(to.x + to.w / 2, to.y + to.h / 2);
+                app.now += 300 * std.time.ns_per_ms;
+            }
         },
         .menu => {
             app.pickName("Ryos assets");
@@ -327,12 +355,12 @@ fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !
         },
         .columns => app.pickName("Flight.png"),
         .preview, .preview_grid => {
-            if (state == .preview_grid) app.view = .grid;
+            if (state == .preview_grid) app.here.view = .grid;
             _ = b.clickRow(0x110, app.rowNamed("Afterglow.jpg").?);
             app.pointer = null;
         },
         .small_icons, .large_icons => {
-            app.view = .grid;
+            app.here.view = .grid;
             const s = draw_mod.find(app, .art).?;
             b.press(0x110, s.x + s.w * @as(f32, if (state == .small_icons) 0 else 0.8), s.y + s.h / 2);
         },
@@ -343,7 +371,7 @@ fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !
         .narrow_preview, .wide_preview, .wide_columns => {
             app.wide = if (state == .narrow_preview) 160 else 460;
             app.pickName(if (state == .wide_columns) "Glass.jpg" else "Afterglow.jpg");
-            app.looking = true;
+            app.here.looking = true;
         },
         .tip_copy, .tip_folder, .tip_back, .tip_size => {
             app.pickName("Orbit.svg");
@@ -359,7 +387,7 @@ fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !
         .symbols => {},
         // From another window.
         .drag_in, .drag_in_grid => {
-            if (state == .drag_in_grid) app.view = .grid;
+            if (state == .drag_in_grid) app.here.view = .grid;
             app.pickName("Soft light.png");
             std.debug.assert(app.welcome(&.{try a.printSentinel("{s}/Glass.jpg", .{wallpapers}, 0)}, app.now));
             app.drag.?.sure = true;
@@ -368,16 +396,16 @@ fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !
         },
         .drag_list, .drag_grid, .drag_place, .drag_copy, .drag_path, .drag_beside, .drag_none => {
             if (state == .drag_grid) {
-                app.view = .grid;
+                app.here.view = .grid;
                 app.go(downloads, .new);
             }
             if (state == .drag_copy) for ([_][]const u8{ "Boarding pass.pdf", "Field notes.md", "Soft light.png" }) |n| {
                 app.item(app.rowNamed(n).?).picked = true;
             };
             const from = app.rowNamed(if (state == .drag_beside) "Glass.jpg" else if (state == .drag_none) "Orbit.svg" else if (app.size[0] < 400) "Afterglow.jpg" else "Soft light.png").?;
-            app.cursor = from;
+            app.here.cursor = from;
             const p = b.row(from);
-            const f: [2]f32 = .{ p[0] - @as(f32, if (app.view == .grid or app.size[0] < 400) 0 else 120), p[1] };
+            const f: [2]f32 = .{ p[0] - @as(f32, if (app.here.view == .grid or app.size[0] < 400) 0 else 120), p[1] };
             _ = b.button(0x110, true, f[0], f[1]);
             const r = switch (state) {
                 .drag_place => draw_mod.find(app, .{ .go = try a.print("{s}/Pictures", .{home}) }) orelse draw_mod.find(app, .{ .go = home }).?,
@@ -399,17 +427,17 @@ fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !
         },
         .notes => {
             app.go(downloads, .new);
-            app.place = null; // as if it were no place, to have its preview
+            app.here.place = null; // as if it were no place, to have its preview
             const above = try list.folders(a, home, false);
-            app.beside = .{ .arena = .init(b.gpa), .names = above };
+            app.here.beside = .{ .arena = .init(b.gpa), .names = above };
             app.pickName("Field notes.md");
         },
         .picked => {
             for ([_]usize{ 3, 4, 5, 7 }) |r| app.item(r).picked = true;
-            app.cursor = 7;
+            app.here.cursor = 7;
         },
         .rename, .rename_grid => {
-            if (state == .rename_grid) app.view = .grid;
+            if (state == .rename_grid) app.here.view = .grid;
             app.pickName(if (state == .rename) "Boarding pass.pdf" else "Documents");
             b.key(.f2, false);
         },
@@ -471,7 +499,7 @@ fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !
             }, .accept = if (state == .save) "Save" else "Open", .typing = state == .save, .filters = &.{ .{ .name = "All pictures", .kinds = &.{"image/*"} }, .{ .name = "Everything", .globs = &.{"*"} } } };
             c.name.set(b.gpa, "Beach at dusk.jpg", 13);
             app.choosing = c;
-            app.go(app.listing.path, .same);
+            app.go(app.here.listing.path, .same);
             if (state == .open_many) for ([_]usize{ 3, 4 }) |r| {
                 app.item(r).picked = true;
             };
