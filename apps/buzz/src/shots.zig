@@ -18,7 +18,7 @@ const draw = zui.draw;
 const sys = zui.os.sys;
 const linux = std.os.linux;
 
-const State = enum { home, downloads, grid, menu, columns, folder, notes, picked, rename, rename_grid, hover, question, note, progress, search, nothing, path, bare, sorting, more, places, deep, trash, recent, disk, empty, failed, peek, peek_text, box, many, preview, preview_grid, small_icons, large_icons, small_rows, large_rows, large_columns, narrow_preview, wide_preview, wide_columns, drag_list, drag_grid, drag_place, drag_pin, lift, drag_copy, drag_path, drag_beside, drag_none, drag_in, drag_in_grid, tabs, split, split_grid, split_drag, split_many, find_below, find_kinds, new_names, new_replace, new_bad, drives, drive_menu, drive_unlock, drive_ejects, archive, archive_grid, archive_menu, compress_menu, archive_unlock, tip_copy, tip_folder, tip_back, tip_size, symbols, open_with, open, open_many, open_folder, open_folders, save };
+const State = enum { home, downloads, grid, menu, columns, folder, notes, picked, rename, rename_grid, hover, question, note, progress, search, nothing, path, bare, sorting, more, places, deep, trash, trash_ask, trash_ask_one, recent, disk, empty, failed, peek, peek_text, box, many, preview, preview_grid, small_icons, large_icons, small_rows, large_rows, large_columns, narrow_preview, wide_preview, wide_columns, drag_list, drag_grid, drag_place, drag_pin, lift, drag_copy, drag_path, drag_beside, drag_none, drag_in, drag_in_grid, tabs, split, split_grid, split_drag, split_many, find_below, find_kinds, new_names, new_replace, new_bad, drives, drive_menu, drive_unlock, drive_ejects, archive, archive_grid, archive_menu, compress_menu, archive_unlock, tip_copy, tip_folder, tip_back, tip_size, symbols, open_with, open, open_many, open_folder, open_folders, save };
 
 /// The Details window: what it shows, at which tab, and what is open in it.
 const About = enum { photo, photo_metadata, folder, link, broken, broken_permissions, video, script, script_permissions, script_menu, folder_permissions, folder_changed, system, system_permissions, system_linux, many, many_permissions, link_permissions, script_linux, script_sum, hover };
@@ -310,7 +310,7 @@ fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !
         .columns, .folder, .large_columns, .wide_columns, .drag_beside => wallpapers,
         .notes => try a.print("{s}/Fonts", .{downloads}),
         .deep => try a.print("{s}/Dark/A rather long name for a folder/and another/one", .{wallpapers}),
-        .trash => list.trash_path,
+        .trash, .trash_ask, .trash_ask_one => list.trash_path,
         .recent => list.recent_path,
         .disk => "/",
         .empty => try a.print("{s}/Fonts", .{downloads}),
@@ -319,6 +319,20 @@ fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !
     app.now += std.time.ns_per_s;
     switch (state) {
         .home, .downloads, .folder, .deep, .empty, .trash => {},
+        .trash_ask, .trash_ask_one => {
+            // Three things that were thrown away.
+            for ([_][]const u8{ "/.local", "/.local/share" }) |n| _ = linux.mkdir(try a.printSentinel("{s}{s}", .{ home, n }, 0), 0o755);
+            for ([_][]const u8{ "", "/files", "/info", "/files/Old wallpapers" }) |n| _ = linux.mkdir(try a.printSentinel("{s}{s}", .{ b.trash_home, n }, 0), 0o755);
+            for ([_][]const u8{ "/files/Boarding pass.pdf", "/files/holiday.jpg" }) |n| _ = linux.close(@intCast(linux.open(try a.printSentinel("{s}{s}", .{ b.trash_home, n }, 0), .{ .ACCMODE = .WRONLY, .CREAT = true }, 0o644)));
+            app.go(downloads, .new);
+            app.go(list.trash_path, .new);
+            if (state == .trash_ask) {
+                _ = app.act(.empty);
+            } else {
+                app.pickName("Boarding pass.pdf");
+                _ = app.act(.erase);
+            }
+        },
         .grid => {
             app.here.view = .grid;
             app.pickName("Downloads");

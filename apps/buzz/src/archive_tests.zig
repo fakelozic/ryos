@@ -349,7 +349,7 @@ test "an archive is gone into like a folder, and out of again" {
     try t.expect(app.inArchive() and app.isVirtual());
     try t.expectEqual(2, app.here.listing.items[0].inside);
     try t.expectEqual(.places, app.layout().panes);
-    try t.expect(app.layout().extract != null and app.layout().new_folder == null);
+    try t.expect(app.layout().word != null and app.layout().new_folder == null);
     try g.r.b.apart();
     try drag.paint(&g.r.b);
     // Further in, it isn't read again.

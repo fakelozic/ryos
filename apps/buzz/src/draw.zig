@@ -169,7 +169,7 @@ pub fn buttons(app: *const App, l: *const Layout, out: *Buttons) void {
 pub fn hit(app: *const App, p: [2]f32) ?Button {
     const l = app.layout();
     var b: Buttons = .{};
-    if (app.unlock != null) unlockButtons(app, &b) else if (app.many != null) manyButtons(app, &b) else if (app.peek) b.add(closeButton(app)) else if (inCard(app, p)) jobButtons(app, &b) else buttons(app, &l, &b);
+    if (app.unlock != null) unlockButtons(app, &b) else if (app.asksOnCard()) askButtons(app, &b) else if (app.many != null) manyButtons(app, &b) else if (app.peek) b.add(closeButton(app)) else if (inCard(app, p)) jobButtons(app, &b) else buttons(app, &l, &b);
     for (b.all()) |x| if (x.r.contains(p[0], p[1]) and (if (x.in) |in| in.contains(p[0], p[1]) else true)) return x;
     return null;
 }
@@ -192,7 +192,7 @@ pub fn tipOf(app: *const App, b: *const Button) ?app_mod.Said {
 pub fn find(app: *const App, act: Act) ?Rect {
     const l = app.layout();
     var b: Buttons = .{};
-    if (app.unlock != null) unlockButtons(app, &b) else if (app.many != null) manyButtons(app, &b) else if (app.peek) b.add(closeButton(app)) else {
+    if (app.unlock != null) unlockButtons(app, &b) else if (app.asksOnCard()) askButtons(app, &b) else if (app.many != null) manyButtons(app, &b) else if (app.peek) b.add(closeButton(app)) else {
         jobButtons(app, &b);
         buttons(app, &l, &b);
     }
@@ -421,7 +421,7 @@ fn barButtons(app: *const App, l: *const Layout, out: *Buttons) void {
         out.add(.{ .r = l.search, .act = .search, .how = .tool, .symbol = .search });
     }
     if (l.new_folder) |r| out.add(.{ .r = r, .act = .folder, .how = .tool, .symbol = .new_folder });
-    if (l.extract) |r| out.add(.{ .r = r, .act = .extract, .how = .word, .words = "Extract", .on = true });
+    if (l.word) |r| out.add(if (app.inTrash()) .{ .r = r, .act = .empty, .how = .word, .words = "Empty trash", .on = true } else .{ .r = r, .act = .extract, .how = .word, .words = "Extract", .on = true });
     if (l.second) |r| out.add(.{ .r = r, .act = .split, .how = .tool, .symbol = .split, .on = app.other() != null });
     out.add(.{ .r = l.more, .act = .more, .how = .tool, .symbol = .more });
     for (std.enums.values(window_buttons.Button)) |which| if (l.window.reach(which)) |r| out.add(.{ .r = r, .act = .{ .win = which }, .how = .window });
@@ -1494,9 +1494,9 @@ fn manyRow(p: Pen, row: *const renames.Row, r: Rect) void {
     if (bad) p.fill(.{ .x = start, .y = mid, .w = at - start, .h = 1 }, ink);
 }
 
-/// How wide the button is that takes things out of an archive.
-pub fn extractWide(app: *const App) f32 {
-    return @ceil(width(app, .{ .face = strong, .size = 12 }, "Extract")) + 2 * word_pad;
+/// How wide the button in the bar is that says `word`: it takes things out of an archive, or empties the trash.
+pub fn wordWide(app: *const App, word: []const u8) f32 {
+    return @ceil(width(app, .{ .face = strong, .size = 12 }, word)) + 2 * word_pad;
 }
 
 // ── The password of a drive or an archive ──
@@ -1546,6 +1546,42 @@ fn unlockCard(p: Pen) void {
     if (u.state == .wrong) _ = p.write(small, x, box.bottom() + 15, c.ink, "That password is wrong", wide);
     var b: Buttons = .{};
     unlockButtons(app, &b);
+    paintButtons(p, b.all());
+}
+
+// ── What is asked before something is deleted for good ──
+
+fn askAt(app: *const App) Rect {
+    const h = 112;
+    // A long name makes it wider.
+    const title = if (app.ask) |*a| @ceil(width(app, .{ .face = strong, .size = 14 }, a.words[0..a.len])) + 2 * many_pad + 2 else 0;
+    const w = @min(@max(unlock_w, title), app.size[0] - 16);
+    return .{ .x = @round((app.size[0] - w) / 2), .y = @round((app.size[1] - h) / 2), .w = w, .h = h };
+}
+fn askButtons(app: *const App, out: *Buttons) void {
+    const a = app.ask orelse return;
+    const r = askAt(app);
+    const w = @ceil(width(app, .{ .face = strong, .size = 12 }, a.answers[0])) + 2 * accept_pad;
+    const go: Rect = .{ .x = r.right() - 10 - w, .y = r.bottom() - 37, .w = w, .h = 27 };
+    out.add(.{ .r = go, .act = .{ .answer = 0 }, .how = .accept, .words = a.answers[0] });
+    const no = @ceil(width(app, .{ .face = strong, .size = 12 }, a.answers[1])) + 2 * word_pad;
+    out.add(.{ .r = .{ .x = go.x - 8 - no, .y = go.y, .w = no, .h = 27 }, .act = .{ .answer = 1 }, .how = .word, .words = a.answers[1] });
+}
+fn askCard(p: Pen) void {
+    const app = p.app;
+    const c = p.c;
+    if (!app.asksOnCard()) return;
+    const a = &app.ask.?;
+    const r = askAt(app);
+    p.fill(.{ .w = app.size[0], .h = app.size[1] }, Color.hex(0x050609).withAlpha(0.35));
+    p.canvas.shadow(r, 9, round, .{ .blur = 24, .dy = 8, .color = Color.black.withAlpha(0.2) });
+    p.canvas.box(r, .{ .radius = 9, .exponent = round, .fill = c.popup, .border = c.raised(1) });
+    const x = r.x + many_pad;
+    const wide = r.w - 2 * many_pad;
+    _ = p.write(.{ .face = strong, .size = 14 }, x, r.y + 24, c.ink, a.words[0..a.len], wide);
+    _ = p.write(small, x, r.y + 47, c.secondary, a.more[0..a.more_len], wide);
+    var b: Buttons = .{};
+    askButtons(app, &b);
     paintButtons(p, b.all());
 }
 
@@ -2153,4 +2189,5 @@ pub fn paint(app: *App, canvas: *draw.Canvas) void {
     peek(p);
     manyCard(p);
     unlockCard(p);
+    askCard(p);
 }

@@ -1588,3 +1588,50 @@ test "a window in which no folder at all could be opened is drawn empty" {
     app.reload();
     try paint(&r.b);
 }
+
+test "the trash is emptied for good, the way a person does it" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    try folder(&r, "Letters");
+    try folder(&r, "Letters/2025");
+    b.app.go(try r.at(""), .new);
+    b.settle();
+    b.key(.a, true);
+    b.key(.delete, false);
+    b.settle();
+    b.app.go(list.trash_path, .new);
+    b.settle();
+    const had = b.app.here.listing.items.len;
+    try expect(had >= 2);
+    try paint(b);
+    // The right button, on nothing.
+    const l = b.app.layout();
+    const spot: [2]f32 = .{ l.items.right() - 12, l.items.bottom() - 12 };
+    try expectEqual(.menu, b.click(right, spot[0], spot[1]));
+    b.app.fileMenu(&.{}, spot);
+    _ = try choose(b, "Empty trash");
+    try paint(b);
+    // The question lies over the window: a click beside it does nothing, and Escape is a no.
+    try expect(b.app.covered());
+    _ = b.click(left, l.items.x + 40, l.items.y + 10);
+    try expect(b.app.ask != null);
+    b.key(.escape, false);
+    try expect(b.app.ask == null and b.app.here.listing.items.len == had);
+    // The same by the button in the bar, which goes with the last thing.
+    _ = b.clickOn(.empty);
+    _ = b.clickOn(.{ .answer = 0 });
+    b.settle();
+    try expectEqual(0, b.app.here.listing.items.len);
+    try expectEqual(null, draw_mod.find(&b.app, .empty));
+    // It is gone from the disk, not only from the window.
+    var dir = try std.Io.Dir.openDirAbsolute(testing.io, b.app.trash.home, .{ .iterate = true });
+    defer dir.close(testing.io);
+    for ([_][]const u8{ "files", "info" }) |name| {
+        var sub = try dir.openDir(testing.io, name, .{ .iterate = true });
+        defer sub.close(testing.io);
+        var all = sub.iterate();
+        try expect(try all.next(testing.io) == null);
+    }
+}

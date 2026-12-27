@@ -287,7 +287,7 @@ test "on a phone: new folders, new names, and deleting only after a question" {
     try t.expectEqual(0, app.undo.items.len);
     app.pickName("one.jpg");
     g.r.b.key(.delete, false);
-    try t.expectEqualStrings("Delete one.jpg for good? Phones have no trash", app.ask.?.words[0..app.ask.?.len]);
+    try t.expectEqualStrings("Delete one.jpg for good?", app.ask.?.words[0..app.ask.?.len]);
     _ = g.r.b.clickOn(.{ .answer = 1 });
     try g.settle();
     try g.r.shows("Trip|[one.jpg]|two.jpg");

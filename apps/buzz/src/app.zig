@@ -211,8 +211,24 @@ const beside_gap = 4;
 pub const Ask = struct {
     words: [160]u8 = undefined,
     len: usize = 0,
+    /// The line under it, on a card.
+    more: [64]u8 = undefined,
+    more_len: usize = 0,
     answers: []const []const u8,
     about: enum { clash, erase, empty, over, destroy },
+
+    /// Whether it stands on a card in the middle of the window: what is deleted for good can't come back, so
+    /// the question may not be missed. The others are asked at the bottom.
+    pub fn onCard(a: *const Ask) bool {
+        return switch (a.about) {
+            .erase, .empty, .destroy => true,
+            .clash, .over => false,
+        };
+    }
+    fn put(a: *Ask, comptime title: []const u8, args: anytype, comptime more: []const u8, more_args: anytype) !void {
+        a.len = (try std.fmt.bufPrint(&a.words, title, args)).len;
+        a.more_len = (try std.fmt.bufPrint(&a.more, more, more_args)).len;
+    }
 };
 
 /// Which files an app asked for: "Images" is *.png and image/jpeg and so on.
@@ -961,6 +977,10 @@ pub const App = struct {
     pub fn layout(app: *const App) layout_mod.Layout {
         return app.layoutOf(app.here);
     }
+    /// Whether `p` shows the trash with something in it.
+    pub fn emptiable(app: *const App, p: *const Pane) bool {
+        return app.choosing == null and std.mem.eql(u8, p.listing.path, list.trash_path) and p.listing.items.len > 0;
+    }
     /// The boxes while `p` is the folder shown, or one of the two.
     pub fn layoutOf(app: *const App, p: *const Pane) layout_mod.Layout {
         const now = app.showing();
@@ -974,7 +994,7 @@ pub const App = struct {
             .info = app.wide,
             .preview = app.previews and p.looking and !two,
             .makes = p.index == null and !list.isVirtual(p.listing.path),
-            .extract = if (p.index != null) draw_mod.extractWide(app) else 0,
+            .word = if (p.index != null) draw_mod.wordWide(app, "Extract") else if (app.emptiable(p)) draw_mod.wordWide(app, "Empty trash") else 0,
             .splits = app.several(),
             .tabs = app.tabs.items.len > 1,
             .side = if (two) @intFromBool(app.tabs.items[app.tab].sides[1] == p) else null,
@@ -1594,8 +1614,8 @@ pub const App = struct {
         for (mine, paths) |*o, p| o.* = arena.allocator().dupeSentinel(u8, p, 0) catch return arena.deinit();
         var ask: Ask = .{ .answers = &.{ "Delete", "Cancel" }, .about = .destroy };
         var name: [brief_most]u8 = undefined;
-        const s = (if (paths.len == 1) std.fmt.bufPrint(&ask.words, "Delete {s} for good? Phones have no trash", .{brief(&name, fs.baseName(paths[0]))}) else std.fmt.bufPrint(&ask.words, "Delete {d} things for good? Phones have no trash", .{paths.len})) catch return arena.deinit();
-        ask.len = s.len;
+        const why = "Phones have no trash.";
+        (if (paths.len == 1) ask.put("Delete {s} for good?", .{brief(&name, fs.baseName(paths[0]))}, why, .{}) else ask.put("Delete {d} things for good?", .{paths.len}, why, .{})) catch return arena.deinit();
         app.ask = ask;
         app.pending = .{ .arena = arena, .from = mine, .to = "", .move = false };
         app.dirty = true;
@@ -1613,8 +1633,16 @@ pub const App = struct {
         const n = if (all) app.here.listing.items.len else app.picked();
         if (n == 0 or !app.inTrash()) return;
         var ask: Ask = .{ .answers = if (all) &.{ "Empty trash", "Cancel" } else &.{ "Delete", "Cancel" }, .about = if (all) .empty else .erase };
-        const s = (if (all) std.fmt.bufPrint(&ask.words, "Delete everything in the trash for good?", .{}) else if (n == 1) std.fmt.bufPrint(&ask.words, "Delete it for good?", .{}) else std.fmt.bufPrint(&ask.words, "Delete {d} things for good?", .{n})) catch return;
-        ask.len = s.len;
+        var name: [brief_most]u8 = undefined;
+        const one = for (app.here.listing.items) |*i| {
+            if (all or i.picked) break i.shown;
+        } else return;
+        (if (all)
+            if (n == 1) ask.put("Empty the trash?", .{}, "The one thing in it is deleted for good.", .{}) else ask.put("Empty the trash?", .{}, "All {d} things in it are deleted for good.", .{n})
+        else if (n == 1)
+            ask.put("Delete {s} for good?", .{brief(&name, one)}, "It can’t be brought back.", .{})
+        else
+            ask.put("Delete {d} things for good?", .{n}, "They can’t be brought back.", .{})) catch return;
         app.ask = ask;
         app.dirty = true;
     }
@@ -2090,9 +2118,13 @@ pub const App = struct {
         app.dirty = true;
     }
 
+    pub fn asksOnCard(app: *const App) bool {
+        return if (app.ask) |*a| a.onCard() else false;
+    }
+
     /// Whether a card lies over the window, and nothing under it can be reached.
     pub fn covered(app: *const App) bool {
-        return app.peek or app.many != null or app.unlock != null;
+        return app.peek or app.many != null or app.unlock != null or app.asksOnCard();
     }
 
     // ── Drives ──
@@ -3052,7 +3084,7 @@ pub const App = struct {
     /// What the bottom bar is about.
     pub const Showing = enum { ask, note, files };
     pub fn showing(app: *const App) Showing {
-        if (app.ask != null) return .ask;
+        if (app.ask != null and !app.asksOnCard()) return .ask;
         // What is dragged, and where to.
         if (app.drag != null) return .files;
         if (app.note_len > 0 and app.note_until > app.now) return .note;
@@ -3203,7 +3235,7 @@ pub const App = struct {
             app.peek = false;
             return .nothing;
         }
-        if (app.unlock != null) {
+        if (app.unlock != null or app.asksOnCard()) {
             if (left) if (draw_mod.hit(app, p)) |hit| if (!hit.off) return app.act(hit.act);
             return .nothing;
         }
