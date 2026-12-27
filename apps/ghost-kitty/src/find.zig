@@ -33,6 +33,10 @@ pub const Find = struct {
     /// It isn't through yet, and goes on with `step`.
     busy: bool = false,
     most: usize = hits_kept,
+    /// Something was printed since the last `step`, or the lines lie elsewhere now. Whoever does that says so.
+    fresh: bool = true,
+    /// The hits in the view are others since the last `mark`, or the one it is at is another.
+    moved: bool = true,
 
     pub fn deinit(f: *Find, gpa: std.mem.Allocator, t: *vt.Terminal) void {
         f.stop(t);
@@ -51,6 +55,8 @@ pub const Find = struct {
     pub fn begin(f: *Find, gpa: std.mem.Allocator, t: *vt.Terminal, want: ?Way) void {
         f.stop(t);
         f.most = hits_kept;
+        f.fresh = true;
+        f.moved = true;
         if (f.words.text().len == 0) return;
         f.search = vt.search.Terminal.init(gpa, f.words.text()) catch return;
         f.want = want;
@@ -67,13 +73,19 @@ pub const Find = struct {
     pub fn step(f: *Find, t: *vt.Terminal, most_ns: u64) void {
         const until = sys.monoNs() + most_ns;
         const old = if (f.search) |*s| s else return;
-        old.feed(t, true);
+        // Nothing is looked through again that is as it was.
+        const fresh = f.fresh;
+        f.fresh = false;
+        old.feed(t, fresh);
         // A program that prints without end brings hits without end, also of lines that are long gone: then it
         // begins anew, from the end.
         const anew = f.kept(old) > f.most + 2 * hits_kept;
         if (anew) f.begin(old.alloc, t, f.want);
         const s = if (f.search) |*s| s else return;
-        if (anew) s.feed(t, true);
+        if (anew) {
+            s.feed(t, true);
+            f.fresh = false;
+        }
         while (true) {
             if (f.want) |way| if (f.went(t, s, way)) {
                 f.want = null;
@@ -87,6 +99,7 @@ pub const Find = struct {
         }
         // The view may have moved.
         s.feed(t, false);
+        if (fresh or s.stale_viewport_matches) f.moved = true;
         if (f.low) f.low = under: {
             const hit = (s.activeScreenSearch() orelse break :under false).selectedMatch() orelse break :under false;
             const pages = &t.screens.active.pages;
@@ -117,6 +130,7 @@ pub const Find = struct {
             },
             .newer => if (at) |i| if (i == 0 and !whole) return true,
         }
+        f.moved = true;
         // The library's "next" is the older one.
         if (s.select(t, if (way == .older or at == null) .next else .prev, .none) catch return true)
             if (screen.selectedMatch()) |hit| f.show(t, hit);
@@ -147,6 +161,7 @@ pub const Find = struct {
 
     /// Marks the hits in the view. Only right after `step`: the hits know their lines by where they are in memory.
     pub fn mark(f: *Find, gpa: std.mem.Allocator, state: *vt.RenderState) void {
+        f.moved = false;
         const s = if (f.search) |*s| s else return;
         state.updateHighlightsFlattened(gpa, @backingInt(Mark.hit), s.viewportMatches() catch return) catch {};
         const screen = s.activeScreenSearch() orelse return;
@@ -185,6 +200,7 @@ fn terminal(rows: u16) !vt.Terminal {
 
 fn finish(f: *Find, t: *vt.Terminal) !void {
     for (0..5000) |_| {
+        f.fresh = true;
         f.step(t, 0);
         if (!f.busy) return;
     }
@@ -221,6 +237,7 @@ test "it goes from the newest hit to older ones and around, and brings each into
 
     // What comes later is found too, and the one it is at stays the same one.
     stream.nextSlice("needle at last\r\n");
+    f.fresh = true;
     f.step(&t, 0);
     try testing.expectEqualStrings("4 of 4", f.count(&buf));
 
@@ -299,6 +316,7 @@ test "a flood of hits doesn't fill the memory either" {
     f.begin(gpa, &t, .older);
     for (0..40) |_| {
         for (0..1000) |_| stream.nextSlice("e\r\n");
+        f.fresh = true;
         f.step(&t, 0);
         try testing.expect(f.kept(&f.search.?) < 5 * hits_kept);
     }

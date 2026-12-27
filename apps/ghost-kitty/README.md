@@ -24,8 +24,11 @@ RyOS's terminal. It is young: what it can't do yet is in the [to-do list](TODO.m
   letters are the same. In a program that fills the window (less, vi) it finds what is on the screen.
 - Ctrl+= makes the letters larger, Ctrl+- smaller, Ctrl+0 as they were.
 - It asks before a tab or the window is closed in which something still runs, and before words are
-  pasted that would run at once.
-- Files dragged from the file manager are written as their paths, ready for a command; words are pasted.
+  pasted that would run at once. The question shows the first line and says how many there are.
+- A paste goes to the tab it was asked for in. Whoever goes to another tab before it is there ends it. It is
+  pasted whole or not at all (up to 16 MB), and if not, the window says why.
+- Files dragged from the file manager are written as their paths, ready for a command; words are pasted. A
+  file on another computer stays the address it is.
 - A letter the font doesn't have comes from another one that is installed. Accents typed with two keys
   (´ and e) work.
 - The wheel scrolls back, and Shift+Page Up. Programs that ask for the mouse get it; with Shift held
@@ -56,12 +59,15 @@ much is remembered to scroll back to, and whether the two questions are asked.
   while the last one is worked out. A second after that it is gone.
 - Letters that look alike are painted in one go, and only what changed is painted.
 - While a program prints without end, pictures take a quarter of the time at most.
+- All tabs together get 4 ms before keys and the picture have their turn. With three tabs printing without
+  end behind it, a key is in the picture after 5 ms (without them after 1).
 - A font for a letter ours hasn't is looked for beside the window: nothing waits for it.
 - When it is quiet, the lines out of sight are pressed together, a page at a time. Finding reads them
   without unpacking them for good, a few thousandths of a second at a time: 10 MB of lines take 9 ms.
 - At rest it does nothing at all: no timer, no blinking.
 
-`zig build bench -Doptimize=safe -- FILE...` says how long each step takes, without a window.
+`zig build bench -Doptimize=safe -- FILE...` says how long each step takes, without a window. What else it can
+measure is at the top of `src/bench.zig`.
 
 ## Building
 

@@ -33,6 +33,8 @@ const hint = 11;
 const menu_row = 28;
 /// A tab is this wide, whatever it says, until there are too many for that.
 const tab_w = 140;
+/// The most letters in a row.
+const most_cols = 2000;
 /// A new tab grows, and the others make room, in this time.
 const moving_ns = 160 * std.time.ns_per_ms;
 
@@ -163,7 +165,7 @@ pub const Look = struct {
         const w = @as(f32, @floatFromInt(size[0])) - 2 * pad;
         const h = @as(f32, @floatFromInt(size[1])) - bar - 2 * pad;
         return .{
-            .cols = @intFromFloat(std.math.clamp(@floor(w / l.w), 2, 2000)),
+            .cols = @intFromFloat(std.math.clamp(@floor(w / l.w), 2, most_cols)),
             .rows = @intFromFloat(std.math.clamp(@floor(h / l.h), 1, 1000)),
             .w = @intFromFloat(l.w),
             .h = @intFromFloat(l.h),
@@ -517,9 +519,11 @@ pub const Look = struct {
 
     fn paintLetters(l: *const Look, list: *draw.List, tab: *Tab, active: bool) !void {
         const s = &tab.state;
+        var room: [most_cols]Over = undefined;
         for (s.row_data.items(.cells), s.row_data.items(.selection), s.row_data.items(.highlights), 0..) |cells, marked, *hits, y| {
             try list.element(key(.row, y));
-            const row: Row = .{ .l = l, .s = s, .raw = cells.items(.raw), .styles = cells.items(.style), .marked = marked, .hits = hits.items, .y = y, .top = bar + pad + l.h * f(y) };
+            const raw = cells.items(.raw);
+            const row: Row = .{ .l = l, .s = s, .raw = raw, .styles = cells.items(.style), .overs = overOf(&room, raw, marked, hits.items), .y = y, .top = bar + pad + l.h * f(y) };
             try row.grounds(list);
             try row.letters(list, cells.items(.grapheme), active);
         }
@@ -534,6 +538,34 @@ pub const Look = struct {
     }
 };
 
+/// What lies over a letter's own ground.
+const Over = enum { nothing, hit, selected, current };
+
+/// That of each letter in a row: `hits` are what was found in it, `marked` the first and the last that are
+/// selected. Null: nothing lies over any of them, as in most rows.
+fn overOf(room: *[most_cols]Over, raw: []const vt.Cell, marked: ?[2]u16, hits: []const vt.RenderState.Highlight) ?[]const Over {
+    if (hits.len == 0 and marked == null) return null;
+    const overs = room[0..@min(raw.len, room.len)];
+    @memset(overs, .nothing);
+    for (hits) |h| {
+        const what: Over = switch (@as(find.Mark, @fromBackingInt(h.tag))) {
+            .hit => .hit,
+            .current => .current,
+        };
+        const first = @min(h.range[0], overs.len);
+        const end = @min(@as(usize, h.range[1]) + 1, overs.len);
+        // The second half of a wide letter goes with the first.
+        const last = if (end < overs.len and end > first and raw[end].wide == .spacer_tail) end + 1 else end;
+        for (overs[first..@max(first, last)]) |*o| if (o.* != .current) {
+            o.* = what;
+        };
+    }
+    if (marked) |m| for (overs[@min(m[0], overs.len)..@min(@as(usize, m[1]) + 1, overs.len)]) |*o| if (o.* != .current) {
+        o.* = .selected;
+    };
+    return overs;
+}
+
 /// One row of letters.
 const Row = struct {
     l: *const Look,
@@ -541,10 +573,8 @@ const Row = struct {
     raw: []const vt.Cell,
     /// Only there for cells that have one.
     styles: []const vt.Style,
-    /// The first and the last that are selected.
-    marked: ?[2]u16,
-    /// What was found in it.
-    hits: []const vt.RenderState.Highlight,
+    /// What lies over each, if anything does over any.
+    overs: ?[]const Over,
     y: usize,
     top: f32,
 
@@ -556,50 +586,41 @@ const Row = struct {
         return pad + r.l.w * f(x);
     }
 
-    fn selected(r: *const Row, x: usize) bool {
-        const m = r.marked orelse return false;
-        return x >= m[0] and x <= m[1];
+    inline fn over(r: *const Row, x: usize) Over {
+        const overs = r.overs orelse return .nothing;
+        return if (x < overs.len) overs[x] else .nothing;
     }
 
-    /// The hit a letter belongs to.
-    fn hitAt(r: *const Row, x: usize) ?find.Mark {
-        // The second half of a wide letter goes with the first.
-        const from = if (x > 0 and r.raw[x].wide == .spacer_tail) x - 1 else x;
-        var any: ?find.Mark = null;
-        for (r.hits) |h| if (from >= h.range[0] and from <= h.range[1]) {
-            any = @fromBackingInt(h.tag);
-            if (any == .current) break;
+    /// The colour of it.
+    fn ground(r: *const Row, what: Over) ?Color {
+        return switch (what) {
+            .nothing => null,
+            .hit => r.l.scheme.found(),
+            .selected => .hex(r.l.scheme.selection),
+            .current => .hex(r.l.scheme.accent),
         };
-        return any;
     }
 
-    /// The ground that lies over a letter's own: of a hit, or of the selection.
-    inline fn over(r: *const Row, x: usize) ?Color {
-        // Most rows have none, and this is asked for every letter.
-        return if (r.hits.len == 0 and r.marked == null) null else r.overAt(x);
-    }
-
-    fn overAt(r: *const Row, x: usize) ?Color {
-        const hit = r.hitAt(x);
-        if (hit == .current) return .hex(r.l.scheme.accent);
-        if (r.selected(x)) return .hex(r.l.scheme.selection);
-        return if (hit != null) r.l.scheme.found() else null;
+    /// What a program wrote on a ground of its own may not be seen on this one.
+    fn inkOver(r: *const Row, what: Over, own: Color) Color {
+        if (what == .current) return .hex(r.l.scheme.background);
+        return if (draw.color.contrast(own, r.ground(what).?) < 2.5) r.l.scheme.ink() else own;
     }
 
     /// The backgrounds, one box for all that are alike. They come first: letters may reach over their cell.
     fn grounds(r: *const Row, list: *draw.List) !void {
         var x: usize = 0;
         while (x < r.raw.len) {
-            const ground = r.groundOf(x);
+            const own = r.groundOf(x);
             const from = x;
             x += 1;
-            while (x < r.raw.len and std.meta.eql(r.groundOf(x), ground)) x += 1;
-            if (ground) |c| try list.box(.{ .x = r.at(from), .y = r.top, .w = r.l.w * f(x - from), .h = r.l.h }, .{ .fill = c }, null);
+            while (x < r.raw.len and std.meta.eql(r.groundOf(x), own)) x += 1;
+            if (own) |c| try list.box(.{ .x = r.at(from), .y = r.top, .w = r.l.w * f(x - from), .h = r.l.h }, .{ .fill = c }, null);
         }
     }
 
     fn groundOf(r: *const Row, x: usize) ?Color {
-        if (r.over(x)) |ground| return ground;
+        if (r.ground(r.over(x))) |c| return c;
         const c = &r.raw[x];
         // Most have none.
         if (c.style_id == 0 and c.content_tag != .bg_color_palette and c.content_tag != .bg_color_rgb) return null;
@@ -624,6 +645,8 @@ const Row = struct {
         var known: vt.Style = .{};
         var known_id: @TypeOf(r.raw[0].style_id) = 0;
         var ink = r.inkOf(0, &known);
+        // And what became of that ink under what lies there.
+        var under: struct { over: Over = .nothing, own: Color = undefined, ink: Color = undefined } = .{};
         const cursor: ?usize = if (s.cursor.viewport) |v| (if (s.cursor.visible and v.y == r.y) v.x else null) else null;
         for (r.raw, 0..) |*c, x| {
             // A cell's own ground may be in it, so one that is turned around is asked each time.
@@ -634,12 +657,11 @@ const Row = struct {
             }
             var fg = ink;
             const cell: Rect = .{ .x = r.at(x), .y = r.top, .w = if (c.wide == .wide) 2 * l.w else l.w, .h = l.h };
-            // What a program wrote on a ground of its own may not be seen on this one.
-            if (r.over(x)) |ground| if (r.hitAt(x) == .current) {
-                fg = .hex(l.scheme.background);
-            } else if (draw.color.contrast(fg, ground) < 2.5) {
-                fg = l.scheme.ink();
-            };
+            const what = r.over(x);
+            if (what != .nothing) {
+                if (under.over != what or !std.meta.eql(under.own, fg)) under = .{ .over = what, .own = fg, .ink = r.inkOver(what, fg) };
+                fg = under.ink;
+            }
             if (cursor == x) try r.paintCursor(list, cell, active, &fg);
             if (known.flags.underline != .none) try list.box(.{ .x = cell.x, .y = cell.y + cell.h - 2, .w = cell.w, .h = 1 }, .{ .fill = fg }, null);
             if (known.flags.strikethrough) try list.box(.{ .x = cell.x, .y = cell.y + @round(cell.h / 2), .w = cell.w, .h = 1 }, .{ .fill = fg }, null);
@@ -837,4 +859,37 @@ test "every line and block is drawn here, and meets the next cell" {
         if (quarters(@intCast(c))) |q| if (q[0][0] != q[0][1] and q[1][0] != q[1][1] and q[0][0] != q[1][0]) try std.testing.expectEqual(cell, all);
     }
     try std.testing.expect(!try joined(&list, cell, 'a', .white));
+}
+
+test "what lies over each letter: the hit it is at before the selection, and that before the other hits" {
+    var raw: [8]vt.Cell = @splat(.{});
+    // Two wide letters, at 3 and 5.
+    for ([_]usize{ 3, 5 }) |x| {
+        raw[x].wide = .wide;
+        raw[x + 1].wide = .spacer_tail;
+    }
+    var room: [most_cols]Over = undefined;
+    const Case = struct { hits: []const [2]u16 = &.{}, current: ?[2]u16 = null, marked: ?[2]u16 = null, want: []const u8 };
+    for ([_]Case{
+        .{ .marked = .{ 1, 2 }, .want = ".ss....." },
+        .{ .hits = &.{ .{ 0, 0 }, .{ 2, 2 }, .{ 7, 7 } }, .want = "h.h....h" },
+        // To the last letter's second half, though the hit ends with its first.
+        .{ .hits = &.{.{ 3, 5 }}, .want = "...hhhh." },
+        .{ .hits = &.{ .{ 0, 1 }, .{ 3, 3 } }, .current = .{ 3, 3 }, .marked = .{ 1, 7 }, .want = "hssccsss" },
+        // The library may name a letter past the end while the window gets another size.
+        .{ .hits = &.{.{ 6, 90 }}, .marked = .{ 40, 50 }, .want = "......hh" },
+    }) |c| {
+        var hits: [4]vt.RenderState.Highlight = undefined;
+        for (c.hits, hits[0..c.hits.len]) |range, *h| h.* = .{ .tag = @backingInt(find.Mark.hit), .range = range };
+        var n = c.hits.len;
+        if (c.current) |range| {
+            hits[n] = .{ .tag = @backingInt(find.Mark.current), .range = range };
+            n += 1;
+        }
+        const overs = overOf(&room, &raw, c.marked, hits[0..n]).?;
+        var got: [8]u8 = undefined;
+        for (overs, &got) |o, *g| g.* = ".hsc"[@backingInt(o)];
+        try std.testing.expectEqualStrings(c.want, &got);
+    }
+    try std.testing.expectEqual(null, overOf(&room, &raw, null, &.{}));
 }

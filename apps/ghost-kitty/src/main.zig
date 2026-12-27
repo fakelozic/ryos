@@ -12,6 +12,7 @@ const config = @import("config.zig");
 const fonts_mod = @import("fonts.zig");
 const Helper = @import("helper.zig").Helper;
 const drop = @import("drop.zig");
+const queue = @import("queue.zig");
 const Find = @import("find.zig").Find;
 
 const Tab = tab_mod.Tab;
@@ -49,6 +50,11 @@ const tidy_ns = std.time.ns_per_s;
 const fade_ns = 120 * std.time.ns_per_ms;
 /// So long a search goes on before keys and programs are looked after again.
 const find_ns = 4 * std.time.ns_per_ms;
+/// So long what the programs print is taken, all tabs together, before keys and the picture have their turn.
+const listen_ns = 4 * std.time.ns_per_ms;
+/// How soon it is looked whether the program of a closed tab is gone: each time after twice as long, and
+/// after the last time only when something else happens. A program may stay for good.
+const gone_ns = [2]u64{ 5 * std.time.ns_per_ms, 5 * std.time.ns_per_s };
 
 const Main = struct {
     gpa: std.mem.Allocator,
@@ -69,14 +75,9 @@ const Main = struct {
     chrome: surface.Chrome = .{},
     clipboard: input.Clipboard,
     clipboard_slot: usize = 0,
-    pasted: ?input.clipboard.Reading = null,
+    /// What is being read to be pasted.
+    pasting: ?Pasting = null,
     paste_slot: ?usize = null,
-    /// The tab the paste is for.
-    paste_to: u64 = 0,
-    /// It is for the words that tab is looked through for, not for its program.
-    paste_find: bool = false,
-    /// It wasn't copied but dropped here: files, or words. Whoever it is from hears once it is read.
-    dropped: ?input.clipboard.Kind = null,
     letters: *fonts_mod.Letters,
     font_slot: ?usize = null,
     renderer: text.Renderer,
@@ -90,11 +91,15 @@ const Main = struct {
     next_id: u64 = 1,
     helper: Helper = .{},
     tidy_at: ?u64 = null,
+    /// Something large was given back since the memory was last handed to the system.
+    freed: bool = false,
     fade: ?Fade = null,
     /// The next picture isn't made before this while a program prints without end.
     paint_at: u64 = 0,
-    /// Programs of closed tabs, until they are gone.
+    /// Programs of closed tabs, until they are gone; when to look for that, and how long after it again.
     gone: std.ArrayList(spawn.pid_t) = .empty,
+    gone_at: u64 = 0,
+    gone_wait: u64 = 0,
     grid: tab_mod.Grid = .{ .cols = 80, .rows = 24, .w = 8, .h = 17 },
     built: [3]u32 = .{ 0, 0, 0 },
     /// When the programs were last told of a new size, and whether they are to be told of one.
@@ -120,6 +125,7 @@ const Main = struct {
     ask: ?Ask = null,
     question: look_mod.Question = undefined,
     detail_buf: [160]u8 = undefined,
+    quote_buf: [400]u8 = undefined,
     notice_buf: [120]u8 = undefined,
     notice_len: usize = 0,
     count_buf: [48]u8 = undefined,
@@ -149,8 +155,19 @@ const Main = struct {
     const Ask = union(enum) {
         close_tab: u64,
         close_window,
-        /// The words, which are freed with it.
-        paste: []const u8,
+        /// The words, which are freed with it, and the tab they are for.
+        paste: struct { to: u64, words: []const u8 },
+    };
+
+    /// Where a paste goes: to a tab's program, or to the words that tab is looked through for.
+    const Target = struct { tab: u64, find: bool };
+
+    /// A paste on its way here. It is for one tab only, and given up once another one is in front.
+    const Pasting = struct {
+        reading: input.clipboard.Reading,
+        to: Target,
+        /// It wasn't copied but dropped here: files, or words. Whoever it is from hears once it is read.
+        dropped: ?input.clipboard.Kind = null,
     };
 
     fn open(m: *Main) !void {
@@ -159,18 +176,19 @@ const Main = struct {
 
     fn openWith(m: *Main, start: tab_mod.Start) !void {
         if (m.tabs.items.len == Look.max_tabs) return m.notify("There is room for {d} tabs", .{Look.max_tabs});
+        try m.tabs.ensureUnusedCapacity(m.gpa, 1);
         var buf: [4096]u8 = undefined;
         const folder = if (m.tabs.items.len > 0) m.tab().folder(&buf) else null;
         const new: *Tab = try .open(m.gpa, m.io, m.next_id, start, folder, m.grid, &m.config.scheme);
-        errdefer new.close();
         const place = if (m.tabs.items.len > 0) m.front + 1 else 0;
-        try m.tabs.insert(m.gpa, place, new);
+        m.tabs.insertAssumeCapacity(place, new);
         m.next_id += 1;
         m.show(place);
     }
 
     fn show(m: *Main, i: usize) void {
         m.front = i;
+        m.onlyHere();
         if (m.tab().settled) m.before = m.tab().id;
         m.menu = null;
         m.from = null;
@@ -181,15 +199,37 @@ const Main = struct {
     fn close(m: *Main, loop: ?*surface.Loop, i: usize) void {
         const old = m.tabs.orderedRemove(i);
         if (old.slot) |s| if (loop) |l| l.remove(s);
-        m.gone.append(m.gpa, old.pid) catch {};
+        m.leave(old.pid);
         if (m.ask) |a| if (a == .close_tab and a.close_tab == old.id) m.unask();
         m.helper.leave(old.id);
         old.close();
+        m.gaveBack();
         if (m.tabs.items.len == 0) {
             m.closing = true;
             return;
         }
         m.show(if (m.front > i or m.front == m.tabs.items.len) m.front - 1 else m.front);
+    }
+
+    /// A paste is for the tab in front, and so is the question about it. Whoever goes to another tab, or loses
+    /// this one, must not agree to something that goes where it isn't seen.
+    fn onlyHere(m: *Main) void {
+        const here = m.tab().id;
+        if (m.pasting) |*p| if (p.to.tab != here) m.dropPaste();
+        if (m.ask) |a| if (a == .paste and a.paste.to != here) m.unask();
+    }
+
+    /// `pid` is about to end, and is waited for beside everything else.
+    fn leave(m: *Main, pid: spawn.pid_t) void {
+        m.gone.append(m.gpa, pid) catch return;
+        m.gone_wait = gone_ns[0];
+        m.gone_at = sys.monoNs() + m.gone_wait;
+    }
+
+    /// Something large was given back: once it is quiet the system gets it.
+    fn gaveBack(m: *Main) void {
+        m.freed = true;
+        m.tidy_at = sys.monoNs() + tidy_ns;
     }
 
     /// Closes a tab, after a question if something runs in it. It is closed in the loop, where its place
@@ -227,6 +267,8 @@ const Main = struct {
 
     fn raise(m: *Main, ask: Ask, question: look_mod.Question) void {
         m.unask();
+        // Nor may a paste that comes only now take this question's place while one answers it.
+        m.dropPaste();
         m.ask = ask;
         m.question = question;
         m.menu = null;
@@ -238,7 +280,7 @@ const Main = struct {
 
     fn unask(m: *Main) void {
         const a = m.ask orelse return;
-        if (a == .paste) m.gpa.free(a.paste);
+        if (a == .paste) m.gpa.free(a.paste.words);
         m.ask = null;
         m.over = .none;
         m.changed = true;
@@ -251,7 +293,9 @@ const Main = struct {
                 if (t.id == id) t.closing = true;
             },
             .close_window => m.closing = true,
-            .paste => |words| m.pasteNow(words),
+            .paste => |p| for (m.tabs.items) |t| {
+                if (t.id == p.to) m.pasteNow(t, p.words);
+            },
         }
         m.unask();
     }
@@ -288,8 +332,8 @@ const Main = struct {
         for (m.tabs.items) |t| t.dress(&new.scheme);
         if (!std.mem.eql(u8, old.font(), new.font())) {
             if (fonts_mod.Letters.load(m.env, new.font())) |l| {
-                // What was read of the old ones stays mapped: that takes no memory of its own.
-                m.letters.stop();
+                for (m.letters.late.pids[0..m.letters.late.count]) |pid| m.leave(pid);
+                m.letters.close();
                 m.letters.* = l;
                 m.renderer.cache.clear();
                 m.checkFont();
@@ -469,7 +513,7 @@ const Main = struct {
         t.endFind();
         m.over = m.look.hit(m.at[0], m.at[1], m.above());
         // The lines it looked at are pressed together again.
-        m.tidy_at = sys.monoNs() + tidy_ns;
+        m.gaveBack();
         m.changed = true;
     }
 
@@ -541,67 +585,90 @@ const Main = struct {
 
     fn paste(m: *Main) void {
         m.dropPaste();
-        m.paste_to = m.tab().id;
-        m.paste_find = m.finding() != null;
-        switch (m.clipboard.paste(.text, most_pasted) catch .none) {
+        const to: Target = .{ .tab = m.tab().id, .find = m.finding() != null };
+        switch (m.clipboard.paste(.text, most_pasted) catch return m.notPasted(error.Unread)) {
             .none => {},
             .now => |s| {
                 defer m.gpa.free(s);
-                m.pasteOr(s);
+                m.pasteOr(to, s);
             },
-            .reading => |r| m.pasted = r,
+            .reading => |r| m.pasting = .{ .reading = r, .to = to },
         }
     }
 
     /// Pastes, after a question if the words would run by themselves.
-    fn pasteOr(m: *Main, words: []const u8) void {
-        const t = for (m.tabs.items) |t| {
-            if (t.id == m.paste_to) break t;
-        } else return;
-        if (m.paste_find) {
-            if (t == m.tab()) if (m.finding()) |f| m.seek(f, .{ .pasted = words });
+    fn pasteOr(m: *Main, to: Target, words: []const u8) void {
+        const t = m.tab();
+        // Another tab in front would have ended it.
+        if (t.id != to.tab) return;
+        if (to.find) {
+            if (m.finding()) |f| m.seek(f, .{ .pasted = words });
             return;
         }
-        if (!m.config.ask_paste or !t.wouldRun(words)) return m.pasteNow(words);
-        const kept = m.gpa.dupe(u8, words) catch return;
-        const lines = 1 + std.mem.countScalar(u8, std.mem.trimEnd(u8, kept, "\r\n"), '\n');
-        const said = if (lines == 1) "It would run at once." else std.fmt.bufPrint(&m.detail_buf, "{d} lines, and they would run at once.", .{lines}) catch unreachable;
-        const start = std.mem.trimStart(u8, kept, " \t\r\n");
-        const line = start[0 .. std.mem.findAny(u8, start, "\r\n\x1b") orelse start.len];
-        m.raise(.{ .paste = kept }, .{ .title = "Paste this?", .detail = said, .quote = line[0..@min(line.len, 400)], .yes = "Paste" });
+        if (!m.config.ask_paste or !t.wouldRun(words)) return m.pasteNow(t, words);
+        const kept = m.gpa.dupe(u8, words) catch return m.notPasted(error.OutOfMemory);
+        const about = preview(&m.quote_buf, kept);
+        const said = if (about.lines == 1) "It would run at once." else std.fmt.bufPrint(&m.detail_buf, "This is the first of {d} lines. They would run at once.", .{about.lines}) catch unreachable;
+        m.raise(.{ .paste = .{ .to = t.id, .words = kept } }, .{ .title = "Paste this?", .detail = said, .quote = about.line, .yes = "Paste" });
     }
 
-    fn pasteNow(m: *Main, words: []const u8) void {
-        for (m.tabs.items) |t| if (t.id == m.paste_to) t.paste(words);
+    fn pasteNow(m: *Main, t: *Tab, words: []const u8) void {
+        t.paste(words) catch |err| return m.notPasted(err);
         m.changed = true;
     }
 
-    fn dropPaste(m: *Main) void {
-        if (m.pasted) |*r| r.deinit();
-        m.pasted = null;
-        // Without a word that app would wait for ever.
-        if (m.dropped != null) m.clipboard.finishIncoming(false) catch {};
-        m.dropped = null;
+    fn notPasted(m: *Main, why: error{ Full, OutOfMemory, TooBig, Unread }) void {
+        m.notify("{s}", .{switch (why) {
+            error.Full => "Not pasted: the program is still taking in the last paste",
+            error.OutOfMemory => "Not pasted: there isn't enough memory",
+            error.TooBig => "Not pasted: it is larger than 16 MB",
+            error.Unread => "Not pasted: the other app didn't send it",
+        }});
     }
 
-    fn pasting(m: *Main, loop: *surface.Loop, now: u64) !void {
+    fn dropPaste(m: *Main) void {
+        const p = if (m.pasting) |*p| p else return;
+        p.reading.deinit();
+        // Without a word that app would wait for ever.
+        if (p.dropped != null) m.clipboard.finishIncoming(false) catch {};
+        m.pasting = null;
+    }
+
+    fn readPaste(m: *Main, loop: *surface.Loop, now: u64) !void {
         if (m.paste_slot) |i| loop.remove(i);
         m.paste_slot = null;
-        const r = if (m.pasted) |*r| r else return;
-        if (r.step(now)) |whole| {
-            if (!whole) {
-                m.paste_slot = try loop.add(r.fd, POLL.IN);
-                return loop.wakeAt(r.until);
-            }
-            if (m.dropped != null) try m.clipboard.finishIncoming(true);
-            if (m.dropped == .uris) {
-                var words: std.Io.Writer.Allocating = .init(m.gpa);
-                defer words.deinit();
-                drop.write(&words.writer, r.got.items) catch return m.dropPaste();
-                m.pasteOr(words.written());
-            } else m.pasteOr(r.got.items);
-        } else |_| {}
-        m.dropPaste();
+        const p = if (m.pasting) |*p| p else return;
+        const whole = p.reading.step(now) catch |err| {
+            m.dropPaste();
+            return m.notPasted(switch (err) {
+                error.TooBig, error.OutOfMemory => |same| same,
+                else => error.Unread,
+            });
+        };
+        if (!whole) {
+            m.paste_slot = m.wait(loop, p.reading.fd, now);
+            return loop.wakeAt(p.reading.until);
+        }
+        // From here on it is no longer on its way, so that a question about it doesn't end it.
+        var done = p.*;
+        m.pasting = null;
+        defer done.reading.deinit();
+        if (done.dropped != null) try m.clipboard.finishIncoming(true);
+        if (done.dropped != .uris) return m.pasteOr(done.to, done.reading.got.items);
+        var words: std.Io.Writer.Allocating = .init(m.gpa);
+        defer words.deinit();
+        const system = std.posix.uname();
+        drop.write(&words.writer, done.reading.got.items, std.mem.sliceTo(&system.nodename, 0)) catch return m.notPasted(error.OutOfMemory);
+        m.pasteOr(done.to, words.written());
+    }
+
+    /// Has the loop wait for `fd` too. With every tab open there may be no place left for it: then it looks
+    /// again soon.
+    fn wait(_: *Main, loop: *surface.Loop, fd: sys.fd_t, now: u64) ?usize {
+        return loop.add(fd, POLL.IN) catch {
+            loop.wakeAt(now + 10 * std.time.ns_per_ms);
+            return null;
+        };
     }
 
     /// What another app drags over the window. Files are written as their paths, as if they were typed.
@@ -613,11 +680,10 @@ const Main = struct {
             .over => try m.clipboard.acceptIncoming(if (kind) |k| .{ .kind = k } else null),
             .dropped => {
                 m.dropPaste();
-                m.paste_to = m.tab().id;
-                m.paste_find = false;
-                m.dropped = kind;
-                m.pasted = if (kind) |k| m.clipboard.readIncoming(k, most_pasted) catch null else null;
-                if (m.pasted == null) m.dropPaste();
+                const reading = if (kind) |k| m.clipboard.readIncoming(k, most_pasted) catch null else null;
+                if (reading) |r| {
+                    m.pasting = .{ .reading = r, .to = .{ .tab = m.tab().id, .find = false }, .dropped = kind };
+                } else m.clipboard.finishIncoming(false) catch {};
             },
             .action, .out => {},
         }
@@ -828,7 +894,7 @@ const Main = struct {
         };
         if (m.desk_slot) |i| if (loop.ready(i) != 0 and m.desk.again()) m.dress(m.file.read(m.gpa, m.desk.now));
         m.pull(loop, now);
-        try m.pasting(loop, now);
+        try m.readPaste(loop, now);
         try m.listen(loop, now);
         if (m.closing) return loop.stop();
         m.findMore(loop, now);
@@ -837,7 +903,7 @@ const Main = struct {
         if (m.font_slot) |i| loop.remove(i);
         m.font_slot = null;
         if (m.letters.search) |*s| {
-            m.font_slot = try loop.add(s.fd, POLL.IN);
+            m.font_slot = m.wait(loop, s.fd, now);
             loop.wakeAt(s.until);
         }
         loop.wakeAt(m.window.surface.deadline());
@@ -846,27 +912,30 @@ const Main = struct {
 
     /// Takes what the programs printed, and has the loop wait for more.
     fn listen(m: *Main, loop: *surface.Loop, now: u64) !void {
+        // Each tab that has something gets as much of the time: many busy ones take no longer than one.
+        var busy: u64 = 0;
+        for (m.tabs.items) |t| busy += @intFromBool(m.speaks(loop, t));
+        const each = listen_ns / @max(busy, 1);
         var i: usize = 0;
         while (i < m.tabs.items.len) {
             const t = m.tabs.items[i];
             const ready = if (t.slot) |s| loop.ready(s) else 0;
             if (ready & POLL.OUT != 0) t.flush();
             var here = !t.closing;
-            if (here and (ready & ~@as(i16, POLL.OUT) != 0 or m.helper.tab == t.id)) {
-                here = t.take(&m.helper);
-                // Its title may have changed, wherever it is.
-                m.changed = true;
+            if (here and m.speaks(loop, t)) {
+                here = t.take(&m.helper, each);
+                if (m.seen(t.id)) m.changed = true;
                 m.tidy_at = now + tidy_ns;
             }
-            if (t.look_at) |at| {
-                if (now >= at) m.changed = true;
-                loop.wakeAt(t.named(now));
-            }
+            loop.wakeAt(t.named(now));
+            // Of the others only what their tab says is seen.
+            if (t.renamed) m.changed = true;
+            t.renamed = false;
             if (!here) {
                 m.close(loop, i);
                 continue;
             }
-            const writing = t.out.items.len > 0;
+            const writing = t.out.len() > 0;
             if (t.slot == null or t.writing != writing) {
                 if (t.slot) |s| loop.remove(s);
                 t.slot = try loop.add(t.fd, if (writing) POLL.IN | POLL.OUT else POLL.IN);
@@ -877,10 +946,34 @@ const Main = struct {
         // What the helper read meanwhile doesn't wake the loop.
         if (m.helper.tab != 0) loop.wakeAt(now);
         m.tidy(loop, now);
-        i = 0;
+        m.reap(loop, now);
+    }
+
+    /// Whether there is something to take from a tab's program.
+    fn speaks(m: *const Main, loop: *const surface.Loop, t: *const Tab) bool {
+        const ready = if (t.slot) |s| loop.ready(s) else 0;
+        return ready & ~@as(i16, POLL.OUT) != 0 or m.helper.tab == t.id;
+    }
+
+    /// Whether a tab's letters are in the picture, or about to be.
+    fn seen(m: *const Main, id: u64) bool {
+        return id == m.tabs.items[m.front].id or id == m.before;
+    }
+
+    /// Lets go of the programs that are gone.
+    fn reap(m: *Main, loop: *surface.Loop, now: u64) void {
+        var i: usize = 0;
         while (i < m.gone.items.len) {
-            if ((spawn.tryWait(m.gone.items[i]) catch null) != null) _ = m.gone.swapRemove(i) else i += 1;
+            // One that can't be waited for is gone too.
+            const still = if (spawn.tryWait(m.gone.items[i])) |exit| exit == null else |_| false;
+            if (still) i += 1 else _ = m.gone.swapRemove(i);
         }
+        if (m.gone.items.len == 0 or m.gone_wait > gone_ns[1]) return;
+        if (now >= m.gone_at) {
+            m.gone_wait *= 2;
+            m.gone_at = now + m.gone_wait;
+        }
+        loop.wakeAt(m.gone_at);
     }
 
     /// Once it is quiet: a little at a time, so that a key never waits for it.
@@ -889,15 +982,23 @@ const Main = struct {
         const loose = for (m.tabs.items) |t| {
             if (t.loose()) break t;
         } else null;
-        if (loose == null and m.helper.shared == null) {
+        const nothing = loose == null and m.helper.shared == null;
+        // A few letters leave nothing to tidy up, and then nothing wakes for it either.
+        if (nothing and !m.freed) {
             m.tidy_at = null;
+            return;
+        }
+        if (now < at) return loop.wakeAt(at);
+        if (nothing) {
+            m.tidy_at = null;
+            m.freed = false;
             // What was given back lies in pieces between the rest, and is only then the system's again.
             if (comptime builtin.abi.isGnu()) _ = malloc_trim(0);
             return;
         }
-        if (now < at) return loop.wakeAt(at);
         m.helper.stop();
         if (loose) |t| _ = t.press();
+        m.freed = true;
         loop.wakeAt(now);
     }
 
@@ -990,7 +1091,7 @@ const Main = struct {
         }
         if (m.look.began != null or t.drawing != null) m.changed = true;
         // Printing goes before looking then: pictures take a quarter of the time at most.
-        const later = m.helper.tab != 0 and now < m.paint_at;
+        const later = m.helper.tab != 0 and m.seen(m.helper.tab) and now < m.paint_at;
         if (later) loop.wakeAt(m.paint_at);
         const began = sys.monoNs();
         if (ready and m.changed and !later) {
@@ -1045,6 +1146,20 @@ const Main = struct {
         try m.window.setTitle(title[0..end]);
     }
 };
+
+/// The first line of `words` that isn't empty, as it would be pasted, and how many lines there are.
+fn preview(buf: []u8, words: []const u8) struct { line: []const u8, lines: usize } {
+    const all = std.mem.trimEnd(u8, words, "\r\n");
+    var lines: usize = 1;
+    // Programs end lines in three ways: "\n", "\r" and both.
+    for (all, 0..) |c, i| lines += @intFromBool(c == '\n' or c == '\r' and all[i + 1] != '\n');
+    const start = std.mem.trimStart(u8, all, " \t\r\n");
+    const line = start[0 .. std.mem.findAny(u8, start, "\r\n") orelse start.len];
+    const n = @min(line.len, buf.len);
+    // What isn't a letter becomes a space, as in the paste. Nothing after it may be hidden by it.
+    for (buf[0..n], line[0..n]) |*to, c| to.* = if (std.ascii.isControl(c)) ' ' else c;
+    return .{ .line = buf[0..n], .lines = lines };
+}
 
 /// `old` of 256 parts of `before`, and the rest of what is there.
 fn mix(pixels: []u32, before: []const u32, old: u32) void {
@@ -1140,7 +1255,7 @@ pub fn main(init: std.process.Init) !void {
     const first: *Tab = try .open(gpa, init.io, 1, start, null, .{ .cols = 98, .rows = 25, .w = 9, .h = 20 }, &wanted.scheme);
 
     var letters: fonts_mod.Letters = try .load(env, wanted.font());
-    defer _ = letters.late.reap();
+    defer letters.close();
     // RyOS has answered by now.
     desk.settle(zui.dbus.look.limit_ns);
     if (desk.ours) {
@@ -1179,7 +1294,6 @@ pub fn main(init: std.process.Init) !void {
     defer {
         m.helper.leave(m.helper.tab);
         m.helper.stop();
-        m.letters.stop();
         m.endFade();
         while (m.tabs.pop()) |t| t.close();
         m.tabs.deinit(gpa);
@@ -1210,6 +1324,8 @@ test {
     _ = config;
     _ = @import("theme.zig");
     _ = @import("helper.zig");
+    _ = queue;
+    _ = tab_mod;
     _ = drop;
     _ = @import("find.zig");
     _ = fonts_mod;
@@ -1225,6 +1341,24 @@ test mix {
     try std.testing.expectEqualSlices(u32, &.{ 0xff878f97, 0x40201008, 0x7f007f00 }, &some);
     mix(&some, &before, 256);
     try std.testing.expectEqualSlices(u32, &before, &some);
+}
+
+test "the preview of a paste says how much there is, and hides nothing of the line it shows" {
+    const t = std.testing;
+    const Case = struct { []const u8, []const u8, usize };
+    for ([_]Case{
+        .{ "ls\n", "ls", 1 },
+        .{ "\n\n  one\r\ntwo\rthree\n\n", "one", 5 },
+        .{ "true \x1b[2K; rm x\n", "true  [2K; rm x", 1 },
+        .{ "\r\n", "", 1 },
+        .{ "", "", 1 },
+        .{ &@as([90]u8, @splat('y')) ++ "\nb", &@as([64]u8, @splat('y')), 2 },
+    }) |c| {
+        var buf: [64]u8 = undefined;
+        const about = preview(&buf, c[0]);
+        try t.expectEqualStrings(c[1], about.line);
+        try t.expectEqual(c[2], about.lines);
+    }
 }
 
 test "every key has a name in the library" {

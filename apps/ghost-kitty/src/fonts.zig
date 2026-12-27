@@ -44,6 +44,7 @@ pub const Letters = struct {
     /// `family` may be empty: the desktop's.
     pub fn load(env: sys.Environ, family: []const u8) !Letters {
         var l: Letters = .{ .env = env };
+        errdefer l.close();
         const own = [_][]const u8{family};
         const families: []const []const u8 = if (family.len > 0) &own else &.{};
         const loaded = try text.desktop.load(&l.fonts, env, &.{
@@ -68,16 +69,29 @@ pub const Letters = struct {
     /// looked for (`step`).
     pub fn faceFor(l: *Letters, face: Face, c: u21) ?text.FaceId {
         const id = @backingInt(face);
-        // Pictures come from the emoji font by themselves.
-        if (c < 0x80 or c >= 0x1f000) return id;
+        if (c < 0x80) return id;
+        // Pictures come from the emoji font by themselves. Asked first only where most are pictures.
+        if (c >= 0x1f000 and l.pictured(face, c)) return id;
         if (l.fonts.get(id).font.glyphIndex(c) != 0) return id;
         if (l.whoHas(c)) |other| return other;
+        if (l.pictured(face, c)) return id;
         const group = groupOf(c);
         for (l.asked[0..l.asked_len], 0..) |a, i| if (groupOf(a) == group) return if (i < l.sought) id else null;
         if (l.asked_len == l.asked.len) return id;
         l.asked[l.asked_len] = c;
         l.asked_len += 1;
         return null;
+    }
+
+    /// Whether the emoji font has a picture for `c`, and that is what is drawn.
+    fn pictured(l: *const Letters, face: Face, c: u21) bool {
+        var words: [4]u8 = undefined;
+        const n = std.unicode.utf8Encode(c, &words) catch return false;
+        const from = l.fonts.get(@backingInt(face));
+        const first: text.layout.Char = .{ .code = c, .start = 0, .end = n };
+        if (!text.emoji.maybe(from, words[0..n], first, false)) return false;
+        const pictures = (l.fonts.emoji orelse return false).open() orelse return false;
+        return pictures.find(from, words[0..n], first, false) != null;
     }
 
     fn whoHas(l: *const Letters, c: u21) ?text.FaceId {
@@ -118,10 +132,20 @@ pub const Letters = struct {
         return if (l.search != null and now < l.held) l.held else null;
     }
 
-    /// Looks for nothing any more.
-    pub fn stop(l: *Letters) void {
+    /// Looks for nothing any more, and gives the font files back. Nothing may be drawn with them afterwards.
+    /// Who still answers for them (`late`) is the caller's.
+    pub fn close(l: *Letters) void {
         if (l.search) |*s| s.end();
         l.search = null;
+        const faces = l.fonts.faces[0..l.fonts.count];
+        for (faces, 0..) |*face, i| {
+            const data = face.font.data;
+            // Two faces of one file may share it.
+            for (faces[0..i]) |*before| {
+                if (before.font.data.ptr == data.ptr) break;
+            } else (text.system.Mapped{ .data = data }).unmap();
+        }
+        l.fonts.count = 0;
     }
 
     /// Adds the first font of the list that zui can read and that has the letter.
@@ -216,7 +240,7 @@ fn untilFound(l: *Letters) !usize {
 test "a letter no font here has is looked for beside the window, and found or given up" {
     const t = std.testing;
     var l: Letters = try .load(.of(t.environ), "");
-    defer l.stop();
+    defer l.close();
     const c = 'अ';
     if (l.fonts.get(0).font.glyphIndex(c) != 0) return error.SkipZigTest;
     // Nothing waits: it is asked for, and until then there is no letter.
@@ -242,7 +266,11 @@ test "a letter no font here has is looked for beside the window, and found or gi
     var var_buf: [4200]u8 = undefined;
     const block = [_:null]?[*:0]const u8{try std.fmt.bufPrintSentinel(&var_buf, "PATH={s}:/usr/bin:/bin", .{dir}, 0)};
     l.env = .{ .block = &block };
-    l.fonts.count = 3;
+    // As if it had never been found.
+    while (l.fonts.count > 3) {
+        l.fonts.count -= 1;
+        (text.system.Mapped{ .data = l.fonts.faces[l.fonts.count].font.data }).unmap();
+    }
     l.asked_len = 0;
     l.sought = 0;
     try t.expectEqual(null, l.faceFor(.mono, c));
@@ -254,4 +282,51 @@ test "a letter no font here has is looked for beside the window, and found or gi
     try t.expectEqual(null, l.faceFor(.mono, 'ก'));
     try t.expect(l.step(9) and l.search == null);
     try t.expectEqual(0, l.faceFor(.mono, 'ก'));
+}
+
+/// How many font files this program has in its memory. The emoji font is one for the whole program.
+fn mapped() !usize {
+    var room: [1 << 20]u8 = undefined;
+    const fd = try sys.open("/proc/self/maps", .{ .CLOEXEC = true }, 0);
+    defer sys.close(fd);
+    var len: usize = 0;
+    while (true) {
+        const n = try sys.read(fd, room[len..]);
+        if (n == 0) break;
+        len += n;
+    }
+    var n: usize = 0;
+    var lines = std.mem.splitScalar(u8, room[0..len], '\n');
+    while (lines.next()) |line| for ([_][]const u8{ ".ttf", ".otf", ".ttc" }) |end| {
+        n += @intFromBool(std.mem.endsWith(u8, line, end));
+    };
+    return n;
+}
+
+test "another font takes the place of the one before, and nothing of that stays behind" {
+    const t = std.testing;
+    const before = try mapped();
+    for (0..6) |i| {
+        var l: Letters = try .load(.of(t.environ), if (i % 2 == 0) "DejaVu Sans Mono" else "Noto Sans Mono");
+        // One of another font too, if there is one that can be read.
+        _ = l.faceFor(.mono, 'अ');
+        _ = try untilFound(&l);
+        try t.expect(try mapped() >= before + 3);
+        l.close();
+        _ = l.late.reap();
+        try t.expectEqual(before, try mapped());
+    }
+}
+
+test "a rare Chinese letter is looked for, and an emoji isn't" {
+    const t = std.testing;
+    var l: Letters = try .load(.of(t.environ), "");
+    defer l.close();
+    const rare = 0x20000;
+    if (l.whoHas(rare) != null) return error.SkipZigTest;
+    try t.expectEqual(null, l.faceFor(.mono, rare));
+    try t.expectEqual(1, l.asked_len);
+    if (l.fonts.emoji.?.open() == null) return error.SkipZigTest;
+    try t.expectEqual(0, l.faceFor(.mono, 0x1f600));
+    try t.expectEqual(1, l.asked_len);
 }
