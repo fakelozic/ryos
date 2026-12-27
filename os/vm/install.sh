@@ -6,6 +6,9 @@ curl -fsS $base/os-install.sh -o /tmp/install.sh
 # The host's.
 ZONE=$(curl -fsS $base/zone)
 export ZONE
+# What machine.py was given for it: PC=real NVIDIA=yes tries what a real PC gets.
+export PC=virtual
+. <(curl -fsS $base/with)
 if DISK=/dev/vda CACHE=/dev/vdb PERSON=ryo PASSWORD=ryo FROM=$base/ryo.tar MORE='openssh' bash /tmp/install.sh; then
   # Only for the test: a way in for the host.
   curl -fsS $base/key.pub | install -Dm600 /dev/stdin /mnt/root/.ssh/authorized_keys

@@ -4,6 +4,8 @@ In its window it has this computer's sound, and all keys go to it while the mous
 
   machine.py install [SCRIPT] an empty disk, Arch's own installation system (out/arch.iso), os/install.sh
                               SCRIPT: what is done in it instead of vm/install.sh
+                              WITH="PC=real NVIDIA=yes" puts on it what a real PC gets
+                              ONTO=/dev/disk/by-id/... a drive of this computer instead: EVERYTHING ON IT IS LOST
   machine.py start [gl]       start what was installed; gl: with the graphics card
   machine.py window           the same in a window, with the graphics card, to use it by hand
   machine.py stick FILE [gl]  start a stick (FILE is what os/live/write.sh wrote on) in a computer without a disk; "do" works
@@ -19,6 +21,11 @@ here = os.path.dirname(os.path.abspath(__file__))
 out = os.environ.get("RYO_VM", f"{here}/out")
 www = f"{out}/www"
 disk, cache, vars_, control, serial, key = (f"{out}/{n}" for n in ("ryos.qcow2", "packages.qcow2", "vars.qcow2", "qmp.sock", "serial.txt", "key"))
+# A drive of this computer, or a file that stands for one: it is there already, and is written as it is.
+onto = os.environ.get("ONTO")
+if onto:
+    disk = onto
+drive = f"file={disk},discard=unmap," + ("format=raw,cache=none" if onto else "cache=unsafe")
 wide, high = 1920, 1080
 # One of its own for each machine: two at once, and none is taken for the other.
 port = str(2222 + zlib.crc32(os.path.realpath(out).encode()) % 700)
@@ -41,8 +48,8 @@ def qemu(*more, gl=False, wait=False, window=False, stick=None):
     a = ["qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "host", "-smp", "4", "-m", os.environ.get("MEMORY", "3G"),
          "-drive", f"if=pflash,format=qcow2,readonly=on,file={ovmf}/OVMF_CODE_4M.qcow2", "-drive", f"if=pflash,format=qcow2,file={vars_}",
          *(["-device", "qemu-xhci", "-drive", f"file={stick},if=none,id=stick,format=raw,cache=unsafe", "-device", "usb-storage,drive=stick,removable=on"] if stick
-           else ["-drive", f"file={disk},if=none,id=disk,cache=unsafe,discard=unmap", "-device", "virtio-blk-pci,drive=disk,bootindex=1"] if usb
-           else ["-drive", f"file={disk},if=virtio,cache=unsafe,discard=unmap"]),
+           else ["-drive", f"{drive},if=none,id=disk", "-device", "virtio-blk-pci,drive=disk,bootindex=1"] if usb
+           else ["-drive", f"{drive},if=virtio"]),
          # Only what the person watches may be heard. The microphone stays out of it.
          "-audiodev", "pipewire,id=sound,out.name=RyOS,in.voices=0" if window else "none,id=sound", "-device", "intel-hda", "-device", "hda-output,audiodev=sound",
          "-nic", f"user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:{port}-:22", "-device", "virtio-tablet-pci", "-device", "virtio-rng-pci",
@@ -68,6 +75,8 @@ def install(script):
     shutil.copy(script, f"{www}/install.sh")
     with open(f"{www}/zone", "w") as f:
         f.write(os.path.realpath("/etc/localtime").split("/zoneinfo/", 1)[-1])
+    with open(f"{www}/with", "w") as f:
+        f.write("export " + os.environ.get("WITH", "PC") + "\n")
     handler = lambda *a: http.server.SimpleHTTPRequestHandler(*a, directory=www)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 8765), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -78,9 +87,10 @@ def install(script):
         if not os.path.exists(f"{boot}/{f}"):
             sh("xorriso", "-osirrox", "on", "-indev", iso, "-extract", f"/arch/boot/x86_64/{f}", f"{boot}/{f}", stderr=subprocess.DEVNULL)
     shutil.copy("/usr/share/edk2/ovmf/OVMF_VARS_4M.qcow2", vars_)
-    if os.path.exists(disk):
-        os.unlink(disk)
-    sh("qemu-img", "create", "-qf", "qcow2", disk, "40G")
+    if not onto:
+        if os.path.exists(disk):
+            os.unlink(disk)
+        sh("qemu-img", "create", "-qf", "qcow2", disk, "40G")
     if not os.path.exists(cache):
         sh("qemu-img", "create", "-qf", "qcow2", cache, "20G")
     label = subprocess.run(["blkid", "-s", "LABEL", "-o", "value", iso], capture_output=True, text=True).stdout.strip()

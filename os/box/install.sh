@@ -4,14 +4,8 @@ exec >/dev/ttyS0 2>&1
 base=http://10.0.2.2:8765
 curl -fsS $base/os-install.sh -o /tmp/install.sh
 # UTC: we don't know where it goes. The letter in the folder says where to set the time zone.
-if DISK=/dev/vda CACHE=/dev/vdb PERSON=ryo PASSWORD=ryo ZONE=UTC MORE=virtualbox-guest-utils FROM=$base/ryo.tar bash /tmp/install.sh; then
+if DISK=/dev/vda CACHE=/dev/vdb PERSON=ryo PASSWORD=ryo ZONE=UTC MORE=virtualbox-guest-utils PC=virtual NVIDIA=no FROM=$base/ryo.tar bash /tmp/install.sh; then
   ok=y
-  # The start image holds only the drivers of the machine it is made in. This one will wake up in another.
-  install -Dm644 /dev/stdin /mnt/etc/mkinitcpio.conf.d/box.conf <<'P' || ok=
-# The disks of VirtualBox, VMware, Hyper-V and QEMU.
-MODULES+=(ahci sd_mod nvme virtio_pci virtio_blk virtio_scsi vmw_pvscsi mptspi mptsas hv_vmbus hv_storvsc)
-P
-  arch-chroot /mnt mkinitcpio -P || ok=
   # VirtualBox: the size of its window, copy and paste, and the time.
   arch-chroot /mnt systemctl enable vboxservice || ok=
   # Its own file starts everything it has. It takes RyOS for X11 as soon as X11 apps can run, and then what is copied

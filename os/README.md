@@ -25,6 +25,22 @@ os/vm/machine.py install                        # once: Arch and RyOS on an empt
 os/vm/machine.py start                          # and `do`, `sh`, `put`, `off`: the top of the file says how
 ```
 
+Packing needs `desktop-file-utils` and, for the icons, `python3-shapely`. The apps' entries and icons come from their folders in
+this repository, never from the computer it is packed on.
+
+## Onto a drive of this computer
+
+`install.sh` runs in Arch's own installation system, on the PC itself or in a virtual machine that is given the whole drive:
+
+```sh
+ONTO=/dev/disk/by-id/ata-... WITH="NVIDIA=yes" os/vm/machine.py install os/vm/drive.sh      # EVERYTHING ON IT IS LOST
+```
+
+The machine sees that drive and nothing else of the computer. It can't see the graphics card, so `WITH` says which driver;
+`install.sh` on the PC itself looks. Name a drive by its place in `by-id`: letters like `sda` change from one start to the next.
+A file as large as the drive is good for trying it first (`truncate -s 240G FILE`), with `WITH="PC=real NVIDIA=yes"` and without
+`drive.sh` also for `back.sh`. In the end: Secure Boot off, and the drive picked in the PC's start menu.
+
 Whatever is given away is built for any PC and started once on a processor that isn't this one's
 (`qemu-system-x86_64 -cpu EPYC-Rome -accel tcg`): a program built for the computer it was made on ends elsewhere at once.
 

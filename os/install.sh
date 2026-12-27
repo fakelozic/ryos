@@ -2,20 +2,32 @@
 # Puts RyOS on an empty disk. Runs as root in Arch's own installation system; EVERYTHING ON THE DISK IS LOST.
 #   DISK=/dev/vda PERSON=ryo PASSWORD=ryo ZONE=Asia/Tokyo FROM=http://host/ryo.tar install.sh
 # FROM is what os/pack.sh makes. Optional: CACHE=/dev/vdb (a disk that keeps the packages), MORE="package ...",
-# KEYS=us, HOST=ryos.
+# KEYS=us, HOST=ryos, PC=virtual (it stays a virtual machine: no firmware), NVIDIA=yes or no (its driver; without a word
+# the graphics card in this machine says it).
 set -euxo pipefail
 : "$DISK" "$PERSON" "$PASSWORD" "$FROM" "$ZONE"
 [ -f "/usr/share/zoneinfo/$ZONE" ]
 KEYS=${KEYS:-us} HOST=${HOST:-ryos}
+# NVIDIA's open driver knows the cards since the GTX 16 and RTX 20 (their numbers start at 1e00). Older ones, and all
+# others, have theirs in the kernel.
+if [ -z "${NVIDIA:-}" ]; then
+  NVIDIA=no
+  for card in /sys/bus/pci/devices/*; do
+    if [[ $(<"$card/class") = 0x03* && $(<"$card/vendor") = 0x10de && $(($(<"$card/device"))) -ge $((0x1e00)) ]]; then NVIDIA=yes; fi
+  done
+fi
 to=/mnt
 [ "$(lsblk -dno TYPE "$DISK")" = disk ]
 
-# A part for starting, with room for the kernels of several snapshots; the rest is btrfs. Home, logs and packages are
+# A part for starting, with room for the kernels of several snapshots (a pair takes 220 MB with NVIDIA's driver, and it
+# can't be made larger later); the rest is btrfs. Home, logs and packages are
 # parts of their own, so that the system can go back without taking anybody's files with it (BACK.md).
+start=2GiB
+[ "$(blockdev --getsize64 "$DISK")" -lt 100000000000 ] || start=4GiB
 wipefs -af "$DISK"
 sfdisk --wipe always "$DISK" <<P
 label: gpt
-size=2GiB, type=uefi, name=boot
+size=$start, type=uefi, name=boot
 type=linux, name=ryos
 P
 udevadm settle
@@ -45,8 +57,20 @@ fi
 curl -fsS "$FROM" | tar -x -C /tmp
 mapfile -t packages < <(grep -v '^#' /tmp/ryo/packages)
 sed -i 's/^#\?ParallelDownloads.*/ParallelDownloads = 8/' /etc/pacman.conf
+hardware=()
+[ "${PC:-}" = virtual ] || hardware+=(linux-firmware sof-firmware intel-ucode amd-ucode)
+# The start image holds only the drivers of the machine it is made in, and this disk may wake up in another: so it gets
+# those of every usual disk, and of VirtualBox, VMware, Hyper-V and QEMU.
+drivers=(ahci sd_mod nvme xhci_pci usb_storage uas virtio_pci virtio_blk virtio_scsi vmw_pvscsi mptspi mptsas hv_vmbus hv_storvsc)
+if [ "$NVIDIA" = yes ]; then
+  # One driver for each of the two kernels. And from the first moment: what draws takes the card that is there when it starts.
+  hardware+=(nvidia-open nvidia-open-lts nvidia-utils)
+  drivers=(nvidia nvidia_modeset nvidia_uvm nvidia_drm "${drivers[@]}")
+fi
+mkdir -p $to/etc/mkinitcpio.conf.d
+echo "MODULES+=(${drivers[*]})" >$to/etc/mkinitcpio.conf.d/ryo-hardware.conf
 # linux-lts is the kernel that starts when a new one doesn't. The last three only put our own packages together.
-pacstrap -K $to "${packages[@]}" linux-lts snapper ${MORE:-} fakeroot debugedit binutils
+pacstrap -K $to "${packages[@]}" linux-lts snapper "${hardware[@]}" ${MORE:-} fakeroot debugedit binutils
 cat /tmp/fstab >>$to/etc/fstab
 
 run() { arch-chroot $to "$@"; }

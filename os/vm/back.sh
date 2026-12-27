@@ -92,10 +92,8 @@ menu() {
 }
 update() {
   echo "an update"
-  local n
-  n=$(box 'ryo-back list | wc -l')
   box 'pacman -S --noconfirm linux 2>&1 | grep -i -e ryo -e warn -e error || true'
-  is "it can be gone back to" "$(box 'ryo-back list | wc -l')" $((n + 1))
+  is "it can be gone back to" "$(box 'ryo-back list | head -n1 | cut -f3')" "Before an update"
   is "the new kernel has its tries" "$(entries)" "ryos+2.conf ryos-lts+1.conf"
   again
   is "it is trusted now" "$(entries), $(untried)" "ryos-lts.conf ryos.conf, 0"
@@ -175,6 +173,9 @@ broken() {
   is "and starts" "$(box 'uname -r | grep -c lts || true')" 0
   quiet
 }
+fill() { # so many times the size of all kernels stays free on the start partition
+  box "all=\$(cat /boot/vmlinuz-* /boot/initramfs-* | wc -c); head -c \$((\$(df --output=avail -B1 /boot | tail -1) - all * $1)) /dev/zero >/boot/fill"
+}
 many() {
   echo "many updates"
   box 'for i in $(seq 10); do ryo-back before "Before an update"; echo x | ryo-back updated; ryo-back proven; done' >/dev/null
@@ -190,8 +191,16 @@ many() {
   box "snapper --no-dbus -c root delete $n"
   is "deleted with Snapper, its line goes too" "$(box "ls /boot/loader/entries | grep -c 'ryos-back-$n[.+]' || true")" 0
   echo "a start partition that is nearly full"
-  box 'fallocate -l $(($(df --output=avail -B1 /boot | tail -1) - 150000000)) /boot/fill 2>/dev/null || head -c $(($(df --output=avail -B1 /boot | tail -1) - 150000000)) /dev/zero >/boot/fill; echo "FILES+=(/etc/services)" >/etc/mkinitcpio.conf.d/x.conf; mkinitcpio -P >/dev/null 2>&1; ryo-back before; df -h /boot | tail -1; rm /boot/fill /etc/mkinitcpio.conf.d/x.conf; mkinitcpio -P >/dev/null 2>&1'
-  is "older ones made room" "$([ "$(box 'ryo-back list | wc -l')" -ge 1 ] && echo yes)" yes
+  # A new one needs twice as much as the kernels in use take: once for its own, once for the next update's. The size of a
+  # kernel depends on the PC: NVIDIA's driver makes its start file four times as large.
+  box 'for i in 1 2; do ryo-back before; echo x | ryo-back updated; ryo-back proven; done; echo "FILES+=(/etc/services)" >/etc/mkinitcpio.conf.d/x.conf; mkinitcpio -P >/dev/null 2>&1'
+  local last
+  last=$(box 'ryo-back list | head -n1 | cut -f1')
+  fill '3 / 2'
+  box 'ryo-back before' >/dev/null
+  is "the last good one stays when a new one has no place" "$(box "ryo-back list | cut -f1 | grep -x $last")" "$last"
+  box 'rm /boot/fill /etc/mkinitcpio.conf.d/x.conf; echo x | ryo-back updated; ryo-back proven; mkinitcpio -P >/dev/null 2>&1; ryo-back before; echo x | ryo-back updated; ryo-back proven' >/dev/null
+  is "with room there are two again" "$(goods)" 2
 }
 changed() {
   echo "gone back, and then an update without a new start"

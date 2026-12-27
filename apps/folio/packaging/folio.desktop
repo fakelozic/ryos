@@ -7,5 +7,6 @@ Exec=folio %F
 Icon=folio
 Terminal=false
 Categories=Utility;TextEditor;
+MimeType=text/markdown;text/x-markdown;text/plain;
 Keywords=folio;notes;markdown;text;vim;write;
 StartupWMClass=folio

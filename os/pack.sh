@@ -1,6 +1,6 @@
 #!/bin/bash
 # pack.sh FOLDER: all that makepkg needs for our packages: the programs of out/real (scripts/ready.sh), the apps of
-# out/apps (apps.sh), and the icons installed on this computer.
+# out/apps (apps.sh), and the entries and icons that lie beside them here. Nothing comes from the computer it runs on.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 # The desktop has a repository of its own: beside this one, or where RYOKENSTEIN says.
@@ -57,22 +57,20 @@ if [ -n "${PHOTOS:-}" ]; then cp -r "$root/out/real/share/ryo" "$out/desktop/usr
 # What it is heard with.
 mkdir -p "$out/desktop/usr/share/sounds/ryos"
 cp -r "$here/../sounds/"{index.theme,stereo} "$out/desktop/usr/share/sounds/ryos"
-share=$HOME/.local/share
-for a in buzz folio glance lull noon scout tally watchtower; do
+for a in buzz folio ghost-kitty glance lull noon scout tally watchtower; do
+  from=$here/../apps/$a/packaging
   install -m755 "$apps/$a" "$out/apps/usr/bin"
-  # There they say where this account has them.
-  sed "s|\"\?$HOME/.local/bin/\([a-z]*\)\"\?|\1|" "$share/applications/$a.desktop" >"$out/apps/usr/share/applications/$a.desktop"
-  (cd "$share/icons" && cp --parents hicolor/scalable/apps/"$a".svg "$out/apps/usr/share/icons")
+  # Some have a place to fill in, for an account that keeps its programs in its own folder. Here the name is enough.
+  sed -E "s|\"?@BIN@\"?|$a|" "$from/$a.desktop" >"$out/apps/usr/share/applications/$a.desktop"
+  install -Dm644 -t "$out/apps/usr/share/icons/hicolor/scalable/apps" "$from/$a.svg"
 done
+strip "$out/apps/usr/bin/ghost-kitty"
+desktop-file-validate "$out"/apps/usr/share/applications/*.desktop
 # Files opens and saves for every app, and shows a file in its folder for them.
 install -Dm644 -t "$out/apps/usr/share/xdg-desktop-portal/portals" "$here/../apps/buzz/packaging/buzz.portal"
 install -Dm644 -t "$out/apps/usr/share/dbus-1/services" "$here"/../apps/buzz/packaging/org.freedesktop.*.service
-# The terminal: its entry and its icon as they lie beside it.
-install -sm755 "$apps/ghost-kitty" "$out/apps/usr/bin"
-install -Dm644 -t "$out/apps/usr/share/applications" "$here/../apps/ghost-kitty/packaging/ghost-kitty.desktop"
-install -Dm644 -t "$out/apps/usr/share/icons/hicolor/scalable/apps" "$here/../apps/ghost-kitty/packaging/ghost-kitty.svg"
 # Search asks a program of its own, beside it.
 install -m755 "$apps/scout-engine" "$out/apps/usr/bin"
-cp -r "$share/icons/Ember" "$out/icons/usr/share/icons"
+python3 "$here/../icons/theme/build.py" "$out/icons/usr/share/icons/Ember"
 chmod -R u=rwX,go=rX "$out"
-! grep -rl "$HOME" "$out" --include='*.desktop' --include='*.svg'
+! grep -rlE "$HOME|@BIN@" "$out" --include='*.desktop' --include='*.svg'

@@ -10,4 +10,3 @@ Categories=Graphics;Viewer;
 MimeType=image/png;image/jpeg;image/webp;image/gif;
 Keywords=glance;
 StartupWMClass=glance
-NoDisplay=true
