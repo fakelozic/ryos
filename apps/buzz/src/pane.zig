@@ -5,6 +5,7 @@ const std = @import("std");
 const zui = @import("zui");
 const layout = @import("layout.zig");
 const list = @import("list.zig");
+const Search = @import("seek.zig").Search;
 const Space = @import("extras.zig").Space;
 
 const Anim = zui.ui.anim.Anim;
@@ -19,6 +20,14 @@ pub const Pane = struct {
     find: zui.Field = .{},
     /// The search field is open, though nothing may be in it.
     searching: bool = false,
+    /// Only files of this kind are looked for.
+    kind: list.Kind = .any,
+    /// The search in the folders below, how much of what it found is here, and the things of the folder itself.
+    search: ?*Search = null,
+    taken: usize = 0,
+    own: []list.Item = &.{},
+    /// The things of the folder and what was found below it: `listing.items` while there is a search.
+    mixed: std.ArrayList(list.Item) = .empty,
     /// The picked item is the search's own guess: nobody pointed at it or went to it. Keys that would
     /// change it, or leave the folder, wait until somebody does.
     guessed: bool = false,
@@ -54,6 +63,8 @@ pub const Pane = struct {
 
     pub fn destroy(p: *Pane, gpa: Gpa) void {
         if (p.beside) |*b| b.arena.deinit();
+        if (p.search) |s| s.end();
+        p.mixed.deinit(gpa);
         p.listing.deinit();
         p.order.deinit(gpa);
         p.find.deinit(gpa);

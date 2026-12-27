@@ -128,6 +128,8 @@ pub const Main = struct {
     thumbs: *Thumbs,
     counts: *Counts,
     arrivals: [2]?usize = .{ null, null },
+    /// What the search in the folders below found.
+    finds: ?usize = null,
     /// The disks that are mounted: which slot says they changed, and the places they give.
     mounts: ?usize = null,
     places: std.heap.ArenaAllocator,
@@ -864,6 +866,10 @@ pub const Main = struct {
         if (m.arrivals[0]) |i| if (loop.ready(i) != 0 and m.thumbs.take()) {
             m.app.dirty = true;
         };
+        if (m.finds) |i| if (loop.ready(i) != 0) {
+            sys.drain(m.app.seek_fd);
+            m.app.hear();
+        };
         if (m.arrivals[1]) |i| if (loop.ready(i) != 0 and m.counts.take()) {
             m.app.dirty = true;
         };
@@ -1250,6 +1256,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     m.news = try loop.add(m.watch, linux.POLL.IN);
     _ = try loop.add(m.clip.fd, linux.POLL.IN);
     if (m.look.fd >= 0) m.looked = try loop.add(m.look.fd, linux.POLL.IN);
+    m.app.seek_fd = try sys.eventFd();
+    m.finds = try loop.add(m.app.seek_fd, linux.POLL.IN);
     m.arrivals = .{ try loop.add(thumbs.fd, linux.POLL.IN), try loop.add(counts.fd, linux.POLL.IN) };
     // The kernel says so there when a disk is mounted or taken away.
     if (sys.open("/proc/self/mountinfo", .{ .CLOEXEC = true }, 0)) |fd| m.mounts = try loop.add(fd, linux.POLL.PRI) else |_| {}
@@ -1266,6 +1274,8 @@ test {
     _ = @import("tabs_tests.zig");
     _ = @import("worker_tests.zig");
     _ = @import("transfers.zig");
+    _ = @import("seek.zig");
+    _ = @import("search_tests.zig");
     _ = @import("preview_tests.zig");
     _ = @import("window_tests.zig");
     _ = @import("data_tests.zig");

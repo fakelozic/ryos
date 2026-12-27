@@ -45,6 +45,8 @@ pub const Item = struct {
     from: [:0]const u8 = "",
     /// In recent and starred: where it really is.
     full: ?[:0]const u8 = null,
+    /// Found in a folder below the one shown: which, as seen from there.
+    under: []const u8 = "",
 
     /// Whether both are the same thing on the disk, in two readings of the same folder.
     pub fn same(i: *const Item, o: *const Item) bool {
@@ -60,6 +62,84 @@ pub const Sort = struct {
     back: bool = false,
 
     pub const Key = enum { name, size, when };
+};
+
+/// The sorts of files one can ask for.
+pub const Kind = enum {
+    any,
+    folders,
+    pictures,
+    videos,
+    music,
+    documents,
+    archives,
+
+    pub fn words(k: Kind) []const u8 {
+        return switch (k) {
+            .any => "Any kind",
+            .folders => "Folders",
+            .pictures => "Pictures",
+            .videos => "Videos",
+            .music => "Music",
+            .documents => "Documents",
+            .archives => "Archives",
+        };
+    }
+
+    pub fn has(k: Kind, i: *const Item) bool {
+        if (k == .any) return true;
+        if (i.folder or k == .folders) return i.folder and k == .folders;
+        const kind = i.kind orelse return false;
+        const main = std.mem.sliceTo(kind, '/');
+        return switch (k) {
+            .any, .folders => unreachable,
+            .pictures => std.mem.eql(u8, main, "image"),
+            .videos => std.mem.eql(u8, main, "video"),
+            .music => std.mem.eql(u8, main, "audio"),
+            .documents => std.mem.eql(u8, main, "text") or among(kind, &.{ "pdf", "document", "msword", "ms-excel", "ms-powerpoint", "spreadsheet", "presentation", "epub", "rtf", "postscript", "djvu" }),
+            .archives => among(kind, &.{ "zip", "tar", "compress", "7z", "rar", "archive", "gzip", "xz", "zstd", "cd-image", "raw-disk-image", "x-deb", "x-rpm" }) and !among(kind, &.{ "document", "epub" }),
+        };
+    }
+    fn among(kind: []const u8, parts: []const []const u8) bool {
+        const rest = std.mem.cutPrefix(u8, kind, "application/") orelse return false;
+        for (parts) |p| if (std.mem.find(u8, rest, p) != null) return true;
+        return false;
+    }
+};
+
+/// What is typed to find names. A word with a dot before it is an ending: ".iso" finds linux.iso, and not "visor".
+pub const Wanted = struct {
+    question: Question,
+    dotted: [4][]const u8 = undefined,
+    n: usize = 0,
+
+    /// `typed` must live as long as this.
+    pub fn init(typed: []const u8) Wanted {
+        var w: Wanted = .{ .question = undefined };
+        var buf: [512]u8 = undefined;
+        var len: usize = 0;
+        var it = std.mem.tokenizeScalar(u8, typed, ' ');
+        while (it.next()) |word_| {
+            const word = std.mem.trimStart(u8, word_, "*");
+            if (word.len > 1 and word[0] == '.' and w.n < w.dotted.len) {
+                w.dotted[w.n] = word;
+                w.n += 1;
+            } else if (len + word.len + 1 <= buf.len) {
+                @memcpy(buf[len..][0..word.len], word);
+                buf[len + word.len] = ' ';
+                len += word.len + 1;
+            }
+        }
+        w.question = .init(buf[0..len]);
+        return w;
+    }
+    pub fn fits(w: *const Wanted, name: []const u8) bool {
+        for (w.dotted[0..w.n]) |d| if (std.ascii.findIgnoreCase(name, d) == null) return false;
+        return w.question.fits(&.{name});
+    }
+    fn begins(w: *const Wanted, name: []const u8) bool {
+        return w.question.begins(name);
+    }
 };
 
 pub const Listing = struct {
@@ -171,6 +251,16 @@ fn item(a: std.mem.Allocator, types: *const Types, dir: linux.fd_t, name_in: [:0
     };
 }
 
+/// The file or folder at `path`, for a list of files from all over; null when it has gone.
+pub fn itemAt(a: std.mem.Allocator, types: *const Types, path: [:0]const u8) !?Item {
+    var i = try item(a, types, cwd, path) orelse return null;
+    i.full = try a.dupeSentinel(u8, path, 0);
+    i.name = i.full.?[i.full.?.len - fs.baseName(path).len ..];
+    i.shown = try showable(a, i.name);
+    i.kind = types.of(i.name);
+    return i;
+}
+
 /// One file of a list, and when it was last used if the list says.
 pub const Entry = struct { path: [:0]const u8, when: ?i64 = null };
 
@@ -182,11 +272,7 @@ pub fn gather(gpa: std.mem.Allocator, path: []const u8, types: *const Types, ent
     l.path = try a.dupe(u8, path);
     var items: std.ArrayList(Item) = .empty;
     for (entries) |e| {
-        var i = try item(a, types, cwd, e.path) orelse continue;
-        i.full = try a.dupeSentinel(u8, e.path, 0);
-        i.name = i.full.?[i.full.?.len - fs.baseName(e.path).len ..];
-        i.shown = try showable(a, i.name);
-        i.kind = types.of(i.name);
+        var i = try itemAt(a, types, e.path) orelse continue;
         i.when = e.when orelse i.when;
         try items.append(a, i);
     }
@@ -269,22 +355,27 @@ fn number(s: []const u8, i: *usize) []const u8 {
 
 /// The items to show, in order: folders first, then by `sort`; the ones that begin with what is
 /// looked for before the ones that only have it somewhere.
-pub fn arrange(gpa: std.mem.Allocator, out: *std.ArrayList(u32), items: []const Item, find: []const u8, sort: Sort, hidden: bool) !void {
+pub fn arrange(gpa: std.mem.Allocator, out: *std.ArrayList(u32), items: []const Item, find: []const u8, kind: Kind, sort: Sort, hidden: bool) !void {
     out.clearRetainingCapacity();
     var others: std.ArrayList(u32) = .empty;
     defer others.deinit(gpa);
-    const wanted: Question = .init(find);
+    // Those from below come after: by name as they were found, the nearest first, so that no row moves while more come.
+    var below: std.ArrayList(u32) = .empty;
+    defer below.deinit(gpa);
+    const wanted: Wanted = .init(find);
     const all = hidden or std.mem.startsWith(u8, std.mem.trimStart(u8, find, " "), ".");
     for (items, 0..) |i, n| {
         if (!all and i.ref == null and i.name[0] == '.') continue;
         // Without the mistakes `zui.find` can forgive: among many files something is always one letter away.
-        if (!wanted.fits(&.{i.shown})) continue;
-        try (if (wanted.begins(i.shown)) out else &others).append(gpa, @intCast(n));
+        if (!wanted.fits(i.shown) or !kind.has(&i)) continue;
+        try (if (i.under.len > 0) &below else if (wanted.begins(i.shown)) out else &others).append(gpa, @intCast(n));
     }
     const by: By = .{ .items = items, .sort = sort };
     std.mem.sort(u32, out.items, by, By.less);
     std.mem.sort(u32, others.items, by, By.less);
+    if (sort.key != .name or sort.back) std.mem.sort(u32, below.items, by, By.less);
     try out.appendSlice(gpa, others.items);
+    try out.appendSlice(gpa, below.items);
 }
 
 const By = struct {
@@ -365,7 +456,7 @@ test "each way of sorting, and back; folders stay first" {
         .{ .{ .key = .size }, "yzabc" }, .{ .{ .key = .size, .back = true }, "zycba" },
         .{ .{ .key = .when }, "zybca" }, .{ .{ .key = .when, .back = true }, "yzacb" },
     }) |c| {
-        try arrange(testing.allocator, &out, &items, "", c[0], false);
+        try arrange(testing.allocator, &out, &items, "", .any, c[0], false);
         var got: [5]u8 = undefined;
         for (&got, out.items) |*g, o| g.* = items[o].name[0];
         try testing.expectEqualStrings(c[1], &got);
@@ -407,7 +498,7 @@ test "what begins with the first word comes first, also with a space or a second
     var out: std.ArrayList(u32) = .empty;
     defer out.deinit(testing.allocator);
     for ([_]struct { []const u8, u32, usize }{ .{ "notes", 2, 2 }, .{ "notes ", 2, 2 }, .{ " Notes", 2, 2 }, .{ "report 2026", 3, 2 }, .{ "2026 report", 1, 2 }, .{ "may", 1, 2 } }) |c| {
-        try arrange(testing.allocator, &out, &items, c[0], .{}, false);
+        try arrange(testing.allocator, &out, &items, c[0], .any, .{}, false);
         try testing.expectEqual(c[2], out.items.len);
         try testing.expectEqual(c[1], out.items[0]);
     }

@@ -402,6 +402,8 @@ fn barButtons(app: *const App, l: *const Layout, out: *Buttons) void {
     if (app.seeking()) {
         const r = pathBox(app, l);
         out.add(.{ .r = .{ .x = r.right() - 26, .y = r.y + 1, .w = 24, .h = 24 }, .act = .search, .how = .small, .symbol = .close, .size = 14 });
+        const w = kindRoom(app, l);
+        if (w > 0) out.add(.{ .r = .{ .x = r.right() - 28 - w, .y = r.y + 1, .w = w, .h = 24 }, .act = .kinds, .how = .small, .words = app.here.kind.words(), .symbol = .expand, .size = 12, .on = app.here.kind != .any });
     } else {
         if (app.editing != .path) crumbs(app, l, out);
         out.add(.{ .r = l.search, .act = .search, .how = .tool, .symbol = .search });
@@ -509,12 +511,19 @@ fn editing(app: *App, l: *const Layout) ?FieldAt {
     }
 }
 
+/// How wide the button for the kind of files is, in the field for the search.
+fn kindRoom(app: *const App, l: *const Layout) f32 {
+    if (app.isVirtual() or pathBox(app, l).w < 260) return 0;
+    return @ceil(width(app, small, app.here.kind.words())) + 12 + 6 + 12;
+}
+
 /// What is looked for, between its symbol and the ×.
 fn finding(app: *App, l: *const Layout) ?FieldAt {
     if (app.editing == .path or !app.seeking()) return null;
     const r = pathBox(app, l);
     const end = app.here.find.caret == app.here.find.text().len;
-    return .{ .field = &app.here.find, .box = .{ .x = r.x, .y = r.y, .w = r.w - 28, .h = r.h }, .x = r.x + 28, .w = r.w - 58, .style = .{ .size = navSize(l) }, .off = if (end) 1 else 0 };
+    const kind = kindRoom(app, l);
+    return .{ .field = &app.here.find, .box = .{ .x = r.x, .y = r.y, .w = r.w - 28 - kind, .h = r.h }, .x = r.x + 28, .w = r.w - 58 - kind, .style = .{ .size = navSize(l) }, .off = if (end) 1 else 0 };
 }
 
 /// The name to save under.
@@ -847,11 +856,19 @@ fn items(p: Pen) void {
         const style = nameStyle(l, i.folder);
         const typing = hand and app.editing == .name and app.here.cursor == row;
         if (l.view == .grid) {
-            if (!typing) under(p, style, name, c.ink.withAlpha(dim), i.shown);
+            if (!typing and i.under.len == 0) under(p, style, name, c.ink.withAlpha(dim), i.shown);
+            if (!typing and i.under.len > 0) for ([_][]const u8{ i.shown, i.under }, 0..) |s, n_| {
+                const w = @min(name.w, width(app, style, s));
+                _ = p.write(style, name.x + (name.w - w) / 2, name.y + style.size * 1.3 * (@as(f32, @floatFromInt(n_)) + 0.5), (if (n_ == 0) c.ink else c.secondary).withAlpha(dim), s, name.w);
+            };
             continue;
         }
         if (!typing) {
-            const w = p.write(style, name.x, mid, c.ink.withAlpha(dim), i.shown, name.w - @as(f32, if (i.link) 16 else 0));
+            // The folder it is in gives way before its name does.
+            const room = name.w - @as(f32, if (i.link) 16 else 0);
+            const w = p.write(style, name.x, mid, c.ink.withAlpha(dim), i.shown, room);
+            const from = name.x + w + @as(f32, if (i.link) 28 else 12);
+            if (i.under.len > 0 and name.right() - from > 30) _ = p.write(words, from, mid, c.secondary.withAlpha(dim), i.under, name.right() - from);
             if (i.link) p.canvas.stroke(.{ .x = name.x + w + 6, .y = mid - 4, .w = 8, .h = 8 }, .{ 8, 8 }, &.{ .{ 1, 7 }, .{ 7, 1 }, .{ 2.5, 1 }, .{ 7, 1 }, .{ 7, 5.5 } }, &.{ 2, 5 }, false, 1.2, c.faint);
         }
         if (l.panes == .columns) {
@@ -924,7 +941,7 @@ fn under(p: Pen, style: text.Style, r: Rect, color: Color, s: []const u8) void {
 
 fn empty(p: Pen) void {
     const app = p.app;
-    const s = if (app.here.listing.err) |e| fs.say(e) else if (app.here.find.text().len > 0) "No matches" else if (app.inTrash()) "Trash is empty" else "No items";
+    const s = if (app.here.listing.err) |e| fs.say(e) else if (app.looking() == .on) "Looking in the folders below" else if (app.here.find.text().len > 0 or app.here.kind != .any) "No matches" else if (app.inTrash()) "Trash is empty" else "No items";
     const r = p.l.items;
     const y = r.y + (r.h - 57) / 2;
     p.symbol(if (app.here.find.text().len > 0) .search else .folder, .{ .x = r.x, .y = y, .w = r.w, .h = 28 }, 28, p.c.secondary);
@@ -1509,9 +1526,9 @@ fn status(p: Pen, x: f32, mid: f32, end: f32, buf: *[400]u8) void {
     if (app.drag) |*d| if (d.row != null or taker(app) != null) return dragged(p, d, x, mid, end, buf);
     var size: [32]u8 = undefined;
     var room: [2][32]u8 = undefined;
-    const first = if (app.looked()) |i| i.shown else if (app.picked() > 0) many(buf, app.picked(), "item") else many(buf, app.here.order.items.len, if (app.here.find.text().len > 0) "match" else "item");
+    const first = if (app.looked()) |i| i.shown else if (app.picked() > 0) many(buf, app.picked(), "item") else many(buf, app.here.order.items.len, if (app.here.find.text().len > 0 or app.here.kind != .any) "match" else "item");
     var more: [100]u8 = undefined;
-    const second: []const u8 = if (app.looked()) |i| (if (i.folder) contents(app, i, &size) else list.size(&size, i.size)) else if (app.picked() > 0) (if (sizeOf(app) > 0) list.size(&size, sizeOf(app)) else "") else if (app.here.space) |s| std.fmt.bufPrint(&more, "{s} free of {s}", .{ list.size(&room[0], s.free), list.size(&room[1], s.total) }) catch "" else "";
+    const second: []const u8 = if (app.looked()) |i| (if (i.folder) contents(app, i, &size) else list.size(&size, i.size)) else if (app.picked() > 0) (if (sizeOf(app) > 0) list.size(&size, sizeOf(app)) else "") else if (app.looking() == .on) "Still looking" else if (app.looking() == .most) "There are more" else if (app.here.space) |s| std.fmt.bufPrint(&more, "{s} free of {s}", .{ list.size(&room[0], s.free), list.size(&room[1], s.total) }) catch "" else "";
     const tail = if (second.len > 0) 21 + width(app, small, second) else 0;
     const w = p.write(small, x, mid, p.c.secondary, first, @max(0, end - x - tail));
     if (second.len == 0 or x + w + tail > end + 1) return;

@@ -146,6 +146,21 @@ pub fn run(gpa: Gpa, trash: *const trash_mod.Trash, job: Job, progress: *fs.Prog
     return r;
 }
 
+/// How many bytes a copy or a move will take. Only what is really copied takes time.
+fn weigh(job: Job, progress: *const fs.Progress) u64 {
+    const t = switch (job) {
+        .copy, .move => |t| t,
+        else => return 0,
+    };
+    const to = fs.infoAt(cwd, t.to, 0) catch null;
+    var sum: u64 = 0;
+    for (t.from) |p| {
+        const i = fs.info(cwd, p) catch continue;
+        if (job == .copy or (to != null and i.dev != to.?.dev)) sum +|= fs.weigh(progress, cwd, p);
+    }
+    return sum;
+}
+
 const Doing = struct {
     a: Gpa,
     trash: *const trash_mod.Trash,
@@ -158,14 +173,7 @@ const Doing = struct {
         switch (job) {
             .copy, .move => |t| {
                 d.r.asked = t.from.len;
-                // Only what is really copied takes time.
-                const to = fs.infoAt(cwd, t.to, 0) catch null;
-                var sum: u64 = 0;
-                for (t.from) |p| {
-                    const i = fs.info(cwd, p) catch continue;
-                    if (job == .copy or (to != null and i.dev != to.?.dev)) sum +|= fs.weigh(d.work.progress, cwd, p);
-                }
-                d.work.progress.total.store(sum, .monotonic);
+                d.work.progress.total.store(weigh(job, d.work.progress), .monotonic);
                 for (t.from) |p| if (!d.one(p, d.transfer(job == .move, p, t))) return;
             },
             .discard => |paths| {
@@ -476,6 +484,8 @@ pub const Worker = struct {
         // A disk that doesn't answer keeps only this thread.
         if (h.disks == null) {
             const disks = disksOf(h.arena.allocator(), h.job);
+            // How much it is can be told while it waits.
+            h.progress.total.store(weigh(h.job, &h.progress), .monotonic);
             w.mutex.lockUncancelable(w.io);
             h.disks = disks;
             w.more.broadcast(w.io);

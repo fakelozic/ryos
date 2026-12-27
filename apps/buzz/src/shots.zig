@@ -18,7 +18,7 @@ const draw = zui.draw;
 const sys = zui.os.sys;
 const linux = std.os.linux;
 
-const State = enum { home, downloads, grid, menu, columns, folder, notes, picked, rename, rename_grid, hover, question, note, progress, search, nothing, path, bare, sorting, more, places, deep, trash, recent, disk, empty, failed, peek, peek_text, box, many, preview, preview_grid, small_icons, large_icons, small_rows, large_rows, large_columns, narrow_preview, wide_preview, wide_columns, drag_list, drag_grid, drag_place, drag_copy, drag_path, drag_beside, drag_none, drag_in, drag_in_grid, tabs, split, split_grid, split_drag, split_many, tip_copy, tip_folder, tip_back, tip_size, symbols, open_with, open, open_many, open_folder, open_folders, save };
+const State = enum { home, downloads, grid, menu, columns, folder, notes, picked, rename, rename_grid, hover, question, note, progress, search, nothing, path, bare, sorting, more, places, deep, trash, recent, disk, empty, failed, peek, peek_text, box, many, preview, preview_grid, small_icons, large_icons, small_rows, large_rows, large_columns, narrow_preview, wide_preview, wide_columns, drag_list, drag_grid, drag_place, drag_copy, drag_path, drag_beside, drag_none, drag_in, drag_in_grid, tabs, split, split_grid, split_drag, split_many, find_below, find_kinds, tip_copy, tip_folder, tip_back, tip_size, symbols, open_with, open, open_many, open_folder, open_folders, save };
 
 /// The Details window: what it shows, at which tab, and what is open in it.
 const About = enum { photo, photo_metadata, folder, link, broken, broken_permissions, video, script, script_permissions, script_menu, folder_permissions, folder_changed, system, system_permissions, system_linux, many, many_permissions, link_permissions, script_linux, script_sum, hover };
@@ -350,6 +350,16 @@ fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !
                 b.move(to.x + to.w / 2, to.y + to.h / 2);
                 app.now += 300 * std.time.ns_per_ms;
             }
+        },
+        .find_below, .find_kinds => {
+            b.write(if (state == .find_below) ".jpg" else "g");
+            for (0..200) |_| {
+                app.hear();
+                if (app.looking() != .on) break;
+                sys.sleepNs(5 * std.time.ns_per_ms);
+            }
+            app.hear();
+            if (state == .find_kinds) _ = b.clickOn(.kinds);
         },
         .menu => {
             app.pickName("Ryos assets");

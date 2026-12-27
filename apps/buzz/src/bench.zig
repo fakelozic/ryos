@@ -49,13 +49,16 @@ pub const Bench = struct {
         b.fake = .{};
         b.arena = .init(gpa);
         b.app = .{ .gpa = gpa, .fonts = &b.fonts, .renderer = &b.renderer, .icons = &b.icons, .scaled = .{ .gpa = gpa }, .types = &b.types, .trash = &b.trash, .worker = &b.worker, .extras = .{ .gpa = gpa, .fake = &b.fake }, .home = home, .now = 1 };
+        b.app.seek_fd = try zui.os.sys.eventFd();
         try b.app.addTab();
         b.app.places = try places.all(b.arena.allocator(), home, home, &.{}, &.{});
         b.app.go(path, .new);
     }
     pub fn deinit(b: *Bench) void {
         b.worker.deinit();
+        const seek_fd = b.app.seek_fd;
         b.app.deinit();
+        fs.close(seek_fd);
         fs.close(b.worker.wake);
         b.fake.deinit(b.gpa);
         b.arena.deinit();
