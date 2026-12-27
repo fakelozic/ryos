@@ -7,6 +7,7 @@ const theme = @import("theme.zig");
 
 const sys = zui.os.sys;
 const linux = std.os.linux;
+const Look = zui.dbus.look.Look;
 
 /// What the file is made of when there is none.
 pub const template =
@@ -17,7 +18,8 @@ pub const template =
     \\# font = JetBrains Mono
     \\# font-size = 14
     \\
-    \\# glow, glow-light, gruvbox, tokyo-night, nord, everforest, catppuccin or rose-pine-dawn
+    \\# glow, glow-light, gruvbox, tokyo-night, nord, everforest, catppuccin or rose-pine-dawn.
+    \\# Without this line the window is as light or dark as the desktop.
     \\# theme = glow
     \\
     \\# Blur what is behind the window, and how solid the window is (30 to 100).
@@ -81,13 +83,22 @@ pub const Config = struct {
         c.trouble_len = @intCast(said.len);
     }
 
-    pub fn parse(words: []const u8) Config {
-        var c: Config = .{};
-        // The theme first, wherever it stands: single colours go over it.
+    /// Without a theme the colours are those of `desk`, the desktop.
+    pub fn parse(words: []const u8, desk: Look) Config {
+        // The theme first, wherever it stands: single colours go over it. Without one, a background or letters
+        // of one's own say whether the rest is to be light or dark, or it couldn't be read.
+        var chosen: ?theme.Scheme = null;
+        var ground: ?u24 = null;
+        var ink: ?u24 = null;
         var lines = std.mem.splitScalar(u8, words, '\n');
-        while (lines.next()) |raw| if (split(raw)) |it| if (std.mem.eql(u8, it[0], "theme")) {
-            if (theme.byName(it[1])) |s| c.scheme = s;
+        while (lines.next()) |raw| if (split(raw)) |it| {
+            if (std.mem.eql(u8, it[0], "theme")) chosen = theme.byName(it[1]) orelse chosen;
+            if (std.mem.eql(u8, it[0], "background")) ground = color(it[1]) catch ground;
+            if (std.mem.eql(u8, it[0], "foreground")) ink = color(it[1]) catch ink;
         };
+        var like = desk;
+        if (ground) |n| like.dark = !theme.isLight(n) else if (ink) |n| like.dark = theme.isLight(n);
+        var c: Config = .{ .scheme = chosen orelse theme.of(like) };
         lines.reset();
         var n: usize = 0;
         while (lines.next()) |raw| {
@@ -206,11 +217,12 @@ pub const File = struct {
     }
 
     /// The settings as they are now. Without a file, the ones we chose.
-    pub fn read(f: *File, gpa: std.mem.Allocator) Config {
-        const path = if (f.path) |*p| p else return .{};
-        const fd = sys.open(path.z(), .{ .CLOEXEC = true, .NONBLOCK = true }, 0) catch return .{};
+    pub fn read(f: *File, gpa: std.mem.Allocator, desk: Look) Config {
+        const none: Config = .parse("", desk);
+        const path = if (f.path) |*p| p else return none;
+        const fd = sys.open(path.z(), .{ .CLOEXEC = true, .NONBLOCK = true }, 0) catch return none;
         defer sys.close(fd);
-        const buf = gpa.alloc(u8, most_read) catch return .{};
+        const buf = gpa.alloc(u8, most_read) catch return none;
         defer gpa.free(buf);
         var n: usize = 0;
         while (n < buf.len) {
@@ -218,7 +230,7 @@ pub const File = struct {
             if (got == 0) break;
             n += got;
         }
-        return .parse(buf[0..n]);
+        return .parse(buf[0..n], desk);
     }
 
     /// Something happened in the folder.
@@ -245,7 +257,7 @@ pub const File = struct {
 
 test "settings: what is there counts, what is wrong is told, and the theme comes first" {
     const t = std.testing;
-    const c: Config = .parse("color1 = #010203\ntheme = nord\n\n# x\nfont = \"Fira Code\"\nopacity = 70%\nblur=no\nfont-size = 200\nblurr = 1\n");
+    const c: Config = .parse("color1 = #010203\ntheme = nord\n\n# x\nfont = \"Fira Code\"\nopacity = 70%\nblur=no\nfont-size = 200\nblurr = 1\n", .{});
     try t.expectEqual(@as(u24, 0x010203), c.scheme.ansi[1]);
     try t.expectEqual(@as(u24, 0x2e3440), c.scheme.background);
     try t.expectEqualStrings("Fira Code", c.font());
@@ -253,8 +265,27 @@ test "settings: what is there counts, what is wrong is told, and the theme comes
     try t.expect(!c.blur);
     try t.expectEqual(@as(f32, 14), c.font_size);
     try t.expectEqualStrings("Settings, line 8: \"200\" doesn't fit font-size", c.trouble().?);
-    try t.expectEqualStrings("Settings, line 1: there is no setting \"blurr\"", Config.parse("blurr = 1").trouble().?);
-    try t.expect(Config.parse(template).trouble() == null);
+    try t.expectEqualStrings("Settings, line 1: there is no setting \"blurr\"", Config.parse("blurr = 1", .{}).trouble().?);
+    try t.expect(Config.parse(template, .{}).trouble() == null);
+}
+
+test "without a theme the colours are the desktop's, and still can be read when one of them is changed" {
+    const t = std.testing;
+    const light: Look = zui.dbus.look.sample(false);
+    try t.expect(!Config.parse("", .{}).scheme.light());
+    const c: Config = .parse("font-size = 12", light);
+    try t.expect(c.scheme.light());
+    try t.expectEqual(light.colors.?.hot, c.scheme.accent);
+    // Whoever chose a theme keeps it.
+    try t.expectEqualStrings("glow", Config.parse("theme = glow", light).scheme.name);
+    try t.expectEqual(theme.glow.accent, Config.parse("theme = glow", light).scheme.accent);
+    // A dark background on a light desktop, and light letters.
+    for ([_][]const u8{ "background = #101010", "foreground = #f0f0f0", "foreground = #111111\nbackground = #202020" }) |own| {
+        try t.expect(!Config.parse(own, light).scheme.light());
+    }
+    try t.expect(Config.parse("background = #fffff0", .{}).scheme.light());
+    // One that is no colour counts for nothing.
+    try t.expect(Config.parse("background = black", light).scheme.light());
 }
 
 test "every line of the template is a setting" {
@@ -263,7 +294,7 @@ test "every line of the template is a setting" {
     while (lines.next()) |line| {
         if (std.mem.find(u8, line, " = ") == null) continue;
         found += 1;
-        const c: Config = .parse(std.mem.trimStart(u8, line, "# "));
+        const c: Config = .parse(std.mem.trimStart(u8, line, "# "), .{});
         if (c.trouble()) |what| std.debug.print("{s}\n", .{what});
         try std.testing.expect(c.trouble() == null);
     }

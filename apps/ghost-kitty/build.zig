@@ -1,4 +1,4 @@
-//! `zig build -Doptimize=safe` builds ghost-kitty into zig-out/bin. An experiment: see README.md.
+//! `zig build -Doptimize=safe` builds ghost-kitty into zig-out/bin. See README.md.
 
 const std = @import("std");
 
@@ -15,10 +15,24 @@ pub fn build(b: *std.Build) void {
         .stack_protector = if (release) true else null,
     });
     module.addImport("zui", b.dependency("zui", .{ .target = target, .optimize = optimize }).module("zui"));
-    // Without its C++ parts: nearly as fast (measured 2026-12-27), and then nothing but libc is needed.
-    module.addImport("vt", b.dependency("ghostty", .{ .target = target, .optimize = optimize, .simd = false }).module("ghostty-vt"));
+    // Without its C++ parts: nearly as fast (measured 2026-12-27), and then nothing but libc is needed. Built as
+    // Ghostty builds it for itself, for speed: all output goes through it.
+    module.addImport("vt", b.dependency("ghostty", .{ .target = target, .optimize = if (optimize == .safe) .fast else optimize, .simd = false }).module("ghostty-vt"));
     const exe = b.addExecutable(.{ .name = "ghost-kitty", .root_module = module });
     exe.pie = true;
     b.installArtifact(exe);
+    const bench = b.addExecutable(.{ .name = "ghost-kitty-bench", .root_module = b.createModule(.{
+        .root_source_file = b.path("src/bench.zig"),
+        .target = target,
+        .optimize = optimize,
+        .strip = false,
+        .link_libc = true,
+        .stack_protector = if (release) true else null,
+        .imports = &.{ .{ .name = "zui", .module = module.import_table.get("zui").? }, .{ .name = "vt", .module = module.import_table.get("vt").? } },
+    }) });
+    const run = b.addRunArtifact(bench);
+    run.addPassthruArgs();
+    b.step("bench", "Time each step on files of output, without a window").dependOn(&run.step);
+    b.step("bench-build", "Build that").dependOn(&b.addInstallArtifact(bench, .{}).step);
     b.step("test", "Run every unit test").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = module })).step);
 }

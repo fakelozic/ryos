@@ -76,6 +76,9 @@ pub const Look = struct {
     h: f32 = 17,
     px: f32 = 14,
     menu_w: f32 = 0,
+    /// What a letter of the plain and the bold face lacks to fill its cell; null if they aren't all alike, and
+    /// each must be put in its place by itself.
+    gaps: [2]?f32 = .{ null, null },
     size: [2]f32 = .{ 0, 0 },
     /// Where the tabs are, and after them the button for a new one.
     places: [max_tabs + 1]Place = undefined,
@@ -113,12 +116,28 @@ pub const Look = struct {
         l.w = @max(@ceil(text.measure(fonts, .{ .size = px }, "M")), 1);
         // Without a gap, so that lines drawn with letters meet.
         l.h = @max(@ceil(fonts.get(0).lineHeight(px)), 1);
+        for (&l.gaps, 0..) |*lack, face| lack.* = l.gapOf(@intCast(face));
         // As wide as its words.
         var words = [_]f32{ 0, 0 };
         for (menu_rows) |row| for (&words, row, [_]f32{ small, hint }) |*most, word, size| {
             most.* = @max(most.*, @ceil(l.width(size, word)));
         };
         l.menu_w = words[0] + 26 + words[1] + 2 * 10 + 2 * 5;
+    }
+
+    fn gapOf(l: *const Look, face: text.FaceId) ?f32 {
+        const all = comptime blk: {
+            var out: [95]u8 = undefined;
+            for (&out, ' '..) |*c, i| c.* = @intCast(i);
+            break :blk out;
+        };
+        const fonts = &l.letters.fonts;
+        const one = text.measure(fonts, .{ .face = face, .size = l.px }, "M");
+        for (0..all.len) |i| if (@abs(text.measure(fonts, .{ .face = face, .size = l.px }, all[i..][0..1]) - one) > 0.001) return null;
+        // Pairs that stand closer in many fonts.
+        const pairs = "AVAToTeLTYaPAWa";
+        if (@abs(text.measure(fonts, .{ .face = face, .size = l.px }, pairs) - one * pairs.len) > 0.01) return null;
+        return l.w - one;
     }
 
     fn width(l: *const Look, size: f32, words: []const u8) f32 {
@@ -359,70 +378,51 @@ pub const Look = struct {
 
     // ── The letters ──
 
+    /// Letters next to each other that look alike, written in one go: a line of text is one or a few of them
+    /// instead of a hundred.
+    const Run = struct {
+        buf: [256]u8 = undefined,
+        len: usize = 0,
+        /// Without the spaces at its end.
+        ink: usize = 0,
+        x: f32 = 0,
+        face: Face = .mono,
+        color: Color = undefined,
+
+        fn add(r: *Run, l: *const Look, list: *draw.List, x: f32, top: f32, c: u8, face: Face, fg: Color) !void {
+            if (r.len == r.buf.len or r.len > 0 and (r.face != face or !std.meta.eql(r.color, fg))) try r.end(l, list, top);
+            if (r.len == 0) {
+                r.x = x;
+                r.face = face;
+                r.color = fg;
+            }
+            r.buf[r.len] = c;
+            r.len += 1;
+            r.ink = r.len;
+        }
+
+        fn space(r: *Run) void {
+            if (r.len == 0 or r.len == r.buf.len) return;
+            r.buf[r.len] = ' ';
+            r.len += 1;
+        }
+
+        fn end(r: *Run, l: *const Look, list: *draw.List, top: f32) !void {
+            defer r.len = 0;
+            if (r.len == 0) return;
+            const style: text.Style = .{ .face = @backingInt(r.face), .size = l.px, .spacing = l.gaps[@backingInt(r.face)].? };
+            // Every letter begins on a whole pixel, and what is lost in adding up must not put one before it.
+            _ = try text.render.addMeasured(list, &l.letters.fonts, style, r.x + 1.0 / 64.0, top, r.color, r.buf[0..r.ink], l.w * f(r.ink), null);
+        }
+    };
+
     fn paintLetters(l: *const Look, list: *draw.List, tab: *Tab, active: bool) !void {
         const s = &tab.state;
-        const fonts = &l.letters.fonts;
-        const left = pad;
-        const back = color(s.colors.background);
-        const sign = if (s.colors.cursor) |c| color(c) else color(s.colors.foreground);
-        const faint = l.scheme.faint();
         for (s.row_data.items(.cells), s.row_data.items(.selection), 0..) |cells, marked, y| {
-            const top = bar + pad + l.h * @as(f32, @floatFromInt(y));
-            const raw = cells.items(.raw);
-            const styles = cells.items(.style);
             try list.element(key(.row, y));
-            // The backgrounds first, one box for all that are alike: letters may reach over their cell.
-            var x: usize = 0;
-            while (x < raw.len) {
-                const bg = l.backOf(s, &raw[x], styles, marked, x) orelse {
-                    x += 1;
-                    continue;
-                };
-                const from = x;
-                x += 1;
-                while (x < raw.len) : (x += 1) if (!std.meta.eql(l.backOf(s, &raw[x], styles, marked, x), @as(?Color, bg))) break;
-                try list.box(.{ .x = left + l.w * f(from), .y = top, .w = l.w * f(x - from), .h = l.h }, .{ .fill = bg }, null);
-            }
-            for (raw, 0..) |*c, i| {
-                const st: vt.Style = if (c.style_id == 0) .{} else styles[i];
-                const cell: Rect = .{ .x = left + l.w * f(i), .y = top, .w = if (c.wide == .wide) 2 * l.w else l.w, .h = l.h };
-                var fg = color(st.fg(.{ .default = s.colors.foreground, .palette = &s.colors.palette }));
-                if (st.flags.inverse) fg = if (st.bg(c, &s.colors.palette)) |b| color(b) else back;
-                if (st.flags.faint) fg = fg.fade(0.6);
-                // What a program wrote on a ground of its own may not be seen on that of the selection.
-                if (marked) |m| if (i >= m[0] and i <= m[1]) {
-                    const under: Color = .hex(l.scheme.selection);
-                    if (draw.color.contrast(fg, under) < 2.5) fg = l.scheme.ink();
-                };
-                if (s.cursor.viewport) |v| if (s.cursor.visible and v.y == y and v.x == i) {
-                    switch (if (active) s.cursor.visual_style else .block_hollow) {
-                        .block => {
-                            try list.box(cell, .{ .radius = 2, .fill = sign }, null);
-                            fg = back;
-                        },
-                        .block_hollow => try list.box(cell, .{ .radius = 2, .border = .{ .width = 1, .color = faint } }, null),
-                        .bar => try list.box(.{ .x = cell.x, .y = cell.y, .w = 2, .h = cell.h }, .{ .fill = sign }, null),
-                        .underline => try list.box(.{ .x = cell.x, .y = cell.y + cell.h - 2, .w = cell.w, .h = 2 }, .{ .fill = sign }, null),
-                    }
-                };
-                if (st.flags.underline != .none) try list.box(.{ .x = cell.x, .y = cell.y + cell.h - 2, .w = cell.w, .h = 1 }, .{ .fill = fg }, null);
-                if (st.flags.strikethrough) try list.box(.{ .x = cell.x, .y = cell.y + @round(cell.h / 2), .w = cell.w, .h = 1 }, .{ .fill = fg }, null);
-                if (c.content_tag != .codepoint and c.content_tag != .codepoint_grapheme) continue;
-                const first = c.content.codepoint.data;
-                if (first <= ' ' or st.flags.invisible) continue;
-                if (try joined(list, cell, first, fg)) continue;
-                var words: [64]u8 = undefined;
-                var n: usize = std.unicode.utf8Encode(first, &words) catch continue;
-                if (c.content_tag == .codepoint_grapheme) for (cells.items(.grapheme)[i]) |more| {
-                    if (n + 4 > words.len) break;
-                    n += std.unicode.utf8Encode(more, words[n..]) catch break;
-                };
-                const face: Face = if (st.flags.bold) .bold else .mono;
-                const from = l.letters.faceFor(face, first);
-                // A letter of another font stands on the same line as the others.
-                const down = if (from == @backingInt(face)) 0 else fonts.get(@backingInt(face)).ascent(l.px) - fonts.get(from).ascent(l.px);
-                _ = try text.render.addText(list, fonts, .{ .face = from, .size = l.px }, cell.x, cell.y + down, fg, words[0..n], null);
-            }
+            const row: Row = .{ .l = l, .s = s, .raw = cells.items(.raw), .styles = cells.items(.style), .marked = marked, .y = y, .top = bar + pad + l.h * f(y) };
+            try row.grounds(list);
+            try row.letters(list, cells.items(.grapheme), active);
         }
         // How far back this is; at the end there is nothing to say.
         const sb = tab.t.screens.active.pages.scrollbar();
@@ -430,15 +430,132 @@ pub const Look = struct {
             const all = l.size[1] - bar - 8;
             const h = @max(all * f(sb.len) / f(sb.total), 24);
             try list.element(key(.scroll, 0));
-            try list.box(.{ .x = l.size[0] - 6, .y = bar + 4 + (all - h) * f(sb.offset) / f(sb.total - sb.len), .w = 3, .h = h }, .{ .radius = 1.5, .fill = faint.fade(0.6) }, null);
+            try list.box(.{ .x = l.size[0] - 6, .y = bar + 4 + (all - h) * f(sb.offset) / f(sb.total - sb.len), .w = 3, .h = h }, .{ .radius = 1.5, .fill = l.scheme.faint().fade(0.6) }, null);
+        }
+    }
+};
+
+/// One row of letters.
+const Row = struct {
+    l: *const Look,
+    s: *const vt.RenderState,
+    raw: []const vt.Cell,
+    /// Only there for cells that have one.
+    styles: []const vt.Style,
+    /// The first and the last that are selected.
+    marked: ?[2]u16,
+    y: usize,
+    top: f32,
+
+    fn style(r: *const Row, x: usize) vt.Style {
+        return if (r.raw[x].style_id == 0) .{} else r.styles[x];
+    }
+
+    fn at(r: *const Row, x: usize) f32 {
+        return pad + r.l.w * f(x);
+    }
+
+    fn selected(r: *const Row, x: usize) bool {
+        const m = r.marked orelse return false;
+        return x >= m[0] and x <= m[1];
+    }
+
+    /// The backgrounds, one box for all that are alike. They come first: letters may reach over their cell.
+    fn grounds(r: *const Row, list: *draw.List) !void {
+        var x: usize = 0;
+        while (x < r.raw.len) {
+            const ground = r.groundOf(x);
+            const from = x;
+            x += 1;
+            while (x < r.raw.len and std.meta.eql(r.groundOf(x), ground)) x += 1;
+            if (ground) |c| try list.box(.{ .x = r.at(from), .y = r.top, .w = r.l.w * f(x - from), .h = r.l.h }, .{ .fill = c }, null);
         }
     }
 
-    fn backOf(l: *const Look, s: *const vt.RenderState, c: *const vt.Cell, styles: []const vt.Style, marked: ?[2]u16, x: usize) ?Color {
-        if (marked) |m| if (x >= m[0] and x <= m[1]) return .hex(l.scheme.selection);
-        const st: vt.Style = if (c.style_id == 0) .{} else styles[x];
-        if (st.flags.inverse) return color(st.fg(.{ .default = s.colors.foreground, .palette = &s.colors.palette }));
-        return if (st.bg(c, &s.colors.palette)) |b| color(b) else null;
+    fn groundOf(r: *const Row, x: usize) ?Color {
+        if (r.selected(x)) return .hex(r.l.scheme.selection);
+        const c = &r.raw[x];
+        // Most have none.
+        if (c.style_id == 0 and c.content_tag != .bg_color_palette and c.content_tag != .bg_color_rgb) return null;
+        const st = r.style(x);
+        const colors = &r.s.colors;
+        if (st.flags.inverse) return color(st.fg(.{ .default = colors.foreground, .palette = &colors.palette }));
+        return if (st.bg(c, &colors.palette)) |b| color(b) else null;
+    }
+
+    fn inkOf(r: *const Row, x: usize, st: *const vt.Style) Color {
+        const colors = &r.s.colors;
+        var fg = color(st.fg(.{ .default = colors.foreground, .palette = &colors.palette }));
+        if (st.flags.inverse) fg = color(st.bg(&r.raw[x], &colors.palette) orelse colors.background);
+        return if (st.flags.faint) fg.fade(0.6) else fg;
+    }
+
+    fn letters(r: *const Row, list: *draw.List, graphemes: []const []const u21, active: bool) !void {
+        const l = r.l;
+        const s = r.s;
+        var run: Look.Run = .{};
+        // What the last style came to: most are like the one before.
+        var known: vt.Style = .{};
+        var known_id: @TypeOf(r.raw[0].style_id) = 0;
+        var ink = r.inkOf(0, &known);
+        const cursor: ?usize = if (s.cursor.viewport) |v| (if (s.cursor.visible and v.y == r.y) v.x else null) else null;
+        for (r.raw, 0..) |*c, x| {
+            // A cell's own ground may be in it, so one that is turned around is asked each time.
+            if (c.style_id != known_id or known.flags.inverse) {
+                known_id = c.style_id;
+                known = r.style(x);
+                ink = r.inkOf(x, &known);
+            }
+            var fg = ink;
+            const cell: Rect = .{ .x = r.at(x), .y = r.top, .w = if (c.wide == .wide) 2 * l.w else l.w, .h = l.h };
+            // What a program wrote on a ground of its own may not be seen on that of the selection.
+            if (r.selected(x) and draw.color.contrast(fg, .hex(l.scheme.selection)) < 2.5) fg = l.scheme.ink();
+            if (cursor == x) try r.paintCursor(list, cell, active, &fg);
+            if (known.flags.underline != .none) try list.box(.{ .x = cell.x, .y = cell.y + cell.h - 2, .w = cell.w, .h = 1 }, .{ .fill = fg }, null);
+            if (known.flags.strikethrough) try list.box(.{ .x = cell.x, .y = cell.y + @round(cell.h / 2), .w = cell.w, .h = 1 }, .{ .fill = fg }, null);
+            const letter = if (c.content_tag == .codepoint or c.content_tag == .codepoint_grapheme) c.content.codepoint.data else 0;
+            const face: Face = if (known.flags.bold) .bold else .mono;
+            if (letter <= ' ' or known.flags.invisible) {
+                run.space();
+            } else if (letter < 0x7f and c.content_tag == .codepoint and l.gaps[@backingInt(face)] != null) {
+                try run.add(l, list, cell.x, r.top, @intCast(letter), face, fg);
+            } else {
+                run.space();
+                if (!try joined(list, cell, letter, fg)) try r.single(list, cell, letter, if (c.content_tag == .codepoint_grapheme) graphemes[x] else &.{}, face, fg);
+            }
+        }
+        try run.end(l, list, r.top);
+    }
+
+    /// The cursor, and in what colour the letter in it is seen.
+    fn paintCursor(r: *const Row, list: *draw.List, cell: Rect, active: bool, fg: *Color) !void {
+        const c = &r.s.colors;
+        const sign = color(c.cursor orelse c.foreground);
+        switch (if (active) r.s.cursor.visual_style else .block_hollow) {
+            .block => {
+                try list.box(cell, .{ .radius = 2, .fill = sign }, null);
+                fg.* = color(c.background);
+            },
+            .block_hollow => try list.box(cell, .{ .radius = 2, .border = .{ .width = 1, .color = r.l.scheme.faint() } }, null),
+            .bar => try list.box(.{ .x = cell.x, .y = cell.y, .w = 2, .h = cell.h }, .{ .fill = sign }, null),
+            .underline => try list.box(.{ .x = cell.x, .y = cell.y + cell.h - 2, .w = cell.w, .h = 2 }, .{ .fill = sign }, null),
+        }
+    }
+
+    /// A letter by itself, with the marks on it.
+    fn single(r: *const Row, list: *draw.List, cell: Rect, letter: u21, marks: []const u21, face: Face, fg: Color) !void {
+        const l = r.l;
+        const fonts = &l.letters.fonts;
+        var words: [64]u8 = undefined;
+        var n: usize = std.unicode.utf8Encode(letter, &words) catch return;
+        for (marks) |more| {
+            if (n + 4 > words.len) break;
+            n += std.unicode.utf8Encode(more, words[n..]) catch break;
+        }
+        const from = l.letters.faceFor(face, letter) orelse return;
+        // A letter of another font stands on the same line as the others.
+        const down = if (from == @backingInt(face)) 0 else fonts.get(@backingInt(face)).ascent(l.px) - fonts.get(from).ascent(l.px);
+        _ = try text.render.addText(list, fonts, .{ .face = from, .size = l.px }, cell.x, cell.y + down, fg, words[0..n], null);
     }
 };
 
@@ -472,6 +589,27 @@ fn arms(c: u21) ?[4]bool {
         '┬', '┳' => .{ true, true, false, true },
         '┴', '┻' => .{ true, true, true, false },
         '┼', '╋' => .{ true, true, true, true },
+        else => null,
+    };
+}
+
+/// Which quarters of the cell are filled: above and below, left and right.
+fn quarters(c: u21) ?[2][2]bool {
+    const no = [2]bool{ false, false };
+    const left = [2]bool{ true, false };
+    const right = [2]bool{ false, true };
+    const both = [2]bool{ true, true };
+    return switch (c) {
+        '▖' => .{ no, left },
+        '▗' => .{ no, right },
+        '▘' => .{ left, no },
+        '▙' => .{ left, both },
+        '▚' => .{ left, right },
+        '▛' => .{ both, left },
+        '▜' => .{ both, right },
+        '▝' => .{ right, no },
+        '▞' => .{ right, left },
+        '▟' => .{ right, both },
         else => null,
     };
 }
@@ -516,6 +654,17 @@ fn joined(list: *draw.List, r: Rect, c: u21, fg: Color) !bool {
         return true;
     }
     if (c < 0x2580) return false;
+    if (quarters(c)) |q| {
+        // Halves as in the blocks below, so that they meet them.
+        const half_w = @round(r.w / 2);
+        const half_h = @round(r.h / 2);
+        for (q, [_]f32{ r.y, r.y + r.h - half_h }) |row, y| {
+            const x0 = if (row[0]) r.x else r.x + half_w;
+            const x1 = if (row[1]) r.right() else r.x + half_w;
+            if (x1 > x0) try list.box(.{ .x = x0, .y = y, .w = x1 - x0, .h = half_h }, .{ .fill = fg }, null);
+        }
+        return true;
+    }
     const block: Rect = switch (c) {
         0x2580 => .{ .x = r.x, .y = r.y, .w = r.w, .h = @round(r.h / 2) },
         0x2581...0x2588 => blk: {
@@ -525,8 +674,37 @@ fn joined(list: *draw.List, r: Rect, c: u21, fg: Color) !bool {
         0x2589...0x258f => .{ .x = r.x, .y = r.y, .w = @round(r.w * f(0x2590 - c) / 8), .h = r.h },
         0x2590 => .{ .x = r.x + @round(r.w / 2), .y = r.y, .w = r.w - @round(r.w / 2), .h = r.h },
         0x2591...0x2593 => r,
+        0x2594 => .{ .x = r.x, .y = r.y, .w = r.w, .h = @round(r.h / 8) },
+        0x2595 => .{ .x = r.right() - @round(r.w / 8), .y = r.y, .w = @round(r.w / 8), .h = r.h },
         else => return false,
     };
     try list.box(block, .{ .fill = if (c >= 0x2591 and c <= 0x2593) fg.fade(f(c - 0x2590) / 4) else fg }, null);
     return true;
+}
+
+fn around(a: Rect, b: Rect) Rect {
+    const x = @min(a.x, b.x);
+    const y = @min(a.y, b.y);
+    return .{ .x = x, .y = y, .w = @max(a.right(), b.right()) - x, .h = @max(a.y + a.h, b.y + b.h) - y };
+}
+
+test "every line and block is drawn here, and meets the next cell" {
+    var list: draw.List = .init(std.testing.allocator);
+    defer list.deinit();
+    const cell: Rect = .{ .x = 9, .y = 34, .w = 9, .h = 17 };
+    for ('▀'..'▟' + 1) |c| {
+        list.reset();
+        try std.testing.expect(try joined(&list, cell, @intCast(c), .white));
+        var all: Rect = list.commands.items[0].box.rect;
+        for (list.commands.items) |command| {
+            const r = command.box.rect;
+            // On whole pixels, and never outside.
+            for ([_]f32{ r.x, r.y, r.right(), r.y + r.h }) |edge| try std.testing.expectEqual(@round(edge), edge);
+            try std.testing.expect(r.x >= cell.x and r.y >= cell.y and r.right() <= cell.right() and r.y + r.h <= cell.y + cell.h);
+            all = around(all, r);
+        }
+        // Whatever fills three or two opposite quarters reaches all four edges.
+        if (quarters(@intCast(c))) |q| if (q[0][0] != q[0][1] and q[1][0] != q[1][1] and q[0][0] != q[1][0]) try std.testing.expectEqual(cell, all);
+    }
+    try std.testing.expect(!try joined(&list, cell, 'a', .white));
 }

@@ -1,7 +1,6 @@
 # ghost-kitty
 
-The terminal RyOS is to get. **What is here is a first experiment**, made to see whether it can be
-done at all with what we have. For every day, use [Ghostty](https://ghostty.org), as RyOS does.
+RyOS's terminal. It is young: what it can't do yet is in the [to-do list](TODO.md).
 
 - The window, the letters and the tabs are drawn by [zui](https://github.com/fakelozic/zui), without
   the graphics card. The tabs are those of Folio.
@@ -10,7 +9,8 @@ done at all with what we have. For every day, use [Ghostty](https://ghostty.org)
 ## What it does
 
 - The window comes with its prompt already in it. The shell is started before anything else, and the
-  window waits for the moment it begins to read keys (at most 0.3 s).
+  window waits for the moment it begins to read keys (at most 0.3 s). A new tab's prompt comes softly
+  out of the letters of the tab before it.
 - Where the desktop can blur, what is behind shines through a little. Elsewhere it is solid.
 - Tabs: `+` or Ctrl+Shift+T opens one in the folder of the tab in front, × or a middle click or
   Ctrl+Shift+W closes it, Ctrl+Tab goes to the next. A tab says which folder its shell is in, or which
@@ -21,6 +21,7 @@ done at all with what we have. For every day, use [Ghostty](https://ghostty.org)
 - Ctrl+= makes the letters larger, Ctrl+- smaller, Ctrl+0 as they were.
 - It asks before a tab or the window is closed in which something still runs, and before words are
   pasted that would run at once.
+- Files dragged from the file manager are written as their paths, ready for a command; words are pasted.
 - A letter the font doesn't have comes from another one that is installed. Accents typed with two keys
   (´ and e) work.
 - The wheel scrolls back, and Shift+Page Up. Programs that ask for the mouse get it; with Shift held
@@ -38,19 +39,30 @@ there shows at once in every window. A line that is wrong is told in the window,
     blur = yes
     opacity = 85
 
+Without a theme the window is as light or dark as the desktop, and changes with it while it is open; on RyOS
+it takes the desktop's colours too. Programs that ask are told, so an editor can change with it.
+
 The themes: `glow` (RyOS's own), `glow-light`, `gruvbox`, `tokyo-night`, `nord`, `everforest`,
 `catppuccin`, `rose-pine-dawn`. Each colour can be changed by itself. Also there: the cursor's shape, how
 much is remembered to scroll back to, and whether the two questions are asked.
 
-## What is missing
+## How it is fast and small
 
-See the [to-do list](TODO.md).
+- It is one thread. A second one comes only while a program prints a lot, and reads the next piece
+  while the last one is worked out. A second after that it is gone.
+- Letters that look alike are painted in one go, and only what changed is painted.
+- While a program prints without end, pictures take a quarter of the time at most.
+- A font for a letter ours hasn't is looked for beside the window: nothing waits for it.
+- When it is quiet, the lines out of sight are pressed together, a page at a time.
+- At rest it does nothing at all: no timer, no blinking.
+
+`zig build bench -Doptimize=safe -- FILE...` says how long each step takes, without a window.
 
 ## Building
 
     zig build -Doptimize=safe
 
-With Zig 0.17.1. The first time it fetches zui and Ghostty's source; nothing of C++ is built.
+With Zig 0.17.1. Ghostty's library is built for speed, the rest with all its checks. The first time it fetches zui and Ghostty's source; nothing of C++ is built.
 
 ghost-kitty is a project of its own. It has no connection with the makers of Ghostty or
 [kitty](https://sw.kovidgoyal.net/kitty/), which taught us much, as did [Alacritty](https://alacritty.org).

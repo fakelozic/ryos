@@ -25,8 +25,7 @@ pub const Scheme = struct {
         return .hex(c);
     }
     pub fn light(s: *const Scheme) bool {
-        const c = color(s.background);
-        return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b > 0.5;
+        return isLight(s.background);
     }
     /// Between the background and the letters.
     fn between(s: *const Scheme, share: f32) Color {
@@ -68,20 +67,32 @@ pub const glow: Scheme = .{
     },
 };
 
+const glow_light: Scheme = .{
+    .name = "glow-light",
+    .background = 0xf2f4f5,
+    .foreground = 0x22272a,
+    .accent = 0xb33500,
+    .quiet = 0x364ddc,
+    .selection = 0xcfd6f7,
+    .ansi = .{
+        0x22272a, 0xb82236, 0x007053, 0x8a5a00, 0x364ddc, 0x8a3ba0, 0x006a80, 0x50575d,
+        0x5b6369, 0xb82236, 0x007053, 0x8a5a00, 0x364ddc, 0x8a3ba0, 0x006a80, 0x22272a,
+    },
+};
+
+/// RyOS's own: as light or dark as the desktop, and in the desktop's colours where it says which.
+pub fn of(desk: zui.dbus.look.Look) Scheme {
+    var s = if (desk.dark) glow else glow_light;
+    if (desk.colors) |c| {
+        s.accent = c.hot;
+        s.quiet = c.cool;
+    }
+    return s;
+}
+
 pub const all = [_]Scheme{
     glow,
-    .{
-        .name = "glow-light",
-        .background = 0xf2f4f5,
-        .foreground = 0x22272a,
-        .accent = 0xb33500,
-        .quiet = 0x364ddc,
-        .selection = 0xcfd6f7,
-        .ansi = .{
-            0x22272a, 0xb82236, 0x007053, 0x8a5a00, 0x364ddc, 0x8a3ba0, 0x006a80, 0x50575d,
-            0x5b6369, 0xb82236, 0x007053, 0x8a5a00, 0x364ddc, 0x8a3ba0, 0x006a80, 0x22272a,
-        },
-    },
+    glow_light,
     .{
         .name = "gruvbox",
         .background = 0x1d2021,
@@ -155,6 +166,11 @@ pub const all = [_]Scheme{
         },
     },
 };
+
+pub fn isLight(color: u24) bool {
+    const c: Color = .hex(color);
+    return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b > 0.5;
+}
 
 pub fn byName(name: []const u8) ?Scheme {
     for (all) |s| if (std.ascii.eqlIgnoreCase(s.name, name)) return s;

@@ -1,4 +1,4 @@
-//! ghost-kitty, an experiment: a terminal with Ghostty's library behind it and zui in front. This file
+//! ghost-kitty, RyOS's terminal: Ghostty's library behind it and zui in front. This file
 //! is the window: its loop, the keys and the mouse. `tab.zig` is a program and what it printed,
 //! `look.zig` draws.
 
@@ -9,6 +9,8 @@ const look_mod = @import("look.zig");
 const tab_mod = @import("tab.zig");
 const config = @import("config.zig");
 const fonts_mod = @import("fonts.zig");
+const Helper = @import("helper.zig").Helper;
+const drop = @import("drop.zig");
 
 const Tab = tab_mod.Tab;
 const Look = look_mod.Look;
@@ -37,6 +39,11 @@ const rows_a_notch = 3;
 const resize_ns = 100 * std.time.ns_per_ms;
 /// A selection pulled past the edge goes on by a row this often.
 const pull_ns = 25 * std.time.ns_per_ms;
+/// After this long without a word from any program it is tidied up: the helper goes, and the lines out of sight
+/// are pressed together.
+const tidy_ns = std.time.ns_per_s;
+/// A new tab's prompt comes out of the letters of the tab before it in this time.
+const fade_ns = 120 * std.time.ns_per_ms;
 
 const Main = struct {
     gpa: std.mem.Allocator,
@@ -46,6 +53,9 @@ const Main = struct {
     config: config.Config,
     file: *config.File,
     file_slot: ?usize = null,
+    /// What the desktop looks like.
+    desk: *zui.dbus.look.Follow,
+    desk_slot: ?usize = null,
     /// Larger or smaller than the settings say, for this window.
     zoom: f32 = 0,
     display: *surface.Display,
@@ -58,7 +68,10 @@ const Main = struct {
     paste_slot: ?usize = null,
     /// The tab the paste is for.
     paste_to: u64 = 0,
+    /// It wasn't copied but dropped here: files, or words. Whoever it is from hears once it is read.
+    dropped: ?input.clipboard.Kind = null,
     letters: *fonts_mod.Letters,
+    font_slot: ?usize = null,
     renderer: text.Renderer,
     list: draw.List,
     damage: draw.Damage,
@@ -68,6 +81,11 @@ const Main = struct {
     /// The tab seen last: it stays until the one in front has something to show.
     before: u64 = 0,
     next_id: u64 = 1,
+    helper: Helper = .{},
+    tidy_at: ?u64 = null,
+    fade: ?Fade = null,
+    /// The next picture isn't made before this while a program prints without end.
+    paint_at: u64 = 0,
     /// Programs of closed tabs, until they are gone.
     gone: std.ArrayList(spawn.pid_t) = .empty,
     grid: tab_mod.Grid = .{ .cols = 80, .rows = 24, .w = 8, .h = 17 },
@@ -109,6 +127,9 @@ const Main = struct {
     last_cell: ?vt.Coordinate = null,
     wheel: i32 = 0,
     fine: f32 = 0,
+
+    /// The window as it was with the tab before, and since when it goes over into the new one.
+    const Fade = struct { pixels: []u32, size: [2]u32, began: u64 };
 
     fn tab(m: *Main) *Tab {
         return m.tabs.items[m.front];
@@ -152,6 +173,7 @@ const Main = struct {
         if (old.slot) |s| if (loop) |l| l.remove(s);
         m.gone.append(m.gpa, old.pid) catch {};
         if (m.ask) |a| if (a == .close_tab and a.close_tab == old.id) m.unask();
+        m.helper.leave(old.id);
         old.close();
         if (m.tabs.items.len == 0) {
             m.closing = true;
@@ -252,6 +274,7 @@ const Main = struct {
         if (!std.mem.eql(u8, old.font(), new.font())) {
             if (fonts_mod.Letters.load(m.env, new.font())) |l| {
                 // What was read of the old ones stays mapped: that takes no memory of its own.
+                m.letters.stop();
                 m.letters.* = l;
                 m.renderer.cache.clear();
                 m.checkFont();
@@ -296,6 +319,7 @@ const Main = struct {
         if (try m.seat.handle(msg)) |event| try m.take(event);
         m.commit();
         try m.clipboard.handle(msg);
+        try m.visited();
     }
 
     fn take(m: *Main, event: input.Event) !void {
@@ -441,6 +465,9 @@ const Main = struct {
     fn dropPaste(m: *Main) void {
         if (m.pasted) |*r| r.deinit();
         m.pasted = null;
+        // Without a word that app would wait for ever.
+        if (m.dropped != null) m.clipboard.finishIncoming(false) catch {};
+        m.dropped = null;
     }
 
     fn pasting(m: *Main, loop: *surface.Loop, now: u64) !void {
@@ -452,9 +479,33 @@ const Main = struct {
                 m.paste_slot = try loop.add(r.fd, POLL.IN);
                 return loop.wakeAt(r.until);
             }
-            m.pasteOr(r.got.items);
+            if (m.dropped != null) try m.clipboard.finishIncoming(true);
+            if (m.dropped == .uris) {
+                var words: std.Io.Writer.Allocating = .init(m.gpa);
+                defer words.deinit();
+                drop.write(&words.writer, r.got.items) catch return m.dropPaste();
+                m.pasteOr(words.written());
+            } else m.pasteOr(r.got.items);
         } else |_| {}
         m.dropPaste();
+    }
+
+    /// What another app drags over the window. Files are written as their paths, as if they were typed.
+    fn visited(m: *Main) !void {
+        const kind: ?input.clipboard.Kind = if (m.ask != null) null else for ([_]input.clipboard.Kind{ .uris, .text }) |k| {
+            if (m.clipboard.incomingHas(k)) break k;
+        } else null;
+        switch (m.clipboard.takeIncoming() orelse return) {
+            .over => try m.clipboard.acceptIncoming(if (kind) |k| .{ .kind = k } else null),
+            .dropped => {
+                m.dropPaste();
+                m.paste_to = m.tab().id;
+                m.dropped = kind;
+                m.pasted = if (kind) |k| m.clipboard.readIncoming(k, most_pasted) catch null else null;
+                if (m.pasted == null) m.dropPaste();
+            },
+            .action, .out => {},
+        }
     }
 
     // ── Mouse ──
@@ -648,13 +699,21 @@ const Main = struct {
         }
         if (m.file_slot) |i| if (loop.ready(i) != 0) {
             m.file.heard();
-            m.dress(m.file.read(m.gpa));
+            m.dress(m.file.read(m.gpa, m.desk.now));
         };
+        if (m.desk_slot) |i| if (loop.ready(i) != 0 and m.desk.again()) m.dress(m.file.read(m.gpa, m.desk.now));
         m.pull(loop, now);
         try m.pasting(loop, now);
         try m.listen(loop, now);
         if (m.closing) return loop.stop();
+        if (m.letters.step(now)) m.changed = true;
         try m.frame(loop, now);
+        if (m.font_slot) |i| loop.remove(i);
+        m.font_slot = null;
+        if (m.letters.search) |*s| {
+            m.font_slot = try loop.add(s.fd, POLL.IN);
+            loop.wakeAt(s.until);
+        }
         loop.wakeAt(m.window.surface.deadline());
         loop.wakeAt(m.seat.deadline());
     }
@@ -667,10 +726,11 @@ const Main = struct {
             const ready = if (t.slot) |s| loop.ready(s) else 0;
             if (ready & POLL.OUT != 0) t.flush();
             var here = !t.closing;
-            if (here and ready & ~@as(i16, POLL.OUT) != 0) {
-                here = t.take();
+            if (here and (ready & ~@as(i16, POLL.OUT) != 0 or m.helper.tab == t.id)) {
+                here = t.take(&m.helper);
                 // Its title may have changed, wherever it is.
                 m.changed = true;
+                m.tidy_at = now + tidy_ns;
             }
             if (t.look_at) |at| {
                 if (now >= at) m.changed = true;
@@ -688,10 +748,54 @@ const Main = struct {
             }
             i += 1;
         }
+        // What the helper read meanwhile doesn't wake the loop.
+        if (m.helper.tab != 0) loop.wakeAt(now);
+        m.tidy(loop, now);
         i = 0;
         while (i < m.gone.items.len) {
             if ((spawn.tryWait(m.gone.items[i]) catch null) != null) _ = m.gone.swapRemove(i) else i += 1;
         }
+    }
+
+    /// Once it is quiet: a little at a time, so that a key never waits for it.
+    fn tidy(m: *Main, loop: *surface.Loop, now: u64) void {
+        const at = m.tidy_at orelse return;
+        const loose = for (m.tabs.items) |t| {
+            if (t.loose()) break t;
+        } else null;
+        if (loose == null and m.helper.shared == null) {
+            m.tidy_at = null;
+            return;
+        }
+        if (now < at) return loop.wakeAt(at);
+        m.helper.stop();
+        if (loose) |t| _ = t.press();
+        loop.wakeAt(now);
+    }
+
+    /// Keeps the window as it is, to go over from it into what comes.
+    fn startFade(m: *Main, now: u64) !void {
+        m.endFade();
+        const size = try m.window.surface.bufferSize();
+        const pixels = m.gpa.alloc(u32, @as(usize, size[0]) * size[1]) catch return;
+        var canvas: draw.Canvas = .init(pixels, size[0], size[1], .argb8888, m.window.surface.wanted());
+        draw.replay(&canvas, &m.list, &.{.whole(size[0], size[1])}, .{ .background = m.background(m.chrome.glassy(&m.window)), .text = m.renderer.textRenderer() });
+        m.fade = .{ .pixels = pixels, .size = size, .began = now };
+    }
+
+    fn endFade(m: *Main) void {
+        if (m.fade) |*f| m.gpa.free(f.pixels);
+        m.fade = null;
+    }
+
+    /// Mixes the letters of the tab before into the picture: less of them each time.
+    fn mixFade(m: *Main, fr: *const surface.Frame, now: u64) void {
+        const f = m.fade orelse return;
+        if (f.size[0] != fr.width or f.size[1] != fr.height) return;
+        const t = 1 - @as(f32, @floatFromInt(now -| f.began)) / fade_ns;
+        const old: u32 = @intFromFloat(256 * std.math.clamp(t * t, 0, 1));
+        const from = @as(usize, @intFromFloat(fr.scale.snap(look_mod.bar))) * fr.width;
+        if (from < fr.pixels.len) mix(fr.pixels[from..], f.pixels[from..], old);
     }
 
     fn frame(m: *Main, loop: *surface.Loop, now: u64) !void {
@@ -746,27 +850,47 @@ const Main = struct {
                 if (!m.shown) return;
             } else m.changed = true;
         }
-        if (t.settled) m.before = t.id;
+        if (t.settled and m.before != t.id) {
+            if (m.shown and ready) try m.startFade(now);
+            m.before = t.id;
+        }
+        if (m.fade) |*f| {
+            // To the end, and then once more without it.
+            if (now >= f.began + fade_ns) m.endFade();
+            s.damageAll();
+            m.changed = true;
+        }
         if (m.look.began != null or t.drawing != null) m.changed = true;
-        if (ready and m.changed) {
+        // Printing goes before looking then: pictures take a quarter of the time at most.
+        const later = m.helper.tab != 0 and now < m.paint_at;
+        if (later) loop.wakeAt(m.paint_at);
+        const began = sys.monoNs();
+        if (ready and m.changed and !later) {
             const shown: ?*Tab = for (m.tabs.items) |one| {
                 if (one.id == m.before) break one;
             } else null;
             if (shown) |one| if (one.unfinished(now)) |at| loop.wakeAt(at) else try one.state.update(m.gpa, &one.t);
             try m.look.paint(&m.list, size, &.{ .tabs = m.tabs.items, .front = m.front, .shown = shown, .over = m.over, .above = m.above(), .active = m.active, .maximized = m.window.states.maximized, .now = now });
-            s.animate(m.look.began != null);
+            // For letters no font here has. The window goes on, and shows them once there is one.
+            const found = m.letters.step(now);
+            if (found) loop.wakeAt(now);
+            if (m.letters.waits(now)) |at| return loop.wakeAt(at);
+            s.animate(m.look.began != null or m.fade != null);
             try m.entitle();
             const device = try s.bufferSize();
             const change = try m.damage.changes(&m.list, scale, device[0], device[1]);
             s.damageChange(&change, m.chrome.edges(&m.window));
-            m.changed = false;
+            m.changed = found;
         }
         if (m.window.wantsFrame()) if (try m.window.begin()) |fr| {
             var canvas = fr.canvas();
             const redraw = fr.redraw.items();
             draw.replay(&canvas, &m.list, redraw, .{ .background = m.background(glass), .text = m.renderer.textRenderer() });
+            m.mixFade(&fr, now);
             m.chrome.finish(&m.window, fr.pixels, fr.width, fr.height, fr.scale, redraw);
             try m.window.present(&fr);
+            const end = sys.monoNs();
+            m.paint_at = end + 3 * (end - began);
             if (!m.shown) {
                 m.shown = true;
                 if (m.trace) |from| std.debug.print("ghost-kitty: shown after {d:.1} ms, its program started at {d:.1}\n", .{ ms(sys.monoNs() - from), ms(t.born - from) });
@@ -793,6 +917,15 @@ const Main = struct {
         try m.window.setTitle(title[0..end]);
     }
 };
+
+/// `old` of 256 parts of `before`, and the rest of what is there.
+fn mix(pixels: []u32, before: []const u32, old: u32) void {
+    const odd = 0x00ff00ff;
+    for (pixels, before) |*p, b| {
+        const even = ((p.* >> 8 & odd) * (256 - old) + (b >> 8 & odd) * old) & ~@as(u32, odd);
+        p.* = even | (((p.* & odd) * (256 - old) + (b & odd) * old) >> 8 & odd);
+    }
+}
 
 /// The faint line around the window, which must be seen on either ground.
 fn outline(c: *const config.Config) draw.Color {
@@ -845,7 +978,7 @@ fn keyOf(k: input.Key) vt.input.Key {
     };
 }
 
-const usage = "Usage: ghost-kitty [-e PROGRAM ARG...]\nA terminal. This is an experiment.\n";
+const usage = "Usage: ghost-kitty [-e PROGRAM ARG...]\nA terminal.\n";
 
 pub fn main(init: std.process.Init) !void {
     const began = sys.monoNs();
@@ -853,7 +986,10 @@ pub fn main(init: std.process.Init) !void {
     const env: sys.Environ = .of(init.minimal.environ);
     var file: config.File = .init(env);
     defer file.deinit();
-    const wanted = file.read(gpa);
+    // Without a theme in the settings the colours follow the desktop.
+    var desk: zui.dbus.look.Follow = .init(gpa, env);
+    defer desk.deinit();
+    var wanted = file.read(gpa, desk.now);
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     var argv: [:null]?[*:0]const u8 = undefined;
     if (args.len > 2 and std.mem.eql(u8, args[1], "-e")) {
@@ -877,6 +1013,12 @@ pub fn main(init: std.process.Init) !void {
 
     var letters: fonts_mod.Letters = try .load(env, wanted.font());
     defer _ = letters.late.reap();
+    // RyOS has answered by now.
+    desk.settle(zui.dbus.look.limit_ns);
+    if (desk.ours) {
+        wanted = file.read(gpa, desk.now);
+        first.dress(&wanted.scheme);
+    }
     var cache: text.GlyphCache = try .init(gpa, .{});
     defer cache.deinit();
 
@@ -895,6 +1037,7 @@ pub fn main(init: std.process.Init) !void {
         .start = start,
         .config = wanted,
         .file = &file,
+        .desk = &desk,
         .letters = &letters,
         .chrome = .{ .glass = wanted.blur, .outline = outline(&wanted) },
         .display = &display,
@@ -906,6 +1049,10 @@ pub fn main(init: std.process.Init) !void {
         .look = .init(&letters, wanted.scheme, wanted.font_size),
     };
     defer {
+        m.helper.leave(m.helper.tab);
+        m.helper.stop();
+        m.letters.stop();
+        m.endFade();
         while (m.tabs.pop()) |t| t.close();
         m.tabs.deinit(gpa);
         m.gone.deinit(gpa);
@@ -926,12 +1073,28 @@ pub fn main(init: std.process.Init) !void {
     var loop: surface.Loop = .init(&display.conn);
     m.clipboard_slot = try loop.add(m.clipboard.fd, POLL.IN);
     if (file.fd >= 0) m.file_slot = try loop.add(file.fd, POLL.IN);
+    if (desk.fd >= 0) m.desk_slot = try loop.add(desk.fd, POLL.IN);
     try loop.run(&m);
 }
 
 test {
     _ = config;
     _ = @import("theme.zig");
+    _ = @import("helper.zig");
+    _ = drop;
+    _ = fonts_mod;
+    _ = look_mod;
+}
+
+test mix {
+    var some = [_]u32{ 0xff102030, 0x80402010, 0 };
+    const before = [_]u32{ 0xffffffff, 0, 0xff00ff00 };
+    mix(&some, &before, 0);
+    try std.testing.expectEqualSlices(u32, &.{ 0xff102030, 0x80402010, 0 }, &some);
+    mix(&some, &before, 128);
+    try std.testing.expectEqualSlices(u32, &.{ 0xff878f97, 0x40201008, 0x7f007f00 }, &some);
+    mix(&some, &before, 256);
+    try std.testing.expectEqualSlices(u32, &before, &some);
 }
 
 test "every key has a name in the library" {

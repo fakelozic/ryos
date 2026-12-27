@@ -6,6 +6,7 @@ const zui = @import("zui");
 const vt = @import("vt");
 const config = @import("config.zig");
 const theme = @import("theme.zig");
+const Helper = @import("helper.zig").Helper;
 
 const sys = zui.os.sys;
 const linux = std.os.linux;
@@ -20,6 +21,8 @@ extern "c" fn chdir(path: [*:0]const u8) c_int;
 const most_at_once = 1 << 20;
 /// Nor for longer than this: what was printed so far is to be seen meanwhile.
 const longest_ns = 4 * std.time.ns_per_ms;
+/// This much in one go is worth a helper.
+const a_lot = 32 << 10;
 
 /// A prompt is whole once its shell reads keys itself and has said nothing for so long. zsh, bash and fish do
 /// (all programs that edit what is typed), and that moment is exact: no guess at how long a shell takes.
@@ -78,6 +81,10 @@ pub const Tab = struct {
     drawing: ?u64 = null,
     /// It is to be closed.
     closing: bool = false,
+    /// What the library said of its lines when all that could be was pressed together (`press`).
+    pressed: u64 = 0,
+    /// Its colours are those of a light window.
+    light: bool = false,
 
     /// Starts `argv` in `place`. The tab keeps its place in memory: the stream points into it.
     pub fn open(gpa: std.mem.Allocator, io: std.Io, id: u64, start: Start, place: ?[*:0]const u8, grid: Grid, scheme: *const theme.Scheme) !*Tab {
@@ -102,6 +109,7 @@ pub const Tab = struct {
         tab.* = .{ .id = id, .gpa = gpa, .fd = fd, .pid = pid, .name = std.fs.path.basename(std.mem.span(start.argv[0].?)), .shell = start.shell, .t = t, .stream = undefined, .born = sys.monoNs() };
         tab.stream = tab.t.vtStream();
         tab.stream.handler.effects.write_pty = answer;
+        tab.stream.handler.effects.color_scheme = lightness;
         tab.dress(scheme);
         tab.say(tab.name);
         if (place) |f| if (tab.shell) tab.say(ending(std.mem.span(f)));
@@ -128,6 +136,16 @@ pub const Tab = struct {
         c.foreground.default = rgb(scheme.foreground);
         c.cursor.default = if (scheme.cursor) |n| rgb(n) else null;
         tab.t.flags.dirty.palette = true;
+        if (tab.light == scheme.light()) return;
+        tab.light = scheme.light();
+        // Editors ask to be told, and change their own colours with it.
+        if (tab.t.modes.get(.report_color_scheme)) tab.send(if (tab.light) "\x1b[?997;2n" else "\x1b[?997;1n");
+    }
+
+    /// For a program that asks.
+    fn lightness(h: *vt.TerminalStream.Handler) ?vt.device_status.ColorScheme {
+        const tab: *Tab = @alignCast(@fieldParentPtr("t", h.terminal));
+        return if (tab.light) .light else .dark;
     }
 
     // ── What its tab says ──
@@ -202,9 +220,10 @@ pub const Tab = struct {
         return buf[0..n :0];
     }
 
-    /// Takes what it printed. False: the program is gone.
-    pub fn take(tab: *Tab) bool {
-        var buf: [1 << 16]u8 = undefined;
+    /// Takes what it printed, if there is a lot with `helper`. False: the program is gone.
+    pub fn take(tab: *Tab, helper: *Helper) bool {
+        // One read of a pseudo terminal never brings more.
+        var buf: [4096]u8 = undefined;
         var all: usize = 0;
         const began = sys.monoNs();
         defer if (all > 0) {
@@ -212,14 +231,33 @@ pub const Tab = struct {
             if (tab.look_at == null) tab.look_at = tab.said + named_ns;
         };
         while (all < most_at_once and tab.said < began + longest_ns) {
-            const n = sys.read(tab.fd, &buf) catch |err| return err == error.WouldBlock;
-            if (n == 0) return false;
-            tab.stream.nextSlice(buf[0..n]);
-            all += n;
+            var piece: []const u8 = if (helper.tab == tab.id) helper.next() else &.{};
+            if (piece.len == 0) {
+                const n = sys.read(tab.fd, &buf) catch |err| return err == error.WouldBlock;
+                if (n == 0) return false;
+                piece = buf[0..n];
+            }
+            tab.stream.nextSlice(piece);
+            all += piece.len;
+            if (all >= a_lot and helper.tab == 0) helper.start(tab.id, tab.fd);
             tab.said = sys.monoNs();
             if (!tab.t.modes.get(.synchronized_output)) tab.drawing = null else if (tab.drawing == null) tab.drawing = tab.said;
         }
         return true;
+    }
+
+    /// Whether lines went out of sight since they were last pressed together.
+    pub fn loose(tab: *const Tab) bool {
+        return tab.t.compressionActivity() != tab.pressed;
+    }
+
+    /// Presses the lines out of sight together, a page at a time: they take a small part of the memory then, and
+    /// are as they were once somebody looks. True: there is more to do.
+    pub fn press(tab: *Tab) bool {
+        const now = tab.t.compressionActivity();
+        if (tab.t.compress(.incremental) == .pending) return true;
+        tab.pressed = now;
+        return false;
     }
 
     /// Null once what it prints at its start is there; else when to ask again.

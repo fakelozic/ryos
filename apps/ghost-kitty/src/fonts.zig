@@ -17,8 +17,12 @@ fn groupOf(c: u21) u32 {
     return if (c >= 0x2e80 and c < 0xa4d0 or c >= 0xac00 and c < 0xd7b0 or c >= 0xf900 and c < 0xfb00 or c >= 0x20000) 0 else c >> 5;
 }
 
-/// The most a letter may wait for another font to be found; then it stays an empty box.
+/// The most one search may take; then its letters stay empty boxes.
 const patience_ns = 250 * std.time.ns_per_ms;
+/// So long a picture waits for a font that is being looked for, so that no holes are seen that fill in at once.
+const hold_ns = 40 * std.time.ns_per_ms;
+/// And then for so long none waits again: a program that prints every script there is doesn't stop the window.
+const rest_ns = std.time.ns_per_s;
 /// A file bigger than this is no font.
 const most_bytes = 64 << 20;
 
@@ -26,9 +30,14 @@ pub const Letters = struct {
     env: sys.Environ,
     fonts: text.Fonts = .{},
     late: text.desktop.Late = .{},
-    /// Which letters were asked for already, 32 at a time.
-    asked: [64]u32 = undefined,
+    /// Letters that no font here had, one of each group. The first `sought` of them have been looked for.
+    asked: [64]u21 = undefined,
     asked_len: usize = 0,
+    sought: usize = 0,
+    search: ?Search = null,
+    /// Until when pictures wait, and when they may wait again.
+    held: u64 = 0,
+    rested: u64 = 0,
     name_buf: [64]u8 = undefined,
     name_len: usize = 0,
 
@@ -55,57 +64,77 @@ pub const Letters = struct {
         return l.name_buf[0..l.name_len];
     }
 
-    /// The face to draw `c` with: `face`, or if it hasn't got the letter, one that has.
-    pub fn faceFor(l: *Letters, face: Face, c: u21) text.FaceId {
+    /// The face to draw `c` with: `face`, or if it hasn't got the letter, one that has. Null: one is being
+    /// looked for (`step`).
+    pub fn faceFor(l: *Letters, face: Face, c: u21) ?text.FaceId {
         const id = @backingInt(face);
         // Pictures come from the emoji font by themselves.
         if (c < 0x80 or c >= 0x1f000) return id;
         if (l.fonts.get(id).font.glyphIndex(c) != 0) return id;
-        for (0..l.fonts.count) |i| if (l.fonts.get(@intCast(i)).font.glyphIndex(c) != 0) return @intCast(i);
+        if (l.whoHas(c)) |other| return other;
         const group = groupOf(c);
-        if (std.mem.findScalar(u32, l.asked[0..l.asked_len], group) != null or l.asked_len == l.asked.len) return id;
-        l.asked[l.asked_len] = group;
+        for (l.asked[0..l.asked_len], 0..) |a, i| if (groupOf(a) == group) return if (i < l.sought) id else null;
+        if (l.asked_len == l.asked.len) return id;
+        l.asked[l.asked_len] = c;
         l.asked_len += 1;
-        return l.find(c) orelse id;
+        return null;
     }
 
-    /// Asks fontconfig which fonts have it, and takes the first that zui can read.
-    fn find(l: *Letters, c: u21) ?text.FaceId {
-        const program = spawn.onPath(l.env, "fc-match") orelse return null;
-        var pattern_buf: [48]u8 = undefined;
-        const pattern = std.fmt.bufPrintSentinel(&pattern_buf, "monospace:charset={x}", .{c}, 0) catch return null;
-        var fds: [2]sys.fd_t = undefined;
-        _ = sys.check(linux.pipe2(&fds, .{ .CLOEXEC = true })) catch return null;
-        defer sys.close(fds[0]);
-        const pid = spawn.spawn(program.z(), &.{ "fc-match", "-s", "-f", "%{index}:%{fontformat}:%{file}\n", pattern }, .{ .environ = l.env, .stdout = fds[1] }) catch {
-            sys.close(fds[1]);
-            return null;
-        };
-        sys.close(fds[1]);
-        // The best are first; the rest of a long list isn't needed.
-        var buf: [16 << 10]u8 = undefined;
-        var n: usize = 0;
-        const end = sys.monoNs() + patience_ns;
-        while (n < buf.len) {
-            var p = [_]linux.pollfd{.{ .fd = fds[0], .events = linux.POLL.IN, .revents = 0 }};
-            const now = sys.monoNs();
-            if (now >= end) break;
-            sys.poll(&p, end - now) catch break;
-            if (p[0].revents == 0) break;
-            const got = sys.read(fds[0], buf[n..]) catch break;
-            if (got == 0) break;
-            n += got;
+    fn whoHas(l: *const Letters, c: u21) ?text.FaceId {
+        for (0..l.fonts.count) |i| if (l.fonts.get(@intCast(i)).font.glyphIndex(c) != 0) return @intCast(i);
+        return null;
+    }
+
+    /// Goes on looking for fonts, one letter after the other, and never waits. True when that brought
+    /// something to an end, so that letters look different now. Call it again when `search.fd` can be read.
+    pub fn step(l: *Letters, now: u64) bool {
+        var ended = false;
+        while (true) {
+            if (l.search) |*s| {
+                if (!s.hear(now)) return ended;
+                l.take(s);
+            } else {
+                if (l.sought == l.asked_len) return ended;
+                const c = l.asked[l.sought];
+                // The font found for the one before may have it.
+                if (l.whoHas(c) == null) {
+                    l.search = .begin(l.env, c, now);
+                    if (l.search != null) {
+                        if (now >= l.rested) {
+                            l.held = now + hold_ns;
+                            l.rested = l.held + rest_ns;
+                        }
+                        continue;
+                    }
+                }
+            }
+            l.sought += 1;
+            ended = true;
         }
-        spawn.kill(pid);
-        if (spawn.wait(pid)) |_| {} else |_| {}
-        var lines = std.mem.splitScalar(u8, buf[0..n], '\n');
+    }
+
+    /// Until when a picture is to wait for what is looked for; null: it isn't.
+    pub fn waits(l: *const Letters, now: u64) ?u64 {
+        return if (l.search != null and now < l.held) l.held else null;
+    }
+
+    /// Looks for nothing any more.
+    pub fn stop(l: *Letters) void {
+        if (l.search) |*s| s.end();
+        l.search = null;
+    }
+
+    /// Adds the first font of the list that zui can read and that has the letter.
+    fn take(l: *Letters, s: *Search) void {
+        s.end();
+        defer l.search = null;
+        var lines = std.mem.splitScalar(u8, s.buf[0..s.len], '\n');
         while (lines.next()) |line| {
             const index, const rest = std.mem.cutScalar(u8, line, ':') orelse continue;
             const format, const path = std.mem.cutScalar(u8, rest, ':') orelse continue;
             if (!std.mem.eql(u8, format, "TrueType")) continue;
-            if (l.add(path, (std.fmt.parseInt(u32, index, 10) catch continue) & 0xffff, c)) |id| return id;
+            if (l.add(path, (std.fmt.parseInt(u32, index, 10) catch continue) & 0xffff, s.letter)) |_| return;
         }
-        return null;
     }
 
     fn add(l: *Letters, path: []const u8, index: u32, c: u21) ?text.FaceId {
@@ -124,3 +153,105 @@ pub const Letters = struct {
         return null;
     }
 };
+
+/// fontconfig, asked which fonts have a letter.
+const Search = struct {
+    letter: u21,
+    pid: spawn.pid_t,
+    /// Its answer comes here.
+    fd: sys.fd_t,
+    until: u64,
+    /// The best are first; the rest of a long list isn't needed.
+    buf: [8 << 10]u8 = undefined,
+    len: usize = 0,
+
+    /// Null: there is nobody to ask.
+    fn begin(env: sys.Environ, c: u21, now: u64) ?Search {
+        const program = spawn.onPath(env, "fc-match") orelse return null;
+        var pattern_buf: [48]u8 = undefined;
+        const pattern = std.fmt.bufPrintSentinel(&pattern_buf, "monospace:charset={x}", .{c}, 0) catch return null;
+        var fds: [2]sys.fd_t = undefined;
+        _ = sys.check(linux.pipe2(&fds, .{ .CLOEXEC = true })) catch return null;
+        defer sys.close(fds[1]);
+        sys.setNonblocking(fds[0], true) catch {};
+        const pid = spawn.spawn(program.z(), &.{ "fc-match", "-s", "-f", "%{index}:%{fontformat}:%{file}\n", pattern }, .{ .environ = env, .stdout = fds[1] }) catch {
+            sys.close(fds[0]);
+            return null;
+        };
+        return .{ .letter = c, .pid = pid, .fd = fds[0], .until = now + patience_ns };
+    }
+
+    /// Takes what it has said. True once that is all of it, or enough.
+    fn hear(s: *Search, now: u64) bool {
+        while (s.len < s.buf.len) {
+            const n = sys.read(s.fd, s.buf[s.len..]) catch |err| switch (err) {
+                error.Interrupted => continue,
+                error.WouldBlock => return now >= s.until,
+                else => return true,
+            };
+            if (n == 0) return true;
+            s.len += n;
+        }
+        return true;
+    }
+
+    fn end(s: *Search) void {
+        sys.close(s.fd);
+        spawn.kill(s.pid);
+        if (spawn.wait(s.pid)) |_| {} else |_| {}
+    }
+};
+
+/// Looks until there is nothing more to look for.
+fn untilFound(l: *Letters) !usize {
+    var turns: usize = 0;
+    while (true) : (turns += 1) {
+        _ = l.step(sys.monoNs());
+        const s = if (l.search) |*s| s else return turns;
+        var p = [_]linux.pollfd{.{ .fd = s.fd, .events = linux.POLL.IN, .revents = 0 }};
+        try sys.poll(&p, patience_ns);
+    }
+}
+
+test "a letter no font here has is looked for beside the window, and found or given up" {
+    const t = std.testing;
+    var l: Letters = try .load(.of(t.environ), "");
+    defer l.stop();
+    const c = 'अ';
+    if (l.fonts.get(0).font.glyphIndex(c) != 0) return error.SkipZigTest;
+    // Nothing waits: it is asked for, and until then there is no letter.
+    try t.expectEqual(null, l.faceFor(.mono, c));
+    try t.expectEqual(null, l.faceFor(.bold, c + 1));
+    try t.expectEqual(1, l.asked_len);
+    try t.expect(!l.step(0) and l.search != null);
+    // A picture waits for it a moment, and the next one doesn't wait again.
+    try t.expect(l.waits(1) != null and l.waits(hold_ns) == null);
+    _ = try untilFound(&l);
+    const id = l.faceFor(.mono, c).?;
+    try t.expect(id == 0 or l.fonts.get(id).font.glyphIndex(c) != 0);
+    try t.expect(l.search == null and l.waits(1) == null and l.sought == 1);
+
+    // Nobody answers: it is given up in time. And with nobody to ask, at once.
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(t.io, .{ .sub_path = "fc-match", .data = "#!/bin/sh\nexec sleep 30\n" });
+    var dir_buf: [4096]u8 = undefined;
+    const dir = dir_buf[0..try tmp.dir.realPath(t.io, &dir_buf)];
+    var path_buf: [4200]u8 = undefined;
+    _ = try sys.check(linux.chmod(try std.fmt.bufPrintSentinel(&path_buf, "{s}/fc-match", .{dir}, 0), 0o755));
+    var var_buf: [4200]u8 = undefined;
+    const block = [_:null]?[*:0]const u8{try std.fmt.bufPrintSentinel(&var_buf, "PATH={s}:/usr/bin:/bin", .{dir}, 0)};
+    l.env = .{ .block = &block };
+    l.fonts.count = 3;
+    l.asked_len = 0;
+    l.sought = 0;
+    try t.expectEqual(null, l.faceFor(.mono, c));
+    try t.expect(!l.step(5));
+    try t.expect(!l.step(patience_ns));
+    try t.expect(l.step(5 + patience_ns) and l.search == null);
+    try t.expectEqual(0, l.faceFor(.mono, c));
+    l.env = .empty;
+    try t.expectEqual(null, l.faceFor(.mono, 'ก'));
+    try t.expect(l.step(9) and l.search == null);
+    try t.expectEqual(0, l.faceFor(.mono, 'ก'));
+}

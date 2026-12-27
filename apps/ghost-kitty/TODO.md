@@ -27,8 +27,11 @@ roughly that of how much it is missed.
 - [ ] Splitting a window. Nobody has asked for it yet.
 - [ ] Settings in a window of their own, for those who don't want to write them in a file.
 
-## Before it is RyOS's terminal
+## Speed
 
-- [ ] Many weeks of daily use without losing anything.
-- [ ] A comparison with Ghostty and kitty: speed, memory, and what it costs when nothing happens.
-- [ ] Its place among the system's apps (`os/apps.sh`), instead of Ghostty.
+Measured on 27 December 2026.
+
+- [ ] Every letter in colours of its own (a picture made of letters): foot is still faster there. The time
+      goes into the library's list of styles, so this is something to offer to Ghostty's makers.
+- [ ] A letter that is drawn for the first time takes about 15 µs: a screen full of Chinese never seen before
+      20 ms, once.
