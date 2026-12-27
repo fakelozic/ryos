@@ -12,6 +12,7 @@ const fonts_mod = @import("fonts.zig");
 const ring = @import("ring.zig");
 const Schedule = @import("schedule.zig").Schedule;
 const Moment = @import("moment.zig").Moment;
+const zone_mod = @import("zone.zig");
 
 const text = zui.text;
 const draw = zui.draw;
@@ -369,7 +370,7 @@ fn wallMs() i64 {
     return @intCast(sys.wallNs() / std.time.ns_per_ms);
 }
 
-const usage = "Usage: noon [--version]\nThe clock: the world's times, alarms, a timer and a stopwatch.\n";
+const usage = "Usage: noon [--next | --version]\nThe clock: the world's times, alarms, a timer and a stopwatch.\n--next: your cities, the next alarm and the timer, as text.\n";
 
 pub fn main(init: std.process.Init.Minimal) !void {
     const gpa = std.heap.c_allocator;
@@ -383,6 +384,15 @@ pub fn main(init: std.process.Init.Minimal) !void {
     _ = args.skip();
     while (args.next()) |a| {
         if (std.mem.eql(u8, a, "--version")) return sys.writeAll(1, "noon " ++ build_options.version ++ "\n");
+        if (std.mem.eql(u8, a, "--next")) {
+            var buf: [8 << 10]u8 = undefined;
+            var w: std.Io.Writer = .fixed(&buf);
+            var home = zone_mod.Zone.at(gpa, zone_mod.home_path) catch zone_mod.Zone.utc;
+            defer home.deinit(gpa);
+            // More than fits: the panel shows only the first ones anyway.
+            @import("soon.zig").write(gpa, folder, &home, @divFloor(wallMs(), 1000), &w) catch {};
+            return sys.writeAll(1, w.buffered());
+        }
         if (std.mem.eql(u8, a, "--ring")) return ring.main(gpa, env, folder, program, false);
         if (std.mem.eql(u8, a, "--try")) return ring.main(gpa, env, folder, program, true);
         try sys.writeAll(if (std.mem.eql(u8, a, "--help")) 1 else 2, usage);
@@ -465,6 +475,7 @@ test {
     _ = @import("alarm.zig");
     _ = @import("state.zig");
     _ = @import("schedule.zig");
+    _ = @import("soon.zig");
     _ = @import("moment.zig");
     _ = @import("sun.zig");
     _ = @import("cities.zig");
