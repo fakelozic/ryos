@@ -7,6 +7,7 @@ const std = @import("std");
 const zui = @import("zui");
 const about_tests = @import("about_tests.zig");
 const app_mod = @import("app.zig");
+const look = @import("look.zig");
 const bench = @import("bench.zig");
 const fs = @import("shared").fs;
 const list = @import("list.zig");

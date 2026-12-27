@@ -257,20 +257,25 @@ const terminals = [_][2][]const u8{ .{ "xdg-terminal-exec", "" }, .{ "ghost-kitt
 
 /// Starts `argv`, in a terminal if it needs one, in the folder `in`. False: it can't be started.
 pub fn start(a: std.mem.Allocator, env: sys.Environ, argv: []const [:0]const u8, terminal: bool, in: ?[:0]const u8) bool {
+    return startAs(a, env, argv, terminal, in) != null;
+}
+
+/// The same; says which process it is.
+pub fn startAs(a: std.mem.Allocator, env: sys.Environ, argv: []const [:0]const u8, terminal: bool, in: ?[:0]const u8) ?spawn.pid_t {
     var all: std.ArrayList([*:0]const u8) = .empty;
     if (terminal) {
         const t = for (terminals) |t| {
             if (spawn.onPath(env, t[0]) != null) break t;
-        } else return false;
-        all.append(a, a.dupeSentinel(u8, t[0], 0) catch return false) catch return false;
+        } else return null;
+        all.append(a, a.dupeSentinel(u8, t[0], 0) catch return null) catch return null;
         // A terminal that keeps one process for all its windows forgets the folder it was started in.
-        if (in != null and std.mem.eql(u8, t[0], "ghostty")) all.append(a, a.printSentinel("--working-directory={s}", .{in.?}, 0) catch return false) catch return false;
-        if (t[1].len > 0 and argv.len > 0) all.append(a, a.dupeSentinel(u8, t[1], 0) catch return false) catch return false;
+        if (in != null and std.mem.eql(u8, t[0], "ghostty")) all.append(a, a.printSentinel("--working-directory={s}", .{in.?}, 0) catch return null) catch return null;
+        if (t[1].len > 0 and argv.len > 0) all.append(a, a.dupeSentinel(u8, t[1], 0) catch return null) catch return null;
     }
-    for (argv) |w| all.append(a, w) catch return false;
-    if (all.items.len == 0 or all.items.len > 63) return false;
+    for (argv) |w| all.append(a, w) catch return null;
+    if (all.items.len == 0 or all.items.len > 63) return null;
     const first = std.mem.span(all.items[0]);
-    const path: sys.Path = if (std.mem.findScalar(u8, first, '/') != null) sys.Path.from(first) catch return false else spawn.onPath(env, first) orelse return false;
+    const path: sys.Path = if (std.mem.findScalar(u8, first, '/') != null) sys.Path.from(first) catch return null else spawn.onPath(env, first) orelse return null;
     // The child starts where we are: go there for a moment.
     var here: ?linux.fd_t = null;
     if (in) |dir| {
@@ -281,8 +286,7 @@ pub fn start(a: std.mem.Allocator, env: sys.Environ, argv: []const [:0]const u8,
         _ = linux.fchdir(h);
         fs.close(h);
     };
-    _ = spawn.spawn(path.z(), all.items, .{ .environ = env, .own_session = true, .own_group = true, .remove = &.{ "XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID" } }) catch return false;
-    return true;
+    return spawn.spawn(path.z(), all.items, .{ .environ = env, .own_session = true, .own_group = true, .remove = &.{ "XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID" } }) catch null;
 }
 
 /// Opens `files` with `app`.

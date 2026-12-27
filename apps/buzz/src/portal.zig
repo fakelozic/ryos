@@ -147,11 +147,13 @@ const Portal = struct {
     fn start(p: *Portal, slot: *?Slot, arena: *std.heap.ArenaAllocator, a: std.mem.Allocator, call: *bus.Call, what: anytype) !void {
         const r = &call.args;
         const handle = try a.dupe(u8, try r.objectPath());
+        // The app's name: nothing here depends on it.
         _ = try r.string();
-        _ = try r.string();
+        const parent = try a.dupe(u8, try r.string());
         const title = try a.dupe(u8, try r.string());
         var o = try options(a, r);
         o.r.title = title;
+        o.r.parent = parent;
         o.r.kind = switch (what) {
             .save => .save,
             .many => .folder,
@@ -239,13 +241,16 @@ const Portal = struct {
     // ── Asked to show something ──
 
     fn showItems(ctx: *anyopaque, call: *bus.Call) bus.HandlerError!void {
-        return show(@ptrCast(@alignCast(ctx)), call, true);
+        return show(@ptrCast(@alignCast(ctx)), call, .item);
     }
     fn showFolders(ctx: *anyopaque, call: *bus.Call) bus.HandlerError!void {
-        return show(@ptrCast(@alignCast(ctx)), call, false);
+        return show(@ptrCast(@alignCast(ctx)), call, .folder);
+    }
+    fn showDetails(ctx: *anyopaque, call: *bus.Call) bus.HandlerError!void {
+        return show(@ptrCast(@alignCast(ctx)), call, .details);
     }
 
-    fn show(p: *Portal, call: *bus.Call, pick: bool) bus.HandlerError!void {
+    fn show(p: *Portal, call: *bus.Call, what: enum { item, folder, details }) bus.HandlerError!void {
         var arena: std.heap.ArenaAllocator = .init(p.gpa);
         defer arena.deinit();
         const a = arena.allocator();
@@ -254,15 +259,44 @@ const Portal = struct {
         var seen: std.ArrayList([]const u8) = .empty;
         for (uris) |u| {
             const file = (apps_mod.fromUri(a, u) catch null) orelse continue;
-            const where = if (pick) fs.parentPath(file) orelse "/" else file;
+            const where = if (what == .item) fs.parentPath(file) orelse "/" else file;
             const twice = for (seen.items) |x| {
                 if (std.mem.eql(u8, x, where)) break true;
             } else false;
             if (twice or seen.items.len >= 5) continue;
             seen.append(a, where) catch continue;
-            _ = apps_mod.start(a, p.env, if (pick) &.{ p.exe, "--pick", file } else &.{ p.exe, file }, false, null);
+            const words: []const [:0]const u8 = switch (what) {
+                .item => &.{ p.exe, "--pick", file },
+                .folder => &.{ p.exe, file },
+                .details => &.{ p.exe, "--details", file },
+            };
+            if (apps_mod.startAs(a, p.env, words, false, null)) |pid| p.letGo(pid);
         }
         call.ok();
+    }
+
+    /// Asks systemd to count a window as an app of its own. As a part of this service it would end when that does, half
+    /// a minute later. Without systemd there is nobody who would end it.
+    fn letGo(p: *Portal, pid: spawn.pid_t) void {
+        var name: [40]u8 = undefined;
+        var serial: u32 = 0;
+        var w = p.conn.beginCall("org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "StartTransientUnit", "ssa(sv)a(sa(sv))", &serial);
+        w.string(std.fmt.bufPrint(&name, "app-buzz-{d}.scope", .{pid}) catch unreachable);
+        w.string("fail");
+        const all = w.beginArray(8);
+        w.beginStruct();
+        w.string("PIDs");
+        w.variant("au");
+        const pids = w.beginArray(4);
+        w.uint32(@intCast(pid));
+        w.endArray(pids);
+        w.beginStruct();
+        w.string("Slice");
+        w.variant("s");
+        w.string("app.slice");
+        w.endArray(all);
+        w.endArray(w.beginArray(8));
+        _ = p.conn.send(&w);
     }
 
     fn version(ctx: *anyopaque, index: usize, w: *wire.Writer) void {
@@ -288,7 +322,7 @@ const manager: bus.Interface = .{
     .methods = &.{
         .{ .name = "ShowItems", .in = "ass", .handler = Portal.showItems },
         .{ .name = "ShowFolders", .in = "ass", .handler = Portal.showFolders },
-        .{ .name = "ShowItemProperties", .in = "ass", .handler = Portal.showItems },
+        .{ .name = "ShowItemProperties", .in = "ass", .handler = Portal.showDetails },
     },
 };
 

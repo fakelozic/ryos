@@ -64,6 +64,9 @@ for a in buzz folio glance lull noon scout tally watchtower; do
   sed "s|\"\?$HOME/.local/bin/\([a-z]*\)\"\?|\1|" "$share/applications/$a.desktop" >"$out/apps/usr/share/applications/$a.desktop"
   (cd "$share/icons" && cp --parents hicolor/scalable/apps/"$a".svg "$out/apps/usr/share/icons")
 done
+# Files opens and saves for every app, and shows a file in its folder for them.
+install -Dm644 -t "$out/apps/usr/share/xdg-desktop-portal/portals" "$here/../apps/buzz/packaging/buzz.portal"
+install -Dm644 -t "$out/apps/usr/share/dbus-1/services" "$here"/../apps/buzz/packaging/org.freedesktop.*.service
 # The terminal: its entry and its icon as they lie beside it.
 install -sm755 "$apps/ghost-kitty" "$out/apps/usr/bin"
 install -Dm644 -t "$out/apps/usr/share/applications" "$here/../apps/ghost-kitty/packaging/ghost-kitty.desktop"

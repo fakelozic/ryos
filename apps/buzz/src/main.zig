@@ -7,6 +7,7 @@ const about = @import("about.zig");
 const app_mod = @import("app.zig");
 const apps_mod = @import("apps.zig");
 const ask = @import("ask.zig");
+const parent = @import("parent.zig");
 const portal = @import("portal.zig");
 const details = @import("details.zig");
 const drag_mod = @import("drag.zig");
@@ -138,6 +139,8 @@ pub const Main = struct {
     /// How files are shown, as last kept, and where.
     kept: Kept = .{},
     kept_file: ?[]const u8 = null,
+    /// Where the folder is kept in which a file was last chosen for another app, or null.
+    chosen_file: ?[:0]const u8 = null,
 
     pub fn handle(m: *Main, msg: zui.wl.Message) !void {
         _ = try m.display.handle(msg);
@@ -448,6 +451,8 @@ pub const Main = struct {
                 const paths = try m.app.chosen(a);
                 try ask.writeAnswer(&out.writer, .{ .paths = @ptrCast(paths), .filter = m.app.choosing.?.filter });
                 sys.writeAll(1, out.written()) catch {};
+                const in = if (m.app.isVirtual()) fs.parentPath(paths[0]) else m.app.listing.path;
+                if (in) |folder| keep(m.chosen_file, folder);
                 // Whoever asked need not wait for a copy that is still going on.
                 sys.close(1);
                 m.closing = true;
@@ -1023,6 +1028,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var start: []const u8 = home;
     var pick: ?[]const u8 = null;
     var asked: ?ask.Request = null;
+    var chosen_file: ?[:0]const u8 = null;
     var types: LateTypes = .{ .gpa = gpa, .data = data };
     const shows = if (first) |f| std.mem.eql(u8, f, about_argument) else false;
     if (first) |f| if (!shows) {
@@ -1031,7 +1037,13 @@ pub fn main(init: std.process.Init.Minimal) !void {
         const here = try a.dupeSentinel(u8, sys.currentFolder(&here_buf) catch "/", 0);
         if (std.mem.eql(u8, f, "--choose")) {
             asked = try ask.read(a, trash_mod.readWhole(a, "/proc/self/fd/0") orelse "");
-            if (asked.?.folder.len > 0) start = arguments.virtual(asked.?.folder) orelse try std.fs.path.resolvePosix(a, &.{ here, asked.?.folder });
+            if (sys.appFolder(env, "XDG_STATE_HOME", ".local/state", "buzz") catch null) |dir| chosen_file = try std.fs.path.joinZ(a, &.{ dir.slice(), "chosen" });
+            if (asked.?.folder.len > 0) {
+                start = arguments.virtual(asked.?.folder) orelse try std.fs.path.resolvePosix(a, &.{ here, asked.?.folder });
+            } else if (chosen_file) |file| if (trash_mod.readWhole(a, file)) |last| if (places_mod.idOf(last) != null) {
+                // The app names no folder: the one it was last time, whichever app that was for.
+                start = last;
+            };
         } else {
             var words: std.ArrayList([:0]const u8) = .empty;
             // --pick shows a folder in the one it is in, as it does a file.
@@ -1164,6 +1176,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         var c: app_mod.Choose = .{ .kind = q.kind, .accept = q.accept, .filters = q.filters, .filter = q.filter, .typing = q.kind == .save };
         c.name.set(gpa, q.name, fs.stemEnd(q.name));
         m.app.choosing = c;
+        m.chosen_file = chosen_file;
         m.title = try a.dupeSentinel(u8, if (q.title.len > 0) q.title else q.accept, 0);
         // The filter counts from the start.
         m.app.go(m.app.listing.path, .same);
@@ -1178,6 +1191,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .surface = .{ .format = .argb8888 },
     });
     defer m.window.deinit();
+    if (asked) |q| try parent.hang(&display, &m.window, q.parent);
     defer if (m.held) |*h| h.deinit();
     defer m.share.?.deinit();
     var loop: surface.Loop = .init(&display.conn);
@@ -1203,6 +1217,7 @@ test {
     _ = Types;
     _ = ask;
     _ = portal;
+    _ = parent;
     _ = apps_mod;
     _ = icon_theme;
     _ = list;

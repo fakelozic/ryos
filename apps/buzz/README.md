@@ -35,6 +35,14 @@ Right-click a folder and choose **Pin** to keep it in the sidebar, or **Unpin** 
 pinned folders in its app menu too. They are the bookmarks of GTK apps (`~/.config/gtk-3.0/bookmarks`), so you also
 find them in the windows for opening and saving of other apps.
 
+## Open and save in other apps
+
+On RyOS, Files is also the window in which other apps open and save: it belongs to the app that asked, stays in front of
+it, and starts where a file was chosen last unless the app names a folder. Behind it is `buzz --portal`, which D-Bus starts
+when an app asks ([the service files](packaging)) and which leaves half a minute later. It speaks the interface that every
+desktop has for this, `org.freedesktop.impl.portal.FileChooser`, and shows a file in its folder for apps that ask for that
+(`org.freedesktop.FileManager1`). Apps made with Qt still bring a window of their own.
+
 ## Inspect files and folders
 
 Select one or more items and press **Alt+Enter**. With nothing selected in a regular

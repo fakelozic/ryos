@@ -13,6 +13,8 @@ pub const Request = struct {
     accept: []const u8 = "",
     name: []const u8 = "",
     folder: []const u8 = "",
+    /// The window of the app that asks, as it names it.
+    parent: []const u8 = "",
     filters: []const app_mod.Filter = &.{},
     filter: usize = 0,
 };
@@ -29,6 +31,7 @@ pub fn write(w: *std.Io.Writer, r: Request) !void {
     try line(w, "accept", r.accept);
     try line(w, "name", r.name);
     try line(w, "folder", r.folder);
+    try line(w, "parent", r.parent);
     for (r.filters) |f| {
         try line(w, "filter", f.name);
         for (f.globs) |g| try line(w, "glob", g);
@@ -61,6 +64,7 @@ pub fn read(a: Gpa, text: []const u8) !Request {
         if (is(u8, kv[0], "accept")) r.accept = v;
         if (is(u8, kv[0], "name")) r.name = v;
         if (is(u8, kv[0], "folder")) r.folder = v;
+        if (is(u8, kv[0], "parent")) r.parent = v;
         if (is(u8, kv[0], "filter")) {
             close(&filters, &globs, &kinds);
             try filters.append(a, .{ .name = v });
@@ -102,10 +106,11 @@ test "there and back" {
     defer arena.deinit();
     const a = arena.allocator();
     var w: std.Io.Writer.Allocating = .init(a);
-    try write(&w.writer, .{ .kind = .save, .title = "Save “x”\nnow", .name = "a b%20\n.txt", .folder = "/h ü", .filter = 1, .filters = &.{ .{ .name = "All", .globs = &.{"*"} }, .{ .name = "Pictures", .kinds = &.{ "image/*", "x/y" } } } });
+    try write(&w.writer, .{ .kind = .save, .title = "Save “x”\nnow", .name = "a b%20\n.txt", .folder = "/h ü", .parent = "wayland:a1", .filter = 1, .filters = &.{ .{ .name = "All", .globs = &.{"*"} }, .{ .name = "Pictures", .kinds = &.{ "image/*", "x/y" } } } });
     const r = try read(a, w.written());
     try std.testing.expectEqualStrings("a b%20\n.txt", r.name);
     try std.testing.expectEqualStrings("Save “x”\nnow", r.title);
+    try std.testing.expectEqualStrings("wayland:a1", r.parent);
     try std.testing.expectEqual(2, r.filters.len);
     try std.testing.expectEqualStrings("*", r.filters[0].globs[0]);
     try std.testing.expectEqualStrings("x/y", r.filters[1].kinds[1]);
