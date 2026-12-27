@@ -146,7 +146,7 @@ pub fn state(t: *const Transfers, j: *const Now, buf: []u8) []const u8 {
         .erase => "Deleting",
         .restore => "Putting back",
         .undo => "Undoing",
-        .rename => "Renaming",
+        .rename, .rename_many => "Renaming",
         .folder => "Making a folder",
     };
 }

@@ -129,6 +129,22 @@ pub const Extras = struct {
         } else if (!on) if (f.pinned.fetchOrderedRemove(path)) |kv| x.gpa.free(kv.key);
     }
 
+    /// Pins the folder at `path`, or moves it, so that it stands before the one at `next`, or last.
+    pub fn putPin(x: Extras, path: []const u8, next: ?[]const u8) void {
+        const f = x.fake orelse return x.pins.put(path, next);
+        if (next) |n| if (std.mem.eql(u8, n, path)) return;
+        var keys: std.ArrayList([]const u8) = .empty;
+        defer keys.deinit(x.gpa);
+        x.pin(path, true);
+        for (f.pinned.keys()) |k| if (!std.mem.eql(u8, k, path)) {
+            if (next) |n| if (std.mem.eql(u8, k, n)) keys.append(x.gpa, f.pinned.getKey(path).?) catch return;
+            keys.append(x.gpa, k) catch return;
+        };
+        if (keys.items.len < f.pinned.count()) keys.append(x.gpa, f.pinned.getKey(path).?) catch return;
+        f.pinned.clearRetainingCapacity();
+        for (keys.items) |k| f.pinned.put(x.gpa, k, {}) catch return;
+    }
+
     pub fn pinned(x: Extras, a: std.mem.Allocator) []const Pin {
         const f = x.fake orelse return x.pins.all(a) catch &.{};
         var out: std.ArrayList(Pin) = .empty;

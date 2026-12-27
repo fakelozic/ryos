@@ -128,9 +128,19 @@ pub const Act = union(enum) {
     cancel,
     filter: usize,
     close_peek,
+    /// New names for many files: puts in what stands for something, goes over to replacing, counts from one more or
+    /// less, and does it or not.
+    many_add: renames_mod.Token,
+    many_replace,
+    many_from: i2,
+    many_go,
+    many_close,
+    /// Takes a place away from the side, and brings all of those back.
+    hide_place: places_mod.Own,
+    show_places,
 };
 
-pub const Line = struct { words: []const u8, act: Act, hint: []const u8 = "", symbol: ?Symbol = null, on: ?Symbol = null, gap: bool = false, more: bool = false };
+pub const Line = struct { words: []const u8, act: Act, hint: []const u8 = "", symbol: ?Symbol = null, on: ?Symbol = null, picked: bool = false, gap: bool = false, more: bool = false };
 
 pub const Menu = struct {
     arena: std.heap.ArenaAllocator,
@@ -216,8 +226,10 @@ pub const Choose = struct {
 
 /// Where pasted text goes: a field being edited (the `opened`th), the name to save under, or the
 /// search. Text that another app is slow to send goes only where it was asked for.
-pub const Spot = struct { what: enum { field, name, find }, opened: u32 = 0 };
+pub const Spot = struct { what: enum { field, name, find, many }, opened: u32 = 0 };
 
+const renames_mod = @import("renames.zig");
+const Renames = renames_mod.Renames;
 const Kept = struct { r: jobs.Result };
 
 /// What a closed tab showed.
@@ -267,6 +279,13 @@ pub const App = struct {
     places: []const places_mod.Place = &.{},
     /// They have to be looked up again.
     places_old: bool = false,
+    /// Those that were hidden, kept for the next window.
+    hidden_places: places_mod.Hidden = .empty,
+    /// The places as they would be if none were hidden or pinned: what a folder is does not depend on that. Empty: `places`.
+    known: []const places_mod.Place = &.{},
+    /// One of the pinned places the button is down on: it opens when that comes up, or goes between two others when it
+    /// was carried there.
+    lift: ?struct { place: usize, at: [2]f32, out: bool = false, spot: ?usize = null } = null,
     size: [2]f32 = .{ 958, 600 },
     look: look_mod.Look = .{},
     /// Glow's light at the foot of the side; null until it is first shown.
@@ -294,6 +313,8 @@ pub const App = struct {
     wide: ?f32 = null,
     /// The large preview is open.
     peek: bool = false,
+    /// The card with new names for many files is open.
+    many: ?*Renames = null,
     /// How large its card is, as last drawn.
     card: [2]f32 = .{ 0, 0 },
     /// The beginning of the text file last looked at, and which one it was.
@@ -375,6 +396,7 @@ pub const App = struct {
         for (app.gone.items) |g| g.free(app.gpa);
         app.gone.deinit(app.gpa);
         app.field.deinit(app.gpa);
+        app.closeMany();
         if (app.choosing) |*c| c.name.deinit(app.gpa);
         for ([_]*std.ArrayList(Kept){ &app.undo, &app.redo }) |l| {
             for (l.items) |*k| k.r.deinit();
@@ -404,6 +426,7 @@ pub const App = struct {
             if (app.note_len > 0) app.note_until else null,
             if (app.tip.out) null else app.tip.from,
             app.due(),
+            if (app.many) |m| (if (m.waits()) now else null) else null,
             if (app.drag) |*d| (if (d.edge) |e| (if (now < e.since + drag_mod.wait_ns) e.since + drag_mod.wait_ns else null) else null) else null,
         }) |at| if (at) |t| {
             first = @max(now, @min(t, first orelse t));
@@ -514,6 +537,7 @@ pub const App = struct {
         app.forget();
         app.hush();
         app.peek = false;
+        app.closeMany();
         app.sweep = null;
         app.grab = null;
         app.last_click.when = 0;
@@ -675,6 +699,7 @@ pub const App = struct {
             app.here.find.set(app.gpa, "", 0);
             app.here.searching = false;
             app.peek = false;
+            if (app.inHand()) app.closeMany();
             // Beside another folder it is a matter of the window, not of this folder.
             if (app.tabs.items[app.tab].other() == null) app.here.alone = false;
             app.here.looking = false;
@@ -1057,7 +1082,7 @@ pub const App = struct {
     /// not where the files' scroll bar is.
     fn onEdge(app: *const App, l: *const layout_mod.Layout, p: [2]f32) bool {
         const from = l.info.x - @as(f32, if (app.barOf(l) == null) edge_px / 2 else 0);
-        return l.info.w > 0 and !app.peek and (Rect{ .x = from, .y = l.info.y, .w = edge_px, .h = l.info.h }).contains(p[0], p[1]);
+        return l.info.w > 0 and !app.covered() and (Rect{ .x = from, .y = l.info.y, .w = edge_px, .h = l.info.h }).contains(p[0], p[1]);
     }
     fn takeEdge(app: *App, l: *const layout_mod.Layout, x: f32) void {
         const twice = app.now -| app.edged.when < twice_ns and @abs(x - app.edged.at) <= still_px;
@@ -1320,6 +1345,23 @@ pub const App = struct {
             .art, .openers => unreachable, // `mouse`, `choose`
             .more, .places, .sorting, .kinds, .filters, .fold => unreachable, // menus: `press`
             .close_peek => app.peek = false,
+            .many_add => |t| if (app.many) |m| m.add(t),
+            .many_replace => if (app.many) |m| m.swap(),
+            .many_from => |by| if (app.many) |m| m.from(by),
+            .many_go => app.renameMany(),
+            .many_close => app.closeMany(),
+            .hide_place => |own| {
+                const name = for (app.places) |p| {
+                    if (p.own == own) break p.name;
+                } else "It";
+                app.say("{s} is hidden. Right click at the side to show it again", .{name}, false);
+                app.hidden_places.insert(own);
+                app.places_old = true;
+            },
+            .show_places => {
+                app.hidden_places = .empty;
+                app.places_old = true;
+            },
             // Once it is let go of (`mouse`).
             .win => {},
             .undo => app.takeBack(),
@@ -1588,7 +1630,7 @@ pub const App = struct {
 
     /// What the folder `path` is called on the screen.
     pub fn called(app: *const App, path: []const u8) []const u8 {
-        for (app.places) |p| if (std.mem.eql(u8, p.path, path)) return p.name;
+        for ([_][]const places_mod.Place{ app.places, app.known }) |all| for (all) |p| if (std.mem.eql(u8, p.path, path)) return p.name;
         return short(fs.baseName(path));
     }
 
@@ -1601,7 +1643,7 @@ pub const App = struct {
                 .discard => "throw away",
                 .restore => "restore",
                 .erase => "delete",
-                .rename => "rename",
+                .rename, .rename_many => "rename",
                 .folder => "make",
                 .undo => "undo",
             };
@@ -1628,6 +1670,7 @@ pub const App = struct {
                 const verb = if (r.kind == .copy) "Copied" else "Moved";
                 if (r.worked == 1) app.say("{s} {s} to {s}", .{ verb, brief(&name, r.name), app.called(in) }, r.steps.len > 0) else app.say("{s} {d} things to {s}", .{ verb, r.worked, app.called(in) }, r.steps.len > 0);
             },
+            .rename_many => if (r.worked == 1) app.say("{s} has a new name", .{brief(&name, r.name)}, true) else app.say("{d} things have new names", .{r.worked}, true),
             .undo => app.say("{s}", .{@as([]const u8, if (r.again) "Done again" else "Undone")}, false),
             else => {},
         }
@@ -1696,12 +1739,75 @@ pub const App = struct {
     // ── Typing names ──
 
     fn rename(app: *App) void {
+        if (app.picked() > 1) return app.openMany();
         const c = app.here.cursor orelse return;
         if (app.inTrash() or c >= app.here.order.items.len or app.picked() != 1 or !app.item(c).picked) return;
         const i = app.item(c);
         if (!std.unicode.utf8ValidateSlice(i.name)) return app.say("That name has signs in it I can't type", .{}, false);
         app.editing = .name;
         app.field.set(app.gpa, i.name, if (i.folder) i.name.len else fs.stemEnd(i.name));
+        app.dirty = true;
+    }
+
+    /// Whether a card lies over the window, and nothing under it can be reached.
+    pub fn covered(app: *const App) bool {
+        return app.peek or app.many != null;
+    }
+    fn openMany(app: *App) void {
+        if (app.inTrash() or app.many != null) return;
+        var arena: std.heap.ArenaAllocator = .init(app.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var picks: std.ArrayList(*const list.Item) = .empty;
+        const paths = app.pickedPaths(a) catch return;
+        for (app.here.order.items) |o| if (app.here.listing.items[o].picked) picks.append(a, &app.here.listing.items[o]) catch return;
+        app.closeMenu();
+        app.peek = false;
+        app.many = Renames.create(app.gpa, picks.items, paths) catch return app.say("The computer ran out of memory", .{}, false);
+        app.dirty = true;
+    }
+    pub fn closeMany(app: *App) void {
+        const m = app.many orelse return;
+        app.many = null;
+        app.closed +%= 1;
+        app.dirty = true;
+        m.destroy();
+    }
+    fn renameMany(app: *App) void {
+        const m = app.many orelse return;
+        if (!m.ready()) return;
+        var new: std.ArrayList(jobs.Job.New) = .empty;
+        defer new.deinit(app.gpa);
+        for (m.rows) |*row| if (row.fate == .free) new.append(app.gpa, .{ .path = row.path, .name = row.new }) catch return app.say("The computer ran out of memory", .{}, false);
+        app.do(.{ .rename_many = new.items });
+        app.closeMany();
+    }
+    fn manyKey(app: *App, m: *Renames, e: *const input.KeyEvent) Want {
+        const held = e.state == .repeated;
+        switch (e.key) {
+            .escape => app.closeMany(),
+            .enter, .kp_enter => if (!held) app.renameMany(),
+            .tab => if (m.how == .replace) {
+                m.second = !m.second;
+                m.hand().pickAll();
+            },
+            .up, .down => app.wheelMany(m, if (e.key == .up) -draw_mod.many_row else draw_mod.many_row),
+            .page_up, .page_down => app.wheelMany(m, @as(f32, if (e.key == .page_up) -8 else 8) * draw_mod.many_row),
+            else => {
+                const s = m.hand().picked();
+                if (e.mods.ctrl and !e.mods.alt) {
+                    if (e.isKey(.v)) return .paste;
+                    if (e.isKey(.c) and s.len > 0) return .copy_text;
+                    if (e.isKey(.x) and s.len > 0) return .cut_text;
+                }
+                const was = m.hand().changes;
+                if (fieldKey(m.hand(), app.gpa, e) and m.hand().changes != was) m.work();
+            },
+        }
+        return .nothing;
+    }
+    fn wheelMany(app: *App, m: *Renames, by: f32) void {
+        m.top = std.math.clamp(m.top + by, 0, draw_mod.manyDeepest(app));
         app.dirty = true;
     }
 
@@ -1738,6 +1844,7 @@ pub const App = struct {
 
     /// Where `pasteText` would put it now.
     pub fn spot(app: *const App) Spot {
+        if (app.many != null) return .{ .what = .many, .opened = app.closed };
         if (app.editing != .no) return .{ .what = .field, .opened = app.closed };
         return .{ .what = if (app.choosing != null and app.choosing.?.typing) .name else .find };
     }
@@ -1749,6 +1856,10 @@ pub const App = struct {
             .field => app.field.paste(app.gpa, one),
             .name => app.choosing.?.name.paste(app.gpa, one),
             .find => if (one.len > 0) app.seek(one),
+            .many => {
+                app.many.?.hand().paste(app.gpa, one);
+                app.many.?.work();
+            },
         }
         app.dirty = true;
     }
@@ -1778,8 +1889,16 @@ pub const App = struct {
         app.here.searching = true;
         app.found();
     }
+    /// The words selected in the field that has the keys, for the clipboard.
+    pub fn pickedText(app: *const App) []const u8 {
+        return if (app.many) |m| m.hand().picked() else app.here.find.picked();
+    }
     /// Takes away the words of the search that `cut_text` asked to have copied.
     pub fn cutText(app: *App) void {
+        if (app.many) |m| {
+            m.hand().erase(app.gpa, .back, .letter);
+            return m.work();
+        }
         app.here.find.erase(app.gpa, .back, .letter);
         app.retyped();
     }
@@ -1805,6 +1924,11 @@ pub const App = struct {
             return .nothing;
         }
         if (!e.down()) return .nothing;
+        if (app.lift != null) {
+            if (e.key == .escape) app.lift = null;
+            app.dirty = true;
+            return .nothing;
+        }
         app.hush();
         const held = e.state == .repeated;
         app.dirty = true;
@@ -1835,6 +1959,7 @@ pub const App = struct {
             app.showLine();
             return .nothing;
         }
+        if (app.many) |m| return app.manyKey(m, e);
         if (app.editing != .no) {
             switch (e.key) {
                 .escape => app.stopEditing(),
@@ -2195,13 +2320,24 @@ pub const App = struct {
             const to = app.called(app.other().?.listing.path);
             try l.append(a, .{ .words = try a.print("{s} to {s}", .{ if (how == .copy) "Copy" else "Move", to }), .act = .{ .across = how }, .symbol = .split });
         };
-        if (n == 1) try l.append(a, app.line(.rename, .edit));
+        try l.append(a, app.line(.rename, .edit));
+        if (n > 1) l.items[l.items.len - 1].words = try a.print("Rename {d} {s}", .{ n, app.these() });
         try l.append(a, app.line(.discard, .trash));
         l.items[l.items.len - 1].gap = true;
         if (app.told()) {
             try l.append(a, app.line(.details, .info));
             l.items[l.items.len - 1].gap = true;
         }
+    }
+
+    /// What the picked ones are called together.
+    pub fn these(app: *const App) []const u8 {
+        var any: [2]bool = .{ false, false };
+        for (app.here.order.items) |o| {
+            const i = &app.here.listing.items[o];
+            if (i.picked) any[@intFromBool(i.folder)] = true;
+        }
+        return if (any[0] and any[1]) "items" else if (any[1]) "folders" else "files";
     }
 
     fn pinLine(act_: Act, pinned: bool) Line {
@@ -2231,6 +2367,8 @@ pub const App = struct {
         if (app.several()) l.append(a, .{ .words = "Open in new tab", .act = .{ .in_tab = mine }, .symbol = .plus }) catch return arena.deinit();
         const pinned = app.extras.isPinned(path);
         if (app.pinnable(path)) l.append(a, pinLine(.{ .pin_place = .{ .path = mine, .on = !pinned } }, pinned)) catch return arena.deinit();
+        if (p.own) |own| l.append(a, .{ .words = "Hide", .act = .{ .hide_place = own }, .symbol = .close }) catch return arena.deinit();
+        app.hiddenLine(a, &l) catch return arena.deinit();
         app.openMenu(arena, l.items, &.{}, .{ .x = at[0], .y = at[1] });
     }
 
@@ -2264,6 +2402,81 @@ pub const App = struct {
         if (from < l.items.len) l.items[from].gap = from > 0;
     }
 
+    fn hiddenLine(app: *const App, a: std.mem.Allocator, l: *std.ArrayList(Line)) !void {
+        if (app.hidden_places.count() > 0) try l.append(a, .{ .words = "Show hidden places", .act = .show_places, .symbol = .show, .gap = l.items.len > 0 });
+    }
+
+    /// Whether a folder is one of the desktop's own is asked of these: hidden from the side it still is.
+    pub fn ownPlaces(app: *const App) []const places_mod.Place {
+        return if (app.known.len > 0) app.known else app.places;
+    }
+    /// Where the pinned places are among the places: the first one, and how many.
+    fn pinRange(app: *const App) [2]usize {
+        var first: usize = 0;
+        while (first < app.places.len and app.places[first].group == .mine) first += 1;
+        var n: usize = 0;
+        while (first + n < app.places.len and app.places[first + n].group == .pinned) n += 1;
+        return .{ first, n };
+    }
+    /// The line before the `n`th of the pinned places, or after the last. Without any it is under the first group.
+    pub fn pinEdge(app: *const App, l: *const layout_mod.Layout, n: usize) Rect {
+        var buf: [places_mod.most]layout_mod.Group = undefined;
+        const all = app.groups(&buf);
+        const first, const many = app.pinRange();
+        var r = l.placeAt(all, if (many == 0) first -| 1 else first + @min(n, many - 1)).offset(0, -app.here.side_top);
+        if (many == 0) r.y = r.bottom() + 9 else if (n >= many) r.y = r.bottom();
+        r.h = 0;
+        return r;
+    }
+    /// Which of these lines the pointer at `p` means. A row in the middle is the folder itself, unless `near` is wide.
+    fn pinSpot(app: *const App, l: *const layout_mod.Layout, p: [2]f32, near: f32) ?usize {
+        if (l.panes != .places or app.places.len == 0 or !l.side.contains(p[0], p[1])) return null;
+        var best: ?usize = null;
+        var least = near;
+        for (0..app.pinRange()[1] + 1) |n| {
+            const d = @abs(app.pinEdge(l, n).y - p[1]);
+            if (d < least) {
+                least = d;
+                best = n;
+            }
+        }
+        return best;
+    }
+    /// The folder that is the `n`th of the pinned ones; null: after the last.
+    fn pinAt(app: *const App, n: usize) ?[]const u8 {
+        const first, const many = app.pinRange();
+        return if (n < many) app.places[first + n].path else null;
+    }
+    /// Whether what is dragged could be pinned: folders, none of which has a place that isn't a pinned one.
+    fn pinsAll(app: *const App, d: *const drag_mod.Drag) bool {
+        if (d.trashed or app.choosing != null) return false;
+        for (d.things) |*t| {
+            if (!t.folder or !app.pinnable(t.path)) return false;
+            for (app.places) |q| if (q.group != .pinned and std.mem.eql(u8, q.path, t.path)) return false;
+        }
+        return d.things.len > 0;
+    }
+    fn goPlace(app: *App, to: []const u8, p: [2]f32) void {
+        app.went = .{ .at = p, .when = app.now };
+        if (std.mem.eql(u8, to, app.here.listing.path)) app.scrollTo(0, true) else app.go(to, .new);
+    }
+    /// The pointer moves, or lets go, while the button went down on a pinned place.
+    fn lifted(app: *App, f: *const input.Frame, p: [2]f32) void {
+        const h = &app.lift.?;
+        app.dirty = true;
+        if (@max(@abs(p[0] - h.at[0]), @abs(p[1] - h.at[1])) > drag_mod.least_px) h.out = true;
+        const l = app.layout();
+        h.spot = if (h.out) app.pinSpot(&l, p, l.place) else null;
+        if (!f.cancelled and !f.released(input.pointer.button.left)) return;
+        const done = h.*;
+        app.lift = null;
+        if (f.cancelled) return;
+        const path = app.places[done.place].path;
+        if (!done.out) return app.goPlace(path, p);
+        app.extras.putPin(path, app.pinAt(done.spot orelse return));
+        app.places_old = true;
+    }
+
     /// The menu of a button in the window, at `from`.
     fn press(app: *App, a: Act, from: Rect) void {
         var arena: std.heap.ArenaAllocator = .init(app.gpa);
@@ -2288,18 +2501,18 @@ pub const App = struct {
                     l.items[from].gap = true;
                 }
             },
-            .places => for (app.places, 0..) |p, i| try l.append(a, .{ .words = p.name, .act = .{ .go = p.path }, .symbol = p.symbol, .gap = i > 0 and p.group != app.places[i - 1].group, .on = if (app.here.place == i) .check else null }),
+            .places => for (app.places, 0..) |p, i| try l.append(a, .{ .words = p.name, .act = .{ .go = p.path }, .symbol = p.symbol, .gap = i > 0 and p.group != app.places[i - 1].group, .picked = app.here.place == i }),
             .sorting => {
                 const s = app.sorted();
                 for ([_]list.Sort.Key{ .name, .size, .when }) |k| try l.append(a, .{ .words = draw_mod.heading(app, k), .act = .{ .sort = k }, .on = if (s.key == k) (if ((k == .name) == !s.back) .up else .down) else null });
                 try l.append(a, .{ .words = "Hidden files", .act = .hidden, .hint = "Ctrl H", .on = if (app.hidden) .check else null, .gap = true });
             },
             .kinds => for (std.enums.values(list.Kind)) |k| {
-                try l.append(a, .{ .words = k.words(), .act = .{ .kind = k }, .on = if (k == app.here.kind) .check else null, .gap = k == .folders });
+                try l.append(a, .{ .words = k.words(), .act = .{ .kind = k }, .picked = k == app.here.kind, .gap = k == .folders });
             },
             .filters => {
                 const c = app.choosing.?;
-                for (c.filters[0..@min(c.filters.len, 12)], 0..) |f, i| try l.append(a, .{ .words = f.name, .act = .{ .filter = i }, .on = if (i == c.filter) .check else null });
+                for (c.filters[0..@min(c.filters.len, 12)], 0..) |f, i| try l.append(a, .{ .words = f.name, .act = .{ .filter = i }, .picked = i == c.filter });
             },
             .fold => |n| {
                 var buf: [draw_mod.max_crumbs]draw_mod.Crumb = undefined;
@@ -2376,7 +2589,7 @@ pub const App = struct {
             if (draw_mod.hit(app, x)) |b| {
                 hot = b.r;
                 app.bare = draw_mod.tipOf(app, &b) != null;
-            } else if (!app.peek and !draw_mod.inCard(app, x)) {
+            } else if (!app.covered() and !draw_mod.inCard(app, x)) {
                 const mine = app.here;
                 app.here = under;
                 defer app.here = mine;
@@ -2441,6 +2654,10 @@ pub const App = struct {
                 .close => .close,
             };
         }
+        if (app.lift != null) {
+            app.lifted(f, p);
+            return .nothing;
+        }
         if (app.held) |*h| {
             if (h.on == .bar) {
                 if (@max(@abs(p[0] - h.at[0]), @abs(p[1] - h.at[1])) > still_px) {
@@ -2474,7 +2691,7 @@ pub const App = struct {
         if (f.pressed(b.middle)) return app.middle(p);
         if (!left and !right) return .nothing;
         app.dirty = true;
-        if (app.menu == null and !app.peek and !draw_mod.inCard(app, p) and app.elsewhere()) {
+        if (app.menu == null and !app.covered() and !draw_mod.inCard(app, p) and app.elsewhere()) {
             app.turn();
             // Its name is not a button yet: this press only took it in hand.
             if (!app.layout().items.contains(p[0], p[1])) return .nothing;
@@ -2495,6 +2712,14 @@ pub const App = struct {
         if (again_ and !on_bar) return .nothing;
         if (app.peek) {
             app.peek = false;
+            return .nothing;
+        }
+        if (app.many) |m| {
+            if (!left) return .nothing;
+            if (draw_mod.fieldAt(app, p)) |at| {
+                m.second = at.field == &m.with;
+                at.field.place(draw_mod.caretIn(app, at, p[0]), app.mods.shift);
+            } else if (draw_mod.hit(app, p)) |hit| if (!hit.off) return app.act(hit.act);
             return .nothing;
         }
         // Nothing under the card is meant.
@@ -2541,11 +2766,21 @@ pub const App = struct {
                     return app.act(hit.act);
                 },
                 .go => |to| {
-                    app.went = .{ .at = p, .when = now };
-                    if (std.mem.eql(u8, to, app.here.listing.path)) app.scrollTo(0, true) else app.go(to, .new);
+                    if (hit.how == .place) for (app.places, 0..) |q, n| if (q.group == .pinned and q.path.ptr == to.ptr) {
+                        app.lift = .{ .place = n, .at = p };
+                        return .nothing;
+                    };
+                    app.goPlace(to, p);
                 },
                 else => return app.act(hit.act),
             }
+            return .nothing;
+        }
+        if (right and l.panes == .places and l.side.contains(p[0], p[1])) {
+            var arena: std.heap.ArenaAllocator = .init(app.gpa);
+            var lines: std.ArrayList(Line) = .empty;
+            app.hiddenLine(arena.allocator(), &lines) catch return .nothing;
+            app.openMenu(arena, lines.items, &.{}, .{ .x = p[0], .y = p[1] });
             return .nothing;
         }
         if (l.bar.contains(p[0], p[1])) {
@@ -2603,7 +2838,7 @@ pub const App = struct {
 
     /// The middle button: a folder opens in a tab of its own, and a tab closes.
     fn middle(app: *App, p: [2]f32) Want {
-        if (app.menu != null or app.peek or !app.several()) return .nothing;
+        if (app.menu != null or app.covered() or !app.several()) return .nothing;
         app.stopEditing();
         if (draw_mod.hit(app, p)) |hit| switch (hit.act) {
             .tab, .close_tab => |n| return app.closeTab(n),
@@ -2647,7 +2882,7 @@ pub const App = struct {
 
     /// Whether the button is down on an item, or files are being dragged.
     pub fn holding(app: *const App) bool {
-        return app.drag != null or if (app.held) |h| h.on == .item else false;
+        return app.drag != null or app.lift != null or if (app.held) |h| h.on == .item else false;
     }
     /// Lets go of it all: nothing is opened, moved or copied.
     pub fn letGo(app: *App) void {
@@ -2715,7 +2950,7 @@ pub const App = struct {
     }
     /// Whether files can be brought by the pointer now: no question or name waits for an answer.
     pub fn free(app: *const App) bool {
-        return app.choosing == null and app.ask == null and app.editing == .no and !app.peek;
+        return app.choosing == null and app.ask == null and app.editing == .no and !app.covered();
     }
     fn gatherGuests(app: *const App, a: std.mem.Allocator, paths: jobs.Paths) !drag_mod.Drag {
         var things: std.ArrayList(drag_mod.Thing) = .empty;
@@ -2749,7 +2984,7 @@ pub const App = struct {
     };
     /// Whether one of the places is at `path` or in it.
     fn placeIn(app: *const App, path: []const u8) bool {
-        for (app.places) |p| if (fs.isIn(p.path, path)) return true;
+        for (app.ownPlaces()) |p| if (fs.isIn(p.path, path)) return true;
         return false;
     }
     fn gather(app: *const App, a: std.mem.Allocator, row: usize) !drag_mod.Drag {
@@ -2865,6 +3100,7 @@ pub const App = struct {
         } else d.edge = null;
         // While the list moves by, no folder in it is meant.
         const still = !app.pulling(app.now) and !app.here.scroll.moving(app.now);
+        if (still and app.pinsAll(d)) if (app.pinSpot(&l, p, 8)) |n| return d.setPin(n);
         if (still) if (if (app.here == hand) draw_mod.hit(app, p) else null) |b| switch (b.act) {
             .tab => |n| return d.set(app.tabs.items[n].here().listing.path, .{ .button = b.r }),
             .go => |path| return d.set(path, .{ .button = b.r }),
@@ -2944,11 +3180,18 @@ pub const App = struct {
             app.say("{s} has changed, so nothing was moved", .{app.called(o.path())}, false);
             return false;
         }
+        if (kind == .pin) {
+            const next = app.pinAt(o.at.pin);
+            for (d.things) |*t| app.extras.putPin(t.path, next);
+            app.places_old = true;
+            return false;
+        }
         const paths = d.paths() catch return false;
         if (paths.len == 0) return false;
         switch (kind) {
             .move, .copy => app.bring(o.path(), paths, kind == .move),
             .trash => app.do(.{ .discard = paths }),
+            .pin => unreachable,
             .restore => {
                 const a = d.arena.allocator();
                 var backs: std.ArrayList(jobs.Job.Back) = .empty;
@@ -2966,6 +3209,7 @@ pub const App = struct {
         const steps: f32 = @floatFromInt(f.scroll.steps120[1]);
         const by = if (steps != 0) steps / 120 * l.usual_high * 3 else f.scroll.dy;
         if (app.menu != null) return app.scrollMenu(by);
+        if (app.many) |m| return app.wheelMany(m, if (steps != 0) steps / 120 * draw_mod.many_row * 3 else f.scroll.dy);
         if (app.peek or draw_mod.inCard(app, p)) return;
         if (l.foot.contains(p[0], p[1])) {
             const over = draw_mod.hit(app, p) orelse return;
@@ -3006,6 +3250,9 @@ pub const App = struct {
     pub fn paint(app: *App, canvas: *zui.draw.Canvas, now: u64) void {
         app.now = now;
         app.transfers.look(app.worker, now);
+        if (app.many) |m| if (m.waits()) {
+            m.readDates(6 * ms);
+        };
         if (app.note_len > 0 and now >= app.note_until) app.note_len = 0;
         if (app.menu) |*m| if (m.beside) |b| if (b.left > 0 and now >= b.left + linger_ns) {
             m.beside = null;

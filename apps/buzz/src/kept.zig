@@ -1,10 +1,11 @@
 //! How files were last shown, for the next window: "grid size back 96 alone rows=32 preview=300" in
-//! `$XDG_CONFIG_HOME/buzz/view`. The last three stand there only when they aren't as usual.
+//! `$XDG_CONFIG_HOME/buzz/view`. The last ones stand there only when they aren't as usual.
 
 const std = @import("std");
 const list = @import("list.zig");
 const layout = @import("layout.zig");
 const View = layout.View;
+const places = @import("places.zig");
 
 pub const Kept = struct {
     view: View = .list,
@@ -16,8 +17,10 @@ pub const Kept = struct {
     preview: bool = true,
     /// How wide the preview was made; null: as it usually is.
     info: ?f32 = null,
+    /// The places at the side that are hidden.
+    hidden: places.Hidden = .empty,
 
-    pub const Buffer = [80]u8;
+    pub const Buffer = [200]u8;
 
     pub fn write(k: Kept, buf: *Buffer) []const u8 {
         var w: std.Io.Writer = .fixed(buf);
@@ -28,6 +31,9 @@ pub const Kept = struct {
         try w.print("{t} {t}{s} {d}{s}", .{ k.view, k.sort.key, if (k.sort.back) " back" else "", k.art, if (k.preview) "" else " alone" });
         if (k.row_art != layout.usual_row) try w.print(" rows={d}", .{k.row_art});
         if (k.info) |i| try w.print(" preview={d}", .{i});
+        var hidden = k.hidden.iterator();
+        var first = true;
+        while (hidden.next()) |h| : (first = false) try w.print("{s}{t}", .{ if (first) " hidden=" else ",", h });
         try w.writeByte('\n');
     }
 
@@ -45,6 +51,10 @@ pub const Kept = struct {
             if (std.mem.eql(u8, name, "rows")) if (among(&layout.row_stops, value)) |stop| {
                 k.row_art = stop;
             };
+            if (std.mem.eql(u8, name, "hidden")) {
+                var all = std.mem.splitScalar(u8, value, ',');
+                while (all.next()) |one| if (std.meta.stringToEnum(places.Own, one)) |h| k.hidden.insert(h);
+            }
             if (std.mem.eql(u8, name, "preview")) if (number(value)) |n| {
                 k.info = n;
             };
@@ -69,6 +79,10 @@ test "the view and the order come back" {
             };
         };
     };
+    const some: Kept = .{ .hidden = .initMany(&.{ .music, .recent }) };
+    try std.testing.expectEqualStrings("list name 66 hidden=recent,music\n", some.write(&buf));
+    try std.testing.expectEqual(some, Kept.read("list name hidden=music,,rubbish,recent"));
+    try std.testing.expect((Kept{ .hidden = .full, .info = 65535, .row_art = 48, .preview = false, .sort = .{ .back = true } }).write(&buf).len > 100);
     try std.testing.expectEqual(Kept{}, Kept.read(""));
     try std.testing.expectEqual(Kept{ .view = .grid }, Kept.read("grid upside down 67"));
     try std.testing.expectEqual(Kept{}, Kept.read("rows=27 rows= preview=-4 preview=wide preview=70000 rows preview = 66=rows\n"));

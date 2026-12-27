@@ -60,6 +60,23 @@ pub const Pinned = struct {
         s.save();
     }
 
+    /// Pins the folder at `path`, or moves it, so that it stands before the one at `next`, or last.
+    pub fn put(s: *Pinned, path: []const u8, next: ?[]const u8) void {
+        _ = s.reload();
+        if (next) |n| if (std.mem.eql(u8, n, path)) return;
+        const a = s.arena.allocator();
+        if (s.find(path)) |i| s.lines.append(a, s.lines.orderedRemove(i)) catch return else {
+            const n = s.lines.items.len;
+            s.add(apps.uri(a, path) catch return) catch return;
+            if (s.lines.items.len == n) return;
+        }
+        if (next) |n| if (s.find(n)) |i| {
+            const last = s.lines.pop().?;
+            s.lines.insertAssumeCapacity(i, last);
+        };
+        s.save();
+    }
+
     fn add(s: *Pinned, text: []const u8) !void {
         const a = s.arena.allocator();
         const end = std.mem.findScalar(u8, text, ' ') orelse text.len;
@@ -166,6 +183,22 @@ test "pinned: other apps' list, and what we can't show stays in it" {
     try shows(&s, &.{ "/b/B C", "/b/ü d" });
     var buf: [400]u8 = undefined;
     try testing.expectEqualStrings("sftp://server/x Far away\nfile:///b/B%20C My own name\nrubbish\nfile:///b/%C3%BC%20d\n", try private_file.read(path, &buf));
+}
+
+test "pinned: put between two others, and what isn't ours stays where it was" {
+    var home: data_tests.Home = try .init();
+    defer home.deinit();
+    const path = try home.file(".config/gtk-3.0/bookmarks", "file:///a\nsftp://x\nfile:///b B's\n", 1);
+    var s: Pinned = .init(testing.allocator, home.env);
+    defer s.deinit();
+    s.put("/c", "/b");
+    try shows(&s, &.{ "/a", "/c", "/b" });
+    s.put("/b", "/a");
+    s.put("/a", null);
+    s.put("/c", "/c");
+    s.put("/d", "/not there");
+    var buf: [400]u8 = undefined;
+    try testing.expectEqualStrings("file:///b B's\nsftp://x\nfile:///c\nfile:///a\nfile:///d\n", try private_file.read(path, &buf));
 }
 
 test "pinned: kept whatever the names, and two windows don't undo each other" {

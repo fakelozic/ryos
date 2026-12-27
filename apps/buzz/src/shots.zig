@@ -18,7 +18,7 @@ const draw = zui.draw;
 const sys = zui.os.sys;
 const linux = std.os.linux;
 
-const State = enum { home, downloads, grid, menu, columns, folder, notes, picked, rename, rename_grid, hover, question, note, progress, search, nothing, path, bare, sorting, more, places, deep, trash, recent, disk, empty, failed, peek, peek_text, box, many, preview, preview_grid, small_icons, large_icons, small_rows, large_rows, large_columns, narrow_preview, wide_preview, wide_columns, drag_list, drag_grid, drag_place, drag_copy, drag_path, drag_beside, drag_none, drag_in, drag_in_grid, tabs, split, split_grid, split_drag, split_many, find_below, find_kinds, tip_copy, tip_folder, tip_back, tip_size, symbols, open_with, open, open_many, open_folder, open_folders, save };
+const State = enum { home, downloads, grid, menu, columns, folder, notes, picked, rename, rename_grid, hover, question, note, progress, search, nothing, path, bare, sorting, more, places, deep, trash, recent, disk, empty, failed, peek, peek_text, box, many, preview, preview_grid, small_icons, large_icons, small_rows, large_rows, large_columns, narrow_preview, wide_preview, wide_columns, drag_list, drag_grid, drag_place, drag_pin, lift, drag_copy, drag_path, drag_beside, drag_none, drag_in, drag_in_grid, tabs, split, split_grid, split_drag, split_many, find_below, find_kinds, new_names, new_replace, new_bad, tip_copy, tip_folder, tip_back, tip_size, symbols, open_with, open, open_many, open_folder, open_folders, save };
 
 /// The Details window: what it shows, at which tab, and what is open in it.
 const About = enum { photo, photo_metadata, folder, link, broken, broken_permissions, video, script, script_permissions, script_menu, folder_permissions, folder_changed, system, system_permissions, system_linux, many, many_permissions, link_permissions, script_linux, script_sum, hover };
@@ -406,6 +406,19 @@ fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !
             const l = app.layout();
             app.carriedTo(.{ l.items.x + l.items.w / 2, l.items.bottom() - 40 }, app.now);
         },
+        .drag_pin, .lift => {
+            for ([_][]const u8{ "Fonts", "Wallpapers" }) |n| app.extras.pin(try a.print("{s}/{s}", .{ downloads, n }), true);
+            app.places = try @import("places.zig").all(b.arena.allocator(), home, home, &.{}, app.extras.pinned(b.arena.allocator()), .empty);
+            app.go(downloads, .new);
+            const l = app.layout();
+            const to: [2]f32 = .{ 90, app.pinEdge(&l, if (state == .lift) 0 else 1).y + 1 };
+            const p: [2]f32 = if (state == .lift) .{ 90, app.pinEdge(&l, 2).y - 15 } else b.row(app.rowNamed("Ryos assets").?);
+            app.now += std.time.ns_per_s;
+            _ = b.button(0x110, true, p[0], p[1]);
+            app.now += 200 * std.time.ns_per_ms;
+            b.move(p[0] + 9, p[1]);
+            b.move(to[0], to[1]);
+        },
         .drag_list, .drag_grid, .drag_place, .drag_copy, .drag_path, .drag_beside, .drag_none => {
             if (state == .drag_grid) {
                 app.here.view = .grid;
@@ -452,6 +465,26 @@ fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !
             if (state == .rename_grid) app.here.view = .grid;
             app.pickName(if (state == .rename) "Boarding pass.pdf" else "Documents");
             b.key(.f2, false);
+        },
+        .new_names, .new_replace, .new_bad => {
+            for (0..app.here.order.items.len) |r| if (!app.item(r).folder) {
+                app.item(r).picked = true;
+            };
+            b.key(.f2, false);
+            const m = app.many.?;
+            if (state == .new_replace) {
+                m.swap();
+                m.find.put(b.gpa, "o");
+                m.with.put(b.gpa, "0");
+                m.second = true;
+            } else {
+                m.line.put(b.gpa, "Coast ");
+                m.add(.number);
+                if (state == .new_bad) {
+                    m.line.set(b.gpa, "a/b", 0);
+                }
+            }
+            m.work();
         },
         .hover => b.move(300, 150),
         .question => app.ask = question("Boarding pass.pdf is already here", &.{ "Keep both", "Replace", "Cancel" }),

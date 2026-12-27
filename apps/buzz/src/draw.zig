@@ -10,6 +10,8 @@ const drag_mod = @import("drag.zig");
 const layout_mod = @import("layout.zig");
 const list = @import("list.zig");
 const look = @import("look.zig");
+const renames = @import("renames.zig");
+const Renames = renames.Renames;
 const shrink = @import("shrink.zig");
 const symbols = @import("symbols.zig");
 const trash_mod = @import("shared").trash;
@@ -164,7 +166,7 @@ pub fn buttons(app: *const App, l: *const Layout, out: *Buttons) void {
 pub fn hit(app: *const App, p: [2]f32) ?Button {
     const l = app.layout();
     var b: Buttons = .{};
-    if (app.peek) b.add(closeButton(app)) else if (inCard(app, p)) jobButtons(app, &b) else buttons(app, &l, &b);
+    if (app.many != null) manyButtons(app, &b) else if (app.peek) b.add(closeButton(app)) else if (inCard(app, p)) jobButtons(app, &b) else buttons(app, &l, &b);
     for (b.all()) |x| if (x.r.contains(p[0], p[1]) and (if (x.in) |in| in.contains(p[0], p[1]) else true)) return x;
     return null;
 }
@@ -172,7 +174,7 @@ pub fn hit(app: *const App, p: [2]f32) ?Button {
 /// What is said beside a button that has only a symbol; null for one with words. The large preview
 /// has nothing to explain.
 pub fn tipOf(app: *const App, b: *const Button) ?app_mod.Said {
-    if (app.peek) return null;
+    if (app.covered()) return null;
     switch (b.how) {
         .tool, .slider => {},
         .small => if (b.words.len > 0) return null,
@@ -187,7 +189,7 @@ pub fn tipOf(app: *const App, b: *const Button) ?app_mod.Said {
 pub fn find(app: *const App, act: Act) ?Rect {
     const l = app.layout();
     var b: Buttons = .{};
-    if (app.peek) b.add(closeButton(app)) else {
+    if (app.many != null) manyButtons(app, &b) else if (app.peek) b.add(closeButton(app)) else {
         jobButtons(app, &b);
         buttons(app, &l, &b);
     }
@@ -488,7 +490,28 @@ fn bar(p: Pen) void {
 
 /// A field being typed in: its box, and where its words are.
 /// `off`: how far from the letter before it the caret stands.
-pub const FieldAt = struct { field: *Field, box: Rect, x: f32, w: f32, style: text.Style, off: f32 = 0 };
+pub const FieldAt = struct {
+    field: *Field,
+    box: Rect,
+    x: f32,
+    w: f32,
+    style: text.Style,
+    off: f32 = 0,
+    /// Some of its letters stand for something, and are drawn as the words for it.
+    tokens: bool = false,
+
+    /// How wide `s`, a part of its words, is.
+    fn wide(f: *const FieldAt, app: *const App, s: []const u8) f32 {
+        if (!f.tokens) return width(app, f.style, s);
+        var pieces: renames.Pieces = .{ .s = s };
+        var w: f32 = 0;
+        while (pieces.next()) |x| w += width(app, f.style, switch (x) {
+            .words => |w_| w_,
+            .token => |t| t.words(),
+        });
+        return w;
+    }
+};
 
 /// The field `f` in `box`, its words `pad` from the sides.
 fn inBox(f: *Field, box: Rect, pad: f32, style: text.Style) FieldAt {
@@ -538,6 +561,10 @@ fn saveName(app: *App, l: *const Layout) ?FieldAt {
 
 /// The field at `p`.
 pub fn fieldAt(app: *App, p: [2]f32) ?FieldAt {
+    if (app.many) |m| {
+        for (manyFields(app, m)) |maybe| if (maybe) |f| if (f.box.contains(p[0], p[1])) return f;
+        return null;
+    }
     const l = app.layout();
     for ([_]?FieldAt{ editing(app, &l), finding(app, &l), saveName(app, &l) }) |maybe| if (maybe) |f| if (f.box.contains(p[0], p[1])) return f;
     return null;
@@ -545,7 +572,7 @@ pub fn fieldAt(app: *App, p: [2]f32) ?FieldAt {
 
 /// How far left the words are pushed so that the caret stays in the box.
 fn leftOf(app: *const App, f: FieldAt) f32 {
-    return f.x - @max(0, width(app, f.style, f.field.text()[0..f.field.caret]) - f.w + 2);
+    return f.x - @max(0, f.wide(app, f.field.text()[0..f.field.caret]) - f.w + 2);
 }
 
 /// Where in the words a click at `x` puts the caret.
@@ -556,7 +583,7 @@ pub fn caretIn(app: *const App, f: FieldAt, x: f32) usize {
     var near = std.math.inf(f32);
     var i: usize = 0;
     while (true) {
-        const d = @abs(left + width(app, f.style, s[0..i]) - x);
+        const d = @abs(left + f.wide(app, s[0..i]) - x);
         if (d < near) {
             near = d;
             best = i;
@@ -581,11 +608,18 @@ fn typed(p: Pen, f: FieldAt, on: bool) void {
     const left = leftOf(p.app, f);
     const r = f.field.range();
     if (on and r[0] != r[1]) {
-        const a = left + width(p.app, f.style, s[0..r[0]]);
-        p.plate(.{ .x = a, .y = mid - 9, .w = left + width(p.app, f.style, s[0..r[1]]) - a, .h = 18 }, 2, p.c.hot.withAlpha(0.32));
+        const a = left + f.wide(p.app, s[0..r[0]]);
+        p.plate(.{ .x = a, .y = mid - 9, .w = left + f.wide(p.app, s[0..r[1]]) - a, .h = 18 }, 2, p.c.hot.withAlpha(0.32));
     }
-    _ = p.write(f.style, left, mid, p.c.ink, s, null);
-    if (on and r[0] == r[1]) caret(p, left + width(p.app, f.style, s[0..f.field.caret]) + f.off, mid);
+    if (f.tokens) {
+        var pieces: renames.Pieces = .{ .s = s };
+        var x = left;
+        while (pieces.next()) |piece| x += switch (piece) {
+            .words => |w_| p.write(f.style, x, mid, p.c.ink, w_, null),
+            .token => |t| p.write(f.style, x, mid, p.c.hot, t.words(), null),
+        };
+    } else _ = p.write(f.style, left, mid, p.c.ink, s, null);
+    if (on and r[0] == r[1]) caret(p, left + f.wide(p.app, s[0..f.field.caret]) + f.off, mid);
 }
 
 fn caret(p: Pen, x: f32, y: f32) void {
@@ -593,6 +627,29 @@ fn caret(p: Pen, x: f32, y: f32) void {
 }
 
 // ── The side ──
+
+/// Where a folder would be pinned: a line between two of the pinned ones. One that is carried from its place goes along
+/// with the pointer.
+fn pinning(p: Pen) void {
+    const app = p.app;
+    const lift = if (app.lift) |*h| (if (h.out) h else null) else null;
+    const spot = (if (lift) |h| h.spot else if (taker(app)) |at| (if (at == .pin) at.pin else null) else null);
+    if (spot) |n| {
+        const was = p.clip(p.l.side);
+        defer p.canvas.clip = was;
+        const at = app.pinEdge(p.l, n);
+        p.plate(.{ .x = at.x + 6, .y = at.y - 1, .w = at.w - 12, .h = 2 }, 1, p.c.hot);
+    }
+    const h = lift orelse return;
+    const place = &app.places[h.place];
+    const at = app.pointer orelse return;
+    const style: text.Style = .{ .face = strong, .size = 13 };
+    const r: Rect = .{ .x = @round(at[0] + 12), .y = @round(at[1] + 8), .w = @ceil(width(app, style, place.name)) + 42, .h = 30 };
+    p.canvas.shadow(r, 7, round, .{ .blur = 14, .dy = 4, .color = p.c.shadow });
+    p.canvas.box(r, .{ .radius = 7, .exponent = round, .fill = p.c.popup, .border = p.c.raised(1) });
+    p.symbol(place.symbol, .{ .x = r.x + 9, .y = r.y, .w = 16, .h = r.h }, 16, p.c.hot);
+    _ = p.write(style, r.x + 32, r.y + r.h / 2, p.c.ink, place.name, null);
+}
 
 fn sideButtons(app: *const App, l: *const Layout, out: *Buttons) void {
     switch (l.panes) {
@@ -736,7 +793,7 @@ fn nameStyle(l: *const Layout, folder: bool) text.Style {
 
 fn iconOf(app: *App, i: *const list.Item, buf: *[256]u8) [4][]const u8 {
     if (i.folder) {
-        if (i.ref == null and i.full == null) for (app.places) |p| if (std.mem.eql(u8, fs.baseName(p.path), i.name) and std.mem.eql(u8, fs.parentPath(p.path) orelse "", app.here.listing.path)) {
+        if (i.ref == null and i.full == null) for (app.ownPlaces()) |p| if (std.mem.eql(u8, fs.baseName(p.path), i.name) and std.mem.eql(u8, fs.parentPath(p.path) orelse "", app.here.listing.path)) {
             return .{ p.icon[0], "folder", "", "" };
         };
         return .{ "folder", "inode-directory", "", "" };
@@ -1219,6 +1276,192 @@ fn peek(p: Pen) void {
     paintButtons(p, &.{closeButton(app)});
 }
 
+// ── New names for many ──
+
+pub const many_row = 34;
+const many_pad = 18;
+const many_style: text.Style = .{ .size = 13 };
+
+/// Where the parts of the card are. In a narrow window the first number has a line of its own.
+const Many = struct {
+    r: Rect,
+    field: Rect,
+    words: Rect,
+    from: Rect,
+    list: Rect,
+    foot: Rect,
+
+    fn at(app: *const App, m: *const Renames) Many {
+        const w = @min(600, app.size[0] - 16);
+        const two = w < 440;
+        const head: f32 = 48 + 34 + 8 + 28 + @as(f32, if (two) 28 else 0) + 8;
+        const all = @as(f32, @floatFromInt(m.rows.len)) * many_row + 12;
+        const h = @min(app.size[1] - 16, head + @max(all, 4 * many_row) + 45);
+        const r: Rect = .{ .x = @round((app.size[0] - w) / 2), .y = @round((app.size[1] - h) / 2), .w = w, .h = h };
+        const x = r.x + many_pad;
+        const wide = w - 2 * many_pad;
+        const line: Rect = .{ .x = x, .y = r.y + 48 + 34 + 8, .w = wide, .h = 28 };
+        const end: Rect = .{ .x = r.x, .y = r.bottom() - 45, .w = w, .h = 45 };
+        return .{
+            .r = r,
+            .field = .{ .x = x, .y = r.y + 48, .w = wide, .h = 34 },
+            .words = line,
+            .from = if (two) line.offset(0, 28) else line,
+            .list = .{ .x = r.x, .y = r.y + head, .w = w, .h = @max(0, end.y - r.y - head) },
+            .foot = end,
+        };
+    }
+};
+
+fn manyFields(app: *App, m: *Renames) [2]?FieldAt {
+    const box = Many.at(app, m).field;
+    if (m.how == .pattern) {
+        var f = inBox(&m.line, box, 10, .{ .size = 14 });
+        f.tokens = true;
+        return .{ f, null };
+    }
+    const w = (box.w - 8) / 2;
+    return .{ inBox(&m.find, .{ .x = box.x, .y = box.y, .w = w, .h = box.h }, 10, .{ .size = 14 }), inBox(&m.with, .{ .x = box.right() - w, .y = box.y, .w = w, .h = box.h }, 10, .{ .size = 14 }) };
+}
+
+fn manyButtons(app: *const App, out: *Buttons) void {
+    const m = app.many orelse return;
+    const g: Many = .at(app, m);
+    out.add(.{ .r = .{ .x = g.r.right() - 38, .y = g.r.y + 8, .w = 28, .h = 28 }, .act = .many_close, .how = .small, .symbol = .close });
+    const style: text.Style = .{ .face = strong, .size = 12 };
+    var x = g.words.x - word_pad;
+    for (std.enums.values(renames.Token)) |t| {
+        const w = @ceil(width(app, style, t.words())) + 2 * word_pad;
+        out.add(.{ .r = .{ .x = x, .y = g.words.y, .w = w, .h = 28 }, .act = .{ .many_add = t }, .how = .word, .words = t.words(), .on = m.uses(t) });
+        x += w + 4;
+    }
+    out.add(.{ .r = .{ .x = x, .y = g.words.y, .w = @ceil(width(app, style, "Replace")) + 2 * word_pad, .h = 28 }, .act = .many_replace, .how = .word, .words = "Replace", .on = m.how == .replace });
+    if (m.uses(.number)) {
+        const end = g.from.right() + 6;
+        out.add(.{ .r = .{ .x = end - 28, .y = g.from.y, .w = 28, .h = 28 }, .act = .{ .many_from = 1 }, .how = .small, .symbol = .plus, .size = 14, .off = m.start == Renames.most_start });
+        out.add(.{ .r = .{ .x = end - 28 - manyFrom(app) - 28, .y = g.from.y, .w = 28, .h = 28 }, .act = .{ .many_from = -1 }, .how = .small, .symbol = .minus, .size = 14, .off = m.start == 0 });
+    }
+    const w = @ceil(width(app, style, "Rename")) + 2 * accept_pad;
+    out.add(.{ .r = .{ .x = g.foot.right() - 10 - w, .y = g.foot.y + 9, .w = w, .h = 27 }, .act = .many_go, .how = .accept, .words = "Rename", .off = !m.ready() });
+}
+/// The room for the first number: it stays as it is while one counts up.
+fn manyFrom(app: *const App) f32 {
+    return @ceil(width(app, .{ .size = 12, .tabular = true }, "00000"));
+}
+/// How far the list can be scrolled.
+pub fn manyDeepest(app: *const App) f32 {
+    const m = app.many orelse return 0;
+    return @max(0, @as(f32, @floatFromInt(m.rows.len)) * many_row + 12 - Many.at(app, m).list.h);
+}
+
+/// `s`, or where it isn't proper text the same with "?" in the bad places: as long as before, so that places in it stay.
+fn plainly(buf: *[256]u8, s: []const u8) []const u8 {
+    const good = for (s) |c| {
+        if (c < 0x20 or c == 0x7f) break false;
+    } else std.unicode.utf8ValidateSlice(s);
+    if (good or s.len > buf.len) return if (good) s else "?";
+    for (buf[0..s.len], s) |*o, c| o.* = if (c < 0x20 or c >= 0x7f) '?' else c;
+    return buf[0..s.len];
+}
+
+fn manyCard(p: Pen) void {
+    const app = p.app;
+    const c = p.c;
+    const m = app.many orelse return;
+    const g: Many = .at(app, m);
+    m.top = std.math.clamp(m.top, 0, manyDeepest(app));
+    p.fill(.{ .w = app.size[0], .h = app.size[1] }, Color.hex(0x050609).withAlpha(0.35));
+    p.canvas.shadow(g.r, 9, round, .{ .blur = 24, .dy = 8, .color = Color.black.withAlpha(0.2) });
+    p.canvas.box(g.r, .{ .radius = 9, .exponent = round, .fill = c.popup, .border = c.raised(1) });
+    var buf: [512]u8 = undefined;
+    _ = p.write(.{ .face = strong, .size = 14 }, g.r.x + many_pad, g.r.y + 22, c.ink, std.fmt.bufPrint(&buf, "Rename {d} {s}", .{ m.rows.len, m.what() }) catch "", null);
+    for (manyFields(app, m), 0..) |maybe, n| if (maybe) |f| {
+        field(p, f, (n == 1) == (m.how == .replace and m.second));
+        if (f.field.text().len == 0) _ = p.write(f.style, f.x + 2, f.box.y + f.box.h / 2, c.faint, if (m.how == .pattern) "New name" else if (n == 0) "Find" else "Replace with", f.w);
+    };
+    if (m.uses(.number)) {
+        const mid = g.from.y + 14;
+        const wide = manyFrom(app);
+        const at = g.from.right() + 6 - 28 - wide;
+        const s = std.fmt.bufPrint(&buf, "{d:0>2}", .{m.start}) catch "";
+        const style: text.Style = .{ .size = 12, .tabular = true };
+        _ = p.write(style, at + (wide - width(app, style, s)) / 2, mid, c.label, s, null);
+        p.writeEnd(small, at - 28 - 4, mid, c.secondary, "Starts at");
+    }
+    p.line(.{ .x = g.r.x + many_pad, .y = g.list.y - 1, .w = g.r.w - 2 * many_pad, .h = 1 }, .top, c.fine);
+    p.line(g.foot, .top, c.fine);
+    {
+        const was = p.clip(g.list);
+        defer p.canvas.clip = was;
+        const from: usize = @trunc(@max(0, (m.top - 6) / many_row));
+        for (m.rows[from..], from..) |*row, n| {
+            const y = g.list.y + 6 - m.top + @as(f32, @floatFromInt(n)) * many_row;
+            if (y >= g.list.bottom()) break;
+            manyRow(p, row, .{ .x = g.list.x + many_pad, .y = y, .w = g.list.w - 2 * many_pad, .h = many_row });
+        }
+        const deepest = manyDeepest(app);
+        if (deepest > 0) {
+            const track = g.list.h - 8;
+            const h = @max(28, track * g.list.h / (g.list.h + deepest));
+            p.plate(.{ .x = g.list.right() - 6, .y = g.list.y + 4 + (track - h) * m.top / deepest, .w = 3, .h = h }, 1.5, c.secondary.withAlpha(0.25));
+        }
+    }
+    var b: Buttons = .{};
+    manyButtons(app, &b);
+    const room = b.all()[b.n - 1].r.x - g.r.x - many_pad - 12;
+    var said = m.say(&buf);
+    // The first sentence is the one that counts.
+    if (width(app, small, said) > room) if (std.mem.find(u8, said, ". ")) |end| {
+        said = said[0 .. end + 1];
+    };
+    _ = p.write(small, g.r.x + many_pad, g.foot.y + 22.5, if (m.bad != null) c.ink else c.secondary, said, room);
+    paintButtons(p, b.all());
+}
+
+fn manyRow(p: Pen, row: *const renames.Row, r: Rect) void {
+    const app = p.app;
+    const c = p.c;
+    const mid = r.y + r.h / 2;
+    const face_: Rect = .{ .x = r.x, .y = mid - 11, .w = 30, .h = 22 };
+    const drawn = if (app.extras.pictured(&row.item)) if (app.extras.picture(&row.item, row.path, p.px(45))) |image| blk: {
+        cover(p, image, face_, 3, false);
+        break :blk true;
+    } else false else false;
+    if (!drawn) {
+        var buf: [256]u8 = undefined;
+        const names = iconOf(app, &row.item, &buf);
+        drawIcon(p, &names, .{ .x = r.x + 4, .y = mid - 11, .w = 22, .h = 22 }, 1);
+    }
+    const x = face_.right() + 10;
+    const half = r.x + @round(r.w / 2);
+    _ = p.write(many_style, x, mid, c.secondary, row.item.shown, half - 26 - x);
+    p.symbol(.forward, .{ .x = half - 20, .y = r.y, .w = 12, .h = r.h }, 12, c.faint);
+    var buf: [256]u8 = undefined;
+    const new = plainly(&buf, row.new);
+    const bad = switch (row.fate) {
+        .free, .same => false,
+        else => true,
+    };
+    // One that can't be is crossed out: the line below says why.
+    const ink = if (bad or row.fate == .same) c.secondary else c.ink;
+    var at = half + 4;
+    const was = p.clip(.{ .x = at - 1, .y = r.y, .w = r.right() - at + 1, .h = r.h });
+    defer p.canvas.clip = was;
+    const start = at;
+    if (width(app, many_style, new) > r.right() - at) {
+        at += p.write(many_style, at, mid, ink, new, r.right() - at);
+    } else {
+        var done: usize = 0;
+        for (row.marks) |mark| {
+            at += p.write(many_style, at, mid, ink, new[done..mark[0]], null);
+            at += p.write(many_style, at, mid, if (bad) ink else c.hot, new[mark[0]..mark[1]], null);
+            done = mark[1];
+        }
+        at += p.write(many_style, at, mid, ink, new[done..], null);
+    }
+    if (bad) p.fill(.{ .x = start, .y = mid, .w = at - start, .h = 1 }, ink);
+}
+
 // ── The bottom bar ──
 
 const word_pad = 7;
@@ -1284,10 +1527,8 @@ fn footButtons(app: *const App, l: *const Layout, out: *Buttons) void {
         quick[0] = .{ .copy, .copy };
         n = 1;
         const one = app.looked();
-        if (one != null) {
-            quick[n] = .{ .rename, .edit };
-            n += 1;
-        }
+        quick[n] = .{ .rename, .edit };
+        n += 1;
         // The desktop's own folders are not thrown away by one click.
         if (one == null or !isPlace(app, one.?)) {
             quick[n] = .{ .discard, .trash };
@@ -1450,7 +1691,7 @@ fn speedAt(p: Pen, r: Rect) void {
 
 fn isPlace(app: *const App, i: *const list.Item) bool {
     if (!i.folder or i.full != null) return false;
-    for (app.places) |p| if (std.mem.eql(u8, fs.baseName(p.path), i.name) and std.mem.eql(u8, fs.parentPath(p.path) orelse "", app.here.listing.path)) return true;
+    for (app.ownPlaces()) |p| if (std.mem.eql(u8, fs.baseName(p.path), i.name) and std.mem.eql(u8, fs.parentPath(p.path) orelse "", app.here.listing.path)) return true;
     return false;
 }
 
@@ -1544,6 +1785,11 @@ fn dragged(p: Pen, d: *const drag_mod.Drag, x: f32, mid: f32, end: f32, buf: *[4
     // Other apps never move what is in the trash.
     const copy = d.copies(app.mods.ctrl) or d.trashed and d.carrier == .desktop and app.pointer == null;
     const a = d.answer(app.mods.ctrl);
+    if (a != null and a.? == .yes and a.?.yes == .pin) {
+        const at = x + p.write(small, x, mid, p.c.ink, "Pin ", null);
+        _ = p.write(small, at, mid, p.c.ink, what, @max(0, end - at));
+        return;
+    }
     const where: []const u8 = if (a != null and a.? == .yes) std.fmt.bufPrint(buf[40..], " to {s}", .{app.called(d.over.?.path())}) catch "" else "";
     const verb = if (copy) "Copy " else "Move ";
     const color = if (where.len > 0) p.c.ink else p.c.secondary;
@@ -1619,6 +1865,10 @@ fn panel(p: Pen, lines: []const app_mod.Line, box: Rect, from_: Rect, when: u64,
     for (lines, 0..) |l, i| {
         const b = lineIn(box, scroll, lines, i);
         if (l.gap) p.line(.{ .x = b.x + 6, .y = b.y - 5, .w = b.w - 12, .h = 1 }, .top, c.edge.withAlpha(alpha));
+        if (l.picked) {
+            p.plate(rowPlate(b), 5, c.picked.withAlpha(c.picked.a * alpha));
+            p.mark(rowPlate(b));
+        }
         if (lit[0] == i or lit[1] == i) p.plate(rowPlate(b), 5, c.hover);
         const mid = b.y + b.h / 2;
         if (l.symbol) |n| p.symbol(n, .{ .x = b.x + 9, .y = b.y, .w = 16, .h = b.h }, 16, c.secondary.withAlpha(alpha));
@@ -1655,7 +1905,7 @@ fn carried(p: Pen) void {
     const x = @round(@min(at[0] + 14, app.size[0] - side_ - 14));
     const y = @round(@min(at[1] + 14, app.size[1] - side_ - 10));
     const corner = held(p, d, .{ x, y }, alpha);
-    if (d.copies(app.mods.ctrl) and !(d.over != null and d.over.?.trash)) {
+    if (d.copies(app.mods.ctrl) and !(d.over != null and (d.over.?.trash or d.over.?.at == .pin))) {
         const pill = badge(p, .{ .x = corner[0], .y = corner[1] - 10, .w = 18, .h = 18 }, alpha);
         for ([_]Rect{ .{ .x = pill.x + 5, .y = pill.y + 8, .w = 8, .h = 2 }, .{ .x = pill.x + 8, .y = pill.y + 5, .w = 2, .h = 8 } }) |bar_| p.plate(bar_, 0, c.hot_ink.withAlpha(alpha));
     }
@@ -1791,6 +2041,7 @@ pub fn paint(app: *App, canvas: *draw.Canvas) void {
     var b: Buttons = .{};
     buttons(app, &l, &b);
     paintButtons(p, b.all());
+    pinning(p);
     if (editing(app, &l)) |f| {
         const was = p.clip(if (app.editing == .name) l.items else l.bar);
         defer canvas.clip = was;
@@ -1803,4 +2054,5 @@ pub fn paint(app: *App, canvas: *draw.Canvas) void {
     carried(p);
     menu(p);
     peek(p);
+    manyCard(p);
 }

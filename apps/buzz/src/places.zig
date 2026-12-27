@@ -20,7 +20,13 @@ pub const Place = struct {
     icon: []const []const u8 = &.{},
     /// Its disk and number there: the same folder by another path is the same place.
     id: ?Id = null,
+    /// How it is remembered as hidden; null: it always shows.
+    own: ?Own = null,
 };
+
+/// The places that can be hidden.
+pub const Own = enum { recent, starred, desktop, documents, downloads, pictures, music, videos, developer };
+pub const Hidden = std.EnumSet(Own);
 
 pub const Id = struct { dev: u64, ino: u64 };
 
@@ -47,20 +53,21 @@ pub fn find(places: []const Place, path: []const u8) ?usize {
 }
 
 /// All of them, for the person whose home and config folder these are. `mounts` are the folders
-/// disks are mounted on, `pins` the folders that are pinned.
-pub fn all(a: std.mem.Allocator, home: []const u8, config: []const u8, mounts: []const [:0]const u8, pins: []const Pin) error{OutOfMemory}![]const Place {
+/// disks are mounted on, `pins` the folders that are pinned. Those `hidden` are left out.
+pub fn all(a: std.mem.Allocator, home: []const u8, config: []const u8, mounts: []const [:0]const u8, pins: []const Pin, hidden: Hidden) error{OutOfMemory}![]const Place {
     var out: std.ArrayList(Place) = .empty;
     try out.append(a, .{ .name = "Home", .path = home, .symbol = .home, .group = .mine, .icon = &.{ "user-home", "folder-home", "folder" }, .id = idOf(home) });
-    try out.append(a, .{ .name = "Recent", .path = list.recent_path, .symbol = .recent, .group = .mine });
-    try out.append(a, .{ .name = "Starred", .path = list.starred_path, .symbol = .star, .group = .mine });
-    const Known = struct { []const u8, []const u8, Symbol, []const []const u8 };
+    if (!hidden.contains(.recent)) try out.append(a, .{ .name = "Recent", .path = list.recent_path, .symbol = .recent, .group = .mine, .own = .recent });
+    if (!hidden.contains(.starred)) try out.append(a, .{ .name = "Starred", .path = list.starred_path, .symbol = .star, .group = .mine, .own = .starred });
+    const above = out.items.len;
+    const Known = struct { []const u8, []const u8, Symbol, []const []const u8, Own };
     const known = [_]Known{
-        .{ "DESKTOP", "Desktop", .desktop, &.{ "user-desktop", "folder" } },
-        .{ "DOCUMENTS", "Documents", .documents, &.{ "folder-documents", "folder" } },
-        .{ "DOWNLOAD", "Downloads", .downloads, &.{ "folder-download", "folder" } },
-        .{ "PICTURES", "Pictures", .pictures, &.{ "folder-pictures", "folder" } },
-        .{ "MUSIC", "Music", .music, &.{ "folder-music", "folder" } },
-        .{ "VIDEOS", "Videos", .videos, &.{ "folder-videos", "folder" } },
+        .{ "DESKTOP", "Desktop", .desktop, &.{ "user-desktop", "folder" }, .desktop },
+        .{ "DOCUMENTS", "Documents", .documents, &.{ "folder-documents", "folder" }, .documents },
+        .{ "DOWNLOAD", "Downloads", .downloads, &.{ "folder-download", "folder" }, .downloads },
+        .{ "PICTURES", "Pictures", .pictures, &.{ "folder-pictures", "folder" }, .pictures },
+        .{ "MUSIC", "Music", .music, &.{ "folder-music", "folder" }, .music },
+        .{ "VIDEOS", "Videos", .videos, &.{ "folder-videos", "folder" }, .videos },
     };
     const own = trash_mod.readWhole(a, try a.printSentinel("{s}/user-dirs.dirs", .{config}, 0)) orelse "";
     for (known) |k| {
@@ -71,22 +78,22 @@ pub fn all(a: std.mem.Allocator, home: []const u8, config: []const u8, mounts: [
             const value = std.mem.sliceTo(rest, '"');
             if (std.mem.cutPrefix(u8, value, "$HOME")) |r| path = try a.print("{s}{s}", .{ home, r }) else if (value.len > 0 and value[0] == '/') path = value;
         }
-        try add(a, &out, std.mem.trimEnd(u8, path, "/"), k[2], .folders, k[3]);
+        if (!hidden.contains(k[4])) try add(a, &out, std.mem.trimEnd(u8, path, "/"), k[2], .folders, k[3], k[4]);
     }
-    for ([_][]const u8{ "Developer", "developer", "Projects", "projects" }) |name| {
+    if (!hidden.contains(.developer)) for ([_][]const u8{ "Developer", "developer", "Projects", "projects" }) |name| {
         const n = out.items.len;
-        try add(a, &out, try a.print("{s}/{s}", .{ home, name }), .code, .work, &.{ "folder-development", "folder-code", "folder" });
+        try add(a, &out, try a.print("{s}/{s}", .{ home, name }), .code, .work, &.{ "folder-development", "folder-code", "folder" }, .developer);
         if (out.items.len > n) {
             out.items[n].name = "Developer";
             break;
         }
-    }
+    };
     // One that has a place already needs no second one.
     var pinned: std.ArrayList(Place) = .empty;
     for (pins) |p| {
         if (pinned.items.len == most_pins) break;
         const n = out.items.len;
-        try add(a, &out, p.path, .folder, .pinned, &.{"folder"});
+        try add(a, &out, p.path, .folder, .pinned, &.{"folder"}, null);
         if (out.items.len == n) continue;
         var one = out.pop().?;
         one.name = p.name;
@@ -95,16 +102,16 @@ pub fn all(a: std.mem.Allocator, home: []const u8, config: []const u8, mounts: [
         } else false;
         if (!twice) try pinned.append(a, one);
     }
-    try out.insertSlice(a, 3, pinned.items);
+    try out.insertSlice(a, above, pinned.items);
     try out.append(a, .{ .name = "Trash", .path = list.trash_path, .symbol = .trash, .group = .work });
-    for (mounts) |m| if (out.items.len + 1 < most) for ([_][]const u8{ "/run/media/", "/media/", "/mnt/" }) |p| if (std.mem.startsWith(u8, m, p)) try add(a, &out, m, .disk, .disks, &.{"folder"});
+    for (mounts) |m| if (out.items.len + 1 < most) for ([_][]const u8{ "/run/media/", "/media/", "/mnt/" }) |p| if (std.mem.startsWith(u8, m, p)) try add(a, &out, m, .disk, .disks, &.{"folder"}, null);
     try out.append(a, .{ .name = "Local Disk", .path = "/", .symbol = .disk, .group = .disks, .id = idOf("/") });
     return out.items;
 }
 
 /// Adds the folder `path` if there is one that isn't a place already.
-fn add(a: std.mem.Allocator, out: *std.ArrayList(Place), path: []const u8, symbol: Symbol, group: Group, icon: []const []const u8) !void {
+fn add(a: std.mem.Allocator, out: *std.ArrayList(Place), path: []const u8, symbol: Symbol, group: Group, icon: []const []const u8, own: ?Own) !void {
     const id = idOf(path) orelse return;
     for (out.items) |p| if (std.mem.eql(u8, p.path, path) or p.id != null and std.meta.eql(p.id.?, id)) return;
-    try out.append(a, .{ .name = fs.baseName(path), .path = path, .symbol = symbol, .group = group, .icon = icon, .id = id });
+    try out.append(a, .{ .name = fs.baseName(path), .path = path, .symbol = symbol, .group = group, .icon = icon, .id = id, .own = own });
 }

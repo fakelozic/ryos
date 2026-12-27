@@ -29,7 +29,7 @@ const quick = 1200;
 pub const fade_ns = 80 * ms;
 
 /// What letting go does.
-pub const Kind = enum { move, copy, trash, restore };
+pub const Kind = enum { move, copy, trash, restore, pin };
 
 /// Why a folder can't take what is held.
 pub const No = enum {
@@ -58,11 +58,12 @@ pub const Thing = struct {
     name: []const u8 = "",
 };
 
-/// A folder under the pointer.
+/// A folder under the pointer, or a place between the pinned ones at the side.
 pub const Over = struct {
     buf: [linux.PATH_MAX]u8 = undefined,
     len: usize = 0,
-    /// Its row, or its button; or it is the folder shown, for what comes from another window.
+    /// Its row, or its button; or it is the folder shown, for what comes from another window. Or they
+    /// would be pinned, before so many of the pinned ones.
     at: At,
     /// Which folder it is on the disk, to see that it still is when the button comes up.
     id: [2]u64 = .{ 0, 0 },
@@ -74,7 +75,7 @@ pub const Over = struct {
     /// Since when.
     seen: u64 = 0,
 
-    pub const At = union(enum) { row: usize, button: Rect, shown };
+    pub const At = union(enum) { row: usize, button: Rect, shown, pin: usize };
 
     pub fn path(o: *const Over) []const u8 {
         return o.buf[0..o.len];
@@ -142,6 +143,7 @@ pub const Drag = struct {
     }
     fn would(d: *const Drag, ctrl: bool) ?Answer {
         const o = &(d.over orelse return null);
+        if (o.at == .pin) return .{ .yes = .pin };
         if (o.no) |n| return .{ .no = n };
         if (o.trash) return if (d.place != null) .{ .no = .place } else if (d.stuck) .{ .no = .shut } else .{ .yes = .trash };
         if (d.trashed) return .{ .yes = .restore };
@@ -153,7 +155,7 @@ pub const Drag = struct {
     pub fn takes(d: *const Drag) ?zui.input.clipboard.Take {
         const all: zui.input.clipboard.Take = .{ .kind = .uris, .move = !d.stuck };
         return switch (d.would(false) orelse return null) {
-            .yes => |k| if (k == .trash) .{ .kind = .uris, .copy = false, .move = true } else all,
+            .yes => |k| if (k == .pin) .{ .kind = .uris, .move = false } else if (k == .trash) .{ .kind = .uris, .copy = false, .move = true } else all,
             // Nothing comes of these, but letting go says why, or there is no need to.
             .no => |n| switch (n) {
                 .here, .itself, .place => all,
@@ -179,9 +181,16 @@ pub const Drag = struct {
         d.ask(o);
     }
 
+    /// Between the pinned ones.
+    pub fn setPin(d: *Drag, n: usize) void {
+        if (d.over) |*o| if (o.at == .pin and o.at.pin == n) return;
+        d.over = .{ .at = .{ .pin = n } };
+    }
+
     /// Whether the folder under the pointer is still what it was when it was lit.
     pub fn still(d: *Drag) bool {
         const o = &d.over.?;
+        if (o.at == .pin) return true;
         const id = o.id;
         d.ask(o);
         return o.no == null and std.meta.eql(id, o.id);

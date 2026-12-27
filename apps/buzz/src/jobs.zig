@@ -30,13 +30,16 @@ pub const Job = union(enum) {
     restore: []const Back,
     /// For good, out of the trash.
     erase: []const Ref,
-    rename: struct { path: [:0]const u8, name: []const u8 },
+    rename: New,
+    /// Many at once. Some may get names that others of them still have.
+    rename_many: []const New,
     folder: struct { in: [:0]const u8, name: []const u8 },
     /// Takes back (or does again) what `steps` did.
     undo: struct { steps: []const Step, again: bool },
 
     pub const Transfer = struct { from: Paths, to: [:0]const u8, clash: Clash = .both };
     pub const Back = struct { ref: Ref, path: [:0]const u8 };
+    pub const New = struct { path: [:0]const u8, name: []const u8 };
 };
 
 /// One thing that was done.
@@ -193,6 +196,11 @@ const Doing = struct {
             .rename => |x| {
                 d.r.asked = 1;
                 _ = d.one(x.path, d.rename(x.path, x.name));
+            },
+            .rename_many => |all_| {
+                d.r.asked = all_.len;
+                d.work.progress.total.store(all_.len, .monotonic);
+                d.renameMany(all_) catch |err| d.r.trouble.add("", err);
             },
             .folder => |x| {
                 d.r.asked = 1;
@@ -355,6 +363,67 @@ const Doing = struct {
         try d.places.append(d.a, new);
     }
 
+    /// Each file whose new name another one of them still has waits for that one. Where they wait for each other in a
+    /// ring, one of them steps aside, under a name that can be read, should it all end there.
+    fn renameMany(d: *Doing, all_: []const Job.New) error{OutOfMemory}!void {
+        const n = all_.len;
+        const from = try d.a.alloc([:0]const u8, n);
+        const to = try d.a.alloc([]const u8, n);
+        var at: std.StringHashMapUnmanaged(usize) = .empty;
+        for (all_, from, to, 0..) |x, *f, *t, i| {
+            f.* = x.path;
+            t.* = try fs.joinPath(d.a, fs.parentPath(x.path) orelse "/", x.name);
+            try at.put(d.a, f.*, i);
+        }
+        const state = try d.a.alloc(enum { ahead, waits, done }, n);
+        @memset(state, .ahead);
+        // What is deepest goes first: a folder's new name changes the path of all that is in it.
+        const order = try d.a.alloc(usize, n);
+        for (order, 0..) |*o, i| o.* = i;
+        std.mem.sort(usize, order, from, struct {
+            fn deeper(paths: []const [:0]const u8, x: usize, y: usize) bool {
+                return std.mem.countScalar(u8, paths[x], '/') > std.mem.countScalar(u8, paths[y], '/');
+            }
+        }.deeper);
+        var chain: std.ArrayList(usize) = .empty;
+        for (order) |first| {
+            if (state[first] != .ahead) continue;
+            d.stopped() catch return;
+            state[first] = .waits;
+            try chain.append(d.a, first);
+            while (true) {
+                const last = chain.items[chain.items.len - 1];
+                const j = at.get(to[last]) orelse break;
+                if (j == last or state[j] == .done) break;
+                if (state[j] == .waits) {
+                    if (d.aside(from[j])) |new| from[j] = new else |err| d.r.trouble.add(from[j], err);
+                    break;
+                }
+                state[j] = .waits;
+                try chain.append(d.a, j);
+            }
+            while (chain.pop()) |i| {
+                state[i] = .done;
+                if (!d.one(from[i], d.rename(from[i], all_[i].name))) return;
+                _ = d.work.progress.done.fetchAdd(1, .monotonic);
+            }
+        }
+    }
+    fn aside(d: *Doing, path: [:0]const u8) fs.Error![:0]const u8 {
+        const place_ = try d.place(path);
+        defer fs.close(place_.dir);
+        const is_folder = isFolder(path);
+        var buf: [256]u8 = undefined;
+        var want: [:0]const u8 = place_.name;
+        while (true) {
+            want = try d.a.dupeSentinel(u8, fs.nextName(&buf, want, is_folder), 0);
+            if (fs.rename(place_.dir, place_.name, place_.dir, want)) |_| break else |err| if (err != error.Exists) return err;
+        }
+        const new = try fs.joinPath(d.a, place_.parent, want);
+        try d.steps.append(d.a, .{ .moved = .{ .from = try d.a.dupeSentinel(u8, path, 0), .to = new, .id = idOf(new) } });
+        return new;
+    }
+
     fn folder(d: *Doing, in: [:0]const u8, name: []const u8) fs.Error!void {
         if (!fs.goodName(name)) return error.BadName;
         const dir = try fs.openDir(cwd, in, true);
@@ -415,6 +484,11 @@ fn dupeJob(a: Gpa, job: Job) error{OutOfMemory}!Job {
             return .{ .erase = out };
         },
         .rename => |x| return .{ .rename = .{ .path = try a.dupeSentinel(u8, x.path, 0), .name = try a.dupe(u8, x.name) } },
+        .rename_many => |all| {
+            const out = try a.alloc(Job.New, all.len);
+            for (out, all) |*o, x| o.* = .{ .path = try a.dupeSentinel(u8, x.path, 0), .name = try a.dupe(u8, x.name) };
+            return .{ .rename_many = out };
+        },
         .folder => |x| return .{ .folder = .{ .in = try a.dupeSentinel(u8, x.in, 0), .name = try a.dupe(u8, x.name) } },
         .undo => |u| return .{ .undo = .{ .steps = try Step.dupe(a, u.steps), .again = u.again } },
     }
@@ -591,7 +665,7 @@ pub const Worker = struct {
         const n = @min(out.len, w.held.items.len);
         for (w.held.items[0..n], out[0..n]) |h, *o| {
             const from: []const []const u8 = switch (h.job) {
-                .copy, .move => h.paths[0 .. h.paths.len / 2],
+                .copy, .move, .rename_many => h.paths[0 .. h.paths.len / 2],
                 else => h.paths,
             };
             o.* = .{
@@ -674,6 +748,10 @@ fn pathsOf(a: Gpa, job: Job) error{OutOfMemory}![]const []const u8 {
         .rename => |x| {
             try out.append(a, x.path);
             try out.append(a, try fs.joinPath(a, fs.parentPath(x.path) orelse "/", x.name));
+        },
+        .rename_many => |all| {
+            for (all) |x| try out.append(a, x.path);
+            for (all) |x| try out.append(a, try fs.joinPath(a, fs.parentPath(x.path) orelse "/", x.name));
         },
         .folder => |x| try out.append(a, try fs.joinPath(a, x.in, x.name)),
         .undo => |u| for (u.steps) |s| switch (s) {

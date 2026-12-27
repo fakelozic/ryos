@@ -407,6 +407,7 @@ pub const Main = struct {
         m.app.row_art = m.kept.row_art;
         m.app.previews = m.kept.preview;
         m.app.wide = m.kept.info;
+        m.app.hidden_places = m.kept.hidden;
     }
 
     /// Keeps the folders of the tabs for a later window, which can open them again. One folder alone is
@@ -475,7 +476,7 @@ pub const Main = struct {
                 m.app.say("Path copied", .{}, false);
             },
             .copy_text, .cut_text => {
-                m.clip.copy(.{ .text = m.app.here.find.picked() }, m.seat.lastSerial()) catch return;
+                m.clip.copy(.{ .text = m.app.pickedText() }, m.seat.lastSerial()) catch return;
                 m.clipChanged();
                 if (w == .cut_text) m.app.cutText();
             },
@@ -835,9 +836,11 @@ pub const Main = struct {
     fn findPlaces(m: *Main) void {
         var arena: std.heap.ArenaAllocator = .init(m.gpa);
         const a = arena.allocator();
-        const all = places_mod.all(a, m.app.home, m.config[0], trash_mod.mounts(a) catch &.{}, m.app.extras.pinned(a)) catch return arena.deinit();
+        const all = places_mod.all(a, m.app.home, m.config[0], trash_mod.mounts(a) catch &.{}, m.app.extras.pinned(a), m.app.hidden_places) catch return arena.deinit();
+        const known = places_mod.all(a, m.app.home, m.config[0], &.{}, &.{}, .empty) catch return arena.deinit();
         m.app.closeMenu(); // it may list them
         m.app.places = all;
+        m.app.known = known;
         m.places.deinit();
         m.places = arena;
         if (m.app.here.listing.path.len > 0) m.app.reloadAll();
@@ -909,7 +912,7 @@ pub const Main = struct {
         try m.hearGuest(at);
         m.follow();
         try m.chrome.markOpaque(&m.window, true);
-        const kept: Kept = .{ .view = m.app.view, .sort = m.app.sort, .art = m.app.art, .row_art = m.app.row_art, .preview = m.app.previews, .info = m.app.wide };
+        const kept: Kept = .{ .view = m.app.view, .sort = m.app.sort, .art = m.app.art, .row_art = m.app.row_art, .preview = m.app.previews, .info = m.app.wide, .hidden = m.app.hidden_places };
         if (m.app.edging == null and !std.meta.eql(kept, m.kept)) {
             m.kept = kept;
             var buf: Kept.Buffer = undefined;
@@ -1293,6 +1296,9 @@ test {
     _ = @import("exif.zig");
     _ = facts;
     _ = @import("rights.zig");
+    _ = @import("renames.zig");
+    _ = @import("renames_tests.zig");
+    _ = @import("places_tests.zig");
     _ = @import("modes.zig");
     _ = @import("about_tests.zig");
     _ = @import("layout.zig");
