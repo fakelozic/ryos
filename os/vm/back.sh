@@ -178,10 +178,10 @@ broken() {
 many() {
   echo "many updates"
   box 'for i in $(seq 10); do ryo-back before "Before an update"; echo x | ryo-back updated; ryo-back proven; done' >/dev/null
-  is "eight good ones are kept" "$(goods)" 8
+  is "two good ones are kept" "$(goods)" 2
   box 'for i in $(seq 7); do ryo-back before "Before an update"; echo x | ryo-back updated; done' >/dev/null
-  is "many updates without a new start don't push them out" "$(goods)" 8
-  is "of the others four are kept" "$(box "ryo-back list | grep -c 'Before an update'")" 12
+  is "many updates without a new start don't push them out" "$(goods)" 2
+  is "of the others one is kept" "$(box "ryo-back list | grep -c 'Before an update'")" 3
   is "only the good ones would start by themselves" "$(box 'ls /boot/loader/entries | grep -c "back.*+1"')" "$(box 'snapper --no-dbus -c root --csvout list --columns userdata | grep -c important=yes')"
   box 'ryo-back proven'
   is "each has its line" "$(box 'ls /boot/loader/entries | grep -c ryos-back')" "$(box 'ryo-back list | wc -l')"

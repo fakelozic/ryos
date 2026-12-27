@@ -22,8 +22,8 @@ top=/run/ryo-back/top           # the whole disk, while it is needed
 public=/run/ryo/back            # the list, for programs without rights
 log=/var/log/ryo/history        # /var/log is in no snapshot either
 told=/var/lib/ryo/told          # what the desktop should say
-most=8                          # so many that were taken by themselves of a RyOS that had started well are kept
-most_other=4                    # and so many others: between two updates, before going back
+most=2                          # so many that were taken by themselves of a RyOS that had started well are kept: the start tries two
+most_other=1                    # and so many others: between two updates, before going back
 most_own=4                      # and so many that a person took
 tries=2                         # so often a changed system may fail to start before something older does
 
@@ -332,12 +332,21 @@ take() { # HOW WORDS      HOW is "number" for what goes by itself one day, or no
     snap delete "$n" || true
     return 1
   fi
+  # Also where RyOS was installed when it kept more.
+  limits || true
   snap cleanup number || true
   ask
   own
   ask
   tidy
   say "$n"
+}
+# What Snapper keeps of those that were taken by themselves.
+limits() {
+  local s
+  for s in "NUMBER_LIMIT=$most_other" "NUMBER_LIMIT_IMPORTANT=$most"; do
+    grep -qsxF -e "${s%%=*}=\"${s#*=}\"" /etc/snapper/configs/root || sed -i "s|^${s%%=*}=.*|${s%%=*}=\"${s#*=}\"|" /etc/snapper/configs/root
+  done
 }
 # Snapper has no rule for those a person took: the last few stay.
 own() {
@@ -699,9 +708,10 @@ case $what in
     mkdir -p "$kept" /etc/snapper/configs
     # "snapper create-config /" would make its own .snapshots.
     [ -e /etc/snapper/configs/root ] || cp /usr/share/snapper/config-templates/default /etc/snapper/configs/root
-    for s in FSTYPE=btrfs SUBVOLUME=/ TIMELINE_CREATE=no NUMBER_CLEANUP=yes NUMBER_MIN_AGE=0 "NUMBER_LIMIT=$most_other" "NUMBER_LIMIT_IMPORTANT=$most"; do
+    for s in FSTYPE=btrfs SUBVOLUME=/ TIMELINE_CREATE=no NUMBER_CLEANUP=yes NUMBER_MIN_AGE=0; do
       sed -i "s|^${s%%=*}=.*|${s%%=*}=\"${s#*=}\"|" /etc/snapper/configs/root
     done
+    limits
     sed -i 's/^SNAPPER_CONFIGS=.*/SNAPPER_CONFIGS="root"/' /etc/conf.d/snapper
     sed -i -E '/^[^#[:space:]]+[[:space:]]+\/[[:space:]]/ s/,?subvol(id)?=[^,[:space:]]*//g' /etc/fstab
     mains "$(here)" || fail "no kernel on $boot"

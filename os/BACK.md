@@ -46,8 +46,8 @@ whole. So RyOS is in one of three states:
 | `changing` | pacman is at work, or was cut off | the newest good snapshot |
 | `new` | all of the change is there, but it has never started | RyOS (twice), RyOS with the older kernel (once), the newest good snapshot, the one before that |
 
-A snapshot is *good* when RyOS was `trusted` while it was taken. Snapper marks it `important` and keeps eight of those;
-of the others, taken between two updates or of something broken, it keeps four. RyOS never goes back to one of the others
+A snapshot is *good* when RyOS was `trusted` while it was taken. Snapper marks it `important` and keeps two of those,
+which is as many as the start tries by itself; of the others, taken between two updates or of something broken, it keeps one. RyOS never goes back to one of the others
 by itself, but a person can.
 
 The state is in the names of the start entries, because systemd-boot reads nothing else: `ryos+2.conf` may be tried twice,
@@ -97,7 +97,8 @@ nothing from the system that is broken.
 
 ## Rules
 
-- Kept are the last eight good ones that RyOS took by itself, four others, and the last four that a person took.
+- Kept are the last two good ones that RyOS took by itself, one other, and the last four that a person took. It was eight and
+  four until 2026-12-27: nobody goes back that far, and a list of nine old versions looks like something forgotten.
 - When the disk or the start partition gets full, the oldest ones go first; the newest good one stays.
 - What is half, or didn't start, is kept when that is possible. When it isn't, that doesn't stop the way back.
 - While pacman is at work nobody takes a snapshot or goes back.
