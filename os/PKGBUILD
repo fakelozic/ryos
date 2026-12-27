@@ -27,6 +27,7 @@ package_ryo-desktop() {
     networkmanager iputils curl sudo                         # what Settings and the panel ask and change
     xdg-desktop-portal xdg-desktop-portal-gtk xdg-utils glib2 dconf gsettings-desktop-schemas
     hwdata tzdata hicolor-icon-theme adwaita-cursors ryo-icons gnome-themes-extra
+    breeze                                                   # how Qt's and KDE's apps look inside
     dbus polkit
     pam pambase greetd                                       # the password on the lock screen, and logging in
     accountsservice                                          # who has an account, on the page Users

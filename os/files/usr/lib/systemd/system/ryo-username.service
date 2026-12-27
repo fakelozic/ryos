@@ -1,0 +1,10 @@
+[Unit]
+Description=Change the username that was asked for in Settings
+ConditionPathExists=/var/lib/ryo/new-username
+After=local-fs.target systemd-sysusers.service systemd-tmpfiles-setup.service
+# Before anybody can log in, here or from another computer.
+Before=systemd-user-sessions.service accounts-daemon.service greetd.service sshd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/ryo/username --now

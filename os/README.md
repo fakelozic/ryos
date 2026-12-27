@@ -1,0 +1,37 @@
+# RyOS itself
+
+How the desktop and the apps become an operating system: Arch Linux, our packages, and what holds them together. The desktop is
+in [Ryokenstein](https://github.com/fakelozic/ryokenstein), and [its notes for whoever keeps it running](https://github.com/fakelozic/ryokenstein/blob/main/MAINTAINING.md)
+are the place to begin.
+
+| Where | What |
+| --- | --- |
+| `packages` | what of Arch is on a RyOS computer |
+| `PKGBUILD`, `pack.sh` | our four packages: `ryo-desktop`, `ryo-icons`, `ryo-apps`, `ryo-os` |
+| `files` | what the desktop puts into the system: the session, the login screen, the services, the rules for sudo |
+| `back` | the way back after a bad update ([BACK.md](BACK.md)) |
+| `setup.sh`, `install.sh` | what is the same on a disk and on a stick; putting it on a disk |
+| `live`, `box` | the stick; the folder for VirtualBox |
+| `vm` | the test machine |
+| [`PROGRESS.md`](PROGRESS.md) | what was tried, and what is still open |
+
+## From a change to the test machine
+
+```sh
+RYOKENSTEIN/ryo-cage/scripts/ready.sh           # builds the desktop, for any PC (x86-64-v2)
+os/apps.sh                                      # builds the apps
+os/pack.sh FOLDER                               # makes the packages
+os/vm/machine.py install                        # once: Arch and RyOS on an empty disk
+os/vm/machine.py start                          # and `do`, `sh`, `put`, `off`: the top of the file says how
+```
+
+Whatever is given away is built for any PC and started once on a processor that isn't this one's
+(`qemu-system-x86_64 -cpu EPYC-Rome -accel tcg`): a program built for the computer it was made on ends elsewhere at once.
+
+## Rules
+
+- A program with rights of its own (`files/usr/lib/ryo`, `back`) does one thing, checks everything it is told, and is only tried
+  in the test machine.
+- An update is whole, or it never happened. Nothing of the person's own is changed by one: what they set by hand stays.
+- What is started for a session ends with it.
+- A new package of Arch gets a line in `packages` or `PKGBUILD` that says what it is for.

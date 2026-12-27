@@ -67,6 +67,8 @@ the size of the window at login. Not tried: a computer with Windows, sound, and 
 | With Mesa's driver (Intel, AMD, virtual machines) glass wasn't soft, and a small picture could get lost | a copy within one picture, which only NVIDIA allows: `frost.zig`; the tests run with Mesa too now |
 | After an update of Arch's `filesystem` the system was called Arch again | that package owns the link `/etc/os-release`; `00-ryo-os.conf` puts it back, and is read before `etc.conf` |
 | Now and then a folder with a subvolume stayed behind when going back | systemd-tmpfiles made an empty one in its place at the same moment; `ryo-back-early` runs before it |
+| Qt and KDE apps looked like those of twenty years ago | without a desktop they know they draw with Qt's own old style: Breeze, dressed by the panel (`qt.zig`), and KDE's own switch for it in `session` |
+| Their menu bars kept the old colours when light and dark changed | KDE's library reads its files once; the panel tells it to read them again (HACKS.md) |
 
 ## Not checked here
 
@@ -76,7 +78,7 @@ the size of the window at login. Not tried: a computer with Windows, sound, and 
 ## Noted
 
 - Files shows "Desktop" with a file's icon. Settings counts the disk in GB, Watchtower in GiB.
-- With `start gl` Ghostty does not open: the virtual card has OpenGL 4.2, Ghostty needs 4.3. Without `gl` it does.
+- Glass is only there with `start gl`. QEMU can take no picture then: Shift + Print does, in RyOS itself.
 - Left out of the test installation: `linux-firmware`, fonts for Chinese, Japanese and Korean.
 - `install.sh` puts no NVIDIA driver on the disk yet (the stick has it). When it does, the second kernel needs its own:
   `nvidia-open-lts` beside `nvidia-open`.

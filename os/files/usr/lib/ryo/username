@@ -1,0 +1,48 @@
+#!/bin/sh
+# username NEW: another name to log in with, for the person who asks for it. Settings runs this with sudo. It can't change
+# while they are logged in: everything they run goes by the old one. So it is written down here, and
+# `username --now` (ryo-username.service) changes it at the next start, before anybody can log in. Their own present name
+# takes the wish back.
+# The home folder keeps its name: apps wrote down where their files are, and wouldn't find them.
+set -eu
+wish=/var/lib/ryo/new-username
+
+if [ "${1:-}" != --now ]; then
+  uid=${SUDO_UID:?It is for sudo}
+  old=$(id -nu "$uid")
+  if [ "$1" = "$old" ]; then rm -f "$wish"; exit 0; fi
+  # What useradd takes everywhere, and nothing a shell or a file of settings could take for something else.
+  case $uid:$1 in
+    0:*) echo "not for $old" >&2; exit 1 ;;
+    *:[!a-z_]* | *:*[!a-z0-9_-]* | *:) echo "use small letters, digits, - and _" >&2; exit 1 ;;
+  esac
+  [ ${#1} -le 32 ] || { echo "too long" >&2; exit 1; }
+  if getent passwd "$1" >/dev/null || getent group "$1" >/dev/null; then echo "taken" >&2; exit 1; fi
+  new=$(mktemp "$wish.XXXXXX")
+  trap 'rm -f "$new"' EXIT
+  echo "$uid $1" >"$new"
+  chmod 644 "$new"
+  sync "$new"
+  mv "$new" "$wish"
+  exit 0
+fi
+
+read -r uid new <"$wish"
+# Once, whatever happens: the start of the computer never hangs on this.
+rm -f "$wish"
+case $new in "" | [!a-z_]* | *[!a-z0-9_-]*) echo "no name: $new" >&2; exit 1 ;; esac
+old=$(id -nu "$uid")
+[ "$uid" -ge 1000 ] && [ "$old" != "$new" ]
+usermod --login "$new" "$old"
+# Their own group is called like them.
+if [ "$(getent group "$(id -g "$new")" | cut -d: -f1)" = "$old" ]; then groupmod --new-name "$new" "$old"; fi
+# From here on they can log in. What follows goes by the name too, and one that fails leaves the others alone.
+set +e
+sed -i "s/^$old:/$new:/" /etc/subuid /etc/subgid
+[ ! -f /etc/ryo/greetd.toml ] || sed -i "s/^user = \"$old\"\$/user = \"$new\"/" /etc/ryo/greetd.toml
+a=/var/lib/AccountsService
+if [ -f "$a/users/$old" ]; then sed -i "s|^Icon=$a/icons/$old\$|Icon=$a/icons/$new|" "$a/users/$old"; mv "$a/users/$old" "$a/users/$new"; fi
+for f in "$a/icons" /var/lib/systemd/linger /var/spool/cron /var/spool/mail; do
+  [ ! -e "$f/$old" ] || mv "$f/$old" "$f/$new"
+done
+echo "$old is called $new now"
