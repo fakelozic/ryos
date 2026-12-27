@@ -446,6 +446,8 @@ test "what is picked and what the pointer is over can be told apart in every sch
     for (all) |t| {
         try std.testing.expect(contrast(t.picked, t.strip) >= 1.35);
         try std.testing.expect(contrast(t.hover, t.strip) >= 1.19);
+        // And in a menu: Glow's had the very colour of the line one writes in, and nothing was to be seen.
+        try std.testing.expect(contrast(t.hover, t.side) >= 1.16);
         try std.testing.expect(contrast(t.picked, t.strip) > contrast(t.hover, t.strip) + 0.08);
         try std.testing.expect(contrast(t.text, t.picked) >= 4);
     }

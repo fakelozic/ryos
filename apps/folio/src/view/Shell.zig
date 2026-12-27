@@ -946,7 +946,7 @@ fn paintMenu(p: *const Pen, it: *const Over.Menu) !void {
         const r: Rect = .{ .x = box.x + 5, .y = box.y + 5 + @as(f32, @floatFromInt(i)) * row_h, .w = w - 10, .h = row_h };
         const on = it.picked == i;
         try element(p.list, .item, i);
-        if (on) try p.curved(r, 4, t.current);
+        if (on) try p.curved(r, 4, t.hover);
         _ = try p.put(regular, em, r.x + 0.9 * em, r.y, row_h, if (on) t.accent else t.text, item.name, null);
         const size = 0.93 * em;
         _ = try p.put(regular, size, r.right() - 0.9 * em - p.width(regular, size, item.hint), r.y, row_h, t.muted, item.hint, null);
@@ -961,7 +961,7 @@ fn pickerRow(p: *const Pen, box: Rect, k: Over.Picker, i: usize) !PickerRow {
     const h = 2 * 0.56 * em + lineH(em);
     const r: Rect = .{ .x = box.x + 5, .y = box.y + 5 + @as(f32, @floatFromInt(i)) * h, .w = box.w - 10, .h = h };
     try element(p.list, .item, i);
-    if (k.picked == i) try p.curved(r, 4, p.t.current);
+    if (k.picked == i) try p.curved(r, 4, p.t.hover);
     if (k.initial == i) try p.list.box(.{ .x = r.x, .y = r.y + 0.21 * h, .w = 2, .h = 0.58 * h }, .{ .radius = 1, .fill = p.t.accent }, null);
     try p.s.zone(.{ .item = @intCast(i) }, r);
     return .{ .r = r, .x = r.x + 0.9 * em, .color = if (k.initial == i) p.t.accent else p.t.text };
