@@ -324,7 +324,7 @@ const Main = struct {
 
     fn build(m: *Main, size: [2]u32, scale: draw.Scale, now: u64) !void {
         const look = &m.desk.now;
-        const env: screen.Env = .{ .dark = look.dark, .own = if (look.colors) |c| .from(c) else null };
+        const env: screen.Env = .{ .dark = look.dark, .own = if (look.colors) |c| .from(c) else zui.draw.glow.softBlue(look.dark) };
         for (0..m.ui.buildLimit()) |_| {
             m.ui.beginFrame(.{ .size = size, .scale = scale, .now = now });
             screen.view(&m.ui, m.app, env);

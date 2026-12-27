@@ -6,7 +6,7 @@ const Warm = @import("look.zig").Warm;
 const sys = zui.os.sys;
 
 pub const Settings = struct {
-    warm: Warm = .orange,
+    warm: Warm = .blue,
     /// Dark or light whatever the desktop is, or null: as the desktop.
     dark: ?bool = null,
     compact: bool = false,
@@ -18,7 +18,9 @@ pub const Settings = struct {
         var lines = std.mem.tokenizeAny(u8, t, "\r\n");
         while (lines.next()) |l| {
             const k, const v = std.mem.cutScalar(u8, l, '=') orelse continue;
-            if (std.mem.eql(u8, k, "colour")) s.warm = std.meta.stringToEnum(Warm, v) orelse s.warm;
+            // Until 27 December 2026 this was "colour", and orange was there without anybody choosing it.
+            if (std.mem.eql(u8, k, "colour") and std.mem.eql(u8, v, "pink")) s.warm = .pink;
+            if (std.mem.eql(u8, k, "colours")) s.warm = std.meta.stringToEnum(Warm, v) orelse s.warm;
             if (std.mem.eql(u8, k, "look")) s.dark = if (std.mem.eql(u8, v, "dark")) true else if (std.mem.eql(u8, v, "light")) false else null;
             if (std.mem.eql(u8, k, "rows")) s.compact = std.mem.eql(u8, v, "compact");
             if (std.mem.eql(u8, k, "graph")) s.graph = !std.mem.eql(u8, v, "hidden");
@@ -27,7 +29,7 @@ pub const Settings = struct {
     }
 
     pub fn write(s: Settings, buf: []u8) []const u8 {
-        return std.fmt.bufPrint(buf, "colour={t}\nlook={s}\nrows={s}\ngraph={s}\n", .{ s.warm, if (s.dark) |d| (if (d) "dark" else "light") else "desktop", if (s.compact) "compact" else "normal", if (s.graph) "shown" else "hidden" }) catch unreachable;
+        return std.fmt.bufPrint(buf, "colours={t}\nlook={s}\nrows={s}\ngraph={s}\n", .{ s.warm, if (s.dark) |d| (if (d) "dark" else "light") else "desktop", if (s.compact) "compact" else "normal", if (s.graph) "shown" else "hidden" }) catch unreachable;
     }
 };
 
@@ -51,5 +53,7 @@ test "settings survive being written and read, and rubbish is left out" {
     const s: Settings = .{ .warm = .pink, .dark = false, .compact = true, .graph = false };
     try std.testing.expectEqual(s, Settings.parse(s.write(&b)));
     try std.testing.expectEqual(Settings{}, Settings.parse((Settings{}).write(&b)));
-    try std.testing.expectEqual(Settings{}, Settings.parse("colour=green\nlook\n=\nrows=9"));
+    try std.testing.expectEqual(Settings{}, Settings.parse("colours=green\ncolour=orange\nlook\n=\nrows=9"));
+    try std.testing.expectEqual(.pink, Settings.parse("colour=pink\n").warm);
+    try std.testing.expectEqual(.orange, Settings.parse("colours=orange\n").warm);
 }

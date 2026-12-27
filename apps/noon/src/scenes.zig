@@ -199,10 +199,10 @@ fn options(p: *Play) !void {
     try p.click("Options");
     _ = try p.over("option2");
 }
-/// In RyOS the first seven, about the look, aren't there.
+/// In RyOS the first eight, about the look, aren't there.
 fn optionsRyos(p: *Play) !void {
     try p.click("Options");
-    _ = try p.over("option8");
+    _ = try p.over("option9");
 }
 /// The pointer on the one that is chosen.
 fn optionsOn(p: *Play) !void {

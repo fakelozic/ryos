@@ -12,8 +12,8 @@ const Ui = zui.Ui;
 const Rect = draw.Rect;
 const Color = draw.Color;
 
-/// The warm colour a person can choose beside the blue, away from RyOS.
-pub const Warm = enum { orange, pink };
+/// What a person can choose away from RyOS: only the soft blue RyOS begins with, or a warm colour beside a strong one.
+pub const Warm = enum { blue, orange, pink };
 
 /// What the window is coloured with: blue and one of the two, or what RyOS itself is coloured with.
 pub const Tint = union(enum) {
@@ -21,9 +21,11 @@ pub const Tint = union(enum) {
     pink,
     own: draw.glow.Accent,
 
-    pub fn of(warm: Warm, own: ?draw.glow.Accent) Tint {
+    /// `own`: the desktop's colours, where it has some.
+    pub fn of(warm: Warm, own: ?draw.glow.Accent, is_dark: bool) Tint {
         if (own) |a| return .{ .own = a };
         return switch (warm) {
+            .blue => .{ .own = draw.glow.softBlue(is_dark) },
             .orange => .orange,
             .pink => .pink,
         };
@@ -57,6 +59,11 @@ pub const Pal = struct {
     bad: Color,
     good: Color,
     track: Color,
+
+    /// The dot of a city where the sun is down. Where all is one colour it is grey, or it would say what the others say.
+    pub fn night(p: *const Pal) Color {
+        return if (std.meta.eql(p.hot, p.cool)) p.dim else p.cool;
+    }
 
     pub fn of(light: bool, tint: Tint) Pal {
         var p: Pal = if (light) .{
@@ -204,4 +211,11 @@ pub fn sheet(ui: *Ui, pal: *const Pal, r: Rect, radius: f32) void {
 /// The nearest place a device pixel starts, in logical pixels.
 pub fn onPixel(s: draw.Scale, at: f32) f32 {
     return s.snap(at) / s.factor();
+}
+
+test "a city where it is night has another dot than one where it is day, in every colour" {
+    for ([_]bool{ true, false }) |light| for (std.enums.values(Warm)) |w| {
+        const pal: Pal = .of(light, .of(w, null, !light));
+        try std.testing.expect(!std.meta.eql(pal.hot, pal.night()));
+    };
 }

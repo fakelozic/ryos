@@ -121,7 +121,7 @@ pub const max_alarms = 50;
 pub const max_cities = 40;
 
 pub const State = struct {
-    warm: Warm = .orange,
+    warm: Warm = .blue,
     /// Dark or light whatever the desktop is, or null: as the desktop.
     dark: ?bool = null,
     /// 3:05 PM or 15:05, or null: as the desktop's language.
@@ -209,7 +209,7 @@ pub const State = struct {
     }
 
     pub fn write(s: *const State, w: *std.Io.Writer) std.Io.Writer.Error!void {
-        try w.print("colour={t}\nlook={s}\nhours={s}\nwake={s}\ncities=", .{
+        try w.print("colours={t}\nlook={s}\nhours={s}\nwake={s}\ncities=", .{
             s.warm,
             if (s.dark) |d| (if (d) "dark" else "light") else "desktop",
             if (s.twelve) |t| (if (t) "12" else "24") else "desktop",
@@ -242,7 +242,9 @@ pub const State = struct {
                     return std.mem.eql(u8, a, b);
                 }
             }.is;
-            if (is(k, "colour")) s.warm = std.meta.stringToEnum(Warm, v) orelse s.warm;
+            // Until 27 December 2026 this was "colour", and orange was there without anybody choosing it.
+            if (is(k, "colour") and is(v, "pink")) s.warm = .pink;
+            if (is(k, "colours")) s.warm = std.meta.stringToEnum(Warm, v) orelse s.warm;
             if (is(k, "look")) s.dark = if (is(v, "dark")) true else if (is(v, "light")) false else null;
             if (is(k, "hours")) s.twelve = if (is(v, "12")) true else if (is(v, "24")) false else null;
             if (is(k, "wake")) s.wake = !is(v, "no");
@@ -556,7 +558,7 @@ test "rubbish is left out" {
         \\=
         \\nothing
     );
-    try testing.expectEqual(Warm.orange, s.warm);
+    try testing.expectEqual(Warm.blue, s.warm);
     try testing.expectEqualSlices(u32, &.{ 1, 2 }, s.cities.all());
     try testing.expectEqual(@as(usize, 1), s.alarms.len);
     try testing.expectEqual(@as(u8, 5), s.alarms.buf[0].min);

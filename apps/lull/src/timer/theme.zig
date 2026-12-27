@@ -61,7 +61,11 @@ pub const Desk = struct {
         if (d.ryos) |r| {
             d.look = if (r.now.dark) .smoked else .light;
             d.accent = if (r.now.colors) |c| .from(c) else null;
-        } else if (d.config) |folder| d.look = current(folder.slice());
+        } else if (d.config) |folder| {
+            d.look = current(folder.slice());
+            // It has no colours to give: the soft blue RyOS begins with.
+            d.accent = zui.draw.glow.softBlue(d.look == .smoked);
+        }
     }
 };
 

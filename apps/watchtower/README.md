@@ -8,7 +8,7 @@ native app, version 0.0.1.
 ## Investigate a spike
 
 1. Open **Activity**. Choose a resource and a time range of 1, 5, 15 or 60 minutes.
-   Blue shows total usage. Orange or pink shows the selected app, or the busiest app
+   The deeper colour shows total usage. The pale or warm one shows the selected app, or the busiest app
    if you haven't selected one.
 2. Click the spike. The list shows the recorded sample for that second, including
    processes that have since exited. Use the arrow keys to step through time with

@@ -1822,7 +1822,7 @@ fn speedAt(p: Pen, r: Rect) void {
     const d = box.snap(p.canvas.scale);
     var most: f32 = 1;
     for (t.all) |v| most = @max(most, v);
-    var pic: light.Picture = .{ .width = d.width(), .height = d.height(), .scale = p.canvas.scale.factor(), .light = c.light, .tint = if (look.accent(app.look)) |a| .{ .own = a } else .orange, .side = 4, .steps = transfers.steps, .blank = transfers.steps - t.known, .base = 6, .top = 6, .fine = 0.5, .paper = c.popup };
+    var pic: light.Picture = .{ .width = d.width(), .height = d.height(), .scale = p.canvas.scale.factor(), .light = c.light, .tint = .{ .own = look.accent(app.look) }, .side = 4, .steps = transfers.steps, .blank = transfers.steps - t.known, .base = 6, .top = 6, .fine = 0.5, .paper = c.popup };
     for (0..transfers.steps) |i| {
         pic.all[i] = t.all[i] / most;
         // The first of them, where there are more.

@@ -95,6 +95,7 @@ fn menu(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
         },
         .style => {
             l.appendAssumeCapacity(.{ .head = "Graph colours" });
+            l.appendAssumeCapacity(.{ .act = .{ .words = "Blue", .do = .{ .warm = .blue }, .on = pal.tint == .own } });
             l.appendAssumeCapacity(.{ .act = .{ .words = "Blue and orange", .do = .{ .warm = .orange }, .on = pal.tint == .orange } });
             l.appendAssumeCapacity(.{ .act = .{ .words = "Blue and pink", .do = .{ .warm = .pink }, .on = pal.tint == .pink } });
             y = view_mod.bar_height - 2;

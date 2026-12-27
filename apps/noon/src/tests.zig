@@ -235,9 +235,10 @@ test "a press beside a menu closes it and does nothing else" {
     try p.click("Options");
     try p.click("option3");
     try t.expect(!p.app.isDark());
-    try p.click("option6");
+    try t.expect(p.app.state().warm == .blue);
+    try p.click("option7");
     try t.expect(p.app.state().warm == .pink);
-    try p.click("optiona");
+    try p.click("optionb");
     try t.expect(!p.app.twelve());
     try t.expect(p.app.menu == .options);
     try p.click("option1");
@@ -249,12 +250,12 @@ test "the chosen options have a line in front, and no words move when another is
     var p = try w.open(.{ .name = "" });
     defer w.deinit();
     try p.click("Options");
-    const rows = [_]u8{ 1, 2, 3, 5, 6, 8, 9, 10 };
+    const rows = [_]u8{ 1, 2, 3, 5, 6, 7, 9, 10, 11 };
     var first: [rows.len][2]f32 = undefined;
     // Each pick, and the three that are chosen after it.
     const picks = [_]struct { u8, [3]u8 }{
-        .{ 1, .{ 1, 5, 8 } }, .{ 2, .{ 2, 5, 8 } },   .{ 3, .{ 3, 5, 8 } },
-        .{ 6, .{ 3, 6, 8 } }, .{ 10, .{ 3, 6, 10 } }, .{ 9, .{ 3, 6, 9 } },
+        .{ 1, .{ 1, 5, 9 } }, .{ 2, .{ 2, 5, 9 } },   .{ 3, .{ 3, 5, 9 } },
+        .{ 7, .{ 3, 7, 9 } }, .{ 11, .{ 3, 7, 11 } }, .{ 10, .{ 3, 7, 10 } },
     };
     for (picks, 0..) |pick, turn| {
         try click(&p, "option", pick[0]);

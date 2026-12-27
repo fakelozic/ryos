@@ -593,7 +593,7 @@ pub fn paint(a: *App, list: *draw.List) !void {
     const address = if (t.reading and a.over == .none) if (a.over_link orelse a.reader.focus) |k| a.reader.linkTo(k) else "" else "";
     const scene: Shell.Scene = .{
         .theme = a.view.theme,
-        .accent = if (a.view.theme == &a.glow) if (a.desk.colors) |c| .from(c) else null else null,
+        .accent = if (a.view.theme == &a.glow) if (a.desk.colors) |c| .from(c) else zui.draw.glow.softBlue(a.desk.dark) else null,
         .active = a.active,
         .maximized = a.maximized,
         .home = if (a.tree) |*tree| a.shortPath(tree.root, &home_buf) else "Open folder\u{2026}",

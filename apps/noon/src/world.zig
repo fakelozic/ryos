@@ -86,7 +86,7 @@ pub fn view(b: *Body) void {
             const id = p.city.id;
             const mid = b.y + 27;
             b.rule("city", id, i == 0);
-            look.circle(ui, b.x + 4.5, mid, 4.5, if (sun.up(p.city.lat, p.city.lon, now)) pal.hot else pal.cool);
+            look.circle(ui, b.x + 4.5, mid, 4.5, if (sun.up(p.city.lat, p.city.lon, now)) pal.hot else pal.night());
             const m = civil.secondOf(there) / 60;
             const w = view_mod.time(ui, app, m / 60, m % 60, 21, b.right - 24 - 12, mid, .right, pal.ink, pal.sub);
             const room = b.right - 36 - w - 16 - (b.x + 23);

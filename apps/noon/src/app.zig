@@ -137,7 +137,7 @@ pub const App = struct {
     }
     /// What it is coloured with.
     pub fn tint(app: *const App) @import("look.zig").Tint {
-        return .of(app.state().warm, if (app.desk.colors) |c| .from(c) else null);
+        return .of(app.state().warm, if (app.desk.colors) |c| .from(c) else null, app.isDark());
     }
     pub fn twelve(app: *const App) bool {
         return app.state().twelve orelse app.desk_twelve;

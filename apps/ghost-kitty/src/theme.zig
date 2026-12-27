@@ -87,10 +87,9 @@ const glow_light: Scheme = .{
 /// RyOS's own: as light or dark as the desktop, and in the desktop's colours where it says which.
 pub fn of(desk: zui.dbus.look.Look) Scheme {
     var s = if (desk.dark) glow else glow_light;
-    if (desk.colors) |c| {
-        s.accent = c.hot;
-        s.quiet = c.cool;
-    }
+    const c: zui.draw.glow.Accent = if (desk.colors) |own| .from(own) else zui.draw.glow.softBlue(desk.dark);
+    s.accent = c.hot;
+    s.quiet = c.cool;
     return s;
 }
 

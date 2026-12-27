@@ -111,9 +111,9 @@ fn alpha(rgb: u24, a: u8) Color {
 /// What the desktop asks for: dark or light, whether anything may move, and in RyOS its own colours.
 pub const Look = zui.dbus.look.Look;
 
-/// The desktop's colours for the light, or null for the look's own.
-pub fn accent(l: Look) ?glow.Accent {
-    return if (l.colors) |c| .from(c) else null;
+/// The desktop's colours, or the soft blue where it has none.
+pub fn accent(l: Look) glow.Accent {
+    return if (l.colors) |c| .from(c) else glow.softBlue(l.dark);
 }
 
 pub fn colors(l: Look) Palette {
@@ -122,8 +122,15 @@ pub fn colors(l: Look) Palette {
 
 test "the colours are dark or light, and the desktop's own where it has some" {
     const eq = std.testing.expectEqual;
-    try eq(dark, colors(.{}));
-    try eq(light, colors(.{ .dark = false }));
+    for ([_]bool{ true, false }) |is_dark| {
+        // A desktop with no colours of its own: the soft blue, and nothing else is different.
+        const c = colors(.{ .dark = is_dark });
+        try eq(Color.hex(glow.softBlue(is_dark).hot), c.hot);
+        try eq(c.hot, c.cool);
+        const was = if (is_dark) dark else light;
+        try eq(was.canvas, c.canvas);
+        try eq(was.rail, c.rail);
+    }
     const pond: zui.dbus.portal.Colors = .{ .hot = 0x112233, .hot_ink = 0xffffff, .cool = 0x445566, .blue = 1, .deep = 2, .warm = 3 };
     const own = colors(.{ .dark = false, .colors = pond });
     try eq(Color.hex(0x112233), own.hot);

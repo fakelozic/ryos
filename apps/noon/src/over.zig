@@ -42,7 +42,7 @@ const Choice = struct {
     head: []const u8 = "",
     words: []const u8 = "",
     on: bool = false,
-    set: enum { none, look_pc, dark, light, orange, pink, time_pc, twelve, twenty_four } = .none,
+    set: enum { none, look_pc, dark, light, blue, orange, pink, time_pc, twelve, twenty_four } = .none,
 };
 
 fn options(ui: *Ui, app: *App, pal: *const Pal, W: f32) void {
@@ -53,6 +53,7 @@ fn options(ui: *Ui, app: *App, pal: *const Pal, W: f32) void {
         .{ .words = "Dark", .on = s.dark == true, .set = .dark },
         .{ .words = "Light", .on = s.dark == false, .set = .light },
         .{ .head = "Colours" },
+        .{ .words = "Blue", .on = s.warm == .blue, .set = .blue },
         .{ .words = "Blue and orange", .on = s.warm == .orange, .set = .orange },
         .{ .words = "Blue and pink", .on = s.warm == .pink, .set = .pink },
         .{ .head = "Times" },
@@ -61,7 +62,7 @@ fn options(ui: *Ui, app: *App, pal: *const Pal, W: f32) void {
         .{ .words = "15:05", .on = s.twelve == false, .set = .twenty_four },
     };
     // In RyOS its Settings say how all looks. What is left keeps its number.
-    const first: usize = if (app.ours) 7 else 0;
+    const first: usize = if (app.ours) 8 else 0;
     const list = all[first..];
     const row = 30;
     const step = 32;
@@ -88,6 +89,7 @@ fn options(ui: *Ui, app: *App, pal: *const Pal, W: f32) void {
                 .look_pc => to.dark = null,
                 .dark => to.dark = true,
                 .light => to.dark = false,
+                .blue => to.warm = .blue,
                 .orange => to.warm = .orange,
                 .pink => to.warm = .pink,
                 .time_pc => to.twelve = null,

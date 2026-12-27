@@ -10,8 +10,8 @@ const zui = @import("zui");
 const draw = zui.draw;
 const Color = draw.Color;
 
-/// The warm colour a person can choose beside the blue, away from RyOS.
-pub const Warm = enum { orange, pink };
+/// What a person can choose away from RyOS: only the soft blue RyOS begins with, or a warm colour beside a strong one.
+pub const Warm = enum { blue, orange, pink };
 
 /// What the window is coloured with: blue and one of the two, or what RyOS itself is coloured with.
 pub const Tint = union(enum) {
@@ -19,9 +19,11 @@ pub const Tint = union(enum) {
     pink,
     own: draw.glow.Accent,
 
-    pub fn of(warm: Warm, own: ?draw.glow.Accent) Tint {
+    /// `own`: the desktop's colours, where it has some.
+    pub fn of(warm: Warm, own: ?draw.glow.Accent, is_dark: bool) Tint {
         if (own) |a| return .{ .own = a };
         return switch (warm) {
+            .blue => .{ .own = draw.glow.softBlue(is_dark) },
             .orange => .orange,
             .pink => .pink,
         };

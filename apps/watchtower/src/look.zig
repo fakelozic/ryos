@@ -218,9 +218,12 @@ pub fn heavySymbol(ui: *Ui, n: Symbol, x: f32, mid: f32, size: f32, c: Color) vo
 /// The two colours of the picture, as a round button.
 pub fn swatch(ui: *Ui, cx: f32, cy: f32, r: f32, warm: Warm) void {
     var g: draw.Gradient = .{ .rect = .{ .x = cx - r, .y = cy - r, .w = 2 * r, .h = 2 * r }, .radius = r, .exponent = draw.circle_exponent, .angle = 135, .stop_count = 3 };
-    g.stops[0] = .{ .at = 0.42, .color = if (warm == .orange) .hex(0x637bff) else .hex(0x7087ff) };
-    g.stops[1] = .{ .at = 0.51, .color = .hex(0x403bbd) };
-    g.stops[2] = .{ .at = 0.58, .color = if (warm == .orange) .hex(0xff6c2e) else .hex(0xff4e9b) };
+    const three: [3]u24 = switch (warm) {
+        .blue => .{ 0x7db3e0, 0x6d9fca, 0x33618a },
+        .orange => .{ 0x637bff, 0x403bbd, 0xff6c2e },
+        .pink => .{ 0x7087ff, 0x403bbd, 0xff4e9b },
+    };
+    for (&three, [3]f32{ 0.42, 0.51, 0.58 }, 0..) |color, at, i| g.stops[i] = .{ .at = at, .color = .hex(color) };
     ui.list.gradient(g) catch |e| ui.fail(e);
 }
 
@@ -296,7 +299,7 @@ test "the parts of a whole can be told apart, whatever colours the desktop has" 
         var two = pond;
         two.hot = if (light) 0xbb3d0e else 0xff9560;
         for ([_]?draw.glow.Accent{ null, pond, two }) |a| {
-            const p: Pal = .of(light, .of(.orange, a));
+            const p: Pal = .of(light, .of(.blue, a, !light));
             for (0..8) |i| for (0..i) |k| {
                 const x = p.part(i);
                 const y = p.part(k);

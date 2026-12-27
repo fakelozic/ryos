@@ -358,7 +358,7 @@ pub const glow_light: Theme = .{
 pub fn glowOf(look: zui.dbus.look.Look) Theme {
     var t = if (look.dark) glow_dark else glow_light;
     t.id = follows;
-    const c = look.colors orelse return t;
+    const c: glow.Accent = if (look.colors) |own| .from(own) else glow.softBlue(look.dark);
     const hot = hex(c.hot);
     const cool = hex(c.cool);
     t.accent = hot;
@@ -420,8 +420,12 @@ test "Glow in every colour of RyOS reads as well as in its own" {
         try std.testing.expect(!std.meta.eql(t.mode, t.blue));
         for (std.enums.values(Tone)) |which| try std.testing.expect(contrast(t.letterUnder(t.tone(which)), t.blockOver(t.current)) >= readable);
     };
-    // Without colours it is only dark or light.
-    try std.testing.expectEqual(glow_light.accent, glowOf(.{ .dark = false }).accent);
+    // A desktop without colours gets the soft blue, on the same grounds.
+    for ([_]bool{ true, false }) |dark| {
+        const t = glowOf(.{ .dark = dark });
+        try std.testing.expectEqual(hex(glow.softBlue(dark).hot), t.accent);
+        try std.testing.expectEqual(if (dark) glow_dark.bg else glow_light.bg, t.bg);
+    }
 }
 
 test "the block cursor over Gruvbox's active line is the reference's difference blend" {

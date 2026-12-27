@@ -39,7 +39,7 @@ pub fn isField(x: f32, y: f32, floats: bool) bool {
 }
 
 pub fn view(ui: *Ui, app: *App) void {
-    const pal: Pal = .of(!app.desk.dark, .of(.orange, if (app.desk.colors) |c| .from(c) else null));
+    const pal: Pal = .of(!app.desk.dark, .of(.blue, if (app.desk.colors) |c| .from(c) else null, app.desk.dark));
     const all: [2]f32 = .{ @floatFromInt(ui.info.size[0]), @floatFromInt(ui.info.size[1]) };
     if (app.icons) |i| i.frame();
     ui.column(.{});

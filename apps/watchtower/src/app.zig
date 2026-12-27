@@ -398,7 +398,7 @@ pub const App = struct {
     }
     /// What it is coloured with.
     pub fn tint(app: *const App) look.Tint {
-        return .of(app.settings.warm, if (app.desk.colors) |c| .from(c) else null);
+        return .of(app.settings.warm, if (app.desk.colors) |c| .from(c) else null, app.isDark());
     }
 
     /// The second shown.
