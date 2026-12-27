@@ -143,7 +143,7 @@ pub fn state(t: *const Transfers, j: *const Now, buf: []u8) []const u8 {
         .copy => "Copying",
         .move => "Moving",
         .discard => "Moving to the trash",
-        .erase => "Deleting",
+        .erase, .destroy => "Deleting",
         .restore => "Putting back",
         .undo => "Undoing",
         .rename, .rename_many => "Renaming",

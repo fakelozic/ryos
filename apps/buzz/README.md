@@ -62,6 +62,18 @@ program still uses the drive, Files names it.
 
 This needs `udisks2`, which most Linux systems have. Without it, Files lists only the drives that are already open.
 
+## Phones
+
+A phone appears there too once it is plugged in, unlocked, and **File transfer** is chosen on it. Click it to see its
+files, and copy, move, rename and delete as anywhere else. A few things differ, because a phone isn't a disk:
+
+- It has no trash. Files asks before it deletes, and what is done on a phone can't be undone.
+- A file that is on its way to a phone can be stopped, but not paused.
+- Its pictures show as icons. Copy them to the computer to see them.
+- Other apps can open files from a phone, but can't save there.
+
+This needs `gvfs` and `gvfs-mtp`. Cameras and iPhones may work with `gvfs-gphoto2` and `gvfs-afc`; nobody has tried yet.
+
 ## Rename many files
 
 Select several files and press **F2**. What you type becomes the name of each, with a number behind it where they would be

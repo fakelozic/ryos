@@ -9,6 +9,7 @@ const fs = @import("shared").fs;
 const drag_mod = @import("drag.zig");
 const layout_mod = @import("layout.zig");
 const list = @import("list.zig");
+const phones = @import("phones.zig");
 const look = @import("look.zig");
 const renames = @import("renames.zig");
 const Renames = renames.Renames;
@@ -1025,7 +1026,7 @@ fn under(p: Pen, style: text.Style, r: Rect, color: Color, s: []const u8) void {
 
 fn empty(p: Pen) void {
     const app = p.app;
-    const s = if (app.here.listing.err) |e| fs.say(e) else if (app.looking() == .on) "Looking in the folders below" else if (app.here.find.text().len > 0 or app.here.kind != .any) "No matches" else if (app.inTrash()) "Trash is empty" else "No items";
+    const s = if (app.here.listing.err) |e| fs.say(e) else if (app.looking() == .on) "Looking in the folders below" else if (app.shut()) "Unlock the phone, and choose File transfer on it" else if (app.here.find.text().len > 0 or app.here.kind != .any) "No matches" else if (app.inTrash()) "Trash is empty" else "No items";
     const r = p.l.items;
     const y = r.y + (r.h - 57) / 2;
     p.symbol(if (app.here.find.text().len > 0) .search else .folder, .{ .x = r.x, .y = y, .w = r.w, .h = 28 }, 28, p.c.secondary);
@@ -1175,6 +1176,8 @@ fn sizeOf(app: *const App) u64 {
 
 /// `path` with ~ for home.
 fn tilde(app: *const App, buf: []u8, path: []const u8) []const u8 {
+    // "Pixel 8/DCIM": where the system keeps a phone's files says nothing to anybody.
+    for (app.places) |*x| if (x.drive) |*d| if (d.kind == .phone and d.path != null and fs.isIn(path, d.path.?)) return std.fmt.bufPrint(buf, "{s}{s}", .{ d.name, path[d.path.?.len..] }) catch path;
     if (!fs.isIn(path, app.home)) return path;
     return std.fmt.bufPrint(buf, "~{s}", .{path[app.home.len..]}) catch path;
 }
@@ -1696,7 +1699,8 @@ fn jobButtons(app: *const App, out: *Buttons) void {
         const r = jobAt(card.r, card.speed, i);
         var f: FromRight = .{ .x = r.right() + word_pad, .y = r.y + 42, .out = out };
         f.word(app, 0, "Stop", .{ .stop = j.id }, true);
-        if (j.paused) f.word(app, 0, "Continue", .{ .carry_on = j.id }, false) else if (j.since == null and j.for_disk) f.word(app, 0, "Start now", .{ .hurry = j.id }, false) else if (j.since != null and j.bytes()) f.word(app, 0, "Pause", .{ .pause = j.id }, false);
+        // A file on its way to a phone can't be held up in the middle.
+        if (j.paused) f.word(app, 0, "Continue", .{ .carry_on = j.id }, false) else if (j.since == null and j.for_disk) f.word(app, 0, "Start now", .{ .hurry = j.id }, false) else if (j.since != null and j.bytes() and !phones.on(j.to.text())) f.word(app, 0, "Pause", .{ .pause = j.id }, false);
     }
 }
 
@@ -1844,6 +1848,11 @@ fn status(p: Pen, x: f32, mid: f32, end: f32, buf: *[400]u8) void {
     if (app.drag) |*d| if (d.row != null or taker(app) != null) return dragged(p, d, x, mid, end, buf);
     var size: [32]u8 = undefined;
     var room: [2][32]u8 = undefined;
+    if (app.coming_()) |name| {
+        const at = p.write(small, x, mid, p.c.secondary, "Opening ", null);
+        _ = p.write(small, x + at, mid, p.c.secondary, name, @max(0, end - x - at));
+        return;
+    }
     const first = if (app.looked()) |i| i.shown else if (app.picked() > 0) many(buf, app.picked(), "item") else many(buf, app.here.order.items.len, if (app.here.find.text().len > 0 or app.here.kind != .any) "match" else "item");
     var more: [100]u8 = undefined;
     const second: []const u8 = if (app.looked()) |i| (if (i.folder) contents(app, i, &size) else list.size(&size, i.size)) else if (app.picked() > 0) (if (sizeOf(app) > 0) list.size(&size, sizeOf(app)) else "") else if (app.looking() == .on) "Still looking" else if (app.looking() == .most) "There are more" else if (app.here.space) |s| std.fmt.bufPrint(&more, "{s} free of {s}", .{ list.size(&room[0], s.free), list.size(&room[1], s.total) }) catch "" else "";

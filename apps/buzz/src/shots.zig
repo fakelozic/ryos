@@ -536,7 +536,7 @@ fn pose(b: *bench.Bench, a: std.mem.Allocator, home: []const u8, state: State) !
                 },
                 else => {
                     const h = try a.create(@import("jobs.zig").Worker.Held);
-                    h.* = .{ .id = 1, .arena = .init(a), .job = .{ .eject = .{ .env = null, .block = "/a", .name = "Backup", .path = "/run/media/anna/Backup" } }, .paths = &.{"/run/media/anna/Backup"}, .disks = &.{}, .since = 1 };
+                    h.* = .{ .id = 1, .arena = .init(a), .job = .{ .eject = .{ .block = "/a", .name = "Backup", .path = "/run/media/anna/Backup" } }, .paths = &.{"/run/media/anna/Backup"}, .disks = &.{}, .since = 1 };
                     h.progress.done.raw = 1_460_000_000;
                     h.progress.total.raw = 1_800_000_000;
                     try b.worker.held.append(b.gpa, h);

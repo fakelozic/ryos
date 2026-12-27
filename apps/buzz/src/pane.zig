@@ -5,6 +5,7 @@ const std = @import("std");
 const zui = @import("zui");
 const layout = @import("layout.zig");
 const list = @import("list.zig");
+const Fetch = @import("fetch.zig").Fetch;
 const Search = @import("seek.zig").Search;
 const Space = @import("extras.zig").Space;
 
@@ -46,6 +47,12 @@ pub const Pane = struct {
     looking: bool = false,
     /// What is left on a disk, while its top folder is shown.
     space: ?Space = null,
+    /// The folder takes its time (`Extras.slow`): it is only ever read by a thread.
+    slow: bool = false,
+    /// The one that is just being read, and will be shown.
+    fetch: ?*Fetch = null,
+    /// When this one was last read.
+    read_at: u64 = 0,
     behind: std.ArrayList([]u8) = .empty,
     ahead: std.ArrayList([]u8) = .empty,
     scroll: Anim = .at(0),
@@ -61,9 +68,14 @@ pub const Pane = struct {
         return p;
     }
 
+    pub fn dropFetch(p: *Pane) void {
+        if (p.fetch) |f| f.end();
+        p.fetch = null;
+    }
     pub fn destroy(p: *Pane, gpa: Gpa) void {
         if (p.beside) |*b| b.arena.deinit();
         if (p.search) |s| s.end();
+        p.dropFetch();
         p.mixed.deinit(gpa);
         p.listing.deinit();
         p.order.deinit(gpa);

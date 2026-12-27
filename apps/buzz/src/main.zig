@@ -27,7 +27,8 @@ const places_mod = @import("places.zig");
 const Counts = @import("counts.zig").Counts;
 const Kept = @import("kept.zig").Kept;
 const Starred = @import("starred.zig").Starred;
-const Drives = @import("drives.zig").Watcher;
+const drives_mod = @import("drives.zig");
+const Drives = drives_mod.Watcher;
 const Pinned = @import("pinned.zig").Pinned;
 const thumbs_mod = @import("thumbs.zig");
 const Thumbs = thumbs_mod.Thumbs;
@@ -775,6 +776,8 @@ pub const Main = struct {
     }
 
     fn watchPane(m: *Main, p: *const Pane) [2]i32 {
+        // The kernel hears nothing of what happens there, and asking may take long.
+        if (p.slow) return .{ -1, -1 };
         const path = p.listing.path;
         const add = linux.IN.MASK_ADD;
         var buf: [linux.PATH_MAX]u8 = undefined;
@@ -841,7 +844,12 @@ pub const Main = struct {
     fn findPlaces(m: *Main) void {
         var arena: std.heap.ArenaAllocator = .init(m.gpa);
         const a = arena.allocator();
-        const all = places_mod.all(a, m.app.home, m.config[0], trash_mod.mounts(a) catch &.{}, if (m.drives) |d| d.now(a) catch &.{} else &.{}, m.app.extras.pinned(a), m.app.hidden_places) catch return arena.deinit();
+        var drives = if (m.drives) |d| d.now(a) catch &.{} else &.{};
+        // Other apps can't write to a phone: it is no place to save in.
+        if (m.app.choosing) |*c| if (c.kind == .save) {
+            drives = drives_mod.withoutPhones(a, drives) catch &.{};
+        };
+        const all = places_mod.all(a, m.app.home, m.config[0], trash_mod.mounts(a) catch &.{}, drives, m.app.extras.pinned(a), m.app.hidden_places) catch return arena.deinit();
         const known = places_mod.all(a, m.app.home, m.config[0], &.{}, &.{}, &.{}, .empty) catch return arena.deinit();
         m.app.closeMenu(); // it may list them
         m.app.placesNow(all);
@@ -864,6 +872,8 @@ pub const Main = struct {
         if (loop.ready(m.bell) != 0) {
             sys.drain(m.app.worker.wake);
             m.app.finished();
+            if (m.app.phones_old) if (m.drives) |d| d.again();
+            m.app.phones_old = false;
         }
         if (m.looked) |i| if (loop.ready(i) != 0) {
             if (m.look.again()) {
@@ -1168,7 +1178,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     }
     const trash: trash_mod.Trash = .{ .gpa = gpa, .home = try a.printSentinel("{s}/Trash", .{data[0]}, 0) };
     var threaded: std.Io.Threaded = .init_single_threaded;
-    var worker: jobs.Worker = .{ .gpa = gpa, .trash = &trash, .wake = try sys.eventFd(), .io = threaded.io() };
+    var worker: jobs.Worker = .{ .gpa = gpa, .trash = &trash, .env = env, .wake = try sys.eventFd(), .io = threaded.io() };
     // Last of all, when the window is gone: a copy under way is finished first.
     defer worker.deinit();
 
@@ -1317,6 +1327,8 @@ test {
     _ = @import("places_tests.zig");
     _ = @import("unlock.zig");
     _ = @import("drives_tests.zig");
+    _ = @import("phones.zig");
+    _ = @import("phones_tests.zig");
     _ = @import("modes.zig");
     _ = @import("about_tests.zig");
     _ = @import("layout.zig");

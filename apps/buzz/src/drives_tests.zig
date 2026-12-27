@@ -270,6 +270,7 @@ test "the drives worth showing: sticks first, nothing of the system's" {
     const d: *Disks = try .start(&blocks, &units);
     defer d.deinit();
     var w: drives.Watcher = try .init(t.allocator, d.env());
+    w.usb = "/nowhere";
     defer w.deinit();
     w.begin();
     try wait(&w);
@@ -303,6 +304,7 @@ test "the drives worth showing: sticks first, nothing of the system's" {
 test "without a disk service there is nothing, and nothing waits" {
     const vars = [_:null]?[*:0]const u8{"DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nowhere"};
     var w: drives.Watcher = try .init(t.allocator, .{ .block = &vars });
+    w.usb = "/nowhere";
     w.begin();
     try t.expectEqual(0, (try w.now(t.allocator)).len);
     w.deinit();
@@ -432,7 +434,7 @@ test "an ejected drive waits for the copy that goes to it, and holds up nothing 
     defer w.held.deinit(t.allocator);
     const disks = [_]u64{1};
     var copy: jobs.Worker.Held = .{ .id = 1, .arena = undefined, .job = .{ .copy = .{ .from = &.{}, .to = "/run/media/a/B" } }, .paths = &.{ "/home/a/film", "/run/media/a/B/film" }, .reads = 1, .disks = &disks, .since = 1 };
-    var out: jobs.Worker.Held = .{ .id = 2, .arena = undefined, .job = .{ .eject = .{ .env = null, .block = "/b", .name = "B", .path = "/run/media/a/B" } }, .paths = &.{"/run/media/a/B"}, .disks = &.{} };
+    var out: jobs.Worker.Held = .{ .id = 2, .arena = undefined, .job = .{ .eject = .{ .block = "/b", .name = "B", .path = "/run/media/a/B" } }, .paths = &.{"/run/media/a/B"}, .disks = &.{} };
     var name: jobs.Worker.Held = .{ .id = 3, .arena = undefined, .job = .{ .rename = .{ .path = "/home/a/x", .name = "y" } }, .paths = &.{ "/home/a/x", "/home/a/y" }, .disks = &.{} };
     for ([_]*jobs.Worker.Held{ &copy, &out, &name }) |h| try w.held.append(t.allocator, h);
     try t.expect(!w.may(&out) and w.may(&name));
@@ -459,6 +461,7 @@ const Plugged = struct {
         p.d.vars[1] = (try p.r.b.arena.allocator().printSentinel("HOME={s}", .{p.r.home}, 0)).ptr;
         p.env = p.r.b.app.extras.env;
         p.r.b.app.extras.env = p.d.env();
+        p.r.b.app.worker.env = p.d.env();
         try p.look();
     }
     fn deinit(p: *Plugged) void {

@@ -46,9 +46,14 @@ pub fn idOf(path: []const u8) ?Id {
     return if (i.isDir()) .{ .dev = i.dev, .ino = i.ino } else null;
 }
 
+/// The place that has this very path. No disk is asked.
+pub fn named(places: []const Place, path: []const u8) ?usize {
+    for (places, 0..) |p, i| if (std.mem.eql(u8, p.path, path)) return i;
+    return null;
+}
 /// The place that is the folder `path`.
 pub fn find(places: []const Place, path: []const u8) ?usize {
-    for (places, 0..) |p, i| if (std.mem.eql(u8, p.path, path)) return i;
+    if (named(places, path)) |i| return i;
     if (list.isVirtual(path)) return null;
     const id = idOf(path) orelse return null;
     for (places, 0..) |p, i| if (p.id) |o| if (std.meta.eql(o, id)) return i;
@@ -114,9 +119,10 @@ pub fn all(a: std.mem.Allocator, home: []const u8, config: []const u8, mounts: [
             .card => .card,
             .disc => .disc,
             .disk => .disk,
+            .phone => .phone,
         };
         const path = d.path orelse try d.address(a);
-        try out.append(a, .{ .name = d.name, .path = path, .symbol = symbol, .group = .disks, .icon = &.{"folder"}, .id = if (d.path != null) idOf(path) else null, .drive = d.* });
+        try out.append(a, .{ .name = d.name, .path = path, .symbol = symbol, .group = .disks, .icon = &.{"folder"}, .id = if (d.path != null and d.kind != .phone) idOf(path) else null, .drive = d.* });
     };
     // The others: what somebody mounted by hand.
     for (mounts) |m| if (out.items.len + 1 < most) for ([_][]const u8{ "/run/media/", "/media/", "/mnt/" }) |p| if (std.mem.startsWith(u8, m, p)) try add(a, &out, m, .disk, .disks, &.{"folder"}, null);

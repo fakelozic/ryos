@@ -88,7 +88,7 @@ test "a paused copy waits, goes on where it was, and a stopped one ends though i
     p.hold(true);
     const Run = struct {
         fn go(trash: *const @import("shared").trash.Trash, job: jobs.Job, on: *fs.Progress, out: *jobs.Result) void {
-            out.* = jobs.run(std.heap.smp_allocator, trash, job, on);
+            out.* = jobs.run(std.heap.smp_allocator, trash, .empty, job, on);
         }
     };
     var out: jobs.Result = undefined;

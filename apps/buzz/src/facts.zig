@@ -14,7 +14,7 @@ const Types = @import("types.zig").Types;
 const far = @import("away.zig").far;
 
 const sys = zui.os.sys;
-const spawn = zui.os.spawn;
+const output = @import("child.zig").output;
 const linux = std.os.linux;
 const Gpa = std.mem.Allocator;
 
@@ -601,7 +601,7 @@ fn moreOf(a: Gpa, w: *Work) !More {
         }
         m.meta = try photo(a, exif.read(buf[0..n]));
     } else if (std.mem.startsWith(u8, f.mime, "audio/") or std.mem.startsWith(u8, f.mime, "video/")) {
-        const json = output(a, w.env, "ffprobe", &.{ "-v", "error", "-show_entries", "format=duration,bit_rate:format_tags:stream=codec_type,codec_name,width,height,avg_frame_rate,channels:stream_tags:stream_disposition=attached_pic", "-of", "json", try a.printSentinel("file:{s}", .{one.path}, 0) }) catch return m;
+        const json = output(a, w.env, null, "ffprobe", &.{ "-v", "error", "-show_entries", "format=duration,bit_rate:format_tags:stream=codec_type,codec_name,width,height,avg_frame_rate,channels:stream_tags:stream_disposition=attached_pic", "-of", "json", try a.printSentinel("file:{s}", .{one.path}, 0) }) catch return m;
         film(a, json, &m) catch {};
     } else if (one.size < 64 << 20 and (std.mem.startsWith(u8, f.mime, "text/") or w.types.parent(f.mime, 0) != null and std.mem.startsWith(u8, w.types.parent(f.mime, 0).?, "text/"))) {
         const text = trash_mod.readWhole(a, one.path) orelse return m;
@@ -744,48 +744,16 @@ fn codec(a: Gpa, name: []const u8) ![]const u8 {
 fn packageOf(a: Gpa, env: sys.Environ, path: [:0]const u8) ![]const u8 {
     // What a person made belongs to none, and asking takes a moment.
     if (fs.isIn(path, env.folder("HOME") orelse "/home") or fs.isIn(path, "/home") or fs.isIn(path, "/tmp")) return "";
-    if (output(a, env, "rpm", &.{ "-qf", "--qf", "%{NAME} %{VERSION}\n", path })) |s| return firstLine(s) else |_| {}
-    if (output(a, env, "pacman", &.{ "-Qo", "--", path })) |s| {
+    if (output(a, env, null, "rpm", &.{ "-qf", "--qf", "%{NAME} %{VERSION}\n", path })) |s| return firstLine(s) else |_| {}
+    if (output(a, env, null, "pacman", &.{ "-Qo", "--", path })) |s| {
         const own = (std.mem.cut(u8, s, " is owned by ") orelse return "")[1];
         return firstLine(own);
     } else |_| {}
-    if (output(a, env, "dpkg", &.{ "-S", "--", path })) |s| return std.mem.sliceTo(firstLine(s), ':') else |_| {}
+    if (output(a, env, null, "dpkg", &.{ "-S", "--", path })) |s| return std.mem.sliceTo(firstLine(s), ':') else |_| {}
     return "";
 }
 fn firstLine(s: []const u8) []const u8 {
     return std.mem.trim(u8, std.mem.sliceTo(s, '\n'), " \t\r");
-}
-
-/// What a program writes, if it is there and ends well. One that takes longer than ten seconds, or
-/// says too much, is ended.
-fn output(a: Gpa, env: sys.Environ, name: []const u8, args: []const [:0]const u8) ![]const u8 {
-    const path = spawn.onPath(env, name) orelse return error.NotFound;
-    var argv: [16][*:0]const u8 = undefined;
-    argv[0] = path.z();
-    for (args, argv[1..][0..args.len]) |x, *y| y.* = x;
-    var ends: [2]sys.fd_t = undefined;
-    _ = try sys.check(linux.pipe2(&ends, .{ .CLOEXEC = true }));
-    defer sys.close(ends[0]);
-    const pid = pid: {
-        defer sys.close(ends[1]);
-        break :pid try spawn.spawn(path.z(), argv[0 .. args.len + 1], .{ .environ = env, .stdout = ends[1], .set = &.{.{ .name = "LC_ALL", .value = "C.UTF-8" }} });
-    };
-    var out: std.ArrayList(u8) = .empty;
-    const until = sys.monoNs() + 10 * std.time.ns_per_s;
-    const whole = while (out.items.len < 1 << 20) {
-        const now = sys.monoNs();
-        if (now >= until) break false;
-        var fds = [_]linux.pollfd{.{ .fd = ends[0], .events = linux.POLL.IN, .revents = 0 }};
-        sys.poll(&fds, until - now) catch break false;
-        if (fds[0].revents == 0) continue;
-        try out.ensureUnusedCapacity(a, 4096);
-        const n = sys.read(ends[0], out.unusedCapacitySlice()) catch break false;
-        if (n == 0) break true;
-        out.items.len += n;
-    } else false;
-    if (!whole) spawn.kill(pid);
-    const exit = try spawn.wait(pid);
-    return if (whole and exit.success()) out.items else error.Failed;
 }
 
 // ── Tests ──
@@ -951,7 +919,7 @@ test "facts: other programs are heard whole or not at all" {
     defer arena.deinit();
     const a = arena.allocator();
     const env: sys.Environ = .of(testing.environ);
-    try testing.expectEqualStrings("hi", try output(a, env, "printf", &.{"hi"}));
-    try testing.expectError(error.Failed, output(a, env, "false", &.{}));
-    try testing.expectError(error.NotFound, output(a, env, "no-such-program", &.{}));
+    try testing.expectEqualStrings("hi", try output(a, env, null, "printf", &.{"hi"}));
+    try testing.expectError(error.Failed, output(a, env, null, "false", &.{}));
+    try testing.expectError(error.NotFound, output(a, env, null, "no-such-program", &.{}));
 }

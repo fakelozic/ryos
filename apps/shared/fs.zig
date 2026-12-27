@@ -29,6 +29,8 @@ pub const Error = error{
     Special,
     Stopped,
     OutOfMemory,
+    /// A phone didn't do it, and phones don't say why.
+    Refused,
     Failed,
 };
 
@@ -50,6 +52,7 @@ pub fn say(err: anyerror) []const u8 {
         error.Special => "this file type isn’t supported",
         error.OutOfMemory => "not enough memory",
         error.TooManyOpen => "too many files are open",
+        error.Refused => "the phone didn't accept it",
         else => "the file operation failed",
     };
 }
@@ -198,7 +201,8 @@ pub const Progress = struct {
     /// 1 while it is to wait: the thread sleeps between two pieces of its work until this changes.
     pause: std.atomic.Value(u32) = .init(0),
 
-    fn check(p: *Progress) Error!void {
+    /// Waits while it is to wait; an error once it is stopped.
+    pub fn check(p: *Progress) Error!void {
         while (true) {
             if (p.stop.load(.monotonic)) return error.Stopped;
             if (p.pause.load(.monotonic) == 0) return;
@@ -258,7 +262,7 @@ pub const Work = struct {
     }
 
     /// Stopping and a full disk end the whole job; anything else only that file.
-    fn ends(err: Error) bool {
+    pub fn ends(err: Error) bool {
         return switch (err) {
             error.Stopped, error.NoRoom, error.OutOfMemory, error.ReadOnly => true,
             else => false,
@@ -534,6 +538,8 @@ const Seen = struct {
 };
 
 fn times(i: Info) [2]linux.timespec {
+    // A phone doesn't say how old its folders are: a copy of one is as old as it is.
+    if (i.mtime.sec == 0) return @splat(linux.UTIME.OMIT);
     return .{ .{ .sec = @intCast(i.atime.sec), .nsec = @intCast(i.atime.nsec) }, .{ .sec = @intCast(i.mtime.sec), .nsec = @intCast(i.mtime.nsec) } };
 }
 

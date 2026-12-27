@@ -7,6 +7,8 @@ const zui = @import("zui");
 const details = @import("details.zig");
 const list = @import("list.zig");
 const recent = @import("recent.zig");
+const away = @import("away.zig");
+const phones = @import("phones.zig");
 const Counts = @import("counts.zig").Counts;
 const Starred = @import("starred.zig").Starred;
 const Pinned = @import("pinned.zig").Pinned;
@@ -17,7 +19,7 @@ const sys = zui.os.sys;
 const Gpa = std.mem.Allocator;
 const Image = zui.draw.canvas.Image;
 
-pub const Space = struct { free: u64, total: u64 };
+pub const Space = details.Space;
 
 /// Answers for tests, by a file's name.
 pub const Fake = struct {
@@ -186,9 +188,13 @@ pub const Extras = struct {
         if (x.fake) |f| return f.openings.get(std.fs.path.basenamePosix(path));
         return details.opening(path, buf);
     }
+    /// Whether what is at `path` may take its time: on a phone, or on another computer.
+    pub fn slow(x: Extras, path: []const u8) bool {
+        if (list.isVirtual(path)) return false;
+        return phones.on(path) or x.fake == null and away.far(path);
+    }
     pub fn space(x: Extras, path: [:0]const u8) ?Space {
         if (x.fake) |f| return f.space;
-        const s = details.space(path) orelse return null;
-        return .{ .free = s.free, .total = s.total };
+        return details.space(path);
     }
 };

@@ -13,6 +13,8 @@ const Search = seek_mod.Search;
 const transfers_mod = @import("transfers.zig");
 const trash_mod = @import("shared").trash;
 const pane_mod = @import("pane.zig");
+const Fetch = fetch_mod.Fetch;
+const How = fetch_mod.How;
 const Pane = pane_mod.Pane;
 const Tab = pane_mod.Tab;
 const Extras = @import("extras.zig").Extras;
@@ -196,6 +198,8 @@ pub const Tip = struct {
 
 /// The menu beside another one stays this long after the pointer went to another line.
 const linger_ns = 220 * ms;
+/// A folder that takes longer to read is told of.
+const slow_ns = 200 * ms;
 /// Between the two.
 const beside_gap = 4;
 
@@ -204,7 +208,7 @@ pub const Ask = struct {
     words: [160]u8 = undefined,
     len: usize = 0,
     answers: []const []const u8,
-    about: enum { clash, erase, empty, over },
+    about: enum { clash, erase, empty, over, destroy },
 };
 
 /// Which files an app asked for: "Images" is *.png and image/jpeg and so on.
@@ -237,6 +241,8 @@ const renames_mod = @import("renames.zig");
 const Renames = renames_mod.Renames;
 const Kept = struct { r: jobs.Result };
 const drives = @import("drives.zig");
+const fetch_mod = @import("fetch.zig");
+const phones = @import("phones.zig");
 const Unlock = @import("unlock.zig").Unlock;
 
 /// What a closed tab showed.
@@ -328,6 +334,10 @@ pub const App = struct {
     drives_told: bool = false,
     /// The folder that was shown when a drive was last asked for.
     waiting_at: []const u8 = "",
+    /// The phone that was just opened: it is gone into once the places know where it is.
+    entering: []const u8 = "",
+    /// A phone was opened or let go of: whoever watches them has to look again.
+    phones_old: bool = false,
     /// How large its card is, as last drawn.
     card: [2]f32 = .{ 0, 0 },
     /// The beginning of the text file last looked at, and which one it was.
@@ -410,6 +420,7 @@ pub const App = struct {
         app.gone.deinit(app.gpa);
         app.field.deinit(app.gpa);
         app.gpa.free(app.waiting_at);
+        app.gpa.free(app.entering);
         app.closeMany();
         app.closeUnlock();
         if (app.choosing) |*c| c.name.deinit(app.gpa);
@@ -441,6 +452,8 @@ pub const App = struct {
             if (app.note_len > 0) app.note_until else null,
             if (app.tip.out) null else app.tip.from,
             app.due(),
+            app.lateWord(),
+            app.lookAgain(),
             if (app.many) |m| (if (m.waits()) now else null) else null,
             if (app.drag) |*d| (if (d.edge) |e| (if (now < e.since + drag_mod.wait_ns) e.since + drag_mod.wait_ns else null) else null) else null,
         }) |at| if (at) |t| {
@@ -658,15 +671,39 @@ pub const App = struct {
     // ── Where we are ──
 
     /// Shows the folder `path`.
-    pub fn go(app: *App, path_in: []const u8, how: enum { new, history, same }) void {
+    pub fn go(app: *App, path_in: []const u8, how: How) void {
         if (drives.isAddress(path_in)) return app.openDrive(path_in);
         const path = app.gpa.dupe(u8, path_in) catch return;
         defer app.gpa.free(path);
-        const was = app.gpa.dupe(u8, app.here.listing.path) catch return;
+        if (app.here.fetch) |f| {
+            // It is on its way.
+            if (how == .same) f.stale = true;
+            if (how == .same or f.how != .same and std.mem.eql(u8, f.path, path)) return;
+            app.here.dropFetch();
+        }
+        if (app.seek_fd < 0 or !app.extras.slow(path)) return app.arrive(path, app.read(path) catch return, how, null);
+        var way = how;
+        if (app.here.listing.path.len == 0) {
+            app.go(app.home, .history);
+            way = .history;
+        }
+        app.here.fetch = Fetch.begin(path, way, app.now, app.seek_fd) catch return app.say("The computer ran out of memory", .{}, false);
+        app.dirty = true;
+    }
+    /// The folder `path` has been read: shows it. `space` is given for a slow one, and is what is left there.
+    fn arrive(app: *App, path: []const u8, new_in: list.Listing, how: How, space: ??Space) void {
+        var new = new_in;
+        const was = app.gpa.dupe(u8, app.here.listing.path) catch return new.deinit();
         var held = false;
         defer if (!held) app.gpa.free(was);
-        var new = app.read(path) catch return;
         const changed = !std.mem.eql(u8, was, path);
+        // The one gone back to is no longer behind.
+        const from = switch (how) {
+            .back => app.here.behind.pop(),
+            .forward => app.here.ahead.pop(),
+            else => null,
+        };
+        defer if (from) |p| app.gpa.free(p);
         if (new.err) |err| if (changed and how != .same) {
             new.deinit();
             return app.say("Can't open {s}: {s}", .{ fs.baseName(path), fs.say(err) }, false);
@@ -697,9 +734,11 @@ pub const App = struct {
         if (app.here.search != null) std.mem.swap(std.ArrayList(list.Item), &app.here.mixed, &mixed);
         app.dirty = true;
         const panes_were = app.panes();
-        app.here.place = places_mod.find(app.places, path);
+        app.here.slow = space != null;
+        app.here.read_at = app.now;
+        app.here.place = if (app.here.slow) places_mod.named(app.places, path) else places_mod.find(app.places, path);
         app.readBeside();
-        app.here.space = if (app.here.place) |p| if (app.places[p].group == .disks) if (app.pathZ()) |z| app.extras.space(z) else null else null else null;
+        app.here.space = if (app.here.place) |p| if (app.places[p].group == .disks) if (space) |s| s else if (app.pathZ()) |z| app.extras.space(z) else null else null else null;
         if (how == .same) {
             app.arrange();
             app.here.cursor = if (at) |a| app.rowOf(a) else null;
@@ -713,6 +752,9 @@ pub const App = struct {
                 for (app.here.ahead.items) |p| app.gpa.free(p);
                 app.here.ahead.clearRetainingCapacity();
             }
+            if (from != null) if ((if (how == .back) &app.here.ahead else &app.here.behind).append(app.gpa, was)) {
+                held = true;
+            } else |_| {};
             app.closeMenu();
             app.here.find.set(app.gpa, "", 0);
             app.here.searching = false;
@@ -763,8 +805,9 @@ pub const App = struct {
         p.search = null;
         s.end();
     }
-    /// Some search found more, or is over. Call it when `seek_fd` wakes us.
+    /// Some search found more, or is over, or a slow folder is here. Call it when `seek_fd` wakes us.
     pub fn hear(app: *App) void {
+        app.takeFetched();
         const hand = app.here;
         defer app.here = hand;
         for (app.tabs.items) |t| for (t.sides) |side| if (side) |p| if (p.search) |s| {
@@ -792,6 +835,55 @@ pub const App = struct {
         app.here = hand;
         app.point();
     }
+    /// Shows the slow folders that have been read.
+    fn takeFetched(app: *App) void {
+        const hand = app.here;
+        defer app.here = hand;
+        for (app.tabs.items) |t| for (t.sides) |side| if (side) |p| {
+            const f = p.fetch orelse continue;
+            // What is held must stay under the hand: `catchUp` comes back to it.
+            if (!f.done.load(.acquire) or app.holding()) continue;
+            app.here = p;
+            p.fetch = null;
+            defer f.end();
+            var l = f.take(app.types);
+            if (f.how == .same) {
+                // They are typing a name in it, or went elsewhere.
+                if (!std.mem.eql(u8, f.path, p.listing.path) or app.editing == .name and app.inHand()) {
+                    l.deinit();
+                    continue;
+                }
+                // The phone went, or only this folder.
+                if (l.err) |e| if (e == error.NotFound) {
+                    l.deinit();
+                    app.go(if (f.above != null and app.extras.slow(f.above.?) and !drives.between(f.above.?)) f.above.? else app.home, .history);
+                    continue;
+                };
+            }
+            app.arrive(f.path, l, f.how, f.space);
+            if (f.pick.len > 0) app.pickName(f.pick);
+            if (f.how == .same and f.stale) app.reload() else app.pickComing();
+        };
+    }
+    /// The name of the folder that is on its way, if it takes so long that it is worth a word.
+    pub fn coming_(app: *const App) ?[]const u8 {
+        const f = app.here.fetch orelse return null;
+        return if (f.how != .same and app.now -| f.since >= slow_ns) app.called(f.path) else null;
+    }
+    fn lateWord(app: *const App) ?u64 {
+        const f = app.here.fetch orelse return null;
+        return if (f.how != .same and app.now -| f.since < slow_ns) f.since + slow_ns else null;
+    }
+    /// Whether this is a phone that shows nothing yet: it does once it is unlocked.
+    pub fn shut(app: *const App) bool {
+        const p = app.here.place orelse return false;
+        return app.places[p].drive != null and app.places[p].drive.?.kind == .phone and app.here.listing.items.len == 0 and app.here.listing.err == null;
+    }
+    /// When to look whether it was unlocked.
+    fn lookAgain(app: *const App) ?u64 {
+        return if (app.here.fetch == null and app.shut()) app.here.read_at + 2 * std.time.ns_per_s else null;
+    }
+
     /// The folder was read again as `new`: what was found below it is still there, but for what has gone.
     fn addFound(app: *App, new: *list.Listing, mixed: *std.ArrayList(list.Item)) void {
         const p = app.here;
@@ -831,7 +923,7 @@ pub const App = struct {
         // Two folders leave no room for a third.
         if (app.other() != null) return if (app.tabs.items[app.tab].sides[0].?.alone) .none else .places;
         if (p.alone) return .none;
-        if (p.place != null or list.isVirtual(p.listing.path)) return .places;
+        if (p.place != null or p.slow or list.isVirtual(p.listing.path)) return .places;
         return if (p.beside != null) .columns else .none;
     }
 
@@ -861,7 +953,7 @@ pub const App = struct {
     /// Reads the folders beside this one, where they are shown.
     fn readBeside(app: *App) void {
         app.dropBeside();
-        if (app.here.place != null or app.isVirtual()) return;
+        if (app.here.place != null or app.isVirtual() or app.here.slow) return;
         const above = fs.parentPath(app.here.listing.path) orelse return;
         var arena: std.heap.ArenaAllocator = .init(app.gpa);
         const names = list.folders(arena.allocator(), above, app.hidden) catch return arena.deinit();
@@ -897,6 +989,11 @@ pub const App = struct {
             app.drives_told = true;
         };
         app.places = all;
+        if (app.entering.len > 0) if (app.driveOf(app.entering)) |d| if (d.path) |path| {
+            app.gpa.free(app.entering);
+            app.entering = "";
+            app.goneIn(path, d.name);
+        };
         const l = app.layout();
         const i = new orelse return;
         if (l.panes != .places or l.side.h <= 0) return;
@@ -939,7 +1036,7 @@ pub const App = struct {
         if (app.editing == .name and app.inHand()) return;
         // Gone: the nearest folder above that is still there.
         var at: []const u8 = path;
-        if (!app.isVirtual()) while (true) {
+        if (!app.isVirtual() and !app.here.slow) while (true) {
             const z = app.gpa.dupeSentinel(u8, at, 0) catch return;
             defer app.gpa.free(z);
             if (fs.infoAt(linux.AT.FDCWD, z, 0)) |_| break else |err| if (err != error.NotFound) break;
@@ -949,7 +1046,7 @@ pub const App = struct {
         if (at.len != path.len and drives.between(at)) at = app.home;
         if (at.len != path.len) return app.go(at, .history);
         app.go(path, .same);
-        app.pickComing();
+        if (app.here.fetch == null) app.pickComing();
     }
 
     fn rowOf(app: *const App, what: *const list.Item) ?usize {
@@ -1011,12 +1108,14 @@ pub const App = struct {
         if (fs.parentPath(app.here.listing.path)) |p| app.go(p, .new);
     }
 
-    fn travel(app: *App, from: *std.ArrayList([]u8), to: *std.ArrayList([]u8)) void {
-        const path = from.pop() orelse return;
-        defer app.gpa.free(path);
-        const was = app.gpa.dupe(u8, app.here.listing.path) catch return;
-        app.go(path, .history);
-        to.append(app.gpa, was) catch app.gpa.free(was);
+    fn travel(app: *App, from: *const std.ArrayList([]u8), how: How) void {
+        // One that takes long is given up first.
+        if (app.here.fetch) |f| if (f.how != .same) {
+            app.here.dropFetch();
+            app.dirty = true;
+            return;
+        };
+        if (from.items.len > 0) app.go(from.items[from.items.len - 1], how);
     }
 
     // ── Picking ──
@@ -1162,6 +1261,7 @@ pub const App = struct {
     }
 
     pub fn pickName(app: *App, name: []const u8) void {
+        if (app.here.fetch) |f| if (f.how != .same) return f.setPick(name);
         if (app.rowNamed(name)) |r| app.pickOnly(r);
     }
 
@@ -1328,8 +1428,8 @@ pub const App = struct {
                 if (n == 0 or !std.mem.eql(u8, path, app.here.listing.path)) app.go(path, .new);
             },
             .pick => |n| for (app.here.order.items, 0..) |o, r| if (o == n) app.pickOnly(r),
-            .back => app.travel(&app.here.behind, &app.here.ahead),
-            .forward => app.travel(&app.here.ahead, &app.here.behind),
+            .back => app.travel(&app.here.behind, .back),
+            .forward => app.travel(&app.here.ahead, .forward),
             .up => app.up(),
             .panes => {
                 const alone = app.panes() != .none;
@@ -1435,7 +1535,23 @@ pub const App = struct {
         if (app.inTrash()) return app.askErase(false);
         var arena: std.heap.ArenaAllocator = .init(app.gpa);
         defer arena.deinit();
-        app.do(.{ .discard = app.pickedPaths(arena.allocator()) catch return });
+        app.throwAway(app.pickedPaths(arena.allocator()) catch return);
+    }
+    /// Into the trash, or, where there is none, away for good once they said so.
+    fn throwAway(app: *App, paths: jobs.Paths) void {
+        if (paths.len == 0) return;
+        if (!phones.on(paths[0])) return app.do(.{ .discard = paths });
+        app.dropPending();
+        var arena: std.heap.ArenaAllocator = .init(app.gpa);
+        const mine = arena.allocator().alloc([:0]const u8, paths.len) catch return arena.deinit();
+        for (mine, paths) |*o, p| o.* = arena.allocator().dupeSentinel(u8, p, 0) catch return arena.deinit();
+        var ask: Ask = .{ .answers = &.{ "Delete", "Cancel" }, .about = .destroy };
+        var name: [brief_most]u8 = undefined;
+        const s = (if (paths.len == 1) std.fmt.bufPrint(&ask.words, "Delete {s} for good? Phones have no trash", .{brief(&name, fs.baseName(paths[0]))}) else std.fmt.bufPrint(&ask.words, "Delete {d} things for good? Phones have no trash", .{paths.len})) catch return arena.deinit();
+        ask.len = s.len;
+        app.ask = ask;
+        app.pending = .{ .arena = arena, .from = mine, .to = "", .move = false };
+        app.dirty = true;
     }
 
     fn bringBack(app: *App) void {
@@ -1474,6 +1590,10 @@ pub const App = struct {
                 var refs: std.ArrayList(trash_mod.Ref) = .empty;
                 for (app.here.listing.items) |i| if ((ask.about == .empty or i.picked) and i.ref != null) refs.append(arena.allocator(), i.ref.?) catch return .nothing;
                 app.do(.{ .erase = refs.items });
+            },
+            .destroy => {
+                if (app.pending) |p| if (n == 0) app.do(.{ .destroy = p.from });
+                app.dropPending();
             },
             .over => if (n == 0) return .choose,
         }
@@ -1688,7 +1808,7 @@ pub const App = struct {
                 .move => "move",
                 .discard => "throw away",
                 .restore => "restore",
-                .erase => "delete",
+                .erase, .destroy => "delete",
                 .rename, .rename_many => "rename",
                 .folder => "make",
                 .undo => "undo",
@@ -1825,7 +1945,7 @@ pub const App = struct {
     fn mount(app: *App, d: *const drives.Drive, password: ?[]const u8) void {
         app.gpa.free(app.waiting_at);
         app.waiting_at = app.gpa.dupe(u8, app.here.listing.path) catch "";
-        app.do(.{ .mount = .{ .env = app.extras.env, .block = d.block, .name = d.name, .password = password } });
+        app.do(.{ .mount = .{ .block = d.block, .name = d.name, .password = password } });
     }
     fn eject(app: *App, block: []const u8) void {
         const d = app.driveOf(block) orelse return;
@@ -1840,7 +1960,7 @@ pub const App = struct {
         };
         app.here = hand;
         app.note_len = 0;
-        app.do(.{ .eject = .{ .env = app.extras.env, .block = d.block, .name = d.name, .path = path } });
+        app.do(.{ .eject = .{ .block = d.block, .name = d.name, .path = path } });
     }
     fn unlockIt(app: *App) void {
         const u = app.unlock orelse return;
@@ -1868,10 +1988,16 @@ pub const App = struct {
         }
         return .nothing;
     }
+    /// The drive they asked for is open at `path`. They may have gone on meanwhile: then they stay where they are.
+    fn goneIn(app: *App, path: []const u8, name: []const u8) void {
+        if (!app.covered() and std.mem.eql(u8, app.waiting_at, app.here.listing.path)) app.go(path, .new) else app.say("{s} is open now", .{name}, false);
+    }
     /// A drive was opened or let go of, or wasn't.
     fn driven(app: *App, r: *const jobs.Result) void {
         app.places_old = true;
         app.dirty = true;
+        const phone = phones.isPhone(r.block);
+        if (phone) app.phones_old = true;
         const asked = if (app.unlock) |u| std.mem.eql(u8, u.block, r.block) else false;
         var buf: [brief_most]u8 = undefined;
         const name = brief(&buf, r.name);
@@ -1879,11 +2005,12 @@ pub const App = struct {
             if (r.worked == 0) return; // stopped before its turn came
             if (r.kind == .eject) {
                 app.reloadAll();
-                return if (r.out.leaves) app.say("{s} can be taken out now", .{name}, false) else app.say("{s} is closed", .{name}, false);
+                return if (phone) app.say("{s} can be unplugged now", .{name}, false) else if (r.out.leaves) app.say("{s} can be taken out now", .{name}, false) else app.say("{s} is closed", .{name}, false);
             }
             if (asked) app.closeUnlock();
-            // They have gone on meanwhile: they stay where they are.
-            if (!app.covered() and std.mem.eql(u8, app.waiting_at, app.here.listing.path)) app.go(r.places[0], .new) else app.say("{s} is open now", .{name}, false);
+            if (!phone) return app.goneIn(r.places[0], name);
+            app.gpa.free(app.entering);
+            app.entering = app.gpa.dupe(u8, r.block) catch "";
             return;
         };
         if (asked) {
@@ -1901,7 +2028,8 @@ pub const App = struct {
             .denied => app.say("Couldn't {s} {s}: you don't have permission", .{ verb, name }, false),
             .password => app.say("Couldn't open {s}: the password is wrong", .{name}, false),
             .gone => app.say("{s} isn't there any more", .{name}, false),
-            .service => app.say("Couldn't {s} {s}: the disk service (udisks2) isn't there", .{ verb, name }, false),
+            .phone => if (r.kind == .mount) app.say("Couldn't open {s}: unlock it, and choose File transfer on it", .{name}, false) else app.say("Couldn't eject {s}: something still uses it", .{name}, false),
+            .service => app.say("Couldn't {s} {s}: {s} isn't there", .{ verb, name, @as([]const u8, if (phone) "what reads phones (gvfs-mtp)" else "the disk service (udisks2)") }, false),
             .unreadable => if (r.kind == .mount) app.say("Couldn't open {s}: Linux can't read it", .{name}, false) else app.say("Couldn't eject {s}: the disk service gave up", .{name}, false),
         }
     }
@@ -2212,8 +2340,8 @@ pub const App = struct {
         }
         if (e.mods.alt) {
             switch (e.key) {
-                .left => app.travel(&app.here.behind, &app.here.ahead),
-                .right => app.travel(&app.here.ahead, &app.here.behind),
+                .left => app.travel(&app.here.behind, .back),
+                .right => app.travel(&app.here.ahead, .forward),
                 .up => app.up(),
                 .down => return app.open(),
                 .enter, .kp_enter => return if (held) .nothing else app.act(.details),
@@ -2292,7 +2420,7 @@ pub const App = struct {
             .copy_path => .{ .words = "Copy path", .hint = "Ctrl Shift C" },
             .paste => .{ .words = "Paste", .hint = "Ctrl V" },
             .rename => .{ .words = "Rename", .hint = "F2" },
-            .discard => .{ .words = "Move to Trash", .hint = "Del" },
+            .discard => .{ .words = if (phones.on(app.here.listing.path)) "Delete for good" else "Move to Trash", .hint = "Del" },
             .restore => .{ .words = "Put back" },
             .details => .{ .words = "Details", .hint = "Alt Enter" },
             .folder => .{ .words = "New folder", .hint = "Ctrl Shift N" },
@@ -2786,8 +2914,8 @@ pub const App = struct {
         if (f.scroll.any()) app.wheel(f);
         app.point();
         app.rests(f);
-        if (f.pressed(b.side) or f.pressed(b.back)) app.travel(&app.here.behind, &app.here.ahead);
-        if (f.pressed(b.extra) or f.pressed(b.forward)) app.travel(&app.here.ahead, &app.here.behind);
+        if (f.pressed(b.side) or f.pressed(b.back)) app.travel(&app.here.behind, .back);
+        if (f.pressed(b.extra) or f.pressed(b.forward)) app.travel(&app.here.ahead, .forward);
         if (f.released(b.left) or f.cancelled) {
             if (app.sweep != null or app.held != null) app.dirty = true;
             app.sweep = null;
@@ -3064,7 +3192,10 @@ pub const App = struct {
     }
     /// Reads the folder again if that had to wait.
     pub fn catchUp(app: *App) void {
-        if (app.late and !app.holding()) app.reloadAll();
+        if (app.holding()) return;
+        app.takeFetched();
+        if (app.late) app.reloadAll();
+        if (app.lookAgain()) |t| if (app.now >= t) app.reload();
     }
 
     /// When the press on an item becomes a drag, now that the pointer is far enough from there; null:
@@ -3355,7 +3486,7 @@ pub const App = struct {
         if (paths.len == 0) return false;
         switch (kind) {
             .move, .copy => app.bring(o.path(), paths, kind == .move),
-            .trash => app.do(.{ .discard = paths }),
+            .trash => app.throwAway(paths),
             .pin => unreachable,
             .restore => {
                 const a = d.arena.allocator();

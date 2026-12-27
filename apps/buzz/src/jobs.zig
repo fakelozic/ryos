@@ -5,6 +5,7 @@ const zui = @import("zui");
 const fs = @import("shared").fs;
 const trash_mod = @import("shared").trash;
 const drives = @import("drives.zig");
+const phones = @import("phones.zig");
 const Bus = @import("shared").bus.Bus;
 
 const linux = std.os.linux;
@@ -32,6 +33,8 @@ pub const Job = union(enum) {
     restore: []const Back,
     /// For good, out of the trash.
     erase: []const Ref,
+    /// For good, where there is no trash: on a phone.
+    destroy: Paths,
     rename: New,
     /// Many at once. Some may get names that others of them still have.
     rename_many: []const New,
@@ -43,9 +46,9 @@ pub const Job = union(enum) {
     /// Closes one, with everything written, so that it can be taken out.
     eject: Eject,
 
-    pub const Mount = struct { env: ?sys.Environ, block: []const u8, name: []const u8, password: ?[]const u8 = null };
+    pub const Mount = struct { block: []const u8, name: []const u8, password: ?[]const u8 = null };
     /// `path`: where it is open.
-    pub const Eject = struct { env: ?sys.Environ, block: []const u8, name: []const u8, path: [:0]const u8 };
+    pub const Eject = struct { block: []const u8, name: []const u8, path: [:0]const u8 };
     pub const Transfer = struct { from: Paths, to: [:0]const u8, clash: Clash = .both };
     pub const Back = struct { ref: Ref, path: [:0]const u8 };
     pub const New = struct { path: [:0]const u8, name: []const u8 };
@@ -144,10 +147,10 @@ pub const Result = struct {
     }
 };
 
-/// Does one job here and now.
-pub fn run(gpa: Gpa, trash: *const trash_mod.Trash, job: Job, progress: *fs.Progress) Result {
+/// Does one job here and now. `env` is for the services it may need.
+pub fn run(gpa: Gpa, trash: *const trash_mod.Trash, env: sys.Environ, job: Job, progress: *fs.Progress) Result {
     var r: Result = .{ .kind = job, .arena = .init(gpa) };
-    var doing: Doing = .{ .a = undefined, .trash = trash, .r = &r, .work = undefined };
+    var doing: Doing = .{ .a = undefined, .trash = trash, .env = env, .r = &r, .work = undefined };
     doing.a = r.arena.allocator();
     const buffer = gpa.alloc(u8, 1 << 20) catch {
         r.trouble.add("", error.OutOfMemory);
@@ -181,6 +184,7 @@ fn weigh(job: Job, progress: *const fs.Progress) u64 {
 const Doing = struct {
     a: Gpa,
     trash: *const trash_mod.Trash,
+    env: sys.Environ,
     r: *Result,
     work: fs.Work,
     steps: std.ArrayList(Step) = .empty,
@@ -206,6 +210,11 @@ const Doing = struct {
                 d.r.asked = refs.len;
                 d.work.progress.total.store(refs.len, .monotonic);
                 for (refs) |ref| if (!d.one(ref.name, d.erase(ref))) return;
+            },
+            .destroy => |paths| {
+                d.r.asked = paths.len;
+                d.work.progress.total.store(paths.len, .monotonic);
+                for (paths) |p| if (!d.one(p, d.destroy(p))) return;
             },
             .rename => |x| {
                 d.r.asked = 1;
@@ -239,18 +248,32 @@ const Doing = struct {
                 }
             },
             .mount => |m| {
-                var bus: Bus = .{ .gpa = d.trash.gpa, .env = m.env, .which = .system, .stop = &d.work.progress.stop };
-                defer bus.close();
                 d.drive(m.name, m.block);
+                if (phones.isPhone(m.block)) {
+                    if (phones.mount(d.a, d.env, m.block, d.work.progress)) |path| {
+                        d.r.worked = 1;
+                        d.places.append(d.a, path) catch {};
+                    } else |err| d.r.why = drives.why(err);
+                    return;
+                }
+                var bus: Bus = .{ .gpa = d.trash.gpa, .env = d.env, .which = .system, .stop = &d.work.progress.stop };
+                defer bus.close();
                 if (drives.mount(d.a, &bus, m.block, m.password)) |path| {
                     d.r.worked = 1;
                     d.places.append(d.a, path) catch {};
                 } else |err| d.r.why = drives.why(err);
             },
             .eject => |e| {
-                var bus: Bus = .{ .gpa = d.trash.gpa, .env = e.env, .which = .system, .patience = 60 * std.time.ns_per_s };
-                defer bus.close();
                 d.drive(e.name, e.block);
+                if (phones.isPhone(e.block)) {
+                    d.r.out.leaves = true;
+                    if (phones.unmount(d.a, d.env, e.block, d.work.progress)) |_| {
+                        d.r.worked = 1;
+                    } else |err| d.r.why = drives.why(err);
+                    return;
+                }
+                var bus: Bus = .{ .gpa = d.trash.gpa, .env = d.env, .which = .system, .patience = 60 * std.time.ns_per_s };
+                defer bus.close();
                 if (drives.eject(d.a, &bus, e.block, d.work.progress, &d.r.out)) |_| {
                     d.r.worked = 1;
                 } else |err| d.r.why = drives.why(err);
@@ -323,7 +346,32 @@ const Doing = struct {
         return .{ .dir = try fs.openDir(cwd, z, true), .name = try d.a.dupeSentinel(u8, fs.baseName(path), 0), .parent = z };
     }
 
+    fn writer(d: *Doing) phones.Writer {
+        return .{ .a = d.a, .env = d.env, .work = &d.work };
+    }
+    /// Onto a phone. A phone has no trash, so none of this can be taken back.
+    fn send(d: *Doing, moving: bool, path: [:0]const u8, t: Job.Transfer) fs.Error!void {
+        const w = d.writer();
+        const there = try fs.joinPath(d.a, t.to, fs.baseName(path));
+        const here = std.mem.eql(u8, there, path);
+        if (here and moving) return d.places.append(d.a, path);
+        const old = t.clash == .replace and !here and fs.exists(cwd, there);
+        // Not a folder that the thing itself is in.
+        if (old and fs.isIn(path, there)) return error.IntoItself;
+        const had = d.r.trouble.count;
+        var new = try w.copy(path, t.to);
+        // What didn't all arrive stays where it was, and so does the old one.
+        if (d.r.trouble.count != had) return error.Failed;
+        if (old) {
+            try fs.erase(&d.work, cwd, there);
+            new = w.rename(new, fs.baseName(path)) catch new;
+        }
+        try d.places.append(d.a, new);
+        if (moving) try fs.erase(&d.work, cwd, path);
+    }
+
     fn transfer(d: *Doing, moving: bool, path: [:0]const u8, t: Job.Transfer) fs.Error!void {
+        if (phones.on(t.to)) return d.send(moving, path, t);
         const from = try d.place(path);
         defer fs.close(from.dir);
         const to = try fs.openDir(cwd, t.to, true);
@@ -354,7 +402,8 @@ const Doing = struct {
             } else |err| d.r.trouble.add(from.name, err);
         }
         const new = try fs.joinPath(d.a, t.to, got);
-        try d.steps.append(d.a, if (moving) .{ .moved = .{ .from = try d.a.dupeSentinel(u8, path, 0), .to = new, .id = idOf(new), .was = was, .folder = isFolder(new) } } else .{ .made = .{ .path = new, .id = idOf(new) } });
+        // Taken off a phone, it can't go back there the same way.
+        if (!moving or !phones.on(path)) try d.steps.append(d.a, if (moving) .{ .moved = .{ .from = try d.a.dupeSentinel(u8, path, 0), .to = new, .id = idOf(new), .was = was, .folder = isFolder(new) } } else .{ .made = .{ .path = new, .id = idOf(new) } });
         try d.places.append(d.a, new);
     }
 
@@ -387,8 +436,16 @@ const Doing = struct {
         _ = d.work.progress.done.fetchAdd(1, .monotonic);
     }
 
+    fn destroy(d: *Doing, path: [:0]const u8) fs.Error!void {
+        try d.stopped();
+        const had = d.r.trouble.count;
+        fs.erase(&d.work, cwd, path) catch |err| return if (d.r.trouble.count != had) error.Failed else err;
+        _ = d.work.progress.done.fetchAdd(1, .monotonic);
+    }
+
     fn rename(d: *Doing, path: [:0]const u8, name: []const u8) fs.Error!void {
         if (!fs.goodName(name)) return error.BadName;
+        if (phones.on(path)) return d.places.append(d.a, try d.writer().rename(path, name));
         const at = try d.place(path);
         defer fs.close(at.dir);
         if (std.mem.eql(u8, at.name, name)) return;
@@ -446,6 +503,10 @@ const Doing = struct {
         }
     }
     fn aside(d: *Doing, path: [:0]const u8) fs.Error![:0]const u8 {
+        if (phones.on(path)) {
+            const w = d.writer();
+            return w.rename(path, fs.baseName(try w.free(fs.parentPath(path).?, fs.baseName(path), isFolder(path))));
+        }
         const place_ = try d.place(path);
         defer fs.close(place_.dir);
         const is_folder = isFolder(path);
@@ -466,12 +527,14 @@ const Doing = struct {
         defer fs.close(dir);
         var buf: [256]u8 = undefined;
         var want: [:0]const u8 = try d.a.dupeSentinel(u8, name, 0);
+        // A phone would make a second one of that name.
+        if (phones.on(in)) want = try d.a.dupeSentinel(u8, fs.baseName(try d.writer().free(in, name, true)), 0);
         while (true) {
             if (fs.ok(linux.mkdirat(dir, want, 0o777))) |_| break else |err| if (err != error.Exists) return err;
             want = try d.a.dupeSentinel(u8, fs.nextName(&buf, want, true), 0);
         }
         const new = try fs.joinPath(d.a, in, want);
-        try d.steps.append(d.a, .{ .made = .{ .path = new, .id = idOf(new) } });
+        if (!phones.on(in)) try d.steps.append(d.a, .{ .made = .{ .path = new, .id = idOf(new) } });
         try d.places.append(d.a, new);
     }
 
@@ -509,6 +572,7 @@ fn dupeJob(a: Gpa, job: Job) error{OutOfMemory}!Job {
     switch (job) {
         inline .copy, .move => |t, tag| return @unionInit(Job, @tagName(tag), .{ .from = try dupePaths(a, t.from), .to = try a.dupeSentinel(u8, t.to, 0), .clash = t.clash }),
         .discard => |p| return .{ .discard = try dupePaths(a, p) },
+        .destroy => |p| return .{ .destroy = try dupePaths(a, p) },
         .restore => |backs| {
             const out = try a.alloc(Job.Back, backs.len);
             for (out, backs) |*o, b| o.* = .{ .ref = try b.ref.dupe(a), .path = try a.dupeSentinel(u8, b.path, 0) };
@@ -527,8 +591,8 @@ fn dupeJob(a: Gpa, job: Job) error{OutOfMemory}!Job {
         },
         .folder => |x| return .{ .folder = .{ .in = try a.dupeSentinel(u8, x.in, 0), .name = try a.dupe(u8, x.name) } },
         .undo => |u| return .{ .undo = .{ .steps = try Step.dupe(a, u.steps), .again = u.again } },
-        .mount => |m| return .{ .mount = .{ .env = m.env, .block = try a.dupe(u8, m.block), .name = try a.dupe(u8, m.name), .password = if (m.password) |p| try a.dupe(u8, p) else null } },
-        .eject => |e| return .{ .eject = .{ .env = e.env, .block = try a.dupe(u8, e.block), .name = try a.dupe(u8, e.name), .path = try a.dupeSentinel(u8, e.path, 0) } },
+        .mount => |m| return .{ .mount = .{ .block = try a.dupe(u8, m.block), .name = try a.dupe(u8, m.name), .password = if (m.password) |p| try a.dupe(u8, p) else null } },
+        .eject => |e| return .{ .eject = .{ .block = try a.dupe(u8, e.block), .name = try a.dupe(u8, e.name), .path = try a.dupeSentinel(u8, e.path, 0) } },
     }
 }
 
@@ -537,6 +601,7 @@ fn dupeJob(a: Gpa, job: Job) error{OutOfMemory}!Job {
 pub const Worker = struct {
     gpa: Gpa,
     trash: *const trash_mod.Trash,
+    env: sys.Environ = .empty,
     wake: linux.fd_t,
     io: std.Io,
 
@@ -611,7 +676,7 @@ pub const Worker = struct {
         h.since = sys.monoNs();
         w.mutex.unlock(w.io);
 
-        const r = run(w.gpa, w.trash, h.job, &h.progress);
+        const r = run(w.gpa, w.trash, w.env, h.job, &h.progress);
         if (h.job == .mount) if (h.job.mount.password) |p| std.crypto.secureZero(u8, @constCast(p));
 
         w.mutex.lockUncancelable(w.io);
@@ -796,7 +861,7 @@ fn pathsOf(a: Gpa, job: Job) error{OutOfMemory}![]const []const u8 {
             for (t.from) |p| try out.append(a, p);
             for (t.from) |p| try out.append(a, try fs.joinPath(a, t.to, fs.baseName(p)));
         },
-        .discard => |paths| for (paths) |p| try out.append(a, p),
+        .discard, .destroy => |paths| for (paths) |p| try out.append(a, p),
         .restore => |backs| for (backs) |b| try out.append(a, b.path),
         .erase => |refs| for (refs) |r| try out.append(a, r.name),
         .rename => |x| {

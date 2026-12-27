@@ -1,12 +1,15 @@
 //! The drives of the computer: USB sticks, memory cards, other disks. The system's disk service (UDisks2) knows them,
 //! opens them and lets go of them; so what is done here shows in every other program, and the other way round.
 //!
-//! `Watcher` is a thread that sleeps until the service says something. `mount` and `eject` wait for their answers: they
+//! Phones and cameras stand among them, though GVfs knows those (`phones.zig`).
+//!
+//! `Watcher` is a thread that sleeps until the service or the kernel says something. `mount` and `eject` wait for their answers: they
 //! belong on a thread of their own (`jobs.zig`).
 
 const std = @import("std");
 const zui = @import("zui");
 const list = @import("list.zig");
+const phones = @import("phones.zig");
 const shared = @import("shared");
 const fs = shared.fs;
 
@@ -22,7 +25,7 @@ const service = "org.freedesktop.UDisks2";
 const root = "/org/freedesktop/UDisks2";
 const manager = "org.freedesktop.DBus.ObjectManager";
 
-pub const Kind = enum { usb, card, disc, disk };
+pub const Kind = enum { usb, card, disc, disk, phone };
 
 /// One the user can open: what a drive has on it, or one of its parts.
 pub const Drive = struct {
@@ -54,6 +57,12 @@ pub const Drive = struct {
     }
 };
 
+pub fn withoutPhones(a: Gpa, all: []const Drive) ![]const Drive {
+    var out: std.ArrayList(Drive) = .empty;
+    for (all) |d| if (d.kind != .phone) try out.append(a, d);
+    return out.items;
+}
+
 pub fn isAddress(path: []const u8) bool {
     return std.mem.startsWith(u8, path, "drive/") and list.isVirtual(path);
 }
@@ -63,6 +72,7 @@ pub fn blockOf(address: []const u8) []const u8 {
 }
 /// Whether `path` is a folder that only has the folders of drives in it, or the folders of those.
 pub fn between(path: []const u8) bool {
+    if (phones.isRoot(path)) return true;
     for ([_][]const u8{ "/run", "/run/media", "/media", "/mnt" }) |p| if (std.mem.eql(u8, path, p)) return true;
     for ([_][]const u8{ "/run/media/", "/media/" }) |p| if (std.mem.cutPrefix(u8, path, p)) |rest| return std.mem.findScalar(u8, rest, '/') == null;
     return false;
@@ -262,7 +272,7 @@ fn unnamed(a: Gpa, kind: Kind, size: u64) ![]const u8 {
         .usb => "drive",
         .card => "card",
         .disc => "disc",
-        .disk => "disk",
+        .disk, .phone => "disk",
     } });
 }
 
@@ -276,13 +286,19 @@ pub const Watcher = struct {
     /// Ends the thread's sleep.
     bell: linux.fd_t,
     stop: std.atomic.Value(bool) = .init(false),
+    /// The phones are to be looked for again.
+    look: std.atomic.Value(bool) = .init(false),
+    /// What the kernel knows is plugged in.
+    usb: [:0]const u8 = "/sys/bus/usb/devices",
     thread: ?std.Thread = null,
     mutex: zui.os.Mutex = .{},
-    arena: std.heap.ArenaAllocator,
-    drives: []const Drive = &.{},
+    drives: Found,
+    phones: Found,
+
+    const Found = struct { arena: std.heap.ArenaAllocator, all: []const Drive = &.{} };
 
     pub fn init(gpa: Gpa, env: sys.Environ) !Watcher {
-        return .{ .gpa = gpa, .env = env, .fd = try sys.eventFd(), .bell = try sys.eventFd(), .arena = .init(gpa) };
+        return .{ .gpa = gpa, .env = env, .fd = try sys.eventFd(), .bell = try sys.eventFd(), .drives = .{ .arena = .init(gpa) }, .phones = .{ .arena = .init(gpa) } };
     }
     /// Begins to look. The watcher must stay where it is from now on.
     pub fn begin(w: *Watcher) void {
@@ -292,52 +308,132 @@ pub const Watcher = struct {
         w.stop.store(true, .release);
         sys.wake(w.bell);
         if (w.thread) |t| t.join();
-        w.arena.deinit();
+        w.drives.arena.deinit();
+        w.phones.arena.deinit();
         sys.close(w.fd);
         sys.close(w.bell);
     }
+    /// A phone was opened or let go of, which nobody else tells.
+    pub fn again(w: *Watcher) void {
+        w.look.store(true, .release);
+        sys.wake(w.bell);
+    }
 
-    /// The drives there are now, in `a`.
+    /// The drives there are now, in `a`: sticks, then phones, then what stays in the computer.
     pub fn now(w: *Watcher, a: Gpa) ![]const Drive {
         w.mutex.lock();
         defer w.mutex.unlock();
-        const out = try a.alloc(Drive, w.drives.len);
-        for (out, w.drives) |*o, d| o.* = try d.dupe(a);
-        return out;
+        var out: std.ArrayList(Drive) = .empty;
+        for ([_]bool{ true, false }) |leaves| {
+            for (w.drives.all) |d| if (d.leaves == leaves) try out.append(a, try d.dupe(a));
+            if (leaves) for (w.phones.all) |d| try out.append(a, try d.dupe(a));
+        }
+        return out.items;
     }
 
     fn run(w: *Watcher) void {
         var bus: Bus = .{ .gpa = w.gpa, .env = w.env, .which = .system, .stop = &w.stop, .patience = 20 * std.time.ns_per_s };
         defer bus.close();
-        w.watch(&bus) catch {};
+        var disks: Disks = .{ .w = w };
+        disks.begin(&bus);
+        const news = phones.news();
+        defer if (news >= 0) sys.close(news);
+        // When to look for phones, and how often more if one is there that GVfs doesn't know yet.
+        var look: ?u64 = 0;
+        var tries: u32 = 5;
+        while (!w.stop.load(.acquire)) {
+            const now_ = sys.monoNs();
+            if (look) |t| if (now_ >= t) {
+                look = null;
+                if (w.lookForPhones()) tries = 5 else if (tries > 0) {
+                    tries -= 1;
+                    look = sys.monoNs() + std.time.ns_per_s;
+                }
+            };
+            disks.ask(now_);
+            // What isn't there has no number, and poll passes it over.
+            var fds = [_]linux.pollfd{ .{ .fd = w.bell, .events = linux.POLL.IN, .revents = 0 }, .{ .fd = news, .events = linux.POLL.IN, .revents = 0 }, disks.pollfd() };
+            const next = @min(look orelse std.math.maxInt(u64), disks.when() orelse std.math.maxInt(u64));
+            sys.poll(&fds, if (next == std.math.maxInt(u64)) null else next -| sys.monoNs()) catch return;
+            if (fds[0].revents != 0) {
+                sys.drain(w.bell);
+                if (w.look.swap(false, .acq_rel)) look = 0;
+            }
+            // GVfs hears of it as well, and needs a moment to see what it is.
+            if (fds[1].revents != 0 and phones.heard(news)) {
+                look = sys.monoNs() + 700 * ms;
+                tries = 5;
+            }
+            // Without the service there are no disks to tell of, but phones all the same.
+            disks.hear(fds[2].revents) catch {
+                disks.c = null;
+            };
+        }
     }
-    fn watch(w: *Watcher, bus: *Bus) !void {
-        const c = try bus.open();
+    /// False: one is plugged in, and nobody knows it yet.
+    fn lookForPhones(w: *Watcher) bool {
+        var found: Found = .{ .arena = .init(w.gpa) };
+        const close_by = phones.near(w.usb);
+        // Only one that says it is there is worth the programs it takes.
+        if (close_by) found.all = phones.all(found.arena.allocator(), w.env, &w.stop) catch &.{};
+        const any = found.all.len > 0;
+        w.tell(&w.phones, found);
+        return any or !close_by;
+    }
+    fn tell(w: *Watcher, to: *Found, new: Found) void {
+        w.mutex.lock();
+        defer w.mutex.unlock();
+        const same = new.all.len == to.all.len and for (new.all, to.all) |*x, *y| {
+            if (!x.same(y)) break false;
+        } else true;
+        if (same) return new.arena.deinit();
+        to.arena.deinit();
+        to.* = new;
+        sys.wake(w.fd);
+    }
+};
+
+/// What the watcher hears of the disk service.
+const Disks = struct {
+    w: *Watcher,
+    /// Null: there is no such service.
+    c: ?*dbus.Conn = null,
+    asked: ?u32 = null,
+    /// News comes in bursts: a stick is a drive, its parts, and a job that looks at each. When it is time to ask.
+    again: ?u64 = null,
+
+    fn begin(d: *Disks, bus: *Bus) void {
+        const c = bus.open() catch return;
         // Asked for first, so that nothing is missed between the list and the first news.
         _ = dbus.bus.addMatch(c, .{ .sender = service }) orelse return;
-        var asked: ?u32 = request(c);
-        // News comes in bursts: a stick is a drive, its parts, and a job that looks at each.
-        var again: ?u64 = null;
-        while (!w.stop.load(.acquire)) {
-            var fds = [_]linux.pollfd{ c.pollfd(), .{ .fd = w.bell, .events = linux.POLL.IN, .revents = 0 } };
-            const now_ = sys.monoNs();
-            if (again) |t| if (now_ >= t and asked == null) {
-                again = null;
-                asked = request(c);
-                fds[0] = c.pollfd();
-            };
-            try sys.poll(&fds, if (again != null and asked == null) again.? -| now_ else null);
-            if (fds[1].revents != 0) return;
-            try c.pump(fds[0].revents);
-            while (try c.next()) |m| {
-                if (asked != null and m.reply_serial == asked and (m.kind == .reply or m.kind == .failure)) {
-                    asked = null;
-                    // Without the service there is nothing to wait for either.
-                    if (m.kind == .failure or !std.mem.eql(u8, m.signature, "a{oa{sa{sv}}}")) return;
-                    var r = m.body();
-                    try w.tell(&r);
-                } else if (m.kind == .signal and counts(&m)) again = sys.monoNs() + 150 * ms;
-            }
+        d.c = c;
+        d.asked = request(c);
+    }
+    fn when(d: *const Disks) ?u64 {
+        return if (d.asked == null and d.c != null) d.again else null;
+    }
+    fn ask(d: *Disks, now: u64) void {
+        if ((d.when() orelse return) > now) return;
+        d.again = null;
+        d.asked = request(d.c.?);
+    }
+    fn pollfd(d: *const Disks) linux.pollfd {
+        return if (d.c) |c| c.pollfd() else .{ .fd = -1, .events = 0, .revents = 0 };
+    }
+    fn hear(d: *Disks, events: i16) !void {
+        const c = d.c orelse return;
+        try c.pump(events);
+        while (try c.next()) |m| {
+            if (d.asked != null and m.reply_serial == d.asked and (m.kind == .reply or m.kind == .failure)) {
+                d.asked = null;
+                if (m.kind == .failure or !std.mem.eql(u8, m.signature, "a{oa{sa{sv}}}")) return error.NoService;
+                var r = m.body();
+                var found: Watcher.Found = .{ .arena = .init(d.w.gpa) };
+                errdefer found.arena.deinit();
+                const there = try parse(found.arena.allocator(), &r, d.w.env);
+                found.all = try shown(found.arena.allocator(), &there);
+                d.w.tell(&d.w.drives, found);
+            } else if (m.kind == .signal and counts(&m)) d.again = sys.monoNs() + 150 * ms;
         }
     }
     fn request(c: *dbus.Conn) ?u32 {
@@ -351,23 +447,6 @@ pub const Watcher = struct {
         const face = r.string() catch return false;
         for ([_][]const u8{ ".Block", ".Filesystem", ".Encrypted", ".Drive", ".PartitionTable" }) |x| if (std.mem.endsWith(u8, face, x)) return true;
         return false;
-    }
-    fn tell(w: *Watcher, r: *Reader) !void {
-        var arena: std.heap.ArenaAllocator = .init(w.gpa);
-        errdefer arena.deinit();
-        const a = arena.allocator();
-        const there = try parse(a, r, w.env);
-        const new = try shown(a, &there);
-        w.mutex.lock();
-        defer w.mutex.unlock();
-        const same = new.len == w.drives.len and for (new, w.drives) |*x, *y| {
-            if (!x.same(y)) break false;
-        } else true;
-        if (same) return arena.deinit();
-        w.arena.deinit();
-        w.arena = arena;
-        w.drives = new;
-        sys.wake(w.fd);
     }
 };
 
@@ -388,8 +467,10 @@ pub const Why = enum {
     service,
     /// It can't be read.
     unreadable,
+    /// It is a phone, and didn't let us in.
+    phone,
 };
-pub const Error = error{ GivenUp, Denied, Busy, Password, Gone, NoService, Unreadable, OutOfMemory };
+pub const Error = error{ GivenUp, Denied, Busy, Password, Gone, NoService, Unreadable, Refused, OutOfMemory };
 
 pub fn why(e: Error) Why {
     return switch (e) {
@@ -399,6 +480,7 @@ pub fn why(e: Error) Why {
         error.Password => .password,
         error.Gone => .gone,
         error.NoService => .service,
+        error.Refused => .phone,
         error.Unreadable, error.OutOfMemory => .unreadable,
     };
 }

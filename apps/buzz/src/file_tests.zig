@@ -56,7 +56,7 @@ const Box = struct {
     }
     fn do(b: *Box, job: jobs.Job) jobs.Result {
         var p: fs.Progress = .{};
-        return jobs.run(gpa, &b.trash, job, &p);
+        return jobs.run(gpa, &b.trash, .empty, job, &p);
     }
 
     /// What is in `rel`, one line per thing: name, kind, permissions, age and contents.
@@ -389,7 +389,7 @@ test "stopped halfway: nothing half, nothing lost" {
         var p: fs.Progress = .{};
         const t = try std.Thread.spawn(.{}, Stopper.go, .{Stopper{ .p = &p, .after = k * 100_000 }});
         const tr: jobs.Job.Transfer = .{ .from = &.{try b.at("a")}, .to = c.path };
-        var r = jobs.run(gpa, &b.trash, if (k % 2 == 0) .{ .move = tr } else .{ .copy = tr }, &p);
+        var r = jobs.run(gpa, &b.trash, .empty, if (k % 2 == 0) .{ .move = tr } else .{ .copy = tr }, &p);
         defer r.deinit();
         t.join();
         if (r.worked == 0) {

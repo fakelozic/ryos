@@ -92,11 +92,14 @@ fn textOf(bytes: []const u8, more: bool) ?[]const u8 {
     return if (std.unicode.utf8ValidateSlice(s)) s else null;
 }
 
-const Space = struct { free: u64, total: u64 };
+pub const Space = struct { free: u64, total: u64 };
 
 /// What is free for the user on the disk that `path` is on, and what there is in all.
 pub fn space(path: [:0]const u8) ?Space {
-    if (far(path)) return null;
+    return if (far(path)) null else spaceOf(path);
+}
+/// The same of a place that may take its time, for a thread that has it.
+pub fn spaceOf(path: [:0]const u8) ?Space {
     // struct statfs on 64-bit Linux.
     const Info = extern struct { type: i64, block: i64, blocks: u64, free: u64, available: u64, files: u64, files_free: u64, id: [2]i32, name: i64, fragment: i64, flags: i64, spare: [4]i64 };
     comptime std.debug.assert(@sizeOf(Info) == 120);
