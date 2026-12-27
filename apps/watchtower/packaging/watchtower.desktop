@@ -9,3 +9,4 @@ Terminal=false
 Categories=System;Monitor;
 Keywords=watchtower;task manager;processes;cpu;memory;ram;kill;slow;
 StartupWMClass=watchtower
+SingleMainWindow=true

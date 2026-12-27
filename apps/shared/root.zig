@@ -10,10 +10,13 @@ pub const trash = @import("trash.zig");
 pub const light = @import("light.zig");
 /// Calls to the desktop's services and the system's, for a thread that may wait.
 pub const bus = @import("bus.zig");
+/// The app's own icon in its title bar.
+pub const logo = @import("logo.zig");
 
 test {
     _ = fs;
     _ = trash;
     _ = light;
     _ = bus;
+    _ = logo;
 }

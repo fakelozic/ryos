@@ -16,6 +16,7 @@ const plan = @import("../timer/plan.zig");
 const fields = @import("../timer/fields.zig");
 
 const look = @import("look.zig");
+const logo_mod = @import("logo");
 
 const Canvas = canvas_mod.Canvas;
 const Colour = canvas_mod.Colour;
@@ -301,6 +302,8 @@ const sheet_x: f32 = s3;
 const sheet_w: f32 = width - 2 * s3;
 
 pub const Ui = struct {
+    /// Its own icon, before its name. Null: there is no memory for it.
+    logo: ?*logo_mod.Logo = null,
     status: link.Status = .{},
     name: [256]u8 = undefined,
     name_len: usize = 0,
@@ -1043,7 +1046,11 @@ pub const Ui = struct {
         c.fill(self.pal.ground);
         c.image(ring_left, ring_top, ring_size, ring, ring_side);
         // lull's name is lowercase everywhere it is shown.
-        _ = c.text(fonts, .display, mark_size, s6, mark_top, self.pal.quiet, "lull", null, s1);
+        const after: f32 = if (self.logo) |logo| after: {
+            logo.draw(c.target(), s6, (36 - logo_mod.size) / 2, 1);
+            break :after logo_mod.size + s2;
+        } else 0;
+        _ = c.text(fonts, .display, mark_size, s6 + after, mark_top, self.pal.quiet, "lull", null, s1);
         var upper: [256]u8 = undefined;
         var detail_buf: [256]u8 = undefined;
         const lines = view.lines(self.status, self.name[0..self.name_len], &detail_buf);
@@ -1998,7 +2005,11 @@ fn shot(ui: *const Ui, name: []const u8, ring: []const u32) !void {
     try painter.init(&fonts);
     defer painter.deinit();
     var c: Canvas = .init(pixels, test_w, test_h, .one, &painter.renderer);
-    ui.draw(&c, &fonts, ring, 300);
+    var logo: logo_mod.Logo = try .init(testing.allocator, @embedFile("logo.png"));
+    defer logo.deinit();
+    var with_logo = ui.*;
+    with_logo.logo = &logo;
+    with_logo.draw(&c, &fonts, ring, 300);
     // The ground shows where nothing is drawn, and the play button is the orange.
     try testing.expectEqual(ui.pal.ground.pixel(), pixels[460 * test_w + 200]);
     try testing.expectEqual((if (ui.hasSound()) ui.pal.hot else ui.pal.track).pixel(), pixels[414 * test_w + 30]);

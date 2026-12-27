@@ -10,3 +10,4 @@ Categories=Utility;
 Keywords=scout;find;launcher;files;run;
 StartupNotify=false
 X-KDE-Shortcuts=Meta+Space
+SingleMainWindow=true

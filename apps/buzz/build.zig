@@ -31,6 +31,7 @@ pub fn build(b: *std.Build) void {
             const shared = owner.createModule(.{ .root_source_file = owner.path("../shared/root.zig") });
             shared.addImport("zui", lib);
             m.addImport("shared", shared);
+            m.addAnonymousImport("logo.png", .{ .root_source_file = owner.path("packaging/buzz-64.png") });
             m.addImport("foreign", more);
             return m;
         }

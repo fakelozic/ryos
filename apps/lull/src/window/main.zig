@@ -26,6 +26,7 @@ const ripples = @import("../visual/ripples.zig");
 const ui_mod = @import("ui.zig");
 const canvas_mod = @import("canvas.zig");
 const fonts_mod = @import("fonts.zig");
+const Logo = @import("logo").Logo;
 const linux = std.os.linux;
 
 const Ui = ui_mod.Ui;
@@ -72,6 +73,9 @@ pub fn run(still: bool, asked: ?u64) !void {
     w.cache = try .init(std.heap.c_allocator, .{});
     defer w.cache.deinit();
     w.renderer = .{ .fonts = &w.fonts, .cache = &w.cache };
+    var logo: ?Logo = Logo.init(std.heap.c_allocator, @embedFile("logo.png")) catch null;
+    defer if (logo) |*l| l.deinit();
+    w.ui.logo = if (logo) |*l| l else null;
     w.ring.init(still);
     w.desk = .init(std.heap.c_allocator, config.env, if (config.Paths.fromEnv()) |paths| paths.config else |_| null);
     defer w.desk.deinit();

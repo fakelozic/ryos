@@ -29,6 +29,11 @@ pub fn build(b: *std.Build) void {
     module.addOptions("build_options", options);
     const zui_dep = b.dependency("zui", .{ .target = target, .optimize = optimize, .@"fuzz-rounds" = fuzz_rounds });
     module.addImport("zui", zui_dep.module("zui"));
+    // The icon in its title bar is drawn as in the other apps.
+    const logo = b.createModule(.{ .root_source_file = b.path("../shared/logo.zig") });
+    logo.addImport("zui", zui_dep.module("zui"));
+    module.addImport("logo", logo);
+    module.addAnonymousImport("logo.png", .{ .root_source_file = b.path("packaging/lull-64.png") });
     module.addAnonymousImport("barlow.ttf", .{ .root_source_file = b.path("assets/BarlowCondensed-Medium.ttf") });
     module.addAnonymousImport("noise.opus", .{ .root_source_file = b.path("tests/fixtures/noise.opus") });
     const exe = b.addExecutable(.{ .name = "lull", .root_module = module });

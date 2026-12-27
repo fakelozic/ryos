@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const zui = @import("zui");
+const Logo = @import("shared").logo.Logo;
 const window_buttons = zui.ui.window_buttons;
 const app_mod = @import("app.zig");
 const fs = @import("shared").fs;
@@ -482,6 +483,10 @@ fn bar(p: Pen) void {
     const l = p.l;
     p.fill(l.bar, p.c.canvas);
     p.line(l.bar, .bottom, p.c.line);
+    if (l.logo) |r| {
+        if (app.logo == null) app.logo = Logo.init(app.gpa, @embedFile("logo.png")) catch null;
+        if (app.logo) |*logo| logo.draw(p.canvas, r.x, r.y, 1);
+    }
     for ([_]?f32{ l.rule, l.tools_rule }) |maybe| if (maybe) |x| p.line(.{ .x = x, .y = 10, .w = 1, .h = 14 }, .left, p.c.edge);
     if (app.editing == .path or !app.seeking()) return;
     const r = pathBox(app, l);

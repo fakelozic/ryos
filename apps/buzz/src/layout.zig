@@ -19,6 +19,8 @@ pub const plate = 2;
 /// Between the painted plates of two rows.
 pub const gap = 2 * plate;
 
+const logo_size = @import("shared").logo.size;
+
 pub const Ask = struct {
     size: [2]f32,
     panes: Panes = .places,
@@ -43,6 +45,8 @@ pub const Ask = struct {
     splits: bool = false,
     /// Two folders stand side by side, in a `roomy` window, and the boxes are for the left one (0) or the right.
     side: ?u1 = null,
+    /// It is a window of our own. The one that asks for a file for another app has no icon of ours.
+    own: bool = true,
 };
 
 /// Whether two folders side by side have room in a window this wide.
@@ -69,6 +73,8 @@ pub const Layout = struct {
 
     // ── The bar ──
     bar: Rect,
+    /// The app's own icon, before everything else.
+    logo: ?Rect,
     back: Rect,
     forward: ?Rect,
     up: ?Rect,
@@ -304,6 +310,12 @@ pub fn of(a: Ask) Layout {
     const pad = at(wide, .{ 12, 8, 8, 5, 5 });
     const step = at(wide, .{ 8, 7, 7, 2, 2 });
     var x = pad;
+    // In a small window the buttons need the room.
+    var logo: ?Rect = null;
+    if (a.own and !small) {
+        logo = .{ .x = x, .y = (top - logo_size) / 2, .w = logo_size, .h = logo_size };
+        x += logo_size + 6;
+    }
     const back: Rect = .{ .x = x, .y = y, .w = button, .h = button };
     x += button;
     var forward: ?Rect = null;
@@ -385,6 +397,7 @@ pub fn of(a: Ask) Layout {
         .panes = a.panes,
         .view = view,
         .bar = .{ .w = w, .h = top },
+        .logo = logo,
         .back = back,
         .forward = forward,
         .up = up,
@@ -489,6 +502,8 @@ test "what gives way as the window narrows" {
     for ([_]struct { f32, bool, bool, bool, usize }{ .{ 801, true, true, true, 4 }, .{ 800, true, true, true, 4 }, .{ 655, true, false, false, 3 }, .{ 520, false, false, false, 2 }, .{ 345, false, false, false, 2 } }) |c| {
         const l = of(.{ .size = .{ c[0], 600 }, .view = .grid });
         try expectEqual(c[1], l.forward != null);
+        try expectEqual(c[1], l.logo != null);
+        try expectEqual(null, of(.{ .size = .{ c[0], 600 }, .own = false }).logo);
         try expectEqual(c[2], l.up != null);
         try expectEqual(c[3], l.when_w > 0);
         try expectEqual(c[4], l.across);
@@ -502,7 +517,7 @@ test "at every size the boxes stay in the window, in order, and apart" {
     const sizes = [_][2]f32{ .{ 958, 600 }, .{ 800, 500 }, .{ 655, 460 }, .{ 520, 400 }, .{ 360, 300 }, .{ 345, 300 }, .{ 240, 200 }, .{ 1920.5, 1040.25 } };
     for (sizes) |s| for (std.enums.values(Panes)) |panes| for (std.enums.values(View)) |view| for ([_]bool{ false, true }) |b| {
         const l = of(.{ .size = s, .panes = panes, .view = view, .makes = b, .notes = b });
-        const row = [_]?Rect{ l.back, l.forward, l.up, l.toggle, l.path, l.search, l.new_folder, l.second, l.more };
+        const row = [_]?Rect{ l.logo, l.back, l.forward, l.up, l.toggle, l.path, l.search, l.new_folder, l.second, l.more };
         var x: f32 = 0;
         for (row) |maybe| if (maybe) |r| {
             if (r.w == 0) continue; // no room for a path at 240

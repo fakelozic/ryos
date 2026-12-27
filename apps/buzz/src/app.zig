@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const zui = @import("zui");
+const Logo = @import("shared").logo.Logo;
 const fs = @import("shared").fs;
 const jobs = @import("jobs.zig");
 const layout_mod = @import("layout.zig");
@@ -297,6 +298,8 @@ pub const App = struct {
     renderer: *text.Renderer,
     icons: *Icons,
     scaled: zui.draw.Fitted,
+    /// Made when it is first drawn.
+    logo: ?Logo = null,
     types: *const Types,
     trash: *const trash_mod.Trash,
     worker: *jobs.Worker,
@@ -436,6 +439,7 @@ pub const App = struct {
         app.dropCut();
         app.dropComing();
         app.scaled.deinit();
+        if (app.logo) |*l| l.deinit();
         if (app.light) |*l| l.deinit();
         if (app.wave) |*x| x.deinit();
         for (app.tabs.items) |t| for (t.sides) |side| if (side) |p| p.destroy(app.gpa);
@@ -999,6 +1003,7 @@ pub const App = struct {
             .tabs = app.tabs.items.len > 1,
             .side = if (two) @intFromBool(app.tabs.items[app.tab].sides[1] == p) else null,
             .notes = app.choosing != null and now == .note,
+            .own = app.choosing == null,
         });
     }
 
