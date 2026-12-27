@@ -1619,7 +1619,24 @@ test "the trash is emptied for good, the way a person does it" {
     try expect(b.app.ask != null);
     b.key(.escape, false);
     try expect(b.app.ask == null and b.app.here.listing.items.len == had);
-    // The same by the button in the bar, which goes with the last thing.
+    // The same by the button that lies over the files at their lower right, and goes with the last thing. The files can be
+    // scrolled out from under it.
+    const size_was = b.app.size;
+    const view_was = b.app.here.view;
+    for ([_][2]f32{ .{ 360, 300 }, .{ 958, 600 } }) |size| for ([_]@TypeOf(b.app.here.view){ .grid, .list }) |view| {
+        b.app.size = size;
+        b.app.here.view = view;
+        const now = b.app.layout();
+        const lies = draw_mod.find(&b.app, .empty).?;
+        try expect(lies.right() < now.items.right() and lies.bottom() < now.items.bottom() and lies.x > now.items.x);
+        const n = b.app.here.order.items.len;
+        const last = now.item(n - 1);
+        try expect(last.bottom() - now.deepest(n) <= lies.y or now.deepest(n) == 0 and last.bottom() <= now.items.bottom());
+        try paint(b);
+    };
+    b.app.size = size_was;
+    b.app.here.view = view_was;
+    try paint(b);
     _ = b.clickOn(.empty);
     _ = b.clickOn(.{ .answer = 0 });
     b.settle();

@@ -29,6 +29,8 @@ pub const Ask = struct {
     makes: bool = true,
     /// How wide the button is that takes things out of an archive; 0: there is none.
     word: f32 = 0,
+    /// How wide the button is that lies over the files at their lower right; 0: there is none.
+    over: f32 = 0,
     /// A second line above the bottom bar (a note while another app asks for a file).
     notes: bool = false,
     /// The places have a preview beside them too, where there is room.
@@ -86,6 +88,8 @@ pub const Layout = struct {
     new_folder: ?Rect,
     /// The button that takes things out of an archive, in its place.
     word: ?Rect,
+    /// The button over the files. They can be scrolled out from under it.
+    above: ?Rect,
     /// The button for a second folder.
     second: ?Rect,
     tools_rule: ?f32,
@@ -191,7 +195,8 @@ pub const Layout = struct {
     /// How tall `n` items are, all told.
     pub fn tall(l: *const Layout, n: usize) f32 {
         const lines: f32 = @floatFromInt(std.math.divCeil(usize, n, l.across) catch unreachable);
-        return 2 * l.padding() + lines * l.pitch() - (if (l.view == .grid) l.grid_gap() else 0);
+        const under: f32 = if (l.above) |r| l.items.bottom() - r.y else 0;
+        return 2 * l.padding() + lines * l.pitch() - (if (l.view == .grid) l.grid_gap() else 0) + under;
     }
 
     /// The most `n` items can be scrolled down.
@@ -284,6 +289,9 @@ const list_pad = 6;
 /// The line between two groups of places, and the room round it.
 const cut = 19;
 const side_end = 9;
+/// How high the button over the files is, and how far from the corner.
+const over_high = 36;
+const over_pad = 18;
 
 pub fn of(a: Ask) Layout {
     const w = a.size[0];
@@ -407,6 +415,7 @@ pub fn of(a: Ask) Layout {
         .search = .{ .x = end, .y = y, .w = button, .h = button },
         .new_folder = new_folder,
         .word = word,
+        .above = if (a.over > 0 and items.w >= a.over + 2 * over_pad) .{ .x = items.right() - over_pad - a.over, .y = items.bottom() - over_pad - over_high, .w = a.over, .h = over_high } else null,
         .second = second,
         .tools_rule = tools_rule,
         .more = more,

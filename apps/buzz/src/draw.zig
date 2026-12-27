@@ -124,8 +124,8 @@ pub const Button = struct {
     act: Act,
     /// How it is drawn: in the bar, in the path, a place, a folder beside this one, a heading, in
     /// the bottom bar, a word there, a picture in the preview, one of the window's own, a tab and
-    /// what closes it, or how far the work is.
-    how: enum { tool, crumb, place, eject, beside, heading, small, word, accept, picture, slider, window, tab, close, jobs },
+    /// what closes it, how far the work is, or over the files.
+    how: enum { over, tool, crumb, place, eject, beside, heading, small, word, accept, picture, slider, window, tab, close, jobs },
     symbol: ?Symbol = null,
     size: f32 = 16,
     words: []const u8 = "",
@@ -164,6 +164,7 @@ pub fn buttons(app: *const App, l: *const Layout, out: *Buttons) void {
     };
     if (tiles(app, l)) |t| for (t.items[0..t.n], t.at[0..t.n]) |i, r| out.add(.{ .r = r, .act = .{ .pick = i }, .how = .picture, .in = l.info });
     footButtons(app, l, out);
+    if (l.above) |r| out.add(.{ .r = r, .act = .empty, .how = .over, .words = "Empty trash", .symbol = .trash });
 }
 
 /// The button at `p`; only the large preview's own while that is open.
@@ -305,6 +306,13 @@ fn paintButton(p: Pen, b: Button, lit_: bool, open: bool, into: bool) void {
             const w = p.write(small, b.r.x + 6 + (if (b.how == .small and b.act == .sorting) b.size + 6 else 0), mid, color, b.words, b.r.w - 12 - b.size - 6);
             p.symbol(b.symbol.?, .{ .x = b.r.x + 6 + (if (b.act == .sorting) 0 else w + 6), .y = b.r.y, .w = b.size, .h = b.r.h }, b.size, color);
         },
+        .over => {
+            const radius = b.r.h / 2;
+            p.canvas.shadow(b.r, radius, 2, .{ .blur = 12, .dy = 3, .color = c.shadow.withAlpha(c.shadow.a * 0.7) });
+            p.canvas.box(b.r, .{ .radius = radius, .exponent = 2, .fill = if (lit) c.hot.mix(if (c.light) .black else .white, 0.12) else c.hot });
+            p.symbol(b.symbol.?, .{ .x = b.r.x + over_pad, .y = b.r.y, .w = 16, .h = b.r.h }, 16, c.hot_ink);
+            _ = p.write(over_words, b.r.x + over_pad + 16 + 8, mid, c.hot_ink, b.words, null);
+        },
         .word => {
             if (over) |fill| p.plate(b.r, 5, fill);
             _ = p.write(.{ .face = strong, .size = 12 }, b.r.x + word_pad, mid, if (b.on) c.hot else if (lit) c.ink else c.label, b.words, null);
@@ -422,7 +430,7 @@ fn barButtons(app: *const App, l: *const Layout, out: *Buttons) void {
         out.add(.{ .r = l.search, .act = .search, .how = .tool, .symbol = .search });
     }
     if (l.new_folder) |r| out.add(.{ .r = r, .act = .folder, .how = .tool, .symbol = .new_folder });
-    if (l.word) |r| out.add(if (app.inTrash()) .{ .r = r, .act = .empty, .how = .word, .words = "Empty trash", .on = true } else .{ .r = r, .act = .extract, .how = .word, .words = "Extract", .on = true });
+    if (l.word) |r| out.add(.{ .r = r, .act = .extract, .how = .word, .words = "Extract", .on = true });
     if (l.second) |r| out.add(.{ .r = r, .act = .split, .how = .tool, .symbol = .split, .on = app.other() != null });
     out.add(.{ .r = l.more, .act = .more, .how = .tool, .symbol = .more });
     for (std.enums.values(window_buttons.Button)) |which| if (l.window.reach(which)) |r| out.add(.{ .r = r, .act = .{ .win = which }, .how = .window });
@@ -1593,6 +1601,12 @@ fn askCard(p: Pen) void {
 // ── The bottom bar ──
 
 const word_pad = 7;
+/// How wide the button over the files is, with this word on it and its sign.
+pub fn overWide(app: *const App, word: []const u8) f32 {
+    return @ceil(width(app, over_words, word)) + 2 * over_pad + 16 + 8;
+}
+const over_words: text.Style = .{ .face = strong, .size = 13 };
+const over_pad = 16;
 const accept_pad = 14;
 
 /// Puts buttons side by side from the right.
