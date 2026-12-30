@@ -205,7 +205,8 @@ pub const Main = struct {
             path.* = t.path;
             uris.writer.print("{s}\r\n", .{try apps_mod.uri(a, t.path)}) catch return error.OutOfMemory;
         }
-        const key = if (m.share) |*s| s.key(a, paths) else null;
+        // An app in a sandbox may read them, not change them.
+        const key = if (m.share) |*s| s.key(a, paths, .read) else null;
         if (m.held) |*h| h.deinit();
         m.held = null;
         var h: surface.Surface = undefined;
