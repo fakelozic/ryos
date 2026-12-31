@@ -128,38 +128,22 @@ pub const Body = struct {
         const edge = edgeOf(W);
         const s = app.scrolls.getPtr(app.page);
         const clip: Rect = .{ .x = 0, .y = bar_height, .w = W, .h = @max(0, H - bar_height) };
-        s.at = look.onPixel(ui.info.scale, std.math.clamp(s.at, 0, s.most));
+        if (app.push != 0) s.by(app.push, ui.eventTime());
+        app.push = 0;
+        ui.scrollArea("page", clip, .{ .down = s, .enabled = app.menu == null });
         ui.list.pushClip(clip) catch |e| ui.fail(e);
-        return .{ .ui = ui, .app = app, .pal = pal, .W = W, .x = edge, .right = W - edge, .y = bar_height + 26 - s.at, .clip = clip, .to_end = app.to_end };
+        return .{ .ui = ui, .app = app, .pal = pal, .W = W, .x = edge, .right = W - edge, .y = bar_height + 26 - s.offset, .clip = clip, .to_end = app.to_end };
     }
     fn end(b: *Body) void {
         const ui = b.ui;
         ui.list.popClip() catch |e| ui.fail(e);
         const s = b.app.scrolls.getPtr(b.app.page);
-        const tall = b.y + s.at - b.clip.y + 24;
-        const most = @max(0, tall - b.clip.h);
-        if (most != s.most or b.to_end) {
-            s.most = most;
-            if (b.to_end) {
-                s.at = most;
-                b.app.to_end = false;
-            }
+        ui.scrollBar("scroll", b.clip, s, b.y + s.offset - b.clip.y + 24, .{ .color = b.pal.track, .hot = b.pal.dim });
+        if (b.to_end) {
+            s.jump(s.most);
+            b.app.to_end = false;
             ui.refresh();
         }
-        if (most <= 0) return;
-        const track: Rect = .{ .x = b.clip.right() - 9, .y = b.clip.y + 6, .w = 5, .h = b.clip.h - 16 };
-        const size = @max(28, track.h * b.clip.h / tall);
-        const grip = ui.handle("scroll", .{ .x = b.clip.right() - 13, .y = track.y, .w = 13, .h = track.h });
-        while (ui.dragged(grip)) |d| switch (d.phase) {
-            .grab, .move => {
-                s.at = std.math.clamp((d.y - size / 2 - track.y) / @max(1, track.h - size), 0, 1) * most;
-                ui.refresh();
-            },
-            else => {},
-        };
-        look.element(ui, "scroll");
-        const y = track.y + (track.h - size) * @min(1, s.at / most);
-        look.box(ui, .{ .x = track.x, .y = y, .w = 5, .h = size }, .{ .radius = 2.5, .exponent = zui.draw.circle_exponent, .fill = if (grip.hovered or grip.held) b.pal.dim else b.pal.track });
     }
 
     /// Whether any of the next `h` is in sight.

@@ -34,9 +34,6 @@ pub const Page = enum {
 
 pub const Place = struct { city: cities.City, zone: Zone };
 
-/// How far a page is scrolled, and how far it can be.
-pub const Scroll = struct { at: f32 = 0, most: f32 = 0 };
-
 pub const Menu = enum { options, city };
 
 /// The alarm that is open to be changed.
@@ -78,7 +75,9 @@ pub const App = struct {
     can_wake: bool = true,
 
     page: Page = .world,
-    scrolls: std.EnumArray(Page, Scroll) = .initFill(.{}),
+    scrolls: std.EnumArray(Page, zui.ui.Scroll) = .initFill(.{}),
+    /// How far a key moves it, with the next frame.
+    push: f32 = 0,
     /// The page goes to its end, once it is known where that is.
     to_end: bool = false,
     /// World: so many minutes from now are looked at.
@@ -221,6 +220,7 @@ pub const App = struct {
 
     pub fn goTo(app: *App, p: Page) void {
         app.to_end = false;
+        app.push = 0;
         app.page = p;
         app.menu = null;
         app.closeEdit();
@@ -472,12 +472,8 @@ pub const App = struct {
         app.end(true);
     }
 
-    pub fn wheel(app: *App, dy: f32) bool {
-        if (app.menu != null) return false;
-        const s = app.scrolls.getPtr(app.page);
-        const to = std.math.clamp(s.at + dy, 0, s.most);
-        if (to == s.at) return false;
-        s.at = to;
+    fn turn(app: *App, dy: f32) bool {
+        app.push += dy;
         return true;
     }
 
@@ -506,10 +502,10 @@ pub const App = struct {
         }
         const tall = app.scrolls.get(app.page).most;
         switch (k) {
-            .page_up => return app.wheel(-300),
-            .page_down => return app.wheel(300),
-            .home => return app.wheel(-tall),
-            .end => return app.wheel(tall),
+            .page_up => return app.turn(-300),
+            .page_down => return app.turn(300),
+            .home => return app.turn(-tall),
+            .end => return app.turn(tall),
             .tab, .back_tab => {
                 const n: u8 = @backingInt(app.page);
                 app.goTo(@fromBackingInt(@intCast(if (k == .tab) (n + 1) % 4 else (n + 3) % 4)));

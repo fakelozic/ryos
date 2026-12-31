@@ -99,6 +99,11 @@ pub const Play = struct {
         p.app.wall = morning + @as(i64, @intCast(p.h.now / std.time.ns_per_ms)) - 1000;
         _ = try p.h.frame(draw, p);
     }
+    /// The page is so far down at once.
+    pub fn scrollTo(p: *Play, place: f32) void {
+        p.app.scrolls.getPtr(p.app.page).jump(place);
+        p.h.ui.refresh();
+    }
     /// Frames for so long, as a screen would ask for them.
     pub fn wait(p: *Play, milliseconds: u64) !void {
         const end = p.h.now + ms(milliseconds);
@@ -174,8 +179,7 @@ fn manyCities(p: *Play) !void {
     p.h.ui.refresh();
     try p.frame();
     try p.frame();
-    try std.testing.expect(p.app.wheel(300));
-    p.h.ui.refresh();
+    p.scrollTo(300);
 }
 fn noCities(p: *Play) !void {
     while (p.app.places.items.len > 0) {
@@ -290,8 +294,7 @@ fn manyLaps(p: *Play) !void {
     p.h.ui.refresh();
     try p.frame();
     try p.frame();
-    _ = p.app.wheel(500);
-    p.h.ui.refresh();
+    p.scrollTo(500);
 }
 
 fn seed(app: *App) void {

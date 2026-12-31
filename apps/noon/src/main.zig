@@ -27,8 +27,6 @@ const POLL = linux.POLL;
 /// Less memory in every thread (see `zui.os.signal_stack_size`).
 pub const std_options: std.Options = .{ .signal_stack_size = zui.os.signal_stack_size };
 
-/// How far one notch of the wheel moves a page.
-const wheel_step: f32 = 60;
 /// systemd is told once nothing was changed for so long.
 const settle_ns = 400 * std.time.ns_per_ms;
 /// So long it has to start what is due. Then the window does.
@@ -99,11 +97,6 @@ const Main = struct {
                 // The edges resize before anything inside sees the press.
                 if (m.edge != 0 and f.pressed(input.pointer.button.left)) return m.window.resize(m.seat.id, m.seat.lastSerial(), m.edge);
                 if (f.surface == window or f.entered) _ = try m.seat.setCursor(input.Shape.forEdge(m.edge) orelse .default);
-                if (f.target() == window) {
-                    const s = f.scroll;
-                    const dy = if (s.steps120[1] != 0) @as(f32, @floatFromInt(s.steps120[1])) / 120 * wheel_step else s.dy;
-                    if (dy != 0 and m.app.wheel(dy)) m.ui.refresh();
-                }
                 m.feed(event, at);
             },
             else => m.feed(event, at),
@@ -275,6 +268,7 @@ const Main = struct {
         app.wall = wallMs();
         if (m.desk_slot) |i| if (loop.ready(i) != 0 and m.desk.again()) {
             app.desk = m.desk.now;
+            m.ui.setMotion(!app.desk.still);
             m.ui.refresh();
         };
         if (m.notify_slot) |i| if (loop.ready(i) != 0 and app.heard()) m.ui.refresh();
@@ -440,6 +434,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     // Asked for before the fonts were: by now it has come.
     m.desk.settle(zui.dbus.look.limit_ns);
     app.desk = m.desk.now;
+    m.ui.setMotion(!app.desk.still);
     app.ours = m.desk.ours;
     try m.window.init(&display, .{
         .title = "Clock",

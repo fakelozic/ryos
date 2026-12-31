@@ -101,8 +101,7 @@ test "the list is full at last, and a new alarm is always in sight" {
     var p = try w.open(.{ .name = "", .page = .alarms, .empty = true, .size = .{ 480, 420 } });
     defer w.deinit();
     for (0..state_mod.max_alarms) |i| {
-        _ = p.app.wheel(-1e6);
-        p.h.ui.refresh();
+        p.scrollTo(0);
         try p.frame();
         try p.click("new0");
         try t.expectEqual(i + 1, alarms(&p).len);
@@ -111,12 +110,50 @@ test "the list is full at last, and a new alarm is always in sight" {
         _ = try p.h.handle("done0");
     }
     try p.key(.escape);
-    _ = p.app.wheel(-1e6);
-    p.h.ui.refresh();
+    p.scrollTo(0);
     try p.frame();
     // The button is off now.
     try t.expectError(error.NotFound, p.h.handle("new0"));
     try t.expectEqual(state_mod.max_alarms, alarms(&p).len);
+}
+
+test "a page glides with the wheel and the keys, stands under a menu, and rests" {
+    var w: Window = undefined;
+    var p = try w.open(.{ .name = "", .page = .alarms, .size = .{ 480, 420 } });
+    defer w.deinit();
+    for (0..6) |_| {
+        p.scrollTo(0);
+        try p.frame();
+        try p.click("new0");
+        while (p.h.ui.needs) try p.frame();
+    }
+    const s = p.app.scrolls.getPtr(.alarms);
+    // A new one is in sight.
+    try t.expect(s.most > 300);
+    try t.expectApproxEqAbs(s.most, s.offset, 0.5);
+    // Closed, it takes less room.
+    try p.key(.escape);
+    while (p.h.ui.needs) try p.frame();
+    try t.expectApproxEqAbs(s.most, s.offset, 0.5);
+    const end = s.offset;
+    p.h.move(200, 200);
+    p.h.wheel(-1);
+    try p.wait(30);
+    try t.expect(s.offset < end and s.offset > end - 60);
+    try p.wait(500);
+    try t.expectApproxEqAbs(end - 60, s.offset, 1);
+    try p.key(.home);
+    try p.wait(600);
+    try t.expectEqual(0, s.offset);
+    try p.key(.page_down);
+    try p.wait(600);
+    try t.expectEqual(300, s.offset);
+    try p.click("Options");
+    p.h.move(200, 300);
+    p.h.wheel(-2);
+    try p.wait(500);
+    try t.expectEqual(300, s.offset);
+    try t.expect(!p.h.ui.animating);
 }
 
 test "cities are found, added by key and by pointer, and removed" {
@@ -361,8 +398,9 @@ test "pressing and typing at random breaks nothing, and the file keeps what is t
             8, 9 => try p.key(r.enumValue(app_mod.Key)),
             10 => try p.type_(typed[r.uintLessThan(usize, typed.len)]),
             11 => {
-                _ = p.app.wheel((r.float(f32) - 0.4) * 900);
-                p.h.ui.refresh();
+                p.h.move(r.float(f32) * 560, r.float(f32) * 520);
+                if (r.boolean()) p.h.wheel((r.float(f32) - 0.4) * 15) else p.h.swipe((r.float(f32) - 0.4) * 900);
+                if (r.boolean()) p.h.lift();
                 try p.frame();
             },
             12 => {
