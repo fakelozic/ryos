@@ -22,6 +22,7 @@ const transfers = @import("transfers.zig");
 const jobs_mod = @import("jobs.zig");
 
 const App = app_mod.App;
+const Sheet = @import("scene.zig").Sheet;
 const Act = app_mod.Act;
 const Field = zui.Field;
 const Layout = layout_mod.Layout;
@@ -53,40 +54,40 @@ fn width(app: *const App, style: text.Style, s: []const u8) f32 {
 /// What is needed to draw anywhere in the window.
 const Pen = struct {
     app: *App,
-    canvas: *draw.Canvas,
+    sheet: *Sheet,
     c: *const look.Palette,
     l: *const Layout,
 
     /// Writes `s` with its middle at `y`; returns how wide it is.
     fn write(p: Pen, style: text.Style, x: f32, y: f32, color: Color, s: []const u8, room: ?f32) f32 {
-        return p.app.renderer.drawText(p.canvas, style, x, y - p.app.fonts.get(style.face).lineHeight(style.size) / 2, color, s, room);
+        return p.sheet.write(p.app.fonts, style, x, y - p.app.fonts.get(style.face).lineHeight(style.size) / 2, color, s, room);
     }
     /// The same, ending at `right`.
     fn writeEnd(p: Pen, style: text.Style, right: f32, y: f32, color: Color, s: []const u8) void {
         _ = p.write(style, right - width(p.app, style, s), y, color, s, null);
     }
     fn fill(p: Pen, r: Rect, color: Color) void {
-        p.canvas.fillRect(r.snap(p.canvas.scale), color);
+        p.sheet.pixels(r.snap(p.sheet.scale), color);
     }
     /// A line along one side of `r`, one logical pixel thick less what is over a whole one: at 1.5×
     /// two lines would otherwise come out one pixel and two.
     fn line(p: Pen, r: Rect, on: enum { left, right, top, bottom }, color: Color) void {
-        const thick: i32 = @trunc(@max(1, p.canvas.scale.factor()));
-        var d = r.snap(p.canvas.scale);
+        const thick: i32 = @trunc(@max(1, p.sheet.scale.factor()));
+        var d = r.snap(p.sheet.scale);
         switch (on) {
             .left => d.x1 = d.x0 + thick,
             .right => d.x0 = d.x1 - thick,
             .top => d.y1 = d.y0 + thick,
             .bottom => d.y0 = d.y1 - thick,
         }
-        p.canvas.fillRect(d, color);
+        p.sheet.pixels(d, color);
     }
     /// Where what is dragged would go.
     fn target(p: Pen, r: Rect, radius: f32) void {
-        p.canvas.box(r, .{ .radius = radius, .exponent = round, .fill = p.c.picked, .border = .{ .width = 1, .color = p.c.hot.withAlpha(0.75) } });
+        p.sheet.box(r, .{ .radius = radius, .exponent = round, .fill = p.c.picked, .border = .{ .width = 1, .color = p.c.hot.withAlpha(0.75) } });
     }
     fn plate(p: Pen, r: Rect, radius: f32, color: Color) void {
-        p.canvas.box(r, .{ .radius = radius, .exponent = round, .fill = color });
+        p.sheet.box(r, .{ .radius = radius, .exponent = round, .fill = color });
     }
     /// The line in front of what is picked, or shown.
     fn mark(p: Pen, r: Rect) void {
@@ -94,23 +95,20 @@ const Pen = struct {
     }
     /// A symbol `size` wide with its middle in the middle of `r`.
     fn symbol(p: Pen, n: Symbol, r: Rect, size: f32, color: Color) void {
-        symbols.stroke(p.canvas, n, .{ .x = r.x + (r.w - size) / 2, .y = r.y + (r.h - size) / 2, .w = size, .h = size }, color);
-    }
-    /// Keeps drawing inside `r`; returns what to put back.
-    fn clip(p: Pen, r: Rect) draw.DeviceRect {
-        const was = p.canvas.clip;
-        p.canvas.clip = p.canvas.bounds(r.snap(p.canvas.scale)).meet(was);
-        return was;
+        const l = p.sheet.list orelse return;
+        symbols.add(l, n, .{ .x = r.x + (r.w - size) / 2, .y = r.y + (r.h - size) / 2, .w = size, .h = size }, color, p.sheet.scale.factor()) catch {
+            p.sheet.short = true;
+        };
     }
     /// The box of `w` × `h` whole pixels at `x`, `y`, so that an image that size is copied, not
     /// made again.
     fn exact(p: Pen, x: f32, y: f32, w: u32, h: u32) Rect {
-        const s = p.canvas.scale;
+        const s = p.sheet.scale;
         const k = s.factor();
         return .{ .x = s.snap(x) / k, .y = s.snap(y) / k, .w = @as(f32, @floatFromInt(w)) / k, .h = @as(f32, @floatFromInt(h)) / k };
     }
     fn px(p: Pen, logical: f32) u32 {
-        return @trunc(@max(1, @round(logical * p.canvas.scale.factor())));
+        return @trunc(@max(1, @round(logical * p.sheet.scale.factor())));
     }
 };
 
@@ -205,8 +203,9 @@ pub fn find(app: *const App, act: Act) ?Rect {
 fn paintButtons(p: Pen, all: []const Button) void {
     const app = p.app;
     for (all) |b| {
-        const was = p.clip(b.in orelse .{ .w = app.size[0], .h = app.size[1] });
-        defer p.canvas.clip = was;
+        p.sheet.part([4]u32{ @bitCast(b.r.x), @bitCast(b.r.y), @bitCast(b.r.w), @backingInt(b.how) });
+        p.sheet.clip(b.in orelse .{ .w = app.size[0], .h = app.size[1] });
+        defer p.sheet.unclip();
         const into = if (taker(app)) |at| at == .button and std.meta.eql(at.button, b.r) else false;
         const lit = into or !b.off and app.menu == null and app.hot != null and std.meta.eql(app.hot.?, b.r);
         const open = if (app.menu) |m| std.meta.eql(m.from, b.r) else false;
@@ -236,7 +235,7 @@ fn paintButton(p: Pen, b: Button, lit_: bool, open: bool, into: bool) void {
         },
         .window => {
             const which = b.act.win;
-            window_buttons.draw(p.canvas, which, p.l.window.at(which).?, .{ .ink = c.label, .lit = c.ink, .plate = c.hover, .active = p.app.window.active, .maximized = p.app.window.maximized, .over = if (lit) 1 else 0 }) catch {};
+            if (p.sheet.list) |list_| window_buttons.draw(list_, which, p.l.window.at(which).?, .{ .ink = c.label, .lit = c.ink, .plate = c.hover, .active = p.app.window.active, .maximized = p.app.window.maximized, .over = if (lit) 1 else 0 }) catch {};
         },
         .crumb => {
             if (into) p.target(b.r.inset(layout_mod.plate), 4) else if (over) |fill| p.plate(b.r.inset(layout_mod.plate), 4, fill);
@@ -308,8 +307,7 @@ fn paintButton(p: Pen, b: Button, lit_: bool, open: bool, into: bool) void {
         },
         .over => {
             const radius = b.r.h / 2;
-            p.canvas.shadow(b.r, radius, 2, .{ .blur = 12, .dy = 3, .color = c.shadow.withAlpha(c.shadow.a * 0.7) });
-            p.canvas.box(b.r, .{ .radius = radius, .exponent = 2, .fill = if (lit) c.hot.mix(if (c.light) .black else .white, 0.12) else c.hot });
+            p.sheet.card(b.r, .{ .radius = radius, .exponent = 2, .fill = if (lit) c.hot.mix(if (c.light) .black else .white, 0.12) else c.hot }, .{ .blur = 12, .dy = 3, .color = c.shadow.withAlpha(c.shadow.a * 0.7) });
             p.symbol(b.symbol.?, .{ .x = b.r.x + over_pad, .y = b.r.y, .w = 16, .h = b.r.h }, 16, c.hot_ink);
             _ = p.write(over_words, b.r.x + over_pad + 16 + 8, mid, c.hot_ink, b.words, null);
         },
@@ -493,12 +491,14 @@ fn bar(p: Pen) void {
     p.line(l.bar, .bottom, p.c.line);
     if (l.logo) |r| {
         if (app.logo == null) app.logo = Logo.init(app.gpa, @embedFile("logo.png")) catch null;
-        if (app.logo) |*logo| logo.draw(p.canvas, r.x, r.y, 1);
+        if (app.logo) |*logo| if (p.sheet.list) |list_| logo.add(list_, p.sheet.scale, r.x, r.y, 1) catch {
+            p.sheet.short = true;
+        };
     }
     for ([_]?f32{ l.rule, l.tools_rule }) |maybe| if (maybe) |x| p.line(.{ .x = x, .y = 10, .w = 1, .h = 14 }, .left, p.c.edge);
     if (app.editing == .path or !app.seeking()) return;
     const r = pathBox(app, l);
-    p.canvas.box(r, .{ .radius = 5, .exponent = round, .fill = p.c.canvas, .border = .{ .width = 1, .color = p.c.hot } });
+    p.sheet.box(r, .{ .radius = 5, .exponent = round, .fill = p.c.canvas, .border = .{ .width = 1, .color = p.c.hot } });
     p.symbol(.search, .{ .x = r.x + 8, .y = r.y, .w = 14, .h = r.h }, 14, p.c.secondary);
     const f = finding(app, l).?;
     if (app.here.find.text().len > 0) return typed(p, f, true);
@@ -619,14 +619,14 @@ pub fn caretIn(app: *const App, f: FieldAt, x: f32) usize {
 }
 
 fn field(p: Pen, f: FieldAt, on: bool) void {
-    p.canvas.box(f.box, .{ .radius = 5, .exponent = round, .fill = p.c.canvas, .border = if (on) .{ .width = 1, .color = p.c.hot } else .on(p.c.canvas, 0.5) });
+    p.sheet.box(f.box, .{ .radius = 5, .exponent = round, .fill = p.c.canvas, .border = if (on) .{ .width = 1, .color = p.c.hot } else .on(p.c.canvas, 0.5) });
     typed(p, f, on);
 }
 
 /// The words of a field, what is selected in them and the caret.
 fn typed(p: Pen, f: FieldAt, on: bool) void {
-    const was = p.clip(.{ .x = f.x - 1, .y = f.box.y, .w = f.w + 2, .h = f.box.h });
-    defer p.canvas.clip = was;
+    p.sheet.clip(.{ .x = f.x - 1, .y = f.box.y, .w = f.w + 2, .h = f.box.h });
+    defer p.sheet.unclip();
     const s = f.field.text();
     const mid = f.box.y + f.box.h / 2;
     const left = leftOf(p.app, f);
@@ -659,8 +659,8 @@ fn pinning(p: Pen) void {
     const lift = if (app.lift) |*h| (if (h.out) h else null) else null;
     const spot = (if (lift) |h| h.spot else if (taker(app)) |at| (if (at == .pin) at.pin else null) else null);
     if (spot) |n| {
-        const was = p.clip(p.l.side);
-        defer p.canvas.clip = was;
+        p.sheet.clip(p.l.side);
+        defer p.sheet.unclip();
         const at = app.pinEdge(p.l, n);
         p.plate(.{ .x = at.x + 6, .y = at.y - 1, .w = at.w - 12, .h = 2 }, 1, p.c.hot);
     }
@@ -669,8 +669,7 @@ fn pinning(p: Pen) void {
     const at = app.pointer orelse return;
     const style: text.Style = .{ .face = strong, .size = 13 };
     const r: Rect = .{ .x = @round(at[0] + 12), .y = @round(at[1] + 8), .w = @ceil(width(app, style, place.name)) + 42, .h = 30 };
-    p.canvas.shadow(r, 7, round, .{ .blur = 14, .dy = 4, .color = p.c.shadow });
-    p.canvas.box(r, .{ .radius = 7, .exponent = round, .fill = p.c.popup, .border = p.c.raised(1) });
+    p.sheet.card(r, .{ .radius = 7, .exponent = round, .fill = p.c.popup, .border = p.c.raised(1) }, .{ .blur = 14, .dy = 4, .color = p.c.shadow });
     p.symbol(place.symbol, .{ .x = r.x + 9, .y = r.y, .w = 16, .h = r.h }, 16, p.c.hot);
     _ = p.write(style, r.x + 32, r.y + r.h / 2, p.c.ink, place.name, null);
 }
@@ -723,8 +722,8 @@ fn side(p: Pen) void {
     p.fill(l.side, p.c.rail);
     p.line(l.side, .right, p.c.line);
     if (l.panes != .places) return;
-    const was = p.clip(l.side);
-    defer p.canvas.clip = was;
+    p.sheet.clip(l.side);
+    defer p.sheet.unclip();
     sideLight(p);
     for (p.app.places[0..p.app.places.len -| 1], 1..) |a, i| {
         const b = p.app.places[i];
@@ -751,10 +750,10 @@ fn sideLight(p: Pen) void {
     const painter = &p.app.light.?;
     const size = 0.5;
     const high = glow.Picture.tall * size;
-    const box = (Rect{ .x = l.side.x, .y = l.side.bottom() - high, .w = l.side.w, .h = high }).snapped(p.canvas.scale);
-    const d = box.snap(p.canvas.scale);
-    painter.want(.{ .width = d.width(), .height = d.height(), .scale = p.canvas.scale.factor(), .dark = p.app.look.dark, .accent = look.accent(p.app.look), .size = size }) catch return;
-    p.canvas.image(box, 0, 2, painter.image(), seen);
+    const box = (Rect{ .x = l.side.x, .y = l.side.bottom() - high, .w = l.side.w, .h = high }).snapped(p.sheet.scale);
+    const d = box.snap(p.sheet.scale);
+    painter.want(.{ .width = d.width(), .height = d.height(), .scale = p.sheet.scale.factor(), .dark = p.app.look.dark, .accent = look.accent(p.app.look), .size = size }) catch return;
+    p.sheet.image(box, 0, 2, painter.image(), seen);
     for (disks..groups.len) |i| p.plate(rowPlate(l.placeAt(groups, i)), 5, p.c.solid);
 }
 
@@ -847,7 +846,7 @@ fn iconOf(app: *App, i: *const list.Item, buf: *[256]u8) [4][]const u8 {
 
 fn drawIcon(p: Pen, names: []const []const u8, r: Rect, alpha: f32) void {
     const px = p.px(r.w);
-    if (p.app.icons.get(names, px)) |image| return p.canvas.image(p.exact(r.x, r.y, px, px), 0, round, image, alpha);
+    if (p.app.icons.get(names, px)) |image| return p.sheet.image(p.exact(r.x, r.y, px, px), 0, round, image, alpha);
     // No theme: a plain sheet, or a folder.
     const folder = std.mem.startsWith(u8, names[0], "folder");
     p.symbol(if (folder) .folder else .documents, r, r.w, p.c.secondary.withAlpha(alpha));
@@ -888,20 +887,10 @@ pub fn filling(scaled: ?*draw.Fitted, image: Image, d: draw.DeviceRect) Image {
 /// Fills `r` with the middle of `image`, and draws its edge. One that is of another size in the next
 /// frame is `passing`: it isn't made as sharp as it can be.
 fn cover(p: Pen, image: Image, r: Rect, radius: f32, passing: bool) void {
-    const d = r.snap(p.canvas.scale);
+    const d = r.snap(p.sheet.scale);
     const whole = filling(if (passing) null else &p.app.scaled, image, d);
-    // The corners are cut pixel by pixel; all else is copied, which is many times quicker.
-    const was = p.canvas.clip;
-    defer p.canvas.clip = was;
-    const cut: i32 = @trunc(@ceil(radius * p.canvas.scale.factor()));
-    const across = [_]i32{ d.x0, d.x0 + cut, d.x1 - cut, d.x1 };
-    const down = [_]i32{ d.y0, d.y0 + cut, d.y1 - cut, d.y1 };
-    for (0..3) |y| for (0..3) |x| {
-        p.canvas.clip = was.meet(.{ .x0 = across[x], .y0 = down[y], .x1 = across[x + 1], .y1 = down[y + 1] });
-        p.canvas.image(r, if (x == 1 or y == 1) 0 else radius, round, whole, 1);
-    };
-    p.canvas.clip = was;
-    p.canvas.box(r, .{ .radius = radius, .exponent = round, .border = p.c.outline() });
+    p.sheet.image(r, radius, round, whole, 1);
+    p.sheet.box(r, .{ .radius = radius, .exponent = round, .border = p.c.outline() });
 }
 
 /// The picture of `i`, or its icon, in the square `r`.
@@ -922,13 +911,14 @@ fn face(p: Pen, i: *const list.Item, r: Rect, alpha: f32) void {
 
 fn items(p: Pen) void {
     const app = p.app;
+    const n = app.here.order.items.len;
     const l = p.l;
     const c = p.c;
+    p.sheet.part([2]usize{ @intFromPtr(app.here), n + 2 });
     if (l.headings.h > 0) p.line(l.headings, .bottom, c.fine);
-    const n = app.here.order.items.len;
     if (n == 0) return empty(p);
-    const was = p.clip(l.items);
-    defer p.canvas.clip = was;
+    p.sheet.clip(l.items);
+    defer p.sheet.unclip();
     const top = app.top();
     const now = trash_mod.localTime(@intCast(zui.os.sys.wallNs() / std.time.ns_per_s));
     // What is dragged away looks as cut files do; what is copied stays as it is.
@@ -941,6 +931,7 @@ fn items(p: Pen) void {
         const r = l.item(row).offset(0, -top);
         if (r.y >= l.items.bottom()) break;
         const i = app.item(row);
+        p.sheet.part([2]usize{ @intFromPtr(app.here), row });
         const plate = if (l.view == .grid) r else rowPlate(r);
         if (into == row) p.target(plate, 5) else if (i.picked) {
             // At the side that isn't in hand it is only remembered.
@@ -968,7 +959,7 @@ fn items(p: Pen) void {
             const w = p.write(style, name.x, mid, c.ink.withAlpha(dim), i.shown, room);
             const from = name.x + w + @as(f32, if (i.link) 28 else 12);
             if (i.under.len > 0 and name.right() - from > 30) _ = p.write(words, from, mid, c.secondary.withAlpha(dim), i.under, name.right() - from);
-            if (i.link) p.canvas.stroke(.{ .x = name.x + w + 6, .y = mid - 4, .w = 8, .h = 8 }, .{ 8, 8 }, &.{ .{ 1, 7 }, .{ 7, 1 }, .{ 2.5, 1 }, .{ 7, 1 }, .{ 7, 5.5 } }, &.{ 2, 5 }, false, 1.2, c.faint);
+            if (i.link) p.sheet.path(.{ .x = name.x + w + 6, .y = mid - 4, .w = 8, .h = 8 }, .{ 8, 8 }, &.{ &.{ .{ 1, 7 }, .{ 7, 1 } }, &.{ .{ 2.5, 1 }, .{ 7, 1 }, .{ 7, 5.5 } } }, .{ .stroke = c.faint, .stroke_width = 1.2 });
         }
         if (l.panes == .columns) {
             if (i.folder) p.symbol(.forward, .{ .x = l.whenEnd(r) + l.chevron() - 14, .y = r.y, .w = 14, .h = r.h }, 14, c.secondary);
@@ -981,11 +972,13 @@ fn items(p: Pen) void {
         }
         if (l.when_w > 0) p.writeEnd(words, l.whenEnd(r), mid, beside, age(i, now, &buf));
     }
+    p.sheet.part([2]usize{ @intFromPtr(app.here), n });
     if (hand) if (app.sweep) |from| if (app.pointer) |at| {
         const y = from[1] - top;
         const box: Rect = .fromCorners(@min(from[0], at[0]), @min(y, at[1]), @max(from[0], at[0]), @max(y, at[1]));
-        if (box.w > 4 or box.h > 4) p.canvas.box(box, .{ .radius = 3, .exponent = round, .fill = c.hot.withAlpha(0.08), .border = .{ .width = 1, .color = c.hot.withAlpha(0.5) } });
+        if (box.w > 4 or box.h > 4) p.sheet.box(box, .{ .radius = 3, .exponent = round, .fill = c.hot.withAlpha(0.08), .border = .{ .width = 1, .color = c.hot.withAlpha(0.5) } });
     };
+    p.sheet.part([2]usize{ @intFromPtr(app.here), n + 1 });
     if (app.barOf(l)) |t| {
         const on = hand and app.grab != null or if (app.pointer) |at| at[0] >= t.x and l.items.contains(at[0], at[1]) else false;
         const w: f32 = if (on) 5 else 3;
@@ -1105,10 +1098,9 @@ fn title_h(l: *const Layout) f32 {
 
 /// The most the preview can be scrolled.
 pub fn infoDeepest(app: *App, l: *const Layout) f32 {
-    var none: [1]u32 = .{0};
-    var canvas: draw.Canvas = .init(&none, 1, 1, .argb8888, .one);
+    var sheet: Sheet = .{ .list = null, .scale = .one };
     const colors = look.colors(app.look);
-    const p: Pen = .{ .app = app, .canvas = &canvas, .c = &colors, .l = l };
+    const p: Pen = .{ .app = app, .sheet = &sheet, .c = &colors, .l = l };
     const r = infoBox(l);
     return @max(0, detail(p, r, null) + 14 - l.info.h);
 }
@@ -1117,8 +1109,8 @@ fn info(p: Pen) void {
     const l = p.l;
     if (l.info.w == 0) return;
     p.line(l.info, .left, p.c.line);
-    const was = p.clip(.{ .x = l.info.x + 1, .y = l.info.y, .w = l.info.w - 1, .h = l.info.h });
-    defer p.canvas.clip = was;
+    p.sheet.clip(.{ .x = l.info.x + 1, .y = l.info.y, .w = l.info.w - 1, .h = l.info.h });
+    defer p.sheet.unclip();
     var r = infoBox(l);
     r.y -= p.app.here.info_top;
     _ = detail(p, r, null);
@@ -1133,15 +1125,20 @@ fn detail(p: Pen, r: Rect, large: ?[2]f32) f32 {
     const one = app.looked();
     const several = one == null and app.picked() > 0;
     var y = r.y;
+    // The picture, the name and every fact are parts of their own: few of them change at once.
+    const where_ = @as(usize, if (large == null) 100 else 200);
+    p.sheet.part([2]usize{ where_, 0 });
     const title = if (large == null) title_h(l) else 28;
     _ = p.write(.{ .face = strong, .size = 12 }, r.x, y + (title - 8) / 2, c.secondary, if (one != null or several) "Preview" else "Folder", r.w);
     y += title + 5;
+    p.sheet.part([2]usize{ where_, 1 });
     y += if (tiles(app, l)) |t| t.at[0].h else art(p, .{ .x = r.x, .y = y, .w = r.w }, one, large);
 
     var name_buf: [32]u8 = undefined;
     const path = app.here.listing.path;
     const name = if (one) |i| i.shown else if (several) many(&name_buf, app.picked(), "item") else fs.baseName(path);
     y += if (large == null) 15 else 16;
+    p.sheet.part([2]usize{ where_, 2 });
     y += block(p, .{ .face = strong, .size = if (l.over(.w520)) 14 else 12.5 }, .{ .x = r.x, .y = y, .w = r.w }, 19, 4, c.ink, name, false);
     y += if (large == null) 15 else 16;
     p.line(.{ .x = r.x, .y = y, .w = r.w, .h = 1 }, .top, c.line);
@@ -1170,7 +1167,8 @@ fn detail(p: Pen, r: Rect, large: ?[2]f32) f32 {
     n += 1;
     // Side by side, or one under the other where it is narrow.
     const stacked = large == null and r.w < 240;
-    for (facts[0..n]) |f| {
+    for (facts[0..n], 3..) |f, i| {
+        p.sheet.part([2]usize{ where_, i });
         const style: text.Style = if (std.mem.eql(u8, f[0], "Where")) .{ .face = mono, .size = 11.5 } else small;
         const w = p.write(small, r.x, y + 9, c.secondary, f[0], null);
         if (stacked) {
@@ -1236,8 +1234,8 @@ fn art(p: Pen, r: Rect, one: ?*list.Item, large: ?[2]f32) f32 {
         const h = @min(high, 196);
         const sheet: Rect = .{ .x = r.x, .y = r.y + (high - h) / 2, .w = r.w, .h = h };
         p.fill(sheet, p.c.rail);
-        const was = p.clip(sheet);
-        defer p.canvas.clip = was;
+        p.sheet.clip(sheet);
+        defer p.sheet.unclip();
         var y = sheet.y + pad;
         var rest = std.mem.splitScalar(u8, s, '\n');
         while (rest.next()) |line| {
@@ -1267,7 +1265,7 @@ fn fitted(p: Pen, i: *const list.Item, room: [2]f32) ?Fitted {
         _ = x.picture(i, path, smallPx(p));
         return null;
     };
-    const k = p.canvas.scale.factor();
+    const k = p.sheet.scale.factor();
     const grow = @min(room[0] * k / @as(f32, @floatFromInt(whole[0])), room[1] * k / @as(f32, @floatFromInt(whole[1])));
     const side_px = @max(whole[0], whole[1]);
     const long: u32 = @trunc(@max(1, @round(@as(f32, @floatFromInt(side_px)) * grow)));
@@ -1308,15 +1306,14 @@ fn peek(p: Pen) void {
     const rest = 280;
     const room = [2]f32{ app.size[0] - 32 - 36, @max(60, app.size[1] - 32 - rest) };
     app.card = .{ if (fitted(p, i, room)) |f| f.w + 36 else card_w, 0 };
-    // Measured by drawing it where nothing shows.
-    const was = p.clip(.{});
-    app.card[1] = detail(p, .{ .w = cardAt(app).w - 36 }, room) + 28;
-    p.canvas.clip = was;
+    var measured: Sheet = .{ .list = null, .scale = p.sheet.scale };
+    var q = p;
+    q.sheet = &measured;
+    app.card[1] = detail(q, .{ .w = cardAt(app).w - 36 }, room) + 28;
     const r = cardAt(app);
-    p.canvas.shadow(r, 9, round, .{ .blur = 24, .dy = 8, .color = Color.black.withAlpha(0.2) });
-    p.canvas.box(r, .{ .radius = 9, .exponent = round, .fill = p.c.popup, .border = p.c.raised(1) });
-    const before = p.clip(r.inset(1));
-    defer p.canvas.clip = before;
+    p.sheet.card(r, .{ .radius = 9, .exponent = round, .fill = p.c.popup, .border = p.c.raised(1) }, .{ .blur = 24, .dy = 8, .color = Color.black.withAlpha(0.2) });
+    p.sheet.clip(r.inset(1));
+    defer p.sheet.unclip();
     _ = detail(p, .{ .x = r.x + 18, .y = r.y + 14, .w = r.w - 36, .h = r.h - 28 }, room);
     paintButtons(p, &.{closeButton(app)});
 }
@@ -1416,8 +1413,7 @@ fn manyCard(p: Pen) void {
     const g: Many = .at(app, m);
     m.top = std.math.clamp(m.top, 0, manyDeepest(app));
     p.fill(.{ .w = app.size[0], .h = app.size[1] }, Color.hex(0x050609).withAlpha(0.35));
-    p.canvas.shadow(g.r, 9, round, .{ .blur = 24, .dy = 8, .color = Color.black.withAlpha(0.2) });
-    p.canvas.box(g.r, .{ .radius = 9, .exponent = round, .fill = c.popup, .border = c.raised(1) });
+    p.sheet.card(g.r, .{ .radius = 9, .exponent = round, .fill = c.popup, .border = c.raised(1) }, .{ .blur = 24, .dy = 8, .color = Color.black.withAlpha(0.2) });
     var buf: [512]u8 = undefined;
     _ = p.write(.{ .face = strong, .size = 14 }, g.r.x + many_pad, g.r.y + 22, c.ink, std.fmt.bufPrint(&buf, "Rename {d} {s}", .{ m.rows.len, m.what() }) catch "", null);
     for (manyFields(app, m), 0..) |maybe, n| if (maybe) |f| {
@@ -1436,8 +1432,8 @@ fn manyCard(p: Pen) void {
     p.line(.{ .x = g.r.x + many_pad, .y = g.list.y - 1, .w = g.r.w - 2 * many_pad, .h = 1 }, .top, c.fine);
     p.line(g.foot, .top, c.fine);
     {
-        const was = p.clip(g.list);
-        defer p.canvas.clip = was;
+        p.sheet.clip(g.list);
+        defer p.sheet.unclip();
         const from: usize = @trunc(@max(0, (m.top - 6) / many_row));
         for (m.rows[from..], from..) |*row, n| {
             const y = g.list.y + 6 - m.top + @as(f32, @floatFromInt(n)) * many_row;
@@ -1490,8 +1486,8 @@ fn manyRow(p: Pen, row: *const renames.Row, r: Rect) void {
     // One that can't be is crossed out: the line below says why.
     const ink = if (bad or row.fate == .same) c.secondary else c.ink;
     var at = half + 4;
-    const was = p.clip(.{ .x = at - 1, .y = r.y, .w = r.right() - at + 1, .h = r.h });
-    defer p.canvas.clip = was;
+    p.sheet.clip(.{ .x = at - 1, .y = r.y, .w = r.right() - at + 1, .h = r.h });
+    defer p.sheet.unclip();
     const start = at;
     if (width(app, many_style, new) > r.right() - at) {
         at += p.write(many_style, at, mid, ink, new, r.right() - at);
@@ -1538,15 +1534,14 @@ fn unlockCard(p: Pen) void {
     const u = app.unlock orelse return;
     const r = unlockAt(app);
     p.fill(.{ .w = app.size[0], .h = app.size[1] }, Color.hex(0x050609).withAlpha(0.35));
-    p.canvas.shadow(r, 9, round, .{ .blur = 24, .dy = 8, .color = Color.black.withAlpha(0.2) });
-    p.canvas.box(r, .{ .radius = 9, .exponent = round, .fill = c.popup, .border = c.raised(1) });
+    p.sheet.card(r, .{ .radius = 9, .exponent = round, .fill = c.popup, .border = c.raised(1) }, .{ .blur = 24, .dy = 8, .color = Color.black.withAlpha(0.2) });
     const title: text.Style = .{ .face = strong, .size = 14 };
     const x = r.x + many_pad;
     const wide = r.w - 2 * many_pad;
     const w = p.write(title, x, r.y + 24, c.ink, "Unlock ", null);
     _ = p.write(title, x + w, r.y + 24, c.ink, u.name, wide - w);
     const box: Rect = .{ .x = x, .y = r.y + 48, .w = wide, .h = 34 };
-    p.canvas.box(box, .{ .radius = 5, .exponent = round, .fill = c.canvas, .border = .{ .width = 1, .color = if (u.state == .opening) c.edge else c.hot } });
+    p.sheet.box(box, .{ .radius = 5, .exponent = round, .fill = c.canvas, .border = .{ .width = 1, .color = if (u.state == .opening) c.edge else c.hot } });
     const mid = box.y + box.h / 2;
     const n = u.letters();
     if (n == 0) _ = p.write(.{ .size = 14 }, x + 12, mid, c.faint, "Password", null);
@@ -1587,8 +1582,7 @@ fn askCard(p: Pen) void {
     const a = &app.ask.?;
     const r = askAt(app);
     p.fill(.{ .w = app.size[0], .h = app.size[1] }, Color.hex(0x050609).withAlpha(0.35));
-    p.canvas.shadow(r, 9, round, .{ .blur = 24, .dy = 8, .color = Color.black.withAlpha(0.2) });
-    p.canvas.box(r, .{ .radius = 9, .exponent = round, .fill = c.popup, .border = c.raised(1) });
+    p.sheet.card(r, .{ .radius = 9, .exponent = round, .fill = c.popup, .border = c.raised(1) }, .{ .blur = 24, .dy = 8, .color = Color.black.withAlpha(0.2) });
     const x = r.x + many_pad;
     const wide = r.w - 2 * many_pad;
     _ = p.write(.{ .face = strong, .size = 14 }, x, r.y + 24, c.ink, a.words[0..a.len], wide);
@@ -1715,13 +1709,13 @@ fn jobDots(l: *const Layout) f32 {
 
 /// Two rows of dots, `part` of them lit, filled from the left.
 fn dots(p: Pen, r: Rect, part: f32) void {
-    const k = p.canvas.scale.factor();
+    const k = p.sheet.scale.factor();
     // A whole number of pixels: every dot looks the same.
     const pitch = @max(2, @round(dot * k)) / k;
     const columns: usize = @trunc(@max(1, @floor(r.w / pitch)));
     const lit: usize = @trunc(@round(part * @as(f32, @floatFromInt(2 * columns))));
-    const x0 = p.canvas.scale.snap(r.x) / k;
-    const y0 = p.canvas.scale.snap(r.y) / k;
+    const x0 = p.sheet.scale.snap(r.x) / k;
+    const y0 = p.sheet.scale.snap(r.y) / k;
     for (0..2 * columns) |i| {
         const on = i < lit;
         const size = pitch * @as(f32, if (on) 0.68 else 0.4);
@@ -1776,8 +1770,7 @@ fn jobsCard(p: Pen) void {
     const t = &app.transfers;
     const card = jobCard(app) orelse return;
     const all = t.jobsNow();
-    p.canvas.shadow(card.r, 9, round, .{ .blur = 24, .dy = 8, .color = c.shadow });
-    p.canvas.box(card.r, .{ .radius = 9, .exponent = round, .fill = c.popup, .border = c.raised(1) });
+    p.sheet.card(card.r, .{ .radius = 9, .exponent = round, .fill = c.popup, .border = c.raised(1) }, .{ .blur = 24, .dy = 8, .color = c.shadow });
     const x = card.r.x + job_pad;
     var buf: [300]u8 = undefined;
     const w = p.write(.{ .face = strong, .size = 14 }, x, card.r.y + 24, c.ink, "Transfers", null);
@@ -1791,6 +1784,7 @@ fn jobsCard(p: Pen) void {
     _ = p.write(small, x + w + 10, card.r.y + 24.5, c.secondary, said, card.r.right() - 44 - x - w - 10);
     if (card.speed) speedAt(p, .{ .x = x, .y = card.r.y + 46, .w = card.r.w - 2 * job_pad, .h = speed_h - 14 });
     for (all[0..card.n], 0..) |*j, i| {
+        p.sheet.part([2]usize{ 300, i });
         const r = jobAt(card.r, card.speed, i);
         const much = transfers.amount(j, &buf);
         const mw = width(app, job_style, much);
@@ -1818,11 +1812,11 @@ fn speedAt(p: Pen, r: Rect) void {
     _ = p.write(.{ .face = medium, .size = 13 }, r.x + w + 5 + w2, r.y + 16, c.label, "/s", null);
 
     if (t.known == 0) return;
-    const box = (Rect{ .x = r.x, .y = r.y + 32, .w = r.w, .h = r.h - 32 }).snapped(p.canvas.scale);
-    const d = box.snap(p.canvas.scale);
+    const box = (Rect{ .x = r.x, .y = r.y + 32, .w = r.w, .h = r.h - 32 }).snapped(p.sheet.scale);
+    const d = box.snap(p.sheet.scale);
     var most: f32 = 1;
     for (t.all) |v| most = @max(most, v);
-    var pic: light.Picture = .{ .width = d.width(), .height = d.height(), .scale = p.canvas.scale.factor(), .light = c.light, .tint = .{ .own = look.accent(app.look) }, .side = 4, .steps = transfers.steps, .blank = transfers.steps - t.known, .base = 6, .top = 6, .fine = 0.5, .paper = c.popup };
+    var pic: light.Picture = .{ .width = d.width(), .height = d.height(), .scale = p.sheet.scale.factor(), .light = c.light, .tint = .{ .own = look.accent(app.look) }, .side = 4, .steps = transfers.steps, .blank = transfers.steps - t.known, .base = 6, .top = 6, .fine = 0.5, .paper = c.popup };
     for (0..transfers.steps) |i| {
         pic.all[i] = t.all[i] / most;
         // The first of them, where there are more.
@@ -1831,7 +1825,9 @@ fn speedAt(p: Pen, r: Rect) void {
     if (app.wave == null) app.wave = .{ .gpa = app.gpa };
     const painter = &app.wave.?;
     painter.paint(&pic) catch return;
-    p.canvas.image(box, 0, 2, .{ .pixels = painter.pixels, .width = pic.width, .height = pic.height }, 1);
+    p.sheet.part(.speed);
+    // It is painted anew in the same place: what is in it tells it from the last one.
+    p.sheet.image(box, 0, 2, .{ .pixels = painter.pixels, .width = pic.width, .height = pic.height, .id = std.hash.Wyhash.hash(0, std.mem.sliceAsBytes(painter.pixels)) }, 1);
     const y = box.bottom() - pic.base - pic.all[transfers.steps - 1] * (box.h - pic.base - pic.top);
     p.plate(.{ .x = box.right() - 4 - 2.5, .y = y - 2.5, .w = 5, .h = 5 }, 2.5, if (c.light) c.cool else c.ink);
 }
@@ -1877,6 +1873,7 @@ fn foot(p: Pen) void {
     for (b.all()) |x| if (x.act == .view and x.act.view == .list and l.over(.w520)) p.line(.{ .x = x.r.x - l.foot_gap - 1, .y = l.foot.y + 11, .w = 1, .h = 14 }, .left, p.c.edge);
 
     // The words, up to the first button of their line.
+    p.sheet.part(.words);
     const what = app.showing();
     const line = if (l.note.h > 0) l.note else l.foot;
     var end = line.right() - l.foot_pad[1];
@@ -2010,10 +2007,9 @@ fn panel(p: Pen, lines: []const app_mod.Line, box: Rect, from_: Rect, when: u64,
     const x = std.math.clamp(from_.x + from_.w / 2, box.x, box.right());
     const y = if (box.y >= from_.y) box.y else box.bottom();
     const r: Rect = .{ .x = x + (box.x - x) * s, .y = y + (box.y - y) * s, .w = box.w * s, .h = box.h * s };
-    p.canvas.shadow(r, 8, round, .{ .blur = 18, .dy = 5, .color = c.shadow.withAlpha(c.shadow.a * alpha) });
-    p.canvas.box(r, .{ .radius = 8, .exponent = round, .fill = c.popup.withAlpha(alpha), .border = c.raised(alpha) });
-    const was = p.clip(r.inset(1));
-    defer p.canvas.clip = was;
+    p.sheet.card(r, .{ .radius = 8, .exponent = round, .fill = c.popup.withAlpha(alpha), .border = c.raised(alpha) }, .{ .blur = 18, .dy = 5, .color = c.shadow.withAlpha(c.shadow.a * alpha) });
+    p.sheet.clip(r.inset(1));
+    defer p.sheet.unclip();
     for (lines, 0..) |l, i| {
         const b = lineIn(box, scroll, lines, i);
         if (l.gap) p.line(.{ .x = b.x + 6, .y = b.y - 5, .w = b.w - 12, .h = 1 }, .top, c.edge.withAlpha(alpha));
@@ -2065,12 +2061,16 @@ fn carried(p: Pen) void {
 
 /// The same for the desktop to carry, on a small surface of its own whose corner is at the
 /// pointer. The pointer itself says whether it would be copied.
-pub fn paintHeld(app: *App, canvas: *draw.Canvas) void {
+pub fn paintHeld(app: *App, canvas: *draw.Canvas) error{OutOfMemory}!void {
+    var list_: draw.List = .init(app.gpa);
+    defer list_.deinit();
+    var sheet: Sheet = .{ .list = &list_, .scale = canvas.scale };
     const l = app.layout();
     const colors = look.colors(app.look);
-    const p: Pen = .{ .app = app, .canvas = canvas, .c = &colors, .l = &l };
-    canvas.clear(canvas.whole(), .{ .r = 0, .g = 0, .b = 0, .a = 0 });
+    const p: Pen = .{ .app = app, .sheet = &sheet, .c = &colors, .l = &l };
     _ = held(p, &(app.drag orelse return), .{ 14, 14 }, 1);
+    if (sheet.short) return error.OutOfMemory;
+    draw.replayAll(canvas, &list_, .{ .text = app.renderer.textRenderer() });
 }
 /// How large that surface is: room for the shadow, the sheet behind and the number.
 pub const held_px = 14 + carried_px + 18;
@@ -2098,10 +2098,10 @@ fn held(p: Pen, d: *const drag_mod.Drag, at: [2]f32, alpha: f32) [2]f32 {
         const w = @max(12, @round(iw * k));
         const h = @max(12, @round(ih * k));
         top = .{ .x = box.x, .y = box.y, .w = w, .h = h };
-        if (several) p.canvas.box(top.offset(4, 4), .{ .radius = 4, .exponent = round, .fill = c.popup.withAlpha(alpha), .border = c.raised(alpha) });
-        p.canvas.shadow(top, 4, round, .{ .blur = 12, .dy = 3, .color = c.shadow.withAlpha(c.shadow.a * 0.7 * alpha) });
-        const s = top.snap(p.canvas.scale);
-        p.canvas.image(top, 4, round, app.scaled.get(m, s.width(), s.height()), 0.92 * alpha);
+        if (several) p.sheet.box(top.offset(4, 4), .{ .radius = 4, .exponent = round, .fill = c.popup.withAlpha(alpha), .border = c.raised(alpha) });
+        p.sheet.card(top, .{ .radius = 4, .exponent = round }, .{ .blur = 12, .dy = 3, .color = c.shadow.withAlpha(c.shadow.a * 0.7 * alpha) });
+        const s = top.snap(p.sheet.scale);
+        p.sheet.image(top, 4, round, app.scaled.get(m, s.width(), s.height()), 0.92 * alpha);
     } else {
         var buf: [256]u8 = undefined;
         const names = iconOf(app, i, &buf);
@@ -2125,8 +2125,8 @@ fn held(p: Pen, d: *const drag_mod.Drag, at: [2]f32, alpha: f32) [2]f32 {
 fn badge(p: Pen, at: Rect, alpha: f32) Rect {
     var r = at;
     r.x = @min(r.x, p.app.size[0] - r.w - 3);
-    p.canvas.box(r.inset(-1.5), .{ .radius = 10.5, .exponent = round, .fill = p.c.canvas.withAlpha(alpha) });
-    p.canvas.box(r, .{ .radius = 9, .exponent = round, .fill = p.c.hot.withAlpha(alpha) });
+    p.sheet.box(r.inset(-1.5), .{ .radius = 10.5, .exponent = round, .fill = p.c.canvas.withAlpha(alpha) });
+    p.sheet.box(r, .{ .radius = 9, .exponent = round, .fill = p.c.hot.withAlpha(alpha) });
     return r;
 }
 const carried_px = 48;
@@ -2140,8 +2140,7 @@ fn tip(p: Pen, all: []const Button) void {
         if (std.meta.eql(b.r, app.tip.of.?)) if (tipOf(app, &b)) |s| break .{ s, tipBox(app, p.l, b.r, s) };
     } else return;
     const alpha = app.progress(app.tip.from.?, app_mod.Tip.fade_ns);
-    p.canvas.shadow(box, 6, round, .{ .blur = 10, .dy = 3, .color = c.shadow.withAlpha(c.shadow.a * 0.7 * alpha) });
-    p.canvas.box(box, .{ .radius = 6, .exponent = round, .fill = c.popup.withAlpha(alpha), .border = c.raised(alpha) });
+    p.sheet.card(box, .{ .radius = 6, .exponent = round, .fill = c.popup.withAlpha(alpha), .border = c.raised(alpha) }, .{ .blur = 10, .dy = 3, .color = c.shadow.withAlpha(c.shadow.a * 0.7 * alpha) });
     const mid = box.y + box.h / 2;
     const w = p.write(small, box.x + tip_pad, mid, c.ink.withAlpha(alpha), s.words, box.w - 2 * tip_pad);
     if (s.hint.len > 0) _ = p.write(tip_hint, box.x + tip_pad + w + 10, mid, c.secondary.withAlpha(alpha), s.hint, null);
@@ -2160,15 +2159,18 @@ pub fn tipBox(app: *const App, l: *const Layout, b: Rect, s: app_mod.Said) Rect 
     };
 }
 
-pub fn paint(app: *App, canvas: *draw.Canvas) void {
+/// All that the window shows, from the back to the front.
+pub fn write(app: *App, sheet: *Sheet) void {
     const l = app.layout();
     const colors = look.colors(app.look);
-    const p: Pen = .{ .app = app, .canvas = canvas, .c = &colors, .l = &l };
+    const p: Pen = .{ .app = app, .sheet = sheet, .c = &colors, .l = &l };
     app.extras.begin();
     defer app.extras.end();
     app.scaled.begin();
     defer app.scaled.trim();
-    canvas.clear(canvas.whole(), p.c.canvas);
+    // The whole of it, however its size is rounded.
+    sheet.part(.ground);
+    sheet.box(.{ .x = -1, .y = -1, .w = app.size[0] + 2, .h = app.size[1] + 2 }, .{ .fill = p.c.canvas });
     items(p);
     if (app.other()) |o| {
         const hand = app.here;
@@ -2181,32 +2183,47 @@ pub fn paint(app: *App, canvas: *draw.Canvas) void {
         resting(q);
         p.line(if (theirs.pane.x > l.pane.x) l.pane else theirs.pane, .right, p.c.line);
     }
+    sheet.part(.over_files);
     if (l.tabs.h > 0) p.line(l.tabs, .bottom, p.c.line);
     // Let go anywhere in it, for the folder shown.
-    if (taker(app)) |at| if (at == .shown) canvas.box(app.layoutOf(app.under orelse app.here).items.inset(2), .{ .radius = 9, .exponent = round, .border = .{ .width = 1, .color = p.c.hot.withAlpha(0.75) } });
+    if (taker(app)) |at| if (at == .shown) sheet.box(app.layoutOf(app.under orelse app.here).items.inset(2), .{ .radius = 9, .exponent = round, .border = .{ .width = 1, .color = p.c.hot.withAlpha(0.75) } });
+    sheet.part(.side);
     side(p);
+    sheet.part(.info);
     info(p);
     // New panes come in out of the background.
     const t = app.progress(app.swapped, 115 * ms);
+    sheet.part(.bar);
     bar(p);
+    sheet.part(.foot);
     foot(p);
     var b: Buttons = .{};
     buttons(app, &l, &b);
     paintButtons(p, b.all());
+    sheet.part(.fields);
     pinning(p);
     if (editing(app, &l)) |f| {
-        const was = p.clip(if (app.editing == .name) l.items else l.bar);
-        defer canvas.clip = was;
+        p.sheet.clip(if (app.editing == .name) l.items else l.bar);
+        defer p.sheet.unclip();
         field(p, f, true);
     }
     if (saveName(app, &l)) |f| field(p, f, app.choosing.?.typing);
+    sheet.part(.swap);
     if (t < 1) p.fill(.{ .y = l.bar.bottom(), .w = app.size[0], .h = l.note.y - l.bar.bottom() }, p.c.canvas.withAlpha(0.2 * (1 - t)));
+    sheet.part(.jobsCard);
     jobsCard(p);
+    sheet.part(.tip);
     tip(p, b.all());
+    sheet.part(.carried);
     carried(p);
+    sheet.part(.menu);
     menu(p);
+    sheet.part(.peek);
     peek(p);
+    sheet.part(.manyCard);
     manyCard(p);
+    sheet.part(.unlockCard);
     unlockCard(p);
+    sheet.part(.askCard);
     askCard(p);
 }

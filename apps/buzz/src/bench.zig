@@ -13,8 +13,50 @@ const trash_mod = @import("shared").trash;
 const Types = @import("types.zig").Types;
 const Icons = @import("icons.zig").Icons;
 
+const Scene = @import("scene.zig").Scene;
+const draw = zui.draw;
 const input = zui.input;
 const text = zui.text;
+
+/// The window's pixels, drawn as the window draws them: only what is new, and what scrolled is moved.
+pub const Screen = struct {
+    gpa: std.mem.Allocator,
+    scene: Scene,
+    px: []u32 = &.{},
+    size: [2]usize = .{ 0, 0 },
+
+    pub fn init(gpa: std.mem.Allocator) Screen {
+        return .{ .gpa = gpa, .scene = .init(gpa) };
+    }
+    pub fn deinit(s: *Screen) void {
+        s.scene.deinit();
+        s.gpa.free(s.px);
+    }
+    /// Shows what the app shows now; returns how many pixels were drawn for it.
+    pub fn show(s: *Screen, app: *app_mod.App, scale: draw.Scale) !u64 {
+        const size = scale.bufferSize(@trunc(app.size[0]), @trunc(app.size[1]));
+        if (s.px.len != size[0] * size[1]) s.px = try s.gpa.realloc(s.px, size[0] * size[1]);
+        s.size = .{ size[0], size[1] };
+        const change = try s.scene.next(app, scale, s.size, app.now);
+        if (change.todo.move) |m| draw.movePixels(s.px, size[0], m);
+        var canvas: draw.Canvas = .init(s.px, size[0], size[1], .argb8888, scale);
+        s.scene.paint(app, &canvas, change.todo.redraw.items());
+        app.wasSeen(app.now);
+        return change.todo.redraw.area();
+    }
+    /// It shows the same, in every pixel, as a window drawn afresh.
+    pub fn check(s: *const Screen, app: *app_mod.App, scale: draw.Scale) !void {
+        const other = try s.gpa.alloc(u32, s.px.len);
+        defer s.gpa.free(other);
+        @memset(other, 0);
+        var canvas: draw.Canvas = .init(other, s.size[0], s.size[1], .argb8888, scale);
+        s.scene.paint(app, &canvas, &.{canvas.whole()});
+        if (std.mem.findDiff(u32, other, s.px)) |i| {
+            std.debug.print("pixel {d}, {d} of {d} x {d}: {x}, not {x}\n", .{ i % s.size[0], i / s.size[0], s.size[0], s.size[1], s.px[i], other[i] });
+            return error.OldPixels;
+        }
+    }
+};
 
 pub const Bench = struct {
     gpa: std.mem.Allocator,

@@ -1,4 +1,5 @@
-//! `zig build speed -Doptimize=ReleaseSafe`: how long a redraw takes at 958×600, how long a folder
+//! `zig build speed -Doptimize=ReleaseSafe`: what a scroll, a move of the pointer and a click cost at full
+//! HD and 4K, how long a whole redraw takes at 958×600, how long a folder
 //! of 10,000 files takes to open, and how much memory a folder of 200 photos needs.
 
 const std = @import("std");
@@ -7,6 +8,7 @@ const bench = @import("bench.zig");
 const fs = @import("shared").fs;
 const layout = @import("layout.zig");
 const View = layout.View;
+const Screen = bench.Screen;
 const draw = zui.draw;
 const sys = zui.os.sys;
 const linux = std.os.linux;
@@ -129,6 +131,8 @@ pub fn main(init: std.process.Init) !void {
         std.debug.print("  200 photos in a grid, 256 pixels each: {d:.1} MB in memory\n", .{try resident(a)});
         b.fake.pictures.clearAndFree(gpa);
     }
+    for ([_]struct { []const u8, View }{ .{ "Downloads", .list }, .{ "Videos", .list }, .{ "Videos", .grid } }) |x|
+        try small(gpa, &b, try a.print("{s}/{s}", .{ home, x[0] }), if (x[1] == .grid) "photos, grid" else if (x[0][0] == 'V') "photos, list" else "list", x[1]);
     for (views) |v| {
         const folder = try a.print("{s}/{s}", .{ home, v.folder });
         var times: [15]u64 = undefined;
@@ -177,4 +181,49 @@ pub fn main(init: std.process.Init) !void {
         try redraws(gpa, &b, if (view == .list) "list, 500 files dragged" else "grid, 500 files dragged", .drag);
         b.app.letGo();
     }
+}
+
+/// What one step of the wheel, the pointer going to the next row and a click cost the window.
+fn small(gpa: std.mem.Allocator, b: *bench.Bench, folder: []const u8, name: []const u8, view: View) !void {
+    b.app.size = .{ 1920, 1080 };
+    defer b.app.size = .{ width, height };
+    b.app.go(folder, .new);
+    b.app.here.view = view;
+    b.app.row_art = layout.usual_row;
+    for ([_]u32{ 120, 240 }) |per120| {
+        const scale: draw.Scale = .{ .per120 = per120 };
+        var held: std.heap.ArenaAllocator = .init(gpa);
+        defer held.deinit();
+        b.fake.pictures.clearAndFree(gpa);
+        try photos(held.allocator(), b, 8);
+        var screen: Screen = .init(gpa);
+        defer screen.deinit();
+        b.app.here.target = 0;
+        b.app.here.scroll.jump(0);
+        b.app.now += std.time.ns_per_s;
+        _ = try screen.show(&b.app, scale);
+        b.fake.pictures.clearAndFree(gpa);
+        if (b.fake.largest > 0) try photos(held.allocator(), b, b.fake.largest);
+        for (0..10) |_| _ = try screen.show(&b.app, scale);
+        for ([_][]const u8{ "scroll", "pointer", "click" }) |what| {
+            var times: [120]u64 = undefined;
+            var drawn: u64 = 0;
+            for (&times, 0..) |*t, i| {
+                b.app.now += 16 * std.time.ns_per_ms;
+                const at = sys.monoNs();
+                if (what[0] == 's') {
+                    b.app.here.target += 12;
+                    b.app.here.scroll.jump(b.app.here.target);
+                } else {
+                    const p = b.row(b.app.layout().across * 8 + i % 10);
+                    if (what[0] == 'p') b.move(p[0], p[1]) else _ = b.click(0x110, p[0], p[1]);
+                }
+                drawn += try screen.show(&b.app, scale);
+                t.* = sys.monoNs() - at;
+            }
+            var buf: [96]u8 = undefined;
+            say(try std.fmt.bufPrint(&buf, "{s}, {s}, {s}: {d} % new", .{ if (per120 == 120) "full HD" else "4K", name, what, drawn * 100 / times.len / screen.px.len }), &times);
+        }
+    }
+    b.fake.pictures.clearAndFree(gpa);
 }

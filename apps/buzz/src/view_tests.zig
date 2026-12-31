@@ -1652,3 +1652,70 @@ test "the trash is emptied for good, the way a person does it" {
         try expect(try all.next(testing.io) == null);
     }
 }
+
+test "only what is new is drawn: a row under the pointer, and what a scroll brings in" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    var name: [40]u8 = undefined;
+    for (0..200) |i| try r.file(try std.fmt.bufPrint(&name, "music/file {d:0>3}.txt", .{i}), "x");
+    b.app.size = .{ 958, 600 };
+    for ([_]u32{ 120, 150, 180, 240 }) |per120| for ([_]layout.View{ .list, .grid }) |view| {
+        const scale: zui.draw.Scale = .{ .per120 = per120 };
+        var screen: bench.Screen = .init(gpa);
+        defer screen.deinit();
+        b.app.go(try r.at("music"), .new);
+        b.app.here.view = view;
+        b.app.now += 1000 * ms;
+        const whole = try screen.show(&b.app, scale);
+        try expectEqual(screen.px.len, whole);
+        // Nothing happened.
+        try expectEqual(0, try screen.show(&b.app, scale));
+        const p = b.row(3);
+        b.move(p[0], p[1]);
+        try expect(try screen.show(&b.app, scale) < whole / 15);
+        try screen.check(&b.app, scale);
+        var most: u64 = 0;
+        for (0..12) |i| {
+            b.app.here.target += @as(f32, if (i < 8) 11 else -7);
+            b.app.here.scroll.jump(b.app.here.target);
+            most = @max(most, try screen.show(&b.app, scale));
+            try screen.check(&b.app, scale);
+        }
+        if (most > whole / 5) {
+            std.debug.print("{t} at {d}: a scroll draws {d} of {d} pixels\n", .{ view, per120, most, whole });
+            return error.DrawsTooMuch;
+        }
+    };
+}
+
+test "the light of the transfers, painted in the same place each time, is drawn again when it changes" {
+    var r: Room = undefined;
+    try r.init();
+    defer r.deinit();
+    const b = &r.b;
+    const h = try gpa.create(@import("jobs.zig").Worker.Held);
+    var paths = [_][]const u8{ "one.iso", "/there/one.iso" };
+    var disks = [_]u64{1};
+    h.* = .{ .id = 1, .arena = .init(gpa), .job = .{ .copy = .{ .from = &.{}, .to = "/there" } }, .paths = &paths, .reads = 1, .disks = &disks, .since = 1 };
+    h.progress.total.raw = 1 << 40;
+    try b.worker.held.append(gpa, h);
+    defer {
+        _ = b.worker.held.pop();
+        h.arena.deinit();
+        gpa.destroy(h);
+    }
+    b.app.transfers.open = true;
+    var screen: bench.Screen = .init(gpa);
+    defer screen.deinit();
+    for (0..30) |i| {
+        b.app.now += 500 * ms;
+        h.progress.done.raw += 1_000_000 * (3 + i % 7);
+        const drawn = try screen.show(&b.app, .one);
+        try screen.check(&b.app, .one);
+        // The curve moved, and the rest of the window stayed.
+        if (i > 3) try expect(drawn > 300 * 40 and drawn < screen.px.len / 4);
+    }
+    try expect(b.app.transfers.known > 0);
+}

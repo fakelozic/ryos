@@ -13,6 +13,7 @@ const details = @import("details.zig");
 const drag_mod = @import("drag.zig");
 const facts = @import("facts.zig");
 const draw_mod = @import("draw.zig");
+const Scene = @import("scene.zig").Scene;
 const recent = @import("recent.zig");
 const Share = zui.dbus.files.Share;
 const fs = @import("shared").fs;
@@ -96,6 +97,10 @@ pub const Main = struct {
     title: ?[:0]const u8 = null,
     window: surface.Toplevel = undefined,
     closing: bool = false,
+    /// What it shows, and what was new in it.
+    scene: Scene,
+    /// Its corners were cut the last time.
+    round: bool = false,
     /// Nothing has been drawn yet.
     fresh: bool = true,
     /// The press of the left button that holds what is dragged, as the desktop counts them.
@@ -232,7 +237,8 @@ pub const Main = struct {
         const frame = try h.begin() orelse return;
         var canvas = frame.canvas();
         canvas.scale = zoom_mod.scaled(frame.scale, m.zoom);
-        draw_mod.paintHeld(&m.app, &canvas);
+        // Without memory for it nothing is carried in sight until there is some again.
+        draw_mod.paintHeld(&m.app, &canvas) catch return;
         try h.present(&frame);
     }
 
@@ -884,6 +890,30 @@ pub const Main = struct {
         if (m.app.here.listing.path.len > 0) m.app.reloadAll();
     }
 
+    /// Finds what is new in the window, if a picture could go up now: until then the changes gather.
+    /// False when it couldn't. `due`: something has to happen now that comes with a picture.
+    fn lookFor(m: *Main, at: u64, due: bool) !bool {
+        const s = &m.window.surface;
+        if (!s.configured or s.size[0] == 0 or s.size[1] == 0 or s.waiting()) return false;
+        if (m.window.states.suspended and !s.must_commit) return false;
+        const round = surface.Chrome.rounded(&m.window);
+        if (round != m.round) s.damageAll();
+        m.round = round;
+        const scale = zoom_mod.scaled(s.wanted(), m.zoom);
+        const device = try s.bufferSize();
+        const size = [2]usize{ device[0], device[1] };
+        if (m.app.dirty or m.app.moving(at) or !m.scene.fits(scale, size)) {
+            // What it shows may itself ask for the next one.
+            m.app.dirty = false;
+            errdefer m.app.dirty = true;
+            const change = try m.scene.next(&m.app, scale, size, at);
+            s.damageChange(&change, m.chrome.edges(&m.window));
+        }
+        // What moves goes on with the next picture, also when nothing of it can be seen in this one.
+        s.animate(due or m.app.moving(at));
+        return true;
+    }
+
     pub fn update(m: *Main, loop: *surface.Loop) !void {
         if (m.closing) return loop.stop();
         const at = sys.monoNs();
@@ -969,8 +999,10 @@ pub const Main = struct {
             m.app.sized(now_size);
         }
         const s = &m.window.surface;
+        var due = false;
         if (m.app.wake(at)) |t| {
-            if (t <= at or m.app.worker.busy()) m.app.dirty = true;
+            due = t <= at;
+            if (due or m.app.worker.busy()) m.app.dirty = true;
             // A time that has passed only asks for a frame. While the window can't draw one
             // (suspended, or a frame callback still out), the compositor's next message wakes the
             // loop: waking for a past time would spin it (window_tests.zig).
@@ -978,23 +1010,32 @@ pub const Main = struct {
         }
         try m.handOver();
         try m.drawHeld();
-        if (m.app.dirty or m.app.moving(at)) s.damageAll();
-        m.app.dirty = false;
         const dragged = m.app.drag != null;
-        if (m.window.wantsFrame()) if (try m.window.begin()) |frame| {
+        const ready = m.lookFor(at, due) catch |err| switch (err) {
+            // What is shown stays; in a moment there may be memory again.
+            error.OutOfMemory => blk: {
+                loop.wakeAt(at + 250 * ms);
+                break :blk false;
+            },
+            else => return err,
+        };
+        // Nothing of it looks new: it is what they see already.
+        if (ready and !m.window.wantsFrame()) m.app.wasSeen(at);
+        if (ready and m.window.wantsFrame()) if (try m.window.begin()) |frame| {
             var canvas = frame.canvas();
             canvas.scale = zoom_mod.scaled(frame.scale, m.zoom);
-            m.app.paint(&canvas, at);
-            // It painted every pixel, so every corner is cut, not only the damaged ones.
-            m.chrome.finish(&m.window, frame.pixels, frame.width, frame.height, frame.scale, &.{zui.draw.DeviceRect.whole(frame.width, frame.height)});
+            const new = frame.redraw.items();
+            m.scene.paint(&m.app, &canvas, new);
+            m.chrome.finish(&m.window, frame.pixels, frame.width, frame.height, frame.scale, new);
             try m.window.present(&frame);
+            m.app.wasSeen(at);
             if (m.fresh) {
                 m.fresh = false;
                 m.display.flush() catch {};
                 m.app.icons.keepFirst();
             }
             // What moved gets one more frame, to land exactly where it is going.
-            if (m.app.moving(at)) s.damageAll();
+            if (m.app.moving(at)) m.app.dirty = true;
             // A drag may have begun or ended just now, or the list moved under one that lies still.
             if (dragged or m.app.drag != null) _ = try m.seat.setCursor(m.app.shape());
             try m.handOver();
@@ -1231,6 +1272,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var m: Main = .{
         .gpa = gpa,
         .env = env,
+        .scene = .init(gpa),
         .app = .{
             .gpa = gpa,
             .fonts = &fonts,
@@ -1258,6 +1300,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .watch = @intCast(try fs.ok(linux.inotify_init1(linux.IN.NONBLOCK | linux.IN.CLOEXEC))),
     };
     defer m.clip.deinit();
+    defer m.scene.deinit();
     defer m.app.deinit();
     defer m.endPaste();
     defer m.endGuest();

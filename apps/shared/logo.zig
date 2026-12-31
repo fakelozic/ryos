@@ -46,6 +46,15 @@ pub const Logo = struct {
         c.image(.{ .x = c.scale.snap(x) / k, .y = c.scale.snap(y) / k, .w = side, .h = side }, 0, 2, image, alpha);
     }
 
+    /// The same into a list of what to draw, for a window at `scale`.
+    pub fn add(l: *Logo, list: *zui.draw.List, scale: zui.draw.Scale, x: f32, y: f32, alpha: f32) error{OutOfMemory}!void {
+        const k = scale.factor();
+        const px: u32 = @intFromFloat(@round(size * k));
+        const image = l.at(px) orelse return;
+        const side = @as(f32, @floatFromInt(px)) / k;
+        try list.image(.{ .rect = .{ .x = scale.snap(x) / k, .y = scale.snap(y) / k, .w = side, .h = side }, .exponent = 2, .image = image, .opacity = alpha });
+    }
+
     /// Made for each size once, so that it is as sharp as it can be. Null: there is no memory for it.
     fn at(l: *Logo, px: u32) ?Image {
         const many = @as(usize, px) * px;

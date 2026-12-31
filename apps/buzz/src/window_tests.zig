@@ -39,6 +39,7 @@ const Window = struct {
         w.m = .{
             .gpa = gpa,
             .env = .of(testing.environ),
+            .scene = .init(gpa),
             .app = b.app,
             .display = &w.display,
             .seat = &w.seat,
@@ -63,6 +64,7 @@ const Window = struct {
     fn deinit(w: *Window) void {
         w.room.b.app = w.m.app;
         w.m.watched_path.deinit(gpa);
+        w.m.scene.deinit();
         w.m.window.deinit();
         w.m.places.deinit();
         w.m.endPaste();
@@ -1320,4 +1322,49 @@ test "drag: what another window moves out of a list leaves it" {
     try testing.expect(app.rowNamed("notes.txt") != null);
     try w.go("docs");
     for (w.m.watching_from) |x| try testing.expectEqual(-1, x);
+}
+
+test "the window shows what it would if all of it were drawn, whatever happened before" {
+    var w: Window = undefined;
+    try w.init();
+    defer w.deinit();
+    const app = &w.m.app;
+    try w.state(State.activated);
+    var name: [40]u8 = undefined;
+    for (0..60) |i| try w.room.file(try std.fmt.bufPrint(&name, "docs/file {d}.txt", .{i}), "x");
+    try w.go("docs");
+    var prng: std.Random.DefaultPrng = .init(5);
+    const rng = prng.random();
+    const id = w.m.window.surface.id;
+    var moved: usize = 0;
+    for (0..150) |n| {
+        const x = rng.float(f32) * 660;
+        const y = rng.float(f32) * 460;
+        switch (rng.uintLessThan(u8, 8)) {
+            0, 1, 2 => {
+                // By hand, or gliding.
+                app.scrollTo(app.here.target + rng.float(f32) * 90 - 35, rng.boolean());
+                moved += 1;
+            },
+            3, 4 => try w.m.take(.{ .pointer = .{ .surface = id, .x = x, .y = y, .moved = true } }),
+            5 => try w.key(if (rng.boolean()) .down else .up, false),
+            6 => try w.key(.f2, false),
+            else => {
+                try w.key(.escape, false);
+                if (n % 5 == 0) try w.key(if (rng.boolean()) .equal else .digit_0, true);
+            },
+        }
+        app.dirty = true;
+        for (0..1 + rng.uintLessThan(usize, 3)) |_| try w.pass();
+        // Both of its buffers, one after the other.
+        if (n % 5 == 4) {
+            _ = try w.passes(200 * ms);
+            const got = w.picture();
+            w.m.window.surface.damageAll();
+            try w.pass();
+            try testing.expectEqual(w.picture(), got);
+        }
+    }
+    try testing.expect(moved > 20);
+    try testing.expectEqual(0, w.comp.problem_count);
 }

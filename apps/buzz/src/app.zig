@@ -21,6 +21,7 @@ const Tab = pane_mod.Tab;
 const Extras = @import("extras.zig").Extras;
 const Types = @import("types.zig").Types;
 const Icons = @import("icons.zig").Icons;
+const scene = @import("scene.zig");
 const Field = zui.Field;
 const fieldKey = zui.runner.fieldKey;
 const Space = @import("extras.zig").Space;
@@ -324,6 +325,8 @@ pub const App = struct {
     /// was carried there.
     lift: ?struct { place: usize, at: [2]f32, out: bool = false, spot: ?usize = null } = null,
     size: [2]f32 = .{ 958, 600 },
+    /// Device pixels in a unit, as it was last drawn.
+    scale: zui.draw.Scale = .one,
     look: look_mod.Look = .{},
     /// Glow's light at the foot of the side; null until it is first shown.
     light: ?zui.draw.glow.Painter = null,
@@ -1373,7 +1376,8 @@ pub const App = struct {
     }
 
     pub fn top(app: *const App) f32 {
-        return app.here.scroll.value(app.now);
+        // On whole pixels: every row then moves by the same, and what was drawn can move along.
+        return app.scale.snap(app.here.scroll.value(app.now)) / app.scale.factor();
     }
 
     fn rowAt(app: *const App, p: [2]f32) ?usize {
@@ -3781,8 +3785,21 @@ pub const App = struct {
         app.dirty = true;
     }
 
+    /// Draws the whole window as it is `now`, for tests and pictures. The window itself draws only
+    /// what is new (scene.zig).
     pub fn paint(app: *App, canvas: *zui.draw.Canvas, now: u64) void {
+        var l: zui.draw.List = .init(app.gpa);
+        defer l.deinit();
+        app.record(&l, canvas.scale, now) catch return;
+        zui.draw.replayAll(canvas, &l, .{ .text = app.renderer.textRenderer() });
+        app.wasSeen(now);
+    }
+
+    /// Writes down in `list_` what the window shows `now`, drawn at `scale`. The pictures in it stay
+    /// until new ones come or the next time.
+    pub fn record(app: *App, list_: *zui.draw.List, scale: zui.draw.Scale, now: u64) error{OutOfMemory}!void {
         app.now = now;
+        app.scale = scale;
         app.transfers.look(app.worker, now);
         if (app.many) |m| if (m.waits()) {
             m.readDates(6 * ms);
@@ -3806,7 +3823,14 @@ pub const App = struct {
         const l = app.layout();
         app.here.side_top = @min(app.here.side_top, app.sideDeepest(&l));
         app.carry();
-        draw_mod.paint(app, canvas);
+        list_.reset();
+        var sheet: scene.Sheet = .{ .list = list_, .scale = scale };
+        draw_mod.write(app, &sheet);
+        if (sheet.short) return error.OutOfMemory;
+    }
+
+    /// What was written down is in the window since `now`.
+    pub fn wasSeen(app: *App, now: u64) void {
         // They have seen it now: letting go may do it.
         if (app.drag) |*d| if (d.over) |*o| {
             const lit = if (d.answer(app.mods.ctrl)) |a| (if (a == .yes) a.yes else null) else null;

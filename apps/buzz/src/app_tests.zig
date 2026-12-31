@@ -376,7 +376,6 @@ test "keys and clicks at random, 4" {
 }
 
 fn random(seed: usize) !void {
-    var px: [1000 * 640]u32 = undefined;
     var red: [90 * 60]u32 = @splat(0xffc04040);
     var r: Room = undefined;
     try r.init();
@@ -384,6 +383,9 @@ fn random(seed: usize) !void {
     var prng: std.Random.DefaultPrng = .init(seed);
     const rng = prng.random();
     const b = &r.b;
+    var screen: bench.Screen = .init(gpa);
+    defer screen.deinit();
+    const scale: zui.draw.Scale = .{ .per120 = ([_]u32{ 120, 150, 180 })[seed % 3] };
     try b.fake.pictures.put(gpa, "photo 2.jpg", .{ .pixels = &red, .width = 90, .height = 60 });
     try b.fake.counts.put(gpa, "docs", 2);
     try b.fake.openings.put(gpa, "notes.txt", "one\ntwo");
@@ -449,11 +451,10 @@ fn random(seed: usize) !void {
             else => {},
         }
         if (rng.uintLessThan(u8, 4) == 0) b.settle();
-        const w: usize = @trunc(b.app.size[0]);
-        const h: usize = @trunc(b.app.size[1]);
-        var canvas: zui.draw.Canvas = .init(px[0 .. w * h], w, h, .argb8888, .one);
-        b.app.paint(&canvas, b.app.now);
-        if (w >= 360 and h >= 300) try b.apart();
+        // Only what is new is drawn, and it looks as if all of it were.
+        _ = try screen.show(&b.app, scale);
+        try screen.check(&b.app, scale);
+        if (b.app.size[0] >= 360 and b.app.size[1] >= 300) try b.apart();
     }
     b.settle();
 }

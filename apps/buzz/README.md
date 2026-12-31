@@ -150,3 +150,7 @@ finds names in any word order and without their accents: `ecole` finds `École.t
 To review the Details window without launching the desktop, run
 `zig build shots -- zig-out/shots details-`. The [scene generator](src/shots.zig)
 renders sample selections in both themes at two display scales.
+
+`zig build speed -Doptimize=safe` says how long a scroll, a move of the pointer and a click take at
+full HD and 4K, and how much of the window they draw. The window draws only what is new:
+[scene.zig](src/scene.zig) writes down what it shows, in parts, and zui compares them with the last ones.
