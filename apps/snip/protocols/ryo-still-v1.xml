@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="ryo_still_v1">
+  <copyright>
+    Part of ryokenstein (https://github.com/fakelozic/ryokenstein), under its licence.
+  </copyright>
+  <description summary="the screen as it was at one moment">
+    For the one program that takes screenshots. At the press of a key the window program keeps a picture of the screen, and
+    starts that program with a socket of its own (WAYLAND_SOCKET). Only over that socket is this here: no other program can
+    look at the screen with it.
+
+    The window program keeps the moment, and nothing else: what is chosen in it, drawn on it and done with it is the
+    program's.
+  </description>
+
+  <interface name="ryo_still_v1" version="1">
+    <enum name="error">
+      <entry name="no_window" value="0" summary="there is no window of that number"/>
+    </enum>
+    <enum name="way">
+      <description summary="what the person wants a picture of"/>
+      <entry name="area" value="1"/>
+      <entry name="window" value="2"/>
+      <entry name="screen" value="3"/>
+      <entry name="colour" value="4" summary="the colour of one pixel"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="nothing of it is needed any more">The window program lets go of all its pictures.</description>
+    </request>
+    <request name="picture">
+      <description summary="a window alone">
+        As it was, with its title bar and round corners, also where other windows lay over it. Answered by "picture".
+      </description>
+      <arg name="window" type="uint"/>
+    </request>
+
+    <request name="here">
+      <description summary="the answer to the question whether it is well"/>
+    </request>
+
+    <event name="wanted">
+      <description summary="what the person wants">
+        First of all, and again when they press another of these keys meanwhile. "at_once": nothing is asked, it is taken as
+        it is.
+      </description>
+      <arg name="way" type="uint" enum="way"/>
+      <arg name="at_once" type="uint"/>
+    </event>
+    <event name="screen">
+      <description summary="the whole screen">
+        Four bytes for each pixel, blue, green, red and 255, row by row and without gaps. The mouse pointer isn't in it.
+      </description>
+      <arg name="picture" type="fd"/>
+      <arg name="width" type="uint"/>
+      <arg name="height" type="uint"/>
+      <arg name="scale" type="uint" summary="120 pixels are so many units"/>
+    </event>
+    <event name="room">
+      <description summary="what panel and dock leave free">In pixels, like all places here.</description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+    <event name="pointer">
+      <description summary="the mouse pointer, and where its corner was">
+        Blue, green, red and alpha, multiplied. It doesn't come if there was none to be seen.
+      </description>
+      <arg name="picture" type="fd"/>
+      <arg name="width" type="uint"/>
+      <arg name="height" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+    </event>
+    <event name="window">
+      <description summary="a window that could be seen">From the one at the back to the one in front.</description>
+      <arg name="number" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="flags" type="uint" enum="flags"/>
+    </event>
+    <enum name="flags" bitfield="true">
+      <entry name="in_use" value="1" summary="it was the one in use"/>
+      <entry name="round" value="2" summary="its corners are round"/>
+    </enum>
+    <event name="done">
+      <description summary="that was all of the moment"/>
+    </event>
+    <event name="picture">
+      <description summary="the answer to the request">
+        Blue, green, red and alpha, multiplied, as large as the window.
+      </description>
+      <arg name="window" type="uint"/>
+      <arg name="picture" type="fd"/>
+    </event>
+    <event name="no_picture">
+      <description summary="the other answer">Only what was seen of the window on the screen is there.</description>
+      <arg name="window" type="uint"/>
+    </event>
+    <event name="asks">
+      <description summary="is it well?">
+        Sent with Escape, since it lies over the whole screen: a program that hangs would lock the person out. Without "here"
+        or the end of this object within two seconds it is ended.
+      </description>
+    </event>
+    <event name="over">
+      <description summary="it is off">
+        The screen was locked, has gone dark or is another one. What is shown over it has to go, and this object too, within two
+        seconds.
+      </description>
+    </event>
+  </interface>
+</protocol>

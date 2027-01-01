@@ -30,6 +30,8 @@ for f in "$root"/out/real/ryo-* "$root"/out/real/parts/ryo-* "$apps"/*; do
     exit 1
   fi
 done
+# The window program and the program for screenshots talk with each other in the words of this file: both have it.
+cmp "$root/protocols/ryo-still-v1.xml" "$here/../apps/snip/protocols/ryo-still-v1.xml" || exit 1
 out=$(realpath -m "$1")
 rm -rf "$out"
 mkdir -p "$out"/{desktop,apps}/usr/bin "$out"/{desktop,apps}/usr/share/{applications,icons} "$out"/icons/usr/share/icons
@@ -69,7 +71,7 @@ if [ -n "${PHOTOS:-}" ]; then cp -r "$root/out/real/share/ryo" "$out/desktop/usr
 # What it is heard with.
 mkdir -p "$out/desktop/usr/share/sounds/ryos"
 cp -r "$here/../sounds/"{index.theme,stereo} "$out/desktop/usr/share/sounds/ryos"
-for a in buzz folio ghost-kitty glance lull noon scout tally watchtower; do
+for a in buzz folio ghost-kitty glance lull noon scout snip tally watchtower; do
   from=$here/../apps/$a/packaging
   install -m755 "$apps/$a" "$out/apps/usr/bin"
   # Some have a place to fill in, for an account that keeps its programs in its own folder. Here the name is enough.

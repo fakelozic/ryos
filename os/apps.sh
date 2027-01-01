@@ -7,7 +7,7 @@
 set -eu
 cpu=${CPU:-x86_64_v3}
 here=$(cd "$(dirname "$0")" && pwd)
-for a in buzz folio ghost-kitty glance lull noon scout tally watchtower; do
+for a in buzz folio ghost-kitty glance lull noon scout snip tally watchtower; do
   # With the names of its functions: pack.sh looks at them, and takes them out.
   names=; [ $a = ghost-kitty ] && names=-Dstrip=false
   (cd "$here/../apps/$a" && zig build -Doptimize=safe -Dcpu=$cpu $names --prefix "$here/out/apps" "$@")

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Screenshots
+GenericName=Screenshots
+Comment=Draw on a picture and save it as a new one
+Exec=snip %f
+Icon=snip
+Terminal=false
+# There is nothing to open without a picture: for a new one the Print key is pressed.
+NoDisplay=true
+Categories=Graphics;
+MimeType=image/png;
+StartupWMClass=snip

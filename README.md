@@ -21,6 +21,7 @@ written in Zig too.
 |---|---|---|
 | [Buzz](apps/buzz/README.md) | Files | Browse folders, preview files and inspect metadata and permissions with Alt+Enter. |
 | [Glance](apps/glance/README.md) | Image Viewer | Browse pictures in a folder, zoom in and rotate the view. |
+| [Snip](apps/snip/README.md) | Screenshots | Take a picture of the screen and draw on it. Taking one needs RyOS; drawing on a picture works anywhere. |
 | [Tally](apps/tally/README.md) | Calculator | Switch between basic and scientific keys and reuse previous results. |
 | [Noon](apps/noon/README.md) | Clock | Compare time zones, set alarms, start a timer and track elapsed time. |
 | [Scout](apps/scout/README.md) | Search | Find apps, files and folders by name. On KDE, use Meta+Space with the desktop entry installed. |
