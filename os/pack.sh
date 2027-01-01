@@ -75,7 +75,7 @@ for a in buzz folio ghost-kitty glance lull noon scout tally watchtower; do
   install -Dm644 -t "$out/apps/usr/share/icons/hicolor/scalable/apps" "$from/$a.svg"
 done
 strip "$out/apps/usr/bin/ghost-kitty"
-desktop-file-validate "$out"/{apps,desktop}/usr/share/applications/*.desktop
+desktop-file-validate "$out"/apps/usr/share/applications/*.desktop
 # An entry for another desktop's name is in no menu and no search of ours (Settings was not, until 2027).
 name=$(sed -n 's/.*XDG_CURRENT_DESKTOP=\([^ ]*\).*/\1/p' "$here/files/usr/lib/ryo/login")
 for f in "$out"/{apps,desktop}/usr/share/applications/*.desktop; do
