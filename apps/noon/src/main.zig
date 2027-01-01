@@ -364,7 +364,7 @@ fn wallMs() i64 {
     return @intCast(sys.wallNs() / std.time.ns_per_ms);
 }
 
-const usage = "Usage: noon [--next | --version]\nThe clock: the world's times, alarms, a timer and a stopwatch.\n--next: your cities, the next alarm and the timer, as text.\n";
+const usage = "Usage: noon [--next | --timer WORD | --version]\nThe clock: the world's times, alarms, a timer and a stopwatch.\n--next: your cities, the next alarm and the timer, as text.\n--timer pause, go, more or stop: what the timer does now. \"more\" gives it another minute.\n";
 
 pub fn main(init: std.process.Init.Minimal) !void {
     const gpa = std.heap.c_allocator;
@@ -386,6 +386,22 @@ pub fn main(init: std.process.Init.Minimal) !void {
             // More than fits: the panel shows only the first ones anyway.
             @import("soon.zig").write(gpa, folder, &home, @divFloor(wallMs(), 1000), &w) catch {};
             return sys.writeAll(1, w.buffered());
+        }
+        if (std.mem.eql(u8, a, "--timer")) {
+            const soon = @import("soon.zig");
+            const word = std.meta.stringToEnum(soon.Word, args.next() orelse "") orelse {
+                try sys.writeAll(2, usage);
+                std.process.exit(2);
+            };
+            var store: @import("state.zig").Store = .init(gpa, folder);
+            defer store.deinit();
+            if (!soon.timer(&store, word, wallMs())) return error.NotSaved;
+            var home = zone_mod.Zone.at(gpa, zone_mod.home_path) catch zone_mod.Zone.utc;
+            defer home.deinit(gpa);
+            var schedule: Schedule = .init(gpa, env, program);
+            defer schedule.deinit();
+            schedule.update(&store.state, &home, wallMs());
+            return schedule.finish(&store.state, &home, wallMs());
         }
         if (std.mem.eql(u8, a, "--ring")) return ring.main(gpa, env, folder, program, false);
         if (std.mem.eql(u8, a, "--try")) return ring.main(gpa, env, folder, program, true);

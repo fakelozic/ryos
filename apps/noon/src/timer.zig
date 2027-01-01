@@ -22,7 +22,7 @@ pub fn view(b: *Body) void {
     const t = &app.state().timer;
     const left = t.leftAt(app.wall);
     const going = t.end != 0;
-    const fresh = !going and t.left == t.span and t.span == t.all;
+    const fresh = !t.begun();
     const up = t.due(app.wall);
 
     var b1: [16]u8 = undefined;

@@ -79,6 +79,19 @@ pub const Timer = struct {
         t.left = t.span;
         t.end = now + t.span;
     }
+    /// A minute more or less: of its length, or of what is left once it has been started.
+    pub fn step(t: *Timer, now: i64, up: bool) void {
+        const by: i64 = if (up) 60_000 else -60_000;
+        if (!t.begun()) return t.set(@max(60_000, t.all + by));
+        const left = std.math.clamp(t.leftAt(now) + by, 1000, most);
+        t.span = @max(t.span, left);
+        t.left = left;
+        if (t.end != 0) t.end = now + left;
+    }
+    /// It runs, or stands still in the middle.
+    pub fn begun(t: *const Timer) bool {
+        return t.end != 0 or t.left != t.span or t.span != t.all;
+    }
     pub fn due(t: *const Timer, now: i64) bool {
         return t.end != 0 and t.end <= now;
     }

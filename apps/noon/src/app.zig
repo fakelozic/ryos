@@ -439,20 +439,10 @@ pub const App = struct {
         app.begin().timer.reset();
         app.end(true);
     }
-    /// A minute more or less: of its length, or of what is left once it has been started.
     pub fn stepTimer(app: *App, up: bool) void {
-        const by: i64 = if (up) 60_000 else -60_000;
         const t = &app.begin().timer;
-        const going = t.end != 0;
-        if (!going and t.left == t.span) {
-            t.set(@max(60_000, t.all + by));
-        } else {
-            const left = std.math.clamp(t.leftAt(app.wall) + by, 1000, state_mod.Timer.most);
-            t.span = @max(t.span, left);
-            t.left = left;
-            if (going) t.end = app.wall + left;
-        }
-        app.end(going);
+        t.step(app.wall, up);
+        app.end(t.end != 0);
     }
 
     pub fn startWatch(app: *App) void {

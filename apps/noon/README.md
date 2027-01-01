@@ -7,6 +7,7 @@ or start a stopwatch.
   what time a meeting would be in each city.
 - **Alarms** can ring once or on selected days of the week. Snooze adds ten minutes.
 - **Timer** and **Stopwatch** keep track of elapsed time even if you close the window.
+  In RyOS a running timer also stands in the bar, where you can pause it, add a minute or stop it.
 
 ## When the window is closed
 
