@@ -10,7 +10,23 @@ ln -sf "/usr/share/zoneinfo/$ZONE" /etc/localtime
 echo 'en_US.UTF-8 UTF-8' >/etc/locale.gen
 locale-gen
 echo LANG=en_US.UTF-8 >/etc/locale.conf
-echo "KEYMAP=${KEYS:-us}" >/etc/vconsole.conf
+# The keyboard, for the text screen and for the desktop: they have different names for it, and systemd's own table says which
+# belong together. What `localectl` would do, which needs a system that runs.
+keys=${KEYS:-us}
+echo "KEYMAP=$keys" >/etc/vconsole.conf
+mkdir -p /etc/X11/xorg.conf.d
+awk -v keys="$keys" '
+  /^#/ || $1 != keys { next }
+  {
+    print "Section \"InputClass\"\n  Identifier \"system-keyboard\"\n  MatchIsKeyboard \"on\""
+    split("XkbLayout XkbModel XkbVariant XkbOptions", name, " ")
+    for (i = 1; i <= 4; i++) if ($(i + 1) != "-") print "  Option \"" name[i] "\" \"" $(i + 1) "\""
+    print "EndSection"
+    found = 1
+    exit
+  }
+  END { exit !found }
+' /usr/share/systemd/kbd-model-map >/etc/X11/xorg.conf.d/00-keyboard.conf
 echo "${HOST:-ryos}" >/etc/hostname
 sed -i 's/^#\?ParallelDownloads.*/ParallelDownloads = 8/' /etc/pacman.conf
 

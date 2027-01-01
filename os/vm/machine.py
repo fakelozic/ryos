@@ -8,6 +8,7 @@ In its window it has this computer's sound, and all keys go to it while the mous
                               ONTO=/dev/disk/by-id/... a drive of this computer instead: EVERYTHING ON IT IS LOST,
                               except with vm/update.sh as the SCRIPT: that only updates the RyOS that is there
   machine.py start [gl]       start what was installed; gl: with the graphics card
+                              PROCESSOR=host,-avx2 hides what an older one lacks
   machine.py window           the same in a window, with the graphics card, to use it by hand
   machine.py stick FILE [gl]  start a stick (FILE is what os/live/write.sh wrote on) in a computer without a disk; "do" works
   machine.py off              shut down, or pull the plug when it does not
@@ -46,7 +47,7 @@ def qemu(*more, gl=False, wait=False, window=False, stick=None):
             os.unlink(f)
     ovmf = "/usr/share/edk2/ovmf"
     usb = os.environ.get("USB") and not stick
-    a = ["qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "host", "-smp", "4", "-m", os.environ.get("MEMORY", "3G"),
+    a = ["qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", os.environ.get("PROCESSOR", "host"), "-smp", "4", "-m", os.environ.get("MEMORY", "3G"),
          "-drive", f"if=pflash,format=qcow2,readonly=on,file={ovmf}/OVMF_CODE_4M.qcow2", "-drive", f"if=pflash,format=qcow2,file={vars_}",
          *(["-device", "qemu-xhci", "-drive", f"file={stick},if=none,id=stick,format=raw,cache=unsafe", "-device", "usb-storage,drive=stick,removable=on"] if stick
            else ["-drive", f"{drive},if=none,id=disk", "-device", "virtio-blk-pci,drive=disk,bootindex=1"] if usb

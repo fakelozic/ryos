@@ -1,6 +1,22 @@
 #!/bin/sh
 # The login screen. greetd starts it as "greeter", who can do nothing but show it, and starts what was asked for once it
 # has ended. What it keeps, who was there last and how it looked for them, lies in one folder of its own.
+
+# On a processor that is too old, or in a virtual machine that hides what it has, every program of ours ends at once, and
+# the screen would stay black without a word. This is said on the text screen, and what is kept here stays as it is.
+needs=$(cat /usr/lib/ryo/processor)
+if ! /lib64/ld-linux-x86-64.so.2 --help | grep -q "$needs (supported"; then
+  {
+    printf "\033[2J\033[H\n  RyOS can't start on this processor.\n\n"
+    printf '  This is a%s.\n' "$(sed -n 's/^model name[^:]*://p' /proc/cpuinfo | head -n 1)"
+    printf '  RyOS needs one with AVX2: most from Intel since 2013 and from AMD since 2015.\n\n'
+    printf '  In a virtual machine, let it use the processor of the computer ("host").\n'
+    printf '  For a text login press Ctrl+Alt+F2.\n'
+  } >/dev/tty
+  # Ending would start it again at once, and again.
+  exec sleep infinity
+fi
+
 home=/var/lib/ryo/login
 export HOME=$home XDG_CONFIG_HOME=$home XDG_STATE_HOME=$home XDG_CACHE_HOME=$home/cache
 export XDG_CURRENT_DESKTOP=Ryokenstein XDG_SESSION_TYPE=wayland

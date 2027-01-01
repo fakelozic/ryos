@@ -8,6 +8,18 @@ set -euxo pipefail
 : "$DISK" "$PERSON" "$PASSWORD" "$FROM" "$ZONE"
 [ -f "/usr/share/zoneinfo/$ZONE" ]
 KEYS=${KEYS:-us} HOST=${HOST:-ryos}
+# What can't work is said before anything is erased. A keyboard is one of systemd's table, which setup.sh reads too.
+awk -v keys="$KEYS" '$1 == keys { found = 1 } END { exit !found }' /usr/share/systemd/kbd-model-map || {
+  echo "There is no keyboard called \"$KEYS\". These are known:" $(awk '!/^#/ { print $1 }' /usr/share/systemd/kbd-model-map | sort) >&2
+  exit 1
+}
+curl -fsS "$FROM" | tar -x -C /tmp
+needs=$(</tmp/ryo/processor)
+# Not through a pipe: grep would end at the first match, and with pipefail that counts as a fault of what writes.
+[[ $(/lib64/ld-linux-x86-64.so.2 --help) = *"$needs (supported"* ]] || {
+  echo "RyOS doesn't run on this processor: it has to be one of $needs, which are those since about 2013 to 2015. In a virtual machine, let it have the computer's own processor." >&2
+  exit 1
+}
 # NVIDIA's open driver knows the cards since the GTX 16 and RTX 20 (their numbers start at 1e00). Older ones, and all
 # others, have theirs in the kernel.
 if [ -z "${NVIDIA:-}" ]; then
@@ -54,7 +66,6 @@ if [ -n "${CACHE:-}" ]; then
   mount "$CACHE" $to/var/cache/pacman/pkg
 fi
 
-curl -fsS "$FROM" | tar -x -C /tmp
 mapfile -t packages < <(grep -v '^#' /tmp/ryo/packages)
 sed -i 's/^#\?ParallelDownloads.*/ParallelDownloads = 8/' /etc/pacman.conf
 hardware=()

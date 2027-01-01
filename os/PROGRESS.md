@@ -54,8 +54,9 @@ under Arch, by following the prompt: import, start, the time zone from outside, 
 the size of the window at login. Not tried: a computer with Windows, sound, and copying out of it.
 
 - The first one stayed black on a Ryzen 3700X: Zig builds for the processor it runs on, ours has instructions that one lacks
-  (GFNI), and the login screen ended with "illegal instruction". What is packed is now built for x86-64-v2 (`ready.sh`,
-  `apps.sh`), and `pack.sh` refuses anything else. A virtual machine on the same computer never shows this; an imitated
+  (GFNI), and the login screen ended with "illegal instruction". What is packed was then built for x86-64-v2, and
+  since 1 January 2027 for x86-64-v3, unless `CPU=x86_64_v2` is said (the folder for a friend needs that); `pack.sh` refuses
+  anything that can do more. A virtual machine on the same computer never shows this; an imitated
   processor does: `qemu-system-x86_64 -accel tcg -cpu EPYC-Rome`.
 - VirtualBox's own start of its helpers takes RyOS for X11, because X11 apps can run in it. Then nothing that is copied outside
   arrives. The person's own autostart file says `--session-type wayland`.

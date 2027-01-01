@@ -18,7 +18,7 @@ are the place to begin.
 ## From a change to the test machine
 
 ```sh
-RYOKENSTEIN/ryo-cage/scripts/ready.sh           # builds the desktop, for any PC (x86-64-v2)
+RYOKENSTEIN/ryo-cage/scripts/ready.sh           # builds the desktop, for PCs since 2013 to 2015 (x86-64-v3)
 os/apps.sh                                      # builds the apps
 os/pack.sh FOLDER                               # makes the packages
 os/vm/machine.py install                        # once: Arch and RyOS on an empty disk
@@ -52,7 +52,11 @@ reading, and in the end it checks that nothing was written among them. Try it on
 writes into a file: `qemu-img create -f qcow2 -F raw -b /dev/disk/by-id/ata-... FILE.qcow2`, then `ONTO=FILE.qcow2`, also with
 `start` to see the result run.
 
-Whatever is given away is built for any PC and started once on a processor that isn't this one's
+For an older PC, or a virtual machine that hides what the processor can do (VirtualBox under Windows often does), all three
+are run with `CPU=x86_64_v2` before them. What is packed says which it needs (`/usr/lib/ryo/processor`): `install.sh` looks
+before it erases anything, and the login screen says it in words.
+
+Whatever is given away is started once on a processor that isn't this one's
 (`qemu-system-x86_64 -cpu EPYC-Rome -accel tcg`): a program built for the computer it was made on ends elsewhere at once.
 
 ## Rules

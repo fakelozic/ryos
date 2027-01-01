@@ -12,13 +12,21 @@ root=${RYOKENSTEIN:-$here/../../ryokenstein}/ryo-cage
 apps=$here/out/apps/bin
 [ -x "$apps/scout-engine" ] || { echo "The apps aren't built: run $here/apps.sh" >&2; exit 1; }
 # Nothing leaves here that only runs on a processor like this one's (2026-12-26: a Ryzen stayed black at the login screen).
-new='[yz]mm|\s(v[a-z0-9]+|gf2p8[a-z]+|shlx|shrx|sarx|rorx|andn|bzhi|pdep|pext|mulx|movbe|lzcnt|sha256[a-z0-9]+|aesenc)\s'
+# CPU is the word that ready.sh and apps.sh had.
+cpu=${CPU:-x86_64_v3}
+# Later than x86-64-v3 or never a part of it: AVX-512 with its registers, and what is for ciphers and the like.
+new='zmm|[xy]mm(1[6-9]|2[0-9]|3[01])|%k[0-7]\b|\s(v?gf2p8[a-z]+|v?sha(1|256|512)[a-z0-9]+|v?aes[a-z0-9]+|v?pclmul[a-z]+|v?pdp[a-z]+|adcx|adox|rdseed|clflushopt|clwb|serialize)\s'
+case $cpu in
+  x86_64_v3) ;;
+  x86_64_v2) new="$new|ymm|\s(v[a-z0-9]+|shlx|shrx|sarx|rorx|andn|bzhi|pdep|pext|mulx|movbe|lzcnt)\s" ;;
+  *) echo "CPU is x86_64_v3 or x86_64_v2, not $cpu" >&2; exit 1 ;;
+esac
 for f in "$root"/out/real/ryo-* "$root"/out/real/parts/ryo-* "$apps"/*; do
   file -bL "$f" | grep -q ^ELF || continue
   # Ghostty's library reads pictures with wuffs, which asks the processor before it uses these: they may be there. Their
   # names are only in a program that isn't stripped (apps.sh).
-  if objdump -d --no-show-raw-insn "$f" | awk '/^[0-9a-f]+ </ { asks = /<wuffs_[a-z0-9_]*_(x86_avx2|bmi2)>/ } !asks' | grep -qE "$new"; then
-    echo "$f is only for processors like this one's: build it with ready.sh or apps.sh" >&2
+  if objdump -d --no-show-raw-insn "$f" | awk '/^[0-9a-f]+ </ { asks = /<wuffs_[a-z0-9_]*_(x86_sse42|x86_avx2|bmi2)>/ } !asks' | grep -qE "$new"; then
+    echo "$f can do more than $cpu: build it with CPU=$cpu and ready.sh or apps.sh" >&2
     exit 1
   fi
 done
@@ -47,6 +55,8 @@ HOME_URL=https://github.com/fakelozic/ryos
 ANSI_COLOR="38;2;255;128;69"
 P
 cp -r "$here/files/." "$out/desktop"
+# What the processor has to be, for who puts it on a disk (install.sh) and for the login screen (files/usr/lib/ryo/login).
+echo "${cpu//_/-}" | tee "$out/processor" >"$out/desktop/usr/lib/ryo/processor"
 for f in ryo-cage ryo-panel ryo-settings ryo-lock ryo-board ryo-password ryo-passwd ryo-greet ryo-cast ryo-ask ryo-part; do install -m755 "$root/out/real/$f" "$out/desktop/usr/bin"; done
 install -Dm755 -t "$out/desktop/usr/lib/ryo/parts" "$root"/out/real/parts/ryo-*
 cp "$root/out/real/ryo-settings.desktop" "$out/desktop/usr/share/applications"
@@ -65,7 +75,13 @@ for a in buzz folio ghost-kitty glance lull noon scout tally watchtower; do
   install -Dm644 -t "$out/apps/usr/share/icons/hicolor/scalable/apps" "$from/$a.svg"
 done
 strip "$out/apps/usr/bin/ghost-kitty"
-desktop-file-validate "$out"/apps/usr/share/applications/*.desktop
+desktop-file-validate "$out"/{apps,desktop}/usr/share/applications/*.desktop
+# An entry for another desktop's name is in no menu and no search of ours (Settings was not, until 2027).
+name=$(sed -n 's/.*XDG_CURRENT_DESKTOP=\([^ ]*\).*/\1/p' "$here/files/usr/lib/ryo/login")
+for f in "$out"/{apps,desktop}/usr/share/applications/*.desktop; do
+  only=$(sed -n 's/^OnlyShowIn=//p' "$f")
+  [[ -z $only || ";$only" = *";$name;"* ]] || { echo "$f is shown in $only, and our desktop is called $name" >&2; exit 1; }
+done
 # Files opens and saves for every app, and shows a file in its folder for them.
 install -Dm644 -t "$out/apps/usr/share/xdg-desktop-portal/portals" "$here/../apps/buzz/packaging/buzz.portal"
 install -Dm644 -t "$out/apps/usr/share/dbus-1/services" "$here"/../apps/buzz/packaging/org.freedesktop.*.service
