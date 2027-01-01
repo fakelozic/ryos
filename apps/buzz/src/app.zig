@@ -328,8 +328,6 @@ pub const App = struct {
     /// Device pixels in a unit, as it was last drawn.
     scale: zui.draw.Scale = .one,
     look: look_mod.Look = .{},
-    /// Glow's light at the foot of the side; null until it is first shown.
-    light: ?zui.draw.glow.Painter = null,
 
     /// The folder in hand: keys, the bar and the menus are about it.
     here: *Pane = undefined,
@@ -443,7 +441,6 @@ pub const App = struct {
         app.dropComing();
         app.scaled.deinit();
         if (app.logo) |*l| l.deinit();
-        if (app.light) |*l| l.deinit();
         if (app.wave) |*x| x.deinit();
         for (app.tabs.items) |t| for (t.sides) |side| if (side) |p| p.destroy(app.gpa);
         app.tabs.deinit(app.gpa);

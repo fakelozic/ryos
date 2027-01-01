@@ -79,6 +79,8 @@ pub fn main(init: std.process.Init) !void {
         try all.append(a, .{ .state = s, .dark = dark, .size = if (chooser) .{ 800, 560 } else .{ 958, 600 } });
     };
     for ([_]State{ .downloads, .columns }) |s| try all.append(a, .{ .state = s, .scale = 140 });
+    // Tall enough for what is at the foot of the side to stand apart.
+    for ([_]bool{ true, false }) |dark| try all.append(a, .{ .state = .drives, .dark = dark, .size = .{ 958, 800 }, .tag = "-tall" });
     // What was made larger, wider or said, where there is less room, and at other scales.
     for ([_]State{ .small_rows, .large_rows, .large_columns, .narrow_preview, .wide_preview, .wide_columns, .tip_copy, .tip_folder, .tip_back }) |s| {
         for ([_][2]u32{ .{ 800, 560 }, .{ 655, 520 }, .{ 520, 480 }, .{ 360, 400 } }) |size| try all.append(a, .{ .state = s, .size = size, .tag = try a.print("-w{d}", .{size[0]}) });

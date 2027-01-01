@@ -29,7 +29,6 @@ const Layout = layout_mod.Layout;
 const Image = zui.draw.canvas.Image;
 const Symbol = symbols.Name;
 const draw = zui.draw;
-const glow = draw.glow;
 const text = zui.text;
 const Color = draw.Color;
 const Rect = draw.Rect;
@@ -250,7 +249,7 @@ fn paintButton(p: Pen, b: Button, lit_: bool, open: bool, into: bool) void {
             if (b.on) p.mark(rowPlate(row));
             p.symbol(b.symbol.?, .{ .x = b.r.x + p.l.place_pad, .y = b.r.y, .w = b.size, .h = b.r.h }, b.size, (if (b.on or into) c.hot else c.secondary).withAlpha(@max(dim, 0.5)));
             const x = b.r.x + p.l.place_pad + b.size + p.l.place_gap;
-            _ = p.write(.{ .face = if (b.on) strong else nav, .size = navSize(p.l) }, x, mid, (if (b.on or lit) c.ink else c.label).withAlpha(@max(dim, 0.5)), b.words, b.r.right() - (if (b.tail > 0) 2 else p.l.place_pad) - x);
+            _ = p.write(.{ .face = nav, .size = navSize(p.l) }, x, mid, (if (b.on or lit) c.ink else c.label).withAlpha(@max(dim, 0.5)), b.words, b.r.right() - (if (b.tail > 0) 2 else p.l.place_pad) - x);
         },
         .eject => {
             if (lit) p.plate(.{ .x = b.r.x, .y = mid - 11, .w = 22, .h = 22 }, 4, c.button);
@@ -272,7 +271,7 @@ fn paintButton(p: Pen, b: Button, lit_: bool, open: bool, into: bool) void {
                 p.symbol(.forward, .{ .x = end, .y = b.r.y, .w = 13, .h = b.r.h }, 13, if (b.on) c.hot else c.secondary);
                 end -= 6;
             }
-            _ = p.write(.{ .face = if (b.on or title) strong else plain, .size = if (full) 13.5 else 12.5 }, x, mid, if (b.on or title or lit) c.ink else c.label, b.words, end - x);
+            _ = p.write(.{ .face = if (title) strong else plain, .size = if (full) 13.5 else 12.5 }, x, mid, if (b.on or title or lit) c.ink else c.label, b.words, end - x);
         },
         .heading => {
             if (over) |fill| p.plate(b.r, 5, fill);
@@ -288,7 +287,7 @@ fn paintButton(p: Pen, b: Button, lit_: bool, open: bool, into: bool) void {
             const at = if (b.words.len > 0) b.r.x + tab_pad else b.r.x + (b.r.w - 16) / 2;
             const x = at + if (b.words.len > 0) @as(f32, 16 + 7) else 16;
             p.symbol(b.symbol.?, .{ .x = at, .y = b.r.y, .w = 16, .h = b.r.h }, 15, if (b.on or into) c.hot else c.secondary);
-            const w = p.write(.{ .face = if (b.on) strong else nav, .size = 13 }, x, mid, if (b.on or lit) c.ink else c.label, b.words, b.r.right() - x);
+            const w = p.write(.{ .face = nav, .size = 13 }, x, mid, if (b.on or lit) c.ink else c.label, b.words, b.r.right() - x);
             if (b.on) p.plate(.{ .x = at, .y = b.r.bottom() - 4, .w = x + w - at, .h = 2 }, 1, c.hot);
         },
         .close => {
@@ -724,7 +723,6 @@ fn side(p: Pen) void {
     if (l.panes != .places) return;
     p.sheet.clip(l.side);
     defer p.sheet.unclip();
-    sideLight(p);
     for (p.app.places[0..p.app.places.len -| 1], 1..) |a, i| {
         const b = p.app.places[i];
         if (a.group == b.group or b.group == .disks) continue;
@@ -732,29 +730,6 @@ fn side(p: Pen) void {
         const r = l.placeAt(p.app.groups(&buf), i).offset(0, -p.app.here.side_top);
         p.line(.{ .x = r.x + 10, .y = r.y - 10, .w = r.w - 20, .h = 1 }, .top, p.c.line);
     }
-}
-
-/// Glow's light, at the foot of the side: where nothing is read, and only if the places leave it room.
-fn sideLight(p: Pen) void {
-    const l = p.l;
-    var buf: [@import("places.zig").most]layout_mod.Group = undefined;
-    const groups = p.app.groups(&buf);
-    const disks = std.mem.findScalar(layout_mod.Group, groups, .disks) orelse groups.len;
-    const top = if (disks > 0) l.placeAt(groups[0..disks], disks - 1).bottom() else l.side.y;
-    const below = if (disks < groups.len) l.placeAt(groups, disks).y else l.side.bottom();
-    // Above the disks it needs this much to look like light, and as much again to be all there.
-    const seen = @min(1, (below - top) / 24 - 1);
-    if (seen <= 0) return;
-
-    if (p.app.light == null) p.app.light = .{ .gpa = p.app.gpa };
-    const painter = &p.app.light.?;
-    const size = 0.5;
-    const high = glow.Picture.tall * size;
-    const box = (Rect{ .x = l.side.x, .y = l.side.bottom() - high, .w = l.side.w, .h = high }).snapped(p.sheet.scale);
-    const d = box.snap(p.sheet.scale);
-    painter.want(.{ .width = d.width(), .height = d.height(), .scale = p.sheet.scale.factor(), .dark = p.app.look.dark, .accent = look.accent(p.app.look), .size = size }) catch return;
-    p.sheet.image(box, 0, 2, painter.image(), seen);
-    for (disks..groups.len) |i| p.plate(rowPlate(l.placeAt(groups, i)), 5, p.c.solid);
 }
 
 // ── The tabs ──

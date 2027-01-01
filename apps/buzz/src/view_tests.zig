@@ -1518,24 +1518,24 @@ test "details are offered for files and folders, not in the trash or to an app t
     }
 }
 
-test "the light at the foot of the side needs room under the places" {
+test "at the side nothing lies behind what is read" {
     var r: Room = undefined;
     try r.init();
     defer r.deinit();
     const app = &r.b.app;
     try findPlaces(&r);
-    app.size = .{ 958, 220 };
-    try paint(&r.b);
-    try expect(app.light == null);
     app.size = .{ 958, 900 };
-    try paint(&r.b);
-    const id = app.light.?.id;
-    // Painted once for all the frames after it, and again when the desktop turns light.
-    try paint(&r.b);
-    try expectEqual(id, app.light.?.id);
-    app.look.dark = !app.look.dark;
-    try paint(&r.b);
-    try std.testing.expect(app.light.?.id != id);
+    for ([_]bool{ true, false }) |dark| {
+        app.look.dark = dark;
+        var shown: zui.draw.List = .init(gpa);
+        defer shown.deinit();
+        try app.record(&shown, .one, app.now);
+        const l = app.layout();
+        for (shown.commands.items) |*c| switch (c.*) {
+            .image => |*one| try expect(one.rect.x >= l.side.right() or one.rect.y < l.side.y or one.rect.w <= 32),
+            else => {},
+        };
+    }
 }
 
 test "memory that runs out while a folder is read leaves rows that are there" {
