@@ -1,0 +1,9 @@
+#%PAM-1.0
+# Who may log in: as greetd has it on Arch. The password also opens the safe in which apps keep what is secret (GNOME
+# Keyring, "login"), and makes it the first time. Nobody has to think of a second password for it: GDM does the same, and
+# KDE's login screen for its own safe. Whoever has no such safe installed logs in as before: that is what "-" says.
+auth     include  greetd
+-auth    optional pam_gnome_keyring.so
+account  include  greetd
+session  include  greetd
+-session optional pam_gnome_keyring.so auto_start

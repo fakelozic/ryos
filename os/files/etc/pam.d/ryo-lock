@@ -1,4 +1,6 @@
 #%PAM-1.0
 # Who may open the lock screen: as Arch has it for every login, with its wait after too many wrong passwords.
 auth     include system-auth
+# Somebody who was logged in without a password has given none yet: then the first one typed here opens the safe.
+-auth    optional pam_gnome_keyring.so
 account  include system-auth

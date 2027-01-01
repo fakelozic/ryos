@@ -33,7 +33,7 @@ done
 out=$(realpath -m "$1")
 rm -rf "$out"
 mkdir -p "$out"/{desktop,apps}/usr/bin "$out"/{desktop,apps}/usr/share/{applications,icons} "$out"/icons/usr/share/icons
-cp "$here"/{PKGBUILD,packages,setup.sh} "$out"
+cp "$here"/{PKGBUILD,ryo-desktop.install,packages,setup.sh} "$out"
 # A number that goes up with every change of ours, here or in the desktop: pacman must see that there is something new.
 count() {
   [ "$(git -C "$1" rev-parse --is-shallow-repository)" = false ] || { echo "$1 has only a part of its history: git fetch --unshallow" >&2; return 1; }
@@ -57,7 +57,9 @@ P
 cp -r "$here/files/." "$out/desktop"
 # What the processor has to be, for who puts it on a disk (install.sh) and for the login screen (files/usr/lib/ryo/login).
 echo "${cpu//_/-}" | tee "$out/processor" >"$out/desktop/usr/lib/ryo/processor"
-for f in ryo-cage ryo-panel ryo-settings ryo-lock ryo-board ryo-password ryo-passwd ryo-greet ryo-cast ryo-ask ryo-part; do install -m755 "$root/out/real/$f" "$out/desktop/usr/bin"; done
+for f in ryo-cage ryo-panel ryo-settings ryo-lock ryo-board ryo-password ryo-passwd ryo-site ryo-greet ryo-cast ryo-ask ryo-part; do install -m755 "$root/out/real/$f" "$out/desktop/usr/bin"; done
+# Udev asks it, not people.
+install -m755 "$root/out/real/ryo-card" "$out/desktop/usr/lib/ryo"
 install -Dm755 -t "$out/desktop/usr/lib/ryo/parts" "$root"/out/real/parts/ryo-*
 cp "$root/out/real/ryo-settings.desktop" "$out/desktop/usr/share/applications"
 # The desktop's own signs, and Flick, its pointer.
@@ -87,6 +89,9 @@ install -Dm644 -t "$out/apps/usr/share/xdg-desktop-portal/portals" "$here/../app
 install -Dm644 -t "$out/apps/usr/share/dbus-1/services" "$here"/../apps/buzz/packaging/org.freedesktop.*.service
 # Search asks a program of its own, beside it.
 install -m755 "$apps/scout-engine" "$out/apps/usr/bin"
-python3 "$here/../icons/theme/build.py" "$out/icons/usr/share/icons/Ember"
+python3 "$here/../icons/theme/build.py" "$out/icons/usr/share/icons/Ember" /usr/share/icons
+# An app in a sandbox sees our icons in another place: each link must get there from where it lies.
+full=$(find "$out/icons" "$out"/*/usr/share/icons -type l \( -lname '/*' -o -lname '*/.cache/*' \) -print -quit)
+[[ -z $full ]] || { echo "$full is a link by full address" >&2; exit 1; }
 chmod -R u=rwX,go=rX "$out"
 ! grep -rlE "$HOME|@BIN@" "$out" --include='*.desktop' --include='*.svg'

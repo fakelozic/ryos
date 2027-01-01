@@ -735,9 +735,22 @@ pub fn key(a: *App, k: *const input.KeyEvent) void {
     if (a.over != .none) return a.overKey(k);
     // The overlay's key repeats: for nobody once that has gone.
     if (k.state == .repeated and a.taken == k.serial) return;
+    const m = k.mods;
+    if (m.alt and !m.ctrl and !m.super and !m.shift) if (tabOf(k, a.tabs.items.len)) |i| {
+        if (i < a.tabs.items.len) _ = a.bring(a.tabs.items[i].id);
+        return;
+    };
     const in = keys.translate(k) orelse return;
     if (in == .key and a.shortcut(in.key)) return;
     a.run(in);
+}
+
+/// The tab that Alt and a number go to, as in browsers and in Ghost Kitty: 1 to 8, and 9 is the last one. It may be one that
+/// isn't there. Null: it is another key.
+fn tabOf(k: *const input.KeyEvent, many: usize) ?usize {
+    if (k.isKey(.digit_9)) return many - 1;
+    for ([_]input.Key{ .digit_1, .digit_2, .digit_3, .digit_4, .digit_5, .digit_6, .digit_7, .digit_8 }, 0..) |one, i| if (k.isKey(one)) return i;
+    return null;
 }
 
 /// The app's own keys. They don't wait for a paste.
@@ -1579,7 +1592,7 @@ const help = [_][2][]const u8{
     .{ "Insert a tag", "Alt #  :tag" },
     .{ "Bold \u{b7} italic \u{b7} code \u{b7} task", "Alt B  Alt I  Alt C  Alt X" },
     .{ "Toggle file tree", "Ctrl B" },
-    .{ "Next tab \u{b7} close tab", "Ctrl Tab  :q" },
+    .{ "Next tab \u{b7} tab 1 to 8, last \u{b7} close tab", "Ctrl Tab  Alt 1\u{2026}9  :q" },
     .{ "File font", "Alt J  :font" },
     .{ "Cycle themes", "Alt T" },
     .{ "Preview themes", ":colo" },
@@ -1633,7 +1646,15 @@ pub fn press(a: *App, x: f32, y: f32, how: How) Press {
     // Not a key's: no key's repeats belong to what this opens.
     a.serial = null;
     switch (a.target(x, y)) {
-        .none, .inside, .files => {},
+        .none, .inside => {},
+        // On no file: a new one, as a double click on nothing makes one in many editors.
+        .files => if (how.count == 2) {
+            if (a.side_over) {
+                a.side_over = false;
+                a.relay();
+            }
+            a.newNote();
+        },
         .bar => return if (how.count == 2) .maximize else .move,
         .outside => if (a.over == .none) {
             // Beside the files that lie over the text.

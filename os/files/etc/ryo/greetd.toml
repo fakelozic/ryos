@@ -2,6 +2,12 @@
 [terminal]
 vt = 1
 
+# What counts for whoever logs in: /etc/pam.d/ryo-login.
+[general]
+service = "ryo-login"
+
 [default_session]
+# The login screen itself is nobody who has secrets.
+service = "greetd"
 command = "/usr/lib/ryo/login"
 user = "greeter"

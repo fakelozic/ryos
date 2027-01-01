@@ -1472,6 +1472,55 @@ test "Escape does one thing a press: the picker, then Visual, then focus mode" {
     try testing.expect(!w.app.sideShown());
 }
 
+test "Alt and a number go to that tab, 9 to the last, and nowhere where there is none" {
+    var w: World = undefined;
+    try w.init(&.{ .{ "n/a.md", "" }, .{ "n/b.md", "" }, .{ "n/c.md", "" } });
+    defer w.deinit();
+    try w.start(.{ .folder = "n" });
+    for ([_][]const u8{ "a.md", "b.md", "c.md" }) |f| try w.clickFile(f);
+    try w.expectTabs("a.md b.md >c.md");
+    w.down('1', .digit_1, .{ .alt = true });
+    try w.expectTabs(">a.md b.md c.md");
+    w.down('2', .digit_2, .{ .alt = true });
+    try w.expectTabs("a.md >b.md c.md");
+    w.down('7', .digit_7, .{ .alt = true });
+    try w.expectTabs("a.md >b.md c.md");
+    w.down('9', .digit_9, .{ .alt = true });
+    try w.expectTabs("a.md b.md >c.md");
+    // On a French keyboard the key with the 1 types an ampersand.
+    w.down('&', .digit_1, .{ .alt = true });
+    try w.expectTabs(">a.md b.md c.md");
+    // With Ctrl it is another key.
+    w.down('2', .digit_2, .{ .alt = true, .ctrl = true });
+    try w.expectTabs(">a.md b.md c.md");
+}
+
+test "a double click on the empty part of the files makes a new note, one click nothing" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .folder = "one" });
+    try w.clickFile("notes.md");
+    for ([_][2]f32{ .{ 1280, 800 }, .{ 500, 700 } }) |size| {
+        w.app.resize(size[0], size[1]);
+        if (!w.app.sideShown()) w.ctrl('b');
+        try w.frame();
+        const many = w.app.tabs.items.len;
+        const at: [2]f32 = .{ 60, 500 };
+        try testing.expectEqual(Shell.Target.files, w.app.shell.at(at[0], at[1]));
+        _ = w.app.press(at[0], at[1], .{});
+        try testing.expectEqual(many, w.app.tabs.items.len);
+        _ = w.app.press(at[0], at[1], .{ .count = 2 });
+        try testing.expectEqual(many + 1, w.app.tabs.items.len);
+        try testing.expectEqual(0, w.app.tab.path.len);
+        // In a narrow window the files lay over the text that is written now.
+        try testing.expectEqual(size[0] > 600, w.app.sideShown());
+        // Another one is not made while this one is empty.
+        w.keys("x");
+        try w.frame();
+    }
+}
+
 test "a narrow window: the files lie over the text, and go when a file is picked, with Escape, or a click beside them" {
     var w: World = undefined;
     try w.init(&two);

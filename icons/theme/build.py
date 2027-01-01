@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Makes the icon theme: one drawing of every icon, links for its other names, and links to the desktop's own
-symbols where ours would be shown in their place. `build.py OUT [NAME]`
+symbols where ours would be shown in their place. `build.py OUT [FOLDER]`: FOLDER is the icons folder it will lie in
+once installed, if that is another one than OUT's.
 
 A desktop looks for `audio-volume-high` in the first theme, then there for `audio-volume`, for `audio` and for
 `audio-x-generic`, and only then in the next theme. So a theme that has a picture for sound files must also know the
@@ -73,8 +74,14 @@ def plan(themes):
         hit=next((s for s in shorter(q) if s in names),None)
         if hit and not (ctx<={'Places','MimeTypes'} and not re.search(r'-symbolic|-rtl',q)): keep[q]=hit
     return more,keep,names
-def main(out,name):
-    out=os.path.abspath(out); end=out; out+='.new'
+def link(target,d):
+    """What a link in the folder `d` says to get to `target`. Beside each other in one icons folder it is the way from
+    here to there: an app in a sandbox sees that folder as /run/host/share/icons, where a full address leads nowhere, and
+    GTK ends a program whose icons can't be opened."""
+    a,b=os.path.dirname(os.path.dirname(os.path.dirname(d))),target
+    return os.path.relpath(b,d) if b.startswith(a+'/') else b
+def main(out,at=None,name='Ember'):
+    out=os.path.abspath(out); end=out; at=f'{at or os.path.dirname(out)}/{name}'; out+='.new'
     for d in (end,out):  # only ever one of its own goes
         if os.path.lexists(d) and not (os.path.isfile(f'{d}/index.theme') and MARK in open(f'{d}/index.theme').read()) and (d==end or os.listdir(d)): sys.exit(f'{d} is not a theme made here; nothing done')
     if os.path.exists(out): shutil.rmtree(out)
@@ -95,7 +102,7 @@ def main(out,name):
     Z=sorted(z for z in got if z<=256)
     for z,lo,hi in ranges(Z):
         d=f'others/{z}'; os.makedirs(f'{out}/{d}'); dirs.append((d,'Actions',z,lo,hi,'Scalable'))
-        for q,f_ in got[z].items(): os.symlink(f_,f'{out}/{d}/{os.path.basename(f_)}')
+        for q,f_ in got[z].items(): os.symlink(link(f_,f'{at}/{d}'),f'{out}/{d}/{os.path.basename(f_)}')
     t=f'[Icon Theme]\nName={name}\n{MARK}\nInherits={",".join(PARENTS[:2]+PARENTS[-1:])}\nExample=folder\nFollowsColorScheme=true\nDirectories='+','.join(d[0] for d in dirs)+'\n'
     for k,v in dict(Desktop=48,Toolbar=22,MainToolbar=22,Small=16,Panel=48,Dialog=48).items(): t+=f'{k}Default={v}\n{k}Sizes=16,22,24,32,48,64,128,256\n'
     for d,ctx,z,lo,hi,ty in dirs: t+=f'\n[{d}]\nContext={ctx}\nSize={z}\nMinSize={lo}\nMaxSize={hi}\nType={ty}\n'
@@ -103,4 +110,4 @@ def main(out,name):
     if os.path.exists(end): os.rename(end,out+'.old')     # so there is a whole theme there at every moment but one
     os.rename(out,end); shutil.rmtree(out+'.old',ignore_errors=True)
     print(sum(len(p) for p in SET.values()),'icons,',files,'drawings,',links,'links to them;',len(names),'names;',len(keep),'names left to the desktop,',sum(map(len,got.values())),'links')
-if __name__=='__main__': main(sys.argv[1],sys.argv[2] if len(sys.argv)>2 else 'Ember')
+if __name__=='__main__': main(*sys.argv[1:3])

@@ -1,0 +1,21 @@
+# What the desktop needs in files that aren't its own, or that somebody may have changed: pacman leaves those alone.
+
+post_install() {
+  # A new password is the new one of the safe too (GNOME Keyring), as the login opens it. `passwd` reads only this file.
+  grep -q pam_gnome_keyring /etc/pam.d/passwd ||
+    echo '-password optional pam_gnome_keyring.so use_authtok' >>/etc/pam.d/passwd
+}
+
+post_upgrade() {
+  post_install
+  # Settings writes in greetd.toml who is logged in without a password. Such a file stays as it was, without what came later.
+  f=/etc/ryo/greetd.toml
+  if [ -f $f ] && ! grep -q '^\[general\]' $f; then
+    printf '\n[general]\nservice = "ryo-login"\n' >>$f
+    sed -i 's/^\[default_session\]$/&\nservice = "greetd"/' $f
+  fi
+}
+
+pre_remove() {
+  sed -i '/^-password optional pam_gnome_keyring.so use_authtok$/d' /etc/pam.d/passwd
+}

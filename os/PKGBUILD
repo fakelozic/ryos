@@ -30,9 +30,11 @@ package_ryo-desktop() {
     breeze                                                   # how Qt's and KDE's apps look inside
     dbus polkit
     pam pambase greetd                                       # the password on the lock screen, and logging in
+    gnome-keyring                                            # the safe in which apps keep what is secret: the login opens it
     accountsservice                                          # who has an account, on the page Users
   )
   optdepends=('bluez: Bluetooth' 'power-profiles-daemon: the power mode' 'upower: how full batteries are')
+  install=ryo-desktop.install
   # Settings writes in it whether somebody is logged in without a password.
   backup=(etc/ryo/greetd.toml etc/xdg/gtk-{3,4}.0/settings.ini)
   cp -r "$startdir/desktop/." "$pkgdir/"

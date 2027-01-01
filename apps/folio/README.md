@@ -24,7 +24,8 @@ without its signs. Wayland, one small program, no background process, nothing le
 | `Alt B` `Alt I` `Alt C` `Alt X` | bold, italic, code, task |
 | `Alt #` | insert a tag |
 | `Ctrl O`, `Ctrl B`, `Ctrl Tab` | open, the files at the side, next tab |
-| `Alt N`, `Ctrl S`, `:q` | new note, save, close the tab |
+| `Alt 1` to `Alt 8`, `Alt 9` | that tab, the last one |
+| `Alt N`, `Ctrl S`, `:q` | new note, save, close the tab. A double click on the empty part of the files makes a new note too |
 | `Alt J`, `Alt T`, `Alt Z` | font of this file, theme, only the text |
 
 Commands: `:w :q :wq :x :wa :qa :wqa :e :new :bn :bp :rename :trash :export :font :colo :tag :set nu :noh :Zen :Ex

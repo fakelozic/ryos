@@ -10,6 +10,7 @@ are the place to begin.
 | `PKGBUILD`, `pack.sh` | our four packages: `ryo-desktop`, `ryo-icons`, `ryo-apps`, `ryo-os` |
 | `files` | what the desktop puts into the system: the session, the login screen, the services, the rules for sudo |
 | `back` | the way back after a bad update ([BACK.md](BACK.md)) |
+| `ryo-desktop.install` | what pacman does once for `ryo-desktop`, in files that aren't ours or that somebody changed |
 | `setup.sh`, `install.sh` | what is the same on a disk and on a stick; putting it on a disk |
 | `live`, `box` | the stick; the folder for VirtualBox |
 | `vm` | the test machine |
@@ -58,6 +59,32 @@ before it erases anything, and the login screen says it in words.
 
 Whatever is given away is started once on a processor that isn't this one's
 (`qemu-system-x86_64 -cpu EPYC-Rome -accel tcg`): a program built for the computer it was made on ends elsewhere at once.
+
+## The safe of the apps
+
+Chromium, Slack and others keep their secrets in a safe (GNOME Keyring, over the standard `org.freedesktop.secrets`). The
+login makes it and opens it with the same password, as on GNOME and KDE, so no app asks for one. Who does what:
+
+- `files/etc/pam.d/ryo-login`: greetd logs in with these rules (`files/etc/ryo/greetd.toml`). The login screen's own account keeps
+  greetd's, or it would get a safe too.
+- `files/etc/pam.d/ryo-lock`: after a login without a password the safe is still closed, and the first password on the lock screen opens it.
+- `/etc/pam.d/passwd`: a new password is the new one of the safe (`ryo-desktop.install`). `ryo-passwd` hands on `XDG_RUNTIME_DIR`,
+  because PAM finds the running safe through it.
+
+A safe that was made by hand with another password stays as it is and asks for that one.
+
+## Sound cards whose own volume can't be believed
+
+Some headsets at USB say that all steps of their volume together change next to nothing. PipeWire believes it and takes the
+lowest step, which is silence: nothing is heard below 100 %. So for each card at USB:
+
+1. `files/usr/lib/udev/rules.d/91-ryo-card.rules` asks `ryo-card` about it. It looks at what the card says of its steps
+   (`ryo-cage/parts/card` of Ryokenstein has the reason and the limit). For such a card it sets the volume to its loudest and
+   answers with a profile set, `ryo-own-volume.conf`. That is a link to the usual one; PipeWire hands on its name.
+2. `files/usr/share/wireplumber/wireplumber.conf.d/50-ryo-card.conf` knows the card by that name and sets
+   `api.alsa.soft-mixer`: PipeWire makes the sound quieter by itself, in every profile.
+
+`udevadm info /sys/class/sound/cardN | grep ACP_PROFILE_SET` says whether a card is one of them.
 
 ## Rules
 

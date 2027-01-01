@@ -1,0 +1,3 @@
+# A sound card at USB that says nonsense about its own volume is used without it. Why: ryo-cage/parts/card of Ryokenstein.
+# After the card's last settings are back (90-alsa-restore) and PipeWire's own rules for single cards (90-pipewire-alsa).
+ACTION=="change", SUBSYSTEM=="sound", KERNEL=="card*", SUBSYSTEMS=="usb", ENV{ACP_PROFILE_SET}=="", IMPORT{program}="/usr/lib/ryo/ryo-card %n"
