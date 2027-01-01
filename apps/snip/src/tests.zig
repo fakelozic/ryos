@@ -298,6 +298,8 @@ test "a picture that was opened keeps its size, and isn't saved again without an
         fn f(p: *Play) !void {
             try p.press(.enter);
             try t.expect(p.app.end == .no);
+            // Somebody who wants to draw can begin at once.
+            try t.expectEqual(.arrow, p.app.sketch.tool);
             const before = try t.allocator.dupe(u32, p.app.page.?.pixels);
             defer t.allocator.free(before);
             const r = p.app.sketch.place();

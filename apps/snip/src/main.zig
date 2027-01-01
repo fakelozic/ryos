@@ -319,7 +319,10 @@ const Main = struct {
         }
         try m.after.step(loop, now);
         if (m.saving and m.after.ready()) m.closing = true;
+        const end = app.end;
         if (!m.closing) try m.paint(now);
+        // That a button on a bar was pressed is only known once it is painted, and maybe nothing else comes that wakes us.
+        if (app.end != end) loop.wakeAt(now);
         if (m.closing) return loop.stop();
         if (m.surfaceOf()) |s| loop.wakeAt(s.deadline());
         loop.wakeAt(m.seat.deadline());

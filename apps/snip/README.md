@@ -50,6 +50,9 @@ zig build test
 ./zig-out/bin/snip picture.png
 ```
 
+`RYOKENSTEIN=~/ryokenstein scripts/mouse.sh DIR` presses the buttons with a pretend mouse, in RyOS's window program in a
+sandbox: nothing opens on your desktop.
+
 `zig build shots -- DIR` draws what you see, over a made-up screen, into a folder.
 
 `src/still.zig` talks with the window program, `choose.zig` is choosing, `sketch.zig` and `ink.zig` are drawing, `cut.zig`

@@ -90,6 +90,8 @@ pub const App = struct {
     pub fn open(a: *App, page: *Page) void {
         a.page = page;
         a.ground = page.ground;
+        // There is nothing else to do on it than to draw.
+        a.sketch.tool = .arrow;
         a.fit();
     }
     /// The surface has this size.
