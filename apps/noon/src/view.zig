@@ -302,6 +302,9 @@ pub fn field(ui: *Ui, pal: *const Pal, f: *const zui.Field, r: Rect, from: f32, 
 }
 
 /// Puts the caret where a press at `x` in the field means: between two letters, never inside one.
+// AFTER ZUI 0.5.0: once the text is longer than the field, `field` moves it to the left and this doesn't know of it, so the
+// caret lands at the wrong letter. Not mended here: zui has a text field of its own now, which does all of that. Take it for
+// the name of an alarm and the city, and `field`, `place` and their tests can go.
 pub fn place(ui: *Ui, f: *zui.Field, from: f32, x: f32) void {
     const s = style(.text, 13);
     const text = f.text();
