@@ -723,7 +723,10 @@ pub const Main = struct {
         if (with) |n| {
             var found: [most_openers]*const apps_mod.App = undefined;
             const all = try m.openers(a, &found);
-            if (n < all.len and !apps_mod.open(m.gpa, m.env, all[n], paths, here)) app.say("{s} didn't start", .{all[n].name}, false);
+            const kind = for (app.here.listing.items) |*i| {
+                if (i.picked) break m.kindOf(paths[0], i);
+            } else "";
+            if (n < all.len and !apps_mod.open(m.gpa, m.env, all[n], paths, kind, here)) app.say("{s} didn't start", .{all[n].name}, false);
             return;
         }
         // One folder is gone into; several get windows of their own.

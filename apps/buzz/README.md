@@ -105,6 +105,11 @@ when an app asks ([the service files](packaging)) and which leaves half a minute
 desktop has for this, `org.freedesktop.impl.portal.FileChooser`, and shows a file in its folder for apps that ask for that
 (`org.freedesktop.FileManager1`). Apps made with Qt still bring a window of their own.
 
+## Files used lately
+
+A file you open, here or in the window in which other apps open files, goes on the list all Linux desktops share,
+`~/.local/share/recently-used.xbel`, with the app that got it. So the dock can offer it in that app's menu.
+
 ## Inspect files and folders
 
 Select one or more items and press **Alt+Enter**. With nothing selected in a regular

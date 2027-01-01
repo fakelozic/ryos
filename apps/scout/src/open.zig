@@ -12,7 +12,8 @@ const linux = std.os.linux;
 const terminals = [_][2][]const u8{ .{ "xdg-terminal-exec", "" }, .{ "ghost-kitty", "-e" }, .{ "ghostty", "-e" }, .{ "foot", "" }, .{ "kitty", "" }, .{ "alacritty", "-e" }, .{ "konsole", "-e" }, .{ "gnome-terminal", "--" }, .{ "xterm", "-e" } };
 
 /// `token` lets the new window come to the front.
-pub fn app(gpa: std.mem.Allocator, env: sys.Environ, desktop_file: []const u8, token: []const u8) bool {
+/// `with`: what it is started with, for a thing inside it.
+pub fn app(gpa: std.mem.Allocator, env: sys.Environ, desktop_file: []const u8, with: []const u8, token: []const u8) bool {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -29,11 +30,22 @@ pub fn app(gpa: std.mem.Allocator, env: sys.Environ, desktop_file: []const u8, t
         for (t) |w| if (w.len > 0) all.append(a, a.dupeSentinel(u8, w, 0) catch return false) catch return false;
     }
     for (words) |w| all.append(a, w) catch return false;
+    if (with.len > 0) all.append(a, a.dupeSentinel(u8, with, 0) catch return false) catch return false;
     if (entry(text, "Path")) |in| if (in.len > 0) {
         const p = sys.Path.from(in) catch return false;
         _ = linux.chdir(p.z());
     };
     return start(env, all.items, token);
+}
+
+/// A thing inside an app: the app's file, and behind "#" what the app is started with.
+pub fn thing(gpa: std.mem.Allocator, env: sys.Environ, path: []const u8, token: []const u8) bool {
+    const at = between(path) orelse return false;
+    return app(gpa, env, path[0..at], path[at + 1 ..], token);
+}
+fn between(path: []const u8) ?usize {
+    const end = ".desktop";
+    return (std.mem.find(u8, path, end ++ "#") orelse return null) + end.len;
 }
 
 pub fn file(env: sys.Environ, path: []const u8, token: []const u8) bool {
@@ -135,6 +147,14 @@ fn split(a: std.mem.Allocator, s: []const u8, name: []const u8) ![]const [*:0]co
 }
 
 const testing = std.testing;
+
+test "a thing is the app and what it is started with" {
+    const path = "/a#b/x.desktop#mouse/#1";
+    const at = between(path).?;
+    try testing.expectEqualStrings("/a#b/x.desktop", path[0..at]);
+    try testing.expectEqualStrings("mouse/#1", path[at + 1 ..]);
+    try testing.expectEqual(null, between("/a#b/x.desktop"));
+}
 
 test "the words that start an app" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);

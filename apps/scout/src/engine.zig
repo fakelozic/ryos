@@ -13,7 +13,8 @@ pub const most = 40;
 /// No answer is near this long; one that says so is broken.
 const longest = 1 << 20;
 
-pub const Kind = enum(u8) { app = 0, folder = 1, file = 2 };
+/// A `thing` is inside an app, as a switch in Settings. What was `copied` doesn't come from the engine (copies.zig).
+pub const Kind = enum(u8) { app = 0, folder = 1, file = 2, thing = 3, copied = 4 };
 
 pub const Row = struct {
     kind: Kind,
@@ -24,6 +25,8 @@ pub const Row = struct {
     title: []const u8,
     /// An app's icon, by name or path.
     icon: []const u8 = "",
+    /// Where in its app a thing is.
+    place: []const u8 = "",
 };
 
 pub const Answer = struct {
@@ -52,7 +55,8 @@ pub fn parse(gpa: std.mem.Allocator, given: []const u8) error{ Broken, OutOfMemo
     const rows = try arena.alloc(Row, n);
     for (rows) |*row| {
         const kind = std.enums.fromInt(Kind, try r.int(u8)) orelse return error.Broken;
-        row.* = .{ .kind = kind, .time = try r.int(i64), .size = try r.int(u64), .path = try r.text(), .title = try r.text(), .icon = try r.text() };
+        row.* = .{ .kind = kind, .time = try r.int(i64), .size = try r.int(u64), .path = try r.text(), .title = try r.text(), .icon = try r.text(), .place = try r.text() };
+        if (kind == .copied) return error.Broken;
         if (row.path.len == 0 or row.path[0] != '/' or std.mem.findScalar(u8, row.path, 0) != null) return error.Broken;
     }
     if (r.b.len != 0) return error.Broken;
@@ -91,6 +95,8 @@ pub const Engine = struct {
     /// The last question's number.
     asked: u32 = 0,
     answer: Answer,
+    /// A newer one, until `adopt`: what is shown is in the old one.
+    next: ?Answer = null,
     /// Reads the folders.
     reader: ?spawn.pid_t = null,
     reader_fd: sys.fd_t = -1,
@@ -121,6 +127,7 @@ pub const Engine = struct {
         if (e.reader_fd >= 0) sys.close(e.reader_fd);
         e.inbox.deinit(e.gpa);
         e.answer.deinit();
+        if (e.next) |*a| a.deinit();
     }
 
     pub fn works(e: *const Engine) bool {
@@ -202,7 +209,7 @@ pub const Engine = struct {
         _ = spawn.tryWait(e.pid) catch {};
     }
 
-    /// Takes in what has come. True when there is a new answer to the last question.
+    /// Takes in what has come. True when there is a new answer to the last question, for `adopt`.
     pub fn take(e: *Engine) bool {
         var new = false;
         while (e.fd >= 0) {
@@ -227,12 +234,21 @@ pub const Engine = struct {
                     a.deinit();
                     continue;
                 }
-                e.answer.deinit();
-                e.answer = a;
+                if (e.next) |*old| old.deinit();
+                e.next = a;
                 new = true;
             }
         }
         return new;
+    }
+    /// The newest answer, in place of the one before.
+    pub fn adopt(e: *Engine) []const Row {
+        if (e.next) |a| {
+            e.answer.deinit();
+            e.answer = a;
+            e.next = null;
+        }
+        return e.answer.rows;
     }
     fn lost(e: *Engine, new: bool) bool {
         e.gone();
@@ -255,7 +271,7 @@ test "an answer is read, and a broken one refused wherever it is broken" {
         try o.writeByte(@intCast(i * 2));
         try o.writeInt(i64, -5, .little);
         try o.writeInt(u64, 9, .little);
-        for (t) |s| {
+        for (t ++ [_][]const u8{"place"}) |s| {
             try o.writeInt(u32, @intCast(s.len), .little);
             try o.writeAll(s);
         }
@@ -268,6 +284,7 @@ test "an answer is read, and a broken one refused wherever it is broken" {
     try testing.expectEqual(2, a.rows.len);
     try testing.expectEqual(.app, a.rows[0].kind);
     try testing.expectEqualStrings("x", a.rows[0].icon);
+    try testing.expectEqualStrings("place", a.rows[1].place);
     try testing.expectEqualStrings("/a/b \xff", a.rows[1].path);
     try testing.expectEqual(-5, a.rows[1].time);
     for (0..b.len) |n| try testing.expectError(error.Broken, parse(testing.allocator, b[0..n]));

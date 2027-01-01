@@ -29,6 +29,10 @@ changes. Results refresh when that scan finishes. Recently opened items appear
 before you type and influence future rankings. Scout needs no persistent background
 service.
 
+It also finds what a program puts into a `things` list (`share/scout/things/*.things`): in RyOS those are the rows of Settings, and
+Enter opens the page with that row marked. And it finds what you copied, if the desktop keeps a clipboard history and answers
+for it (RyOS does): Enter pastes it into the window you came from. Scout asks for that each time and keeps none of it.
+
 | Local file | What it stores |
 |---|---|
 | `~/.cache/scout/names` | The file and folder index |

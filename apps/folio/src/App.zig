@@ -248,6 +248,9 @@ watch_stale: bool = true,
 /// Where something changed, and when to look: programs often write a file in several steps.
 touched: std.StringArrayHashMapUnmanaged(void) = .empty,
 look_due: ?u64 = null,
+/// Files that were opened, and when that is written down (files.zig).
+opened: std.ArrayList([]const u8) = .empty,
+opened_due: ?u64 = null,
 
 /// Copies of unsaved text (`useRecovery`), and the ones a folio before this left.
 recovery: ?Recovery = null,
@@ -362,6 +365,8 @@ pub fn init(a: *App, gpa: std.mem.Allocator, io: Io, dir: Io.Dir, path: []const 
 }
 
 pub fn deinit(a: *App) void {
+    if (a.opened.items.len > 0) files.tellOpened(a);
+    a.opened.deinit(a.gpa);
     a.closeOver();
     a.gpa.free(a.trashing);
     if (a.gone) |*g| g.deinit(a.gpa);

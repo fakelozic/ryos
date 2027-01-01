@@ -57,6 +57,11 @@ for n,extra in LATE.items():
     for q in extra.split(): assert q not in _all and q not in _alias,q
     k,i=_all.get(n) or _all[_alias[n]]; m,d,a=SET[k][i]; SET[k][i]=(m,d,(a+' '+extra).strip())
 
+# The quiet theme tells folders apart by their colour too: there is so little of it that it stays calm.
+QUIET={'folder-documents':'green','folder-download':'teal','folder-music':'rose','folder-pictures':'coral','folder-videos':'kraft','folder-development':'violet','folder-publicshare':'honey','folder-templates':'blue','folder-games':'violet'}
+def quiet():
+    SET['places']=[(n,(d[0],dict(d[1],ramp=QUIET[n])) if n in QUIET else d,a) for n,d,a in SET['places']]
+
 # ── which drawing for a type ──
 RULES=[(re.compile(r),n) for r,n in [
  (r'neo-geo|commodore|mame|fds-disk|chip8|lowresnx|tic80|love-game|x-tiled','application-x-rom'),(r'font|x-gdos|x-afm|x-pcf|x-bdf|x-tex-(gf|pk|tfm)|x-t(ex-)?e?x-tfm|woff','font-x-generic'),

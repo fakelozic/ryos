@@ -10,6 +10,7 @@ const app_mod = @import("app.zig");
 const engine_mod = @import("engine.zig");
 const fonts_mod = @import("fonts.zig");
 const open = @import("open.zig");
+const copies_mod = @import("copies.zig");
 const Icons = @import("icons.zig").Icons;
 
 const text = zui.text;
@@ -49,6 +50,10 @@ const Main = struct {
     app: *app_mod.App,
     engine: *engine_mod.Engine,
     engine_slot: ?usize = null,
+    copies: *copies_mod.Copies,
+    copies_slot: ?usize = null,
+    /// The engine has answered, and until then it waits for what was copied.
+    answer_until: ?u64 = null,
     reader_slot: ?usize = null,
     /// Whether the folders were looked at again since it opened.
     read: bool = false,
@@ -212,14 +217,13 @@ const Main = struct {
     }
 
     /// Asks what has to be asked, and takes the answers.
-    fn talk(m: *Main, loop: *surface.Loop) !void {
+    fn talk(m: *Main, loop: *surface.Loop, now: u64) !void {
         const app = m.app;
         const e = m.engine;
         if (m.engine_slot) |i| if (loop.ready(i) != 0) {
             if (e.take()) {
                 e.ended = 0;
-                app.answered(e.answer.rows);
-                m.ui.refresh();
+                m.answer_until = now + copies_mod.patience;
             }
             // It stopped, and what was asked last has no answer.
             if (!e.works() and !app.current) app.changed = true;
@@ -232,6 +236,20 @@ const Main = struct {
                 m.ui.refresh();
             }
         };
+        const c = m.copies;
+        if (m.copies_slot) |i| {
+            if (c.take(loop.ready(i)) and m.answer_until == null and app.current) {
+                app.late(c.rows);
+                m.ui.refresh();
+            }
+            loop.remove(i);
+            m.copies_slot = null;
+        }
+        if (m.answer_until) |until| if (!c.waits() or now >= until) {
+            m.answer_until = null;
+            app.answered(e.adopt(), if (c.waits()) &.{} else c.rows);
+            m.ui.refresh();
+        } else loop.wakeAt(until);
         while (app.changed and app.state != .broken) {
             if (!e.works()) {
                 if (e.ended < most_ends) e.start() catch {
@@ -244,13 +262,17 @@ const Main = struct {
                     break;
                 }
             }
-            e.ask(app.question().?);
+            const words = app.question().?;
+            m.answer_until = null;
+            c.ask(words);
+            e.ask(words);
             if (!e.works()) app.changed = true;
         }
         if (m.engine_slot) |i| loop.remove(i);
         m.engine_slot = if (e.fd >= 0) try loop.add(e.fd, POLL.IN) else null;
         if (m.reader_slot) |i| loop.remove(i);
         m.reader_slot = if (e.reader_fd >= 0) try loop.add(e.reader_fd, POLL.IN) else null;
+        if (c.fd()) |f| m.copies_slot = try loop.add(f[0], f[1]);
     }
 
     /// Opens what was picked: first the desktop is asked for a token, so that the new window comes
@@ -259,7 +281,10 @@ const Main = struct {
         const app = m.app;
         if (app.want) |w| {
             app.want = null;
-            if (m.opening == null) {
+            if (m.opening == null and w.kind == .copied) {
+                if (m.copies.choose(w.path())) m.closing = true else app.said = "This couldn't be pasted.";
+                m.ui.refresh();
+            } else if (m.opening == null) {
                 m.opening = .{ .pick = w, .until = now + token_ns };
                 m.token.clearRetainingCapacity();
                 try m.askToken();
@@ -269,13 +294,17 @@ const Main = struct {
         if (m.token_id != 0 and now < o.until) return loop.wakeAt(o.until);
         const token = m.token.items;
         const path = o.pick.path();
-        const good = if (o.pick.how == .show) open.show(m.env, path, token) else if (o.pick.kind == .app) open.app(m.gpa, m.env, path, token) else open.file(m.env, path, token);
+        const good = switch (o.pick.kind) {
+            .thing => open.thing(m.gpa, m.env, path, token),
+            .app => if (o.pick.how == .show) open.show(m.env, path, token) else open.app(m.gpa, m.env, path, "", token),
+            else => if (o.pick.how == .show) open.show(m.env, path, token) else open.file(m.env, path, token),
+        };
         m.opening = null;
         if (good) {
             m.engine.opened(path);
             m.closing = true;
         } else {
-            app.said = if (o.pick.kind == .app) "This app couldn't be started." else "This couldn't be opened.";
+            app.said = if (o.pick.kind == .app or o.pick.kind == .thing) "This app couldn't be started." else "This couldn't be opened.";
             m.ui.refresh();
         }
     }
@@ -309,7 +338,7 @@ const Main = struct {
         if (m.late_fonts.count > 0) _ = m.late_fonts.reap();
         while (m.seat.repeat(now)) |event| try m.take(event);
         try m.pasting(loop, now);
-        try m.talk(loop);
+        try m.talk(loop, now);
         const s = m.surfaceOf();
         _ = s.check(now);
         const size = if (m.floats) m.layer.size() else m.window.size();
@@ -366,7 +395,7 @@ fn door(env: sys.Environ) ?sys.fd_t {
     return fd;
 }
 
-const usage = "Usage: scout [--version]\nSearch: finds apps, files and folders by name. Started again, it closes.\n";
+const usage = "Usage: scout [--version]\nSearch: finds apps, files, settings and what you copied. Started again, it closes.\n";
 
 pub fn main(init: std.process.Init.Minimal) !void {
     const gpa = std.heap.c_allocator;
@@ -386,6 +415,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     const len = sys.check(linux.readlink("/proc/self/exe", &exe_buf, exe_buf.len)) catch 0;
     var engine: engine_mod.Engine = try .init(gpa, env, std.fs.path.dirname(exe_buf[0..len]) orelse "/");
     defer engine.deinit();
+    var copies: copies_mod.Copies = .init(gpa, env);
+    defer copies.deinit();
     var app: app_mod.App = .init(gpa, engine.home);
     defer app.deinit();
     if (!engine.knows()) app.state = .first_time;
@@ -417,6 +448,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .ui = .init(gpa, .{ .fonts = &fonts, .theme = &zui.ui.Theme.dark }),
         .renderer = .{ .fonts = &fonts, .cache = &cache },
         .app = &app,
+        .copies = &copies,
         .engine = &engine,
         .clipboard = try .init(gpa, &display.conn, &display.globals, seat.id),
         .desk = desk,
@@ -470,6 +502,7 @@ test {
     _ = open;
     _ = engine_mod;
     _ = app_mod;
+    _ = copies_mod;
     _ = view;
     _ = @import("scenes.zig");
     _ = @import("tests.zig");

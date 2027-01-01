@@ -3,7 +3,7 @@
 An icon is drawn for each size, not shrunk: `K` turns the design's 64 units into that size's pixels, and `K.p` puts an
 edge on a whole one. `K.fine` says how much detail fits.
 """
-import math
+import math,re
 from glyphs import G,bits,fit
 from flat import flat
 
@@ -31,6 +31,22 @@ class Ramp:
 # `glow` is the folders' own: the blue of the Glow look. The others are for kinds of files, and for folders one colours.
 HUE=dict(glow=Ramp(277,3,1.0), honey=Ramp(80,-20,1.05,.03), coral=Ramp(50,-10,1.0), rose=Ramp(8,-8,.90), violet=Ramp(306,-8,.88), blue=Ramp(256,8,.95),
          teal=Ramp(200,10,.72), green=Ramp(156,6,.80), slate=Ramp(272,2,.16,-.02), red=Ramp(25,-3,1.08,-.03), ink=Ramp(280,4,.14,-.38), kraft=Ramp(70,-10,.52,-.04))
+
+# The same drawings for the colour choice "Muted" (ryokenstein, `accent.zig`): a grey folder, and few colours, all of them dusty.
+# The colours are the names' in there: olive, clay, moss, sea, rose and purple.
+def quiet():
+    """From here on everything is drawn in the quiet colours."""
+    dim=lambda h,c,l=-.10: Ramp(h,0,c,l)
+    HUE.update(glow=dim(200,.05), honey=dim(105,.44), coral=dim(48,.40), rose=dim(8,.30), violet=dim(305,.42), blue=dim(235,.20), teal=dim(192,.24), green=dim(135,.32),
+               slate=dim(200,.04,-.14), red=dim(25,.52,-.12), ink=Ramp(200,0,.04,-.40), kraft=dim(65,.24,-.12))
+
+def calm(svg):
+    """The colours that no ramp gives, such as the picture on a screen: as bright as they were, and no more colourful than the rest."""
+    def less(m):
+        c=[int(m[1][i:i+2],16) for i in (0,2,4)]; wide=max(c)-min(c); most=52
+        if wide<=most: return m[0]
+        grey=.2126*c[0]+.7152*c[1]+.0722*c[2]; return '#'+''.join('%02x'%round(grey+(v-grey)*most/wide) for v in c)
+    return re.sub(r'#([0-9a-fA-F]{6})\b',less,svg)
 
 ROUND=.6592  # the handle of a cubic that follows |x|^n + |y|^n = 1 at n = 2^1.25, the house corner
 def f(v):

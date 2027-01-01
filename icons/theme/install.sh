@@ -7,6 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 icons=${XDG_DATA_HOME:-$HOME/.local/share}/icons
 mkdir -p "$icons"
 python3 "$here/build.py" "$icons/Ember"
+python3 "$here/build.py" "$icons/Ember-Muted"
 
 if [ "${1:-}" = --use ]; then
   if [ -x /usr/libexec/plasma-changeicons ]; then

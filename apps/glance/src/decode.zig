@@ -69,6 +69,12 @@ pub fn known(name: []const u8) bool {
     return false;
 }
 
+/// What other programs call this kind of picture.
+pub fn kindOf(name: []const u8) []const u8 {
+    for (endings, [_][]const u8{ "image/png", "image/jpeg", "image/jpeg", "image/jpeg", "image/webp", "image/gif" }) |e, k| if (std.ascii.endsWithIgnoreCase(name, e)) return k;
+    return "application/octet-stream";
+}
+
 /// Reads and decodes the file. What it is comes from its first bytes, not its name.
 pub fn open(path: [*:0]const u8, limit: u64) Error!Picture {
     const fd = sys.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true, .NONBLOCK = true }, 0) catch return error.Unreadable;

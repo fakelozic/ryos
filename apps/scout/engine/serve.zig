@@ -6,7 +6,7 @@
 //!   R                          there is a new file of names
 //!
 //!   A id:u32 micros:u32 rows:u16, for each row:
-//!     kind:u8 time:i64 size:u64 path title icon    (each text: its length in four bytes, then it)
+//!     kind:u8 time:i64 size:u64 path title icon place    (each text: its length in four bytes, then it)
 //!
 //! When several questions wait only the last is answered.
 
@@ -17,6 +17,7 @@ const pool = @import("pool.zig");
 const match = @import("match.zig");
 const search = @import("search.zig");
 const apps = @import("apps.zig");
+const things = @import("things.zig");
 const Picks = @import("picks.zig").Picks;
 const sys = os.sys;
 const linux = std.os.linux;
@@ -25,7 +26,8 @@ const most_rows = 64;
 /// No request is near this long.
 const longest = 65_536;
 
-pub const Kind = enum(u8) { app, folder, file };
+/// A `thing` is inside an app (things.zig).
+pub const Kind = enum(u8) { app, folder, file, thing };
 pub const Row = struct {
     score: i32,
     kind: Kind,
@@ -34,6 +36,8 @@ pub const Row = struct {
     path: []const u8,
     title: []const u8,
     icon: []const u8 = "",
+    /// Where in its app a thing is.
+    place: []const u8 = "",
 
     fn better(_: void, a: Row, b: Row) bool {
         if (a.score != b.score) return a.score > b.score;
@@ -85,6 +89,7 @@ const Look = struct {
 pub const Server = struct {
     gpa: std.mem.Allocator,
     apps: []const apps.App,
+    things: []const things.Thing = &.{},
     picks: Picks,
     picks_path: []const u8 = "",
 
@@ -112,6 +117,30 @@ pub const Server = struct {
         }
     }
 
+    fn addThing(q: *Asked, x: *const things.Thing, score: i32) !void {
+        try q.rows.append(q.a, .{ .score = score, .kind = .thing, .path = x.path, .title = x.name, .icon = x.app.icon, .place = if (x.place.len == 0) x.app.name else try q.a.print("{s} · {s}", .{ x.app.name, x.place }) });
+    }
+    fn thingAt(s: *const Server, path: []const u8) ?*const things.Thing {
+        for (s.things) |*x| if (std.mem.eql(u8, x.path, path)) return x;
+        return null;
+    }
+    /// Only the best few: one word can fit dozens of switches.
+    fn addThings(s: *const Server, q: *Asked, w: *const match.Words, slips: bool) !void {
+        const from = q.rows.items.len;
+        for (s.things) |*x| {
+            const score = x.score(w, slips);
+            if (score > 0) try addThing(q, x, score + if (s.picks.of(x.path)) |p| p.bonus(q.now) else 0);
+        }
+        const mine = q.rows.items[from..];
+        // Those as good as each other stay in the order the app has them in.
+        std.mem.sort(Row, mine, {}, struct {
+            fn less(_: void, x: Row, y: Row) bool {
+                return x.score > y.score;
+            }
+        }.less);
+        q.rows.shrinkRetainingCapacity(from + @min(mine.len, things.most));
+    }
+
     /// The rows for what was typed, best first.
     pub fn answer(s: *const Server, a: std.mem.Allocator, n: ?*const search.Names, typed: []const u8, most: usize, now: i64) ![]const Row {
         const w: match.Words = try .of(a, typed);
@@ -120,11 +149,12 @@ pub const Server = struct {
             // Nothing is typed yet: what was opened last.
             for (s.picks.all.items) |*p| {
                 if (q.rows.items.len == most) break;
-                if (s.appAt(p.path)) |app| try addApp(&q, app, 0) else if (!std.mem.endsWith(u8, p.path, ".desktop")) try addFile(&q, p.path, 0);
+                if (s.appAt(p.path)) |app| try addApp(&q, app, 0) else if (s.thingAt(p.path)) |x| try addThing(&q, x, 0) else if (!std.mem.endsWith(u8, p.path, ".desktop")) try addFile(&q, p.path, 0);
             }
             return q.rows.items;
         }
         try s.addApps(&q, &w, false);
+        try s.addThings(&q, &w, false);
         if (n) |x| {
             const hits = try search.best(a, x, &w);
             const looks = try a.alloc(Look, hits.len);
@@ -138,7 +168,7 @@ pub const Server = struct {
         }
         // Something picked before may be too far down among the names, or not be among them at all.
         for (s.picks.all.items) |*p| {
-            if (std.mem.endsWith(u8, p.path, ".desktop") and s.appAt(p.path) != null) continue;
+            if (s.appAt(p.path) != null or s.thingAt(p.path) != null) continue;
             const name = base(p.path);
             const bits, const sum = match.places(name, &w);
             if (bits == 0) continue;
@@ -150,6 +180,7 @@ pub const Server = struct {
         }
         if (q.rows.items.len == 0) {
             try s.addApps(&q, &w, true);
+            try s.addThings(&q, &w, true);
         }
         std.sort.pdq(Row, q.rows.items, {}, Row.better);
         return q.rows.items[0..@min(most, q.rows.items.len)];
@@ -220,7 +251,7 @@ fn write(o: *std.Io.Writer, id: []const u8, rows: []const Row, since: u64) !void
         try o.writeByte(@backingInt(r.kind));
         try o.writeInt(i64, r.time, .little);
         try o.writeInt(u64, r.size, .little);
-        for ([_][]const u8{ r.path, r.title, r.icon }) |t| {
+        for ([_][]const u8{ r.path, r.title, r.icon, r.place }) |t| {
             try o.writeInt(u32, @intCast(t.len), .little);
             try o.writeAll(t);
         }
@@ -239,6 +270,7 @@ pub fn serve(gpa: std.mem.Allocator, env: sys.Environ, file: [:0]const u8, picks
     const old = os.private_file.readAlloc(a, picks_path, 4 << 20, null) catch "";
     var s: Server = .{ .gpa = gpa, .apps = try apps.read(gpa, a, env), .picks = try .parse(gpa, old), .picks_path = picks_path };
     defer s.picks.deinit();
+    s.things = try things.read(a, env, s.apps);
     var inbox: std.ArrayList(u8) = .empty;
     defer inbox.deinit(gpa);
     while (true) {

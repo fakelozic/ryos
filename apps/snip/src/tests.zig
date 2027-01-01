@@ -55,6 +55,25 @@ test "what is seen is right in every scene, also where only a part was painted a
     }
 }
 
+test "the first picture is the finished one: nothing begins to come in with it" {
+    try play(.{ .name = "first", .run = nothing }, struct {
+        fn f(p: *Play) !void {
+            const a = p.app;
+            for ([_]@TypeOf(a.choose.way){ .area, .window, .screen, .colour }) |way| {
+                // As they are before there is anything to see.
+                a.shade = .{};
+                a.bar = .{};
+                a.freeze(a.moment.?, way);
+                for ([_]zui.motion.Track{ a.shade, a.bar }, [_]f32{ a.darkness(), 1 }) |track, is| {
+                    const now = track.sample(p.h.now);
+                    try t.expectEqual(is, now.value);
+                    try t.expect(now.next == .rest);
+                }
+            }
+        }
+    }.f);
+}
+
 test "an area without anything drawn is the screen's own pixels: no bar, no shade, no frame" {
     try play(with_area, struct {
         fn f(p: *Play) !void {

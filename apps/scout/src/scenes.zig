@@ -42,6 +42,9 @@ pub const scenes = [_]Scene{
     .{ .name = "found-2x", .scale = .{ .per120 = 240 }, .run = found },
     .{ .name = "found-1.25x-light", .dark = false, .scale = .{ .per120 = 150 }, .run = down },
     .{ .name = "found-window", .floats = false, .run = found },
+    .{ .name = "inside", .colors = zui.dbus.look.sample(true).colors, .run = inside },
+    .{ .name = "inside-light", .dark = false, .colors = zui.dbus.look.sample(false).colors, .run = inside },
+    .{ .name = "copied", .colors = zui.dbus.look.sample(true).colors, .run = copied },
     .{ .name = "nothing", .run = nothing },
     .{ .name = "nothing-light", .dark = false, .run = nothing },
     .{ .name = "first-time", .run = firstTime },
@@ -103,7 +106,7 @@ pub const Play = struct {
     /// What the engine would say.
     pub fn answer(p: *Play, rows: []const Row) !void {
         _ = p.app.question();
-        p.app.answered(rows);
+        p.app.answered(rows, &.{});
         p.h.ui.refresh();
         try p.frame();
     }
@@ -139,6 +142,28 @@ pub fn found(p: *Play) !void {
     try opened(p);
     try p.type_("photo");
     try p.answer(&files);
+}
+/// Settings has what was looked for, and so has something that was copied.
+fn inside(p: *Play) !void {
+    try p.type_("mouse");
+    _ = p.app.question();
+    p.app.answered(&.{
+        .{ .kind = .thing, .title = "Mouse", .path = "/usr/share/applications/ryo-settings.desktop#mouse", .icon = "preferences-system", .place = "Settings" },
+        .{ .kind = .thing, .title = "Mouse acceleration", .path = "/usr/share/applications/ryo-settings.desktop#mouse/accelerate", .icon = "preferences-system", .place = "Settings \u{b7} Mouse" },
+        .{ .kind = .thing, .title = "Shake to find the pointer", .path = "/usr/share/applications/ryo-settings.desktop#mouse/shake", .icon = "preferences-system", .place = "Settings \u{b7} Mouse" },
+        .{ .kind = .file, .title = "mouse-pad-order.pdf", .path = "/home/me/Documents/Bills/mouse-pad-order.pdf", .time = morning - 41 * day },
+        .{ .kind = .file, .title = "Mouse and Man.epub", .path = "/home/me/Books/Mouse and Man.epub", .time = morning - 90 * day },
+    }, &copies_of);
+    p.h.ui.refresh();
+    try p.frame();
+}
+const copies_of = [_]Row{
+    .{ .kind = .copied, .title = "The mouse arrives on Tuesday between 9 and 12", .path = "/copied/7", .time = morning - 600 },
+    .{ .kind = .copied, .title = "mouse.zig, mouse_tests.zig", .path = "/copied/3", .time = morning - day },
+};
+fn copied(p: *Play) !void {
+    try inside(p);
+    for (0..5) |_| try p.key(.down);
 }
 fn down(p: *Play) !void {
     try found(p);

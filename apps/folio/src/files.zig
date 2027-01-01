@@ -31,6 +31,7 @@ const entries = @import("workspace/entries.zig");
 const rescue = @import("rescue.zig");
 const fs = @import("shared").fs;
 const bin = @import("shared").trash;
+const recent = @import("shared").recent;
 
 const Io = std.Io;
 const linux = std.os.linux;
@@ -302,7 +303,9 @@ fn openAs(a: *App, path: []const u8, may_be_new: bool) bool {
     const t = addTab(a, full, if (found == .file) found.file.bytes else "", if (found == .file) found.file.identity else null) catch return noMemory(a);
     if (!front(a, t.id)) return false;
     if (old.blank()) removeTab(a, old);
-    if (found == .new) a.say(.info, "\"{s}\" [New]", .{t.name});
+    if (found == .new) a.say(.info, "\"{s}\" [New]", .{t.name}) else if (a.gpa.dupe(u8, full)) |opened| {
+        a.opened.append(a.gpa, opened) catch a.gpa.free(opened);
+    } else |_| {}
     tellRescued(a, t);
     return true;
 }
@@ -1367,6 +1370,13 @@ pub fn saveSession(a: *App) void {
 
 /// Writes the session down a little after it changed.
 pub fn sessionDue(a: *App, now: u64) ?u64 {
+    // The text is there first, and then it is written down that it was opened.
+    if (a.opened.items.len > 0) {
+        const due = a.opened_due orelse now + opened_ns;
+        a.opened_due = due;
+        if (now < due) return due;
+        tellOpened(a);
+    }
     if (a.tree == null) return null;
     if (a.session_stale) {
         a.session_stale = false;
@@ -1376,6 +1386,17 @@ pub fn sessionDue(a: *App, now: u64) ?u64 {
     if (now < due) return due;
     saveSession(a);
     return null;
+}
+
+const opened_ns = 300 * std.time.ns_per_ms;
+/// What was opened goes into the list of files used lately, which all programs share.
+pub fn tellOpened(a: *App) void {
+    a.opened_due = null;
+    defer {
+        for (a.opened.items) |p| a.gpa.free(p);
+        a.opened.clearRetainingCapacity();
+    }
+    recent.add(a.gpa, a.env, .{ .id = "folio", .exec = "folio" }, a.opened.items, "text/plain");
 }
 
 /// A click on row `index` of the files, as they were at `version`.

@@ -18,6 +18,8 @@ Glance loads image libraries as needed. On Fedora, install `libpng`, `turbojpeg`
 and `libwebp`. If PNGs open but JPEGs fail, check for `turbojpeg` specifically.
 The `libjpeg-turbo` package alone lacks the TurboJPEG library Glance uses.
 
+The picture you open goes on the list of files used lately that all Linux desktops share. Those you leaf through don't.
+
 ## Controls
 
 | Action | Keys or pointer |

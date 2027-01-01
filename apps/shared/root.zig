@@ -8,6 +8,8 @@ pub const trash = @import("trash.zig");
 
 /// System Monitor's light: how much of something there was, as a glow that breaks into grain.
 pub const light = @import("light.zig");
+/// The list of files used lately that all programs share.
+pub const recent = @import("recent.zig");
 /// Calls to the desktop's services and the system's, for a thread that may wait.
 pub const bus = @import("bus.zig");
 /// The app's own icon in its title bar.
@@ -20,6 +22,7 @@ test {
     _ = trash;
     _ = light;
     _ = bus;
+    _ = recent;
     _ = logo;
     _ = signs;
 }

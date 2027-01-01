@@ -5,6 +5,7 @@ const std = @import("std");
 const zui = @import("zui");
 const fs = @import("shared").fs;
 const trash = @import("shared").trash;
+const recent = @import("shared").recent;
 const Types = @import("types.zig").Types;
 
 const linux = std.os.linux;
@@ -290,13 +291,18 @@ pub fn startAs(a: std.mem.Allocator, env: sys.Environ, argv: []const [:0]const u
 }
 
 /// Opens `files` with `app`.
-pub fn open(gpa: std.mem.Allocator, env: sys.Environ, app: *const App, files: []const [:0]const u8, in: ?[:0]const u8) bool {
+/// `kind`: what they are, for the list of files used lately.
+pub fn open(gpa: std.mem.Allocator, env: sys.Environ, app: *const App, files: []const [:0]const u8, kind: []const u8, in: ?[:0]const u8) bool {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
     var one = false;
     const argv = words(a, app, files[0..@min(files.len, 50)], &one) catch return false;
     if (!start(a, env, argv, app.terminal, in)) return false;
+    defer if (a.alloc([]const u8, files.len)) |all| {
+        for (all, files) |*o, f| o.* = f;
+        recent.add(gpa, env, .{ .id = app.id, .exec = app.exec }, all, kind);
+    } else |_| {};
     if (one and files.len > 1) for (files[1..@min(files.len, 20)]) |f| {
         _ = start(a, env, words(a, app, &.{f}, &one) catch return true, app.terminal, in);
     };
@@ -322,7 +328,7 @@ pub const Outcome = union(enum) {
 pub fn openKind(gpa: std.mem.Allocator, a: std.mem.Allocator, env: sys.Environ, known: *const Apps, types: *const Types, kind: []const u8, files: []const [:0]const u8, here: [:0]const u8) Outcome {
     var found: [1]*const App = undefined;
     const all = known.openers(types, kind, &found);
-    if (all.len > 0) return if (open(gpa, env, all[0], files, here)) .opened else .{ .silent = all[0].name };
+    if (all.len > 0) return if (open(gpa, env, all[0], files, kind, here)) .opened else .{ .silent = all[0].name };
     // Text can always be read in a terminal.
     const textual = std.mem.startsWith(u8, kind, "text/") or if (types.parent(kind, 0)) |p| std.mem.startsWith(u8, p, "text/") else false;
     if (textual) for ([_]?[]const u8{ env.get("VISUAL"), env.get("EDITOR"), "nano", "vim", "vi", "less" }) |e| {

@@ -40,6 +40,7 @@ other apps have.
 
 ## Your text
 
+- A file you open goes on the list of files used lately that all Linux desktops share (`~/.local/share/recently-used.xbel`).
 - A new note (`+` or `Alt N`) opens at once. It asks for a name only when you save it.
 - `:trash`, or a right click on a file in the list, moves it to the Trash, the one every other program uses. For a few
   seconds "Undo" (or `Ctrl Z`) brings it back; later, Files does. A note you never saved is saved there too.

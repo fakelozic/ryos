@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Makes the icon theme: one drawing of every icon, links for its other names, and links to the desktop's own
 symbols where ours would be shown in their place. `build.py OUT [FOLDER]`: FOLDER is the icons folder it will lie in
-once installed, if that is another one than OUT's.
+once installed, if that is another one than OUT's. A theme whose name ends in "Muted" gets the quiet colours.
 
 A desktop looks for `audio-volume-high` in the first theme, then there for `audio-volume`, for `audio` and for
 `audio-x-generic`, and only then in the next theme. So a theme that has a picture for sound files must also know the
 name of every other thing that begins with "audio", or the volume button becomes a record."""
 import collections,configparser,glob,os,re,shutil,sys
+import draw,kinds
 from kinds import SET,kind,make
 SIZE=64 # one drawing, whatever size it is shown at; its edges are on whole pixels here, and at 128 and 256
 MIME='/usr/share/mime'; PARENTS=['Papirus-Dark','breeze-dark','breeze','Adwaita','hicolor']; WHERE=[os.path.expanduser('~/.local/share/icons'),'/usr/share/icons']
@@ -80,8 +81,10 @@ def link(target,d):
     GTK ends a program whose icons can't be opened."""
     a,b=os.path.dirname(os.path.dirname(os.path.dirname(d))),target
     return os.path.relpath(b,d) if b.startswith(a+'/') else b
-def main(out,at=None,name='Ember'):
-    out=os.path.abspath(out); end=out; at=f'{at or os.path.dirname(out)}/{name}'; out+='.new'
+def main(out,at=None):
+    out=os.path.abspath(out); name=os.path.basename(out)
+    if name.endswith('Muted'): draw.quiet(); kinds.quiet()
+    end=out; at=f'{at or os.path.dirname(out)}/{name}'; out+='.new'
     for d in (end,out):  # only ever one of its own goes
         if os.path.lexists(d) and not (os.path.isfile(f'{d}/index.theme') and MARK in open(f'{d}/index.theme').read()) and (d==end or os.listdir(d)): sys.exit(f'{d} is not a theme made here; nothing done')
     if os.path.exists(out): shutil.rmtree(out)
@@ -90,7 +93,7 @@ def main(out,at=None,name='Ember'):
     for ctx,part in SET.items():
         d=f'{ctx}/{SIZE}'; os.makedirs(f'{out}/{d}'); dirs.append((d,C[ctx],SIZE,1,1024,'Scalable'))
         for n,(fn,a),_ in part:
-            open(f'{out}/{d}/{n}.svg','w').write(make(fn,SIZE,**a)); files+=1
+            svg=make(fn,SIZE,**a); open(f'{out}/{d}/{n}.svg','w').write(draw.calm(svg) if name.endswith('Muted') else svg); files+=1
             for q in sorted(more[n]): os.symlink(f'{n}.svg',f'{out}/{d}/{q}.svg'); links+=1
     got=collections.defaultdict(dict)
     for q in keep:

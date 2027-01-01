@@ -84,8 +84,21 @@ pub const App = struct {
         a.choose.windows = m.windows.items;
         a.choose.per = m.scale();
         a.choose.begin(way);
+        // The first picture is the finished one: a dark and a bar that begin to come in with it look like nothing at all,
+        // and that is as long as starting the program takes.
+        a.shade.jump(a.darkness()) catch {};
+        a.bar.jump(1) catch {};
         a.knob.jump(if (a.pointer) 1 else 0) catch {};
         a.stir();
+    }
+    /// How dark it is around what is chosen.
+    pub fn darkness(a: *const App) f32 {
+        const c = &a.choose;
+        return switch (c.way) {
+            .screen, .colour => 0,
+            .area => if (c.area == null) 0.28 else 0.5,
+            .window => if (c.window == null) 0.28 else 0.5,
+        };
     }
     pub fn open(a: *App, page: *Page) void {
         a.page = page;

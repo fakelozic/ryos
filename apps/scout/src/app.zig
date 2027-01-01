@@ -6,11 +6,15 @@ const Field = zui.Field;
 const engine = @import("engine.zig");
 const glow = @import("glow.zig");
 const Icons = @import("icons.zig").Icons;
+const copies = @import("copies.zig");
 
 pub const Row = engine.Row;
 
 /// So many rows are in sight.
 pub const shown = 8;
+/// What was copied stands below the first few, and always in sight: files that are called the same are often many.
+const few = 3;
+const lowest = shown - copies.most;
 
 /// Opening it, or showing it in the folder it is in.
 pub const How = enum { open, show };
@@ -52,6 +56,10 @@ pub const App = struct {
     icons: ?*Icons = null,
     field: Field = .{},
     rows: []const Row = &.{},
+    /// What the engine found, and what was copied, which `rows` has among it.
+    found: []const Row = &.{},
+    copied: []const Row = &.{},
+    mixed: [engine.most + copies.most]Row = undefined,
     pick: usize = 0,
     /// The row at the top.
     first: usize = 0,
@@ -128,9 +136,11 @@ pub const App = struct {
         a.kept_len = path.len;
     }
 
-    /// The old rows are gone from memory once these are there.
-    pub fn answered(a: *App, rows: []const Row) void {
-        a.rows = rows;
+    /// The old rows are gone from memory once these are there. `copied`: what was copied that has the same words in it.
+    pub fn answered(a: *App, rows: []const Row, copied: []const Row) void {
+        a.found = rows;
+        a.copied = copied;
+        a.mix();
         a.current = !a.changed;
         a.heard = true;
         a.turn +%= 1;
@@ -146,6 +156,33 @@ pub const App = struct {
         const how = a.waiting orelse return;
         a.waiting = null;
         a.ask(how, 0);
+    }
+
+    /// What was copied comes later than all else. The picked row stays the same one.
+    pub fn late(a: *App, copied: []const Row) void {
+        const at = if (a.pick < a.rows.len) a.rows[a.pick].path else "";
+        const was = a.pick;
+        a.copied = copied;
+        a.mix();
+        a.pick = for (a.rows, 0..) |r, i| {
+            if (std.mem.eql(u8, r.path, at)) break if (was == 0) 0 else i;
+        } else 0;
+        a.inSight();
+    }
+    fn mix(a: *App) void {
+        if (a.copied.len == 0) {
+            a.rows = a.found;
+            return;
+        }
+        const n = @min(a.found.len, engine.most);
+        const c = @min(a.copied.len, copies.most);
+        var at: usize = 0;
+        while (at < n and (a.found[at].kind == .app or a.found[at].kind == .thing)) at += 1;
+        at = @min(at + few, lowest, n);
+        @memcpy(a.mixed[0..at], a.found[0..at]);
+        @memcpy(a.mixed[at..][0..c], a.copied[0..c]);
+        @memcpy(a.mixed[at + c ..][0 .. n - at], a.found[at..n]);
+        a.rows = a.mixed[0 .. n + c];
     }
 
     fn ask(a: *App, how: How, row: usize) void {

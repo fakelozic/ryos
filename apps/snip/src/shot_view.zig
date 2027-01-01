@@ -28,13 +28,7 @@ pub fn view(ui: *Ui, app: *App) void {
     const m = app.moment orelse return;
     const c = &app.choose;
     const all = c.whole();
-    // How dark it is around what is chosen.
-    const dark: f32 = switch (c.way) {
-        .screen, .colour => 0,
-        .area => if (c.area == null) 0.28 else 0.5,
-        .window => if (c.window == null) 0.28 else 0.5,
-    };
-    const much = app.slide(ui, &app.shade, dark);
+    const much = app.slide(ui, &app.shade, app.darkness());
     ground(ui, app, m.image(), if (c.way == .area) c.area orelse .{} else .{}, much);
     if (app.pointer and c.way != .colour) if (m.pointer) |*p| {
         kit.element(ui, "pointer");

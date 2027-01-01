@@ -9,6 +9,7 @@ const app_mod = @import("app.zig");
 const apps_mod = @import("apps.zig");
 const ask = @import("ask.zig");
 const fs = @import("shared").fs;
+const recent = @import("shared").recent;
 
 const linux = std.os.linux;
 const sys = zui.os.sys;
@@ -27,6 +28,8 @@ const Slot = struct {
     arena: std.heap.ArenaAllocator,
     caller: bus.Caller,
     handle: []const u8,
+    /// The app that asks, by its .desktop file's name. Empty: nobody knows.
+    app: []const u8,
     pid: spawn.pid_t,
     out: linux.fd_t,
     got: std.ArrayList(u8) = .empty,
@@ -34,6 +37,8 @@ const Slot = struct {
     /// SaveFiles: these names go into the folder chosen.
     files: []const []const u8,
     folders: bool,
+    /// A folder is asked for, not a file.
+    choosing: bool,
 };
 
 const Portal = struct {
@@ -147,8 +152,7 @@ const Portal = struct {
     fn start(p: *Portal, slot: *?Slot, arena: *std.heap.ArenaAllocator, a: std.mem.Allocator, call: *bus.Call, what: anytype) !void {
         const r = &call.args;
         const handle = try a.dupe(u8, try r.objectPath());
-        // The app's name: nothing here depends on it.
-        _ = try r.string();
+        const app = try a.dupe(u8, try r.string());
         const parent = try a.dupe(u8, try r.string());
         const title = try a.dupe(u8, try r.string());
         var o = try options(a, r);
@@ -186,7 +190,7 @@ const Portal = struct {
         };
         fs.close(in[1]);
         sys.setNonblocking(out[0], true) catch {};
-        slot.* = .{ .arena = arena.*, .caller = call.later(), .handle = handle, .pid = pid, .out = out[0], .filters = o.r.filters, .files = o.files, .folders = what == .many };
+        slot.* = .{ .arena = arena.*, .caller = call.later(), .handle = handle, .pid = pid, .out = out[0], .filters = o.r.filters, .files = o.files, .folders = what == .many, .choosing = o.directory, .app = app };
     }
 
     /// The window is gone: tells whoever asked what was chosen.
@@ -206,11 +210,14 @@ const Portal = struct {
     }
 
     fn results(p: *Portal, a: std.mem.Allocator, w: *wire.Writer, s: *const Slot, x: ask.Answer) !void {
-        _ = p;
         var uris: std.ArrayList([]const u8) = .empty;
         if (s.folders) {
             for (s.files) |f| try uris.append(a, try apps_mod.uri(a, try fs.joinPath(a, x.paths[0], fs.baseName(f))));
-        } else for (x.paths) |one| try uris.append(a, try apps_mod.uri(a, one));
+        } else {
+            for (x.paths) |one| try uris.append(a, try apps_mod.uri(a, one));
+            // It is opened or saved now. Folders are no files.
+            if (!s.choosing and s.app.len > 0) recent.add(p.gpa, p.env, .{ .id = s.app, .exec = s.app }, x.paths, "application/octet-stream");
+        }
         w.entry("uris", "as", @as([]const []const u8, uris.items));
         if (x.filter < s.filters.len) {
             const f = s.filters[x.filter];

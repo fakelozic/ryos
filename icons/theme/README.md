@@ -9,6 +9,10 @@ Breeze, whichever is there.
     icons/theme/check.py THEME       # is it whole, and does it take no name that isn't its own
     icons/theme/look.py THEME a.png 22 4 qt    # every icon at 22, four times as large, as KDE draws it
 
+`Ember-Muted` is the same with quiet colours: a grey folder, and olive, clay, moss, sea, rose and purple with little colour in
+them. It belongs to the colour choice "Muted" in Settings, which switches to it and back. `build.py` makes it when the
+folder has that name.
+
 It needs python3 and python3-shapely; `check.py` and `look.py` also cairo, numpy and librsvg, and PyQt6 for `qt`. Run
 `install.sh` again after an update of Papirus or Breeze, because the folder `others/` links to their symbols.
 

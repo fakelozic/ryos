@@ -6,6 +6,7 @@ const zui = @import("zui");
 const decode = @import("decode.zig");
 const files_mod = @import("files.zig");
 const loader_mod = @import("loader.zig");
+const recent = @import("shared").recent;
 const paint = @import("paint.zig");
 const view_mod = @import("view.zig");
 
@@ -49,6 +50,11 @@ pub const App = struct {
     bell: usize = 0,
     window: surface.Toplevel = undefined,
     closing: bool = false,
+    /// The picture somebody opened, until that is written down, and the folder we were started in.
+    opened: ?[]const u8 = null,
+    started_in: []const u8 = "/",
+    env: zui.os.Environ = .empty,
+    drawn: bool = false,
     /// The window edge under the pointer (`xdg_toplevel.ResizeEdge`), or 0.
     edge: u32 = 0,
     /// The window's round corners, its blur and its resizing edges.
@@ -500,9 +506,22 @@ pub const App = struct {
 
     // ── Drawing ──
 
+    /// The one somebody opened, not those beside it: in the list of files used lately, which all programs share.
+    fn tellOpened(app: *App, path: []const u8) void {
+        const gpa = std.heap.c_allocator;
+        const whole = std.fs.path.resolvePosix(gpa, &.{ app.started_in, path }) catch return;
+        defer gpa.free(whole);
+        recent.add(gpa, app.env, .{ .id = "glance", .exec = "glance" }, &.{whole}, decode.kindOf(path));
+    }
+
     pub fn update(app: *App, loop: *surface.Loop) !void {
         if (app.closing) return loop.stop();
         const at = sys.monoNs();
+        // The picture is on the screen: now there is time to write down that it was opened.
+        if (app.opened) |path| if (app.drawn) {
+            app.opened = null;
+            app.tellOpened(path);
+        };
         _ = app.late.reap();
         _ = app.window.surface.check(at);
         while (app.seat.repeat(at)) |event| try app.take(event);
@@ -553,6 +572,7 @@ pub const App = struct {
         if (app.window.wantsFrame()) if (try app.window.begin()) |frame| {
             try app.drawFrame(&frame, at);
             try app.window.present(&frame);
+            app.drawn = true;
             // What moved gets one more frame, to land exactly where it is going.
             if (app.zoom.moving(at)) app.moved(at);
             if (app.fade.moving(at)) s.damageAll();
@@ -904,6 +924,14 @@ pub fn main(init: std.process.Init.Minimal) !void {
     if (first) |*f| {
         if (f.*) |l| app.pic = l else |err| app.failed = err;
     }
+    app.env = env;
+    var here: [4096]u8 = undefined;
+    const length = std.os.linux.getcwd(&here, here.len);
+    app.started_in = if (std.os.linux.errno(length) == .SUCCESS and length > 1) here[0 .. length - 1] else "/";
+    // Not for a folder: nobody chose the picture it begins with.
+    if (app.pic != null) for (args.items) |arg| if (std.mem.eql(u8, arg, paths[files.first])) {
+        app.opened = arg;
+    };
     try app.window.init(&display, .{
         .title = app.name(),
         .app_id = "glance",

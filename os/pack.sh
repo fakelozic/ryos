@@ -59,11 +59,13 @@ P
 cp -r "$here/files/." "$out/desktop"
 # What the processor has to be, for who puts it on a disk (install.sh) and for the login screen (files/usr/lib/ryo/login).
 echo "${cpu//_/-}" | tee "$out/processor" >"$out/desktop/usr/lib/ryo/processor"
-for f in ryo-cage ryo-panel ryo-settings ryo-lock ryo-board ryo-password ryo-passwd ryo-site ryo-greet ryo-cast ryo-ask ryo-part; do install -m755 "$root/out/real/$f" "$out/desktop/usr/bin"; done
+for f in ryo-cage ryo-panel ryo-settings ryo-lock ryo-board ryo-password ryo-passwd ryo-site ryo-greet ryo-cast ryo-turn ryo-ask ryo-part; do install -m755 "$root/out/real/$f" "$out/desktop/usr/bin"; done
 # Udev asks it, not people.
 install -m755 "$root/out/real/ryo-card" "$out/desktop/usr/lib/ryo"
 install -Dm755 -t "$out/desktop/usr/lib/ryo/parts" "$root"/out/real/parts/ryo-*
 cp "$root/out/real/ryo-settings.desktop" "$out/desktop/usr/share/applications"
+# What Search finds inside Settings.
+install -Dm644 -t "$out/desktop/usr/share/scout/things" "$root/out/real/ryo-settings.things"
 # The desktop's own signs, and Flick, its pointer.
 cp -r "$root"/out/real/icons/{hicolor,Flick*} "$out/desktop/usr/share/icons"
 # The photos among the wallpapers only for whoever asks: we don't know who made them, so they are not given away.
@@ -92,6 +94,7 @@ install -Dm644 -t "$out/apps/usr/share/dbus-1/services" "$here"/../apps/buzz/pac
 # Search asks a program of its own, beside it.
 install -m755 "$apps/scout-engine" "$out/apps/usr/bin"
 python3 "$here/../icons/theme/build.py" "$out/icons/usr/share/icons/Ember" /usr/share/icons
+python3 "$here/../icons/theme/build.py" "$out/icons/usr/share/icons/Ember-Muted" /usr/share/icons
 # An app in a sandbox sees our icons in another place: each link must get there from where it lies.
 full=$(find "$out/icons" "$out"/*/usr/share/icons -type l \( -lname '/*' -o -lname '*/.cache/*' \) -print -quit)
 [[ -z $full ]] || { echo "$full is a link by full address" >&2; exit 1; }

@@ -7,6 +7,8 @@ const search = @import("search.zig");
 const refresh = @import("refresh.zig");
 const App = @import("apps.zig").App;
 const Picks = @import("picks.zig").Picks;
+const things = @import("things.zig");
+const Server = @import("serve.zig").Server;
 const t = std.testing;
 
 test "a word counts most where a name starts, least in the middle" {
@@ -76,6 +78,74 @@ test "an app from its file" {
     try t.expect(App.parse("/a", h ++ "Type=Link\n", "KDE") == null);
     try t.expect(App.parse("/a", "", "") == null);
     try t.expect(App.parse("/a", "[Desktop Entry]\n=\n==\nName\nType=Application\nExec=\nName=Y", "") == null);
+}
+
+/// Settings with a few of its switches, a mouse app, and what was picked before.
+const Inside = struct {
+    a: std.mem.Allocator,
+    s: Server,
+
+    fn make(a: std.mem.Allocator, picks: []const u8) !Inside {
+        const all = try a.dupe(App, &.{
+            .{ .path = "/a/ryo-settings.desktop", .name = "Settings", .words = "preferences;wallpaper;", .icon = "gear" },
+            .{ .path = "/a/mousepad.desktop", .name = "Mousepad", .icon = "pad" },
+        });
+        var list: std.ArrayList(things.Thing) = .empty;
+        try things.parse(a, &list, &all[0], "mouse/wheel\tScroll speed\tMouse\tfast slow\nmouse/shake\tShake to find the pointer\tMouse\tcursor large lost\n" ++
+            "look/mode\tMode\tAppearance\ttheme dark light\nmouse\tMouse\tMouse\n" ++
+            // Nothing that could be used.
+            "\tnothing\tx\n\t\t\t\nalone\nx\t\ty\tz\na\x00b\tn\tp\n\n" ++
+            "clip/on\tKeep what I copy\tClipboard\tmouse history\nclip/most\tMost\tClipboard\tmouse\nclip/stay\tStay\tClipboard\tmouse");
+        return .{ .a = a, .s = .{ .gpa = t.allocator, .apps = all, .things = list.items, .picks = try .parse(t.allocator, picks) } };
+    }
+    fn deinit(q: *Inside) void {
+        q.s.picks.deinit();
+    }
+    fn rows(q: *const Inside, typed: []const u8) ![]const u8 {
+        var out: std.ArrayList(u8) = .empty;
+        for (try q.s.answer(q.a, null, typed, 40, 1000)) |r| try out.print(q.a, "{s}{s}", .{ if (out.items.len > 0) ", " else "", if (r.kind == .thing) r.path[std.mem.findScalar(u8, r.path, '#').? + 1 ..] else r.title });
+        return out.items;
+    }
+};
+
+test "a switch inside an app is found by its name, its place, and what people call it" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    var q: Inside = try .make(arena.allocator(), "");
+    defer q.deinit();
+    try t.expectEqual(7, q.s.things.len);
+    for ([_][2][]const u8{
+        .{ "scroll", "mouse/wheel" },
+        .{ "dark", "look/mode" },
+        .{ "cursor lost", "mouse/shake" },
+        .{ "settings dark", "look/mode" },
+        // The app itself, and none of its parts.
+        .{ "settings", "Settings" },
+        .{ "wallpaper", "Settings" },
+        // A name before an app that only begins so, and no more than four.
+        .{ "mouse", "mouse, Mousepad, mouse/wheel, mouse/shake, clip/most" },
+        .{ "scrol", "mouse/wheel" },
+        .{ "scrlol", "mouse/wheel" },
+        .{ "scroll zzz", "" },
+    }) |c| {
+        errdefer std.debug.print("\"{s}\"\n", .{c[0]});
+        try t.expectEqualStrings(c[1], try q.rows(c[0]));
+    }
+    const row = (try q.s.answer(q.a, null, "scroll", 40, 1000))[0];
+    try t.expectEqualStrings("/a/ryo-settings.desktop#mouse/wheel", row.path);
+    try t.expectEqualStrings("gear", row.icon);
+    try t.expectEqualStrings("Settings · Mouse", row.place);
+}
+
+test "a switch that was picked comes first the next time, and one that is gone is left out" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    var q: Inside = try .make(arena.allocator(), "1 900 /a/ryo-settings.desktop#mouse/shake\n1 800 /a/ryo-settings.desktop#no/more\n1 700 /a/mousepad.desktop\n");
+    defer q.deinit();
+    try t.expectEqualStrings("mouse/shake, Mousepad", try q.rows(""));
+    // The one that is gone isn't there. "Mode" is a slip of the finger away.
+    try t.expectEqualStrings("look/mode", try q.rows("more"));
+    try t.expectEqualStrings("Mousepad, mouse, mouse/shake, mouse/wheel, clip/most", try q.rows("mouse"));
 }
 
 test "picks are kept, the newest first" {

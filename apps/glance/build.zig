@@ -16,7 +16,12 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .stack_protector = if (release) true else null,
     });
-    module.addImport("zui", b.dependency("zui", .{ .target = target, .optimize = optimize }).module("zui"));
+    const zui = b.dependency("zui", .{ .target = target, .optimize = optimize }).module("zui");
+    module.addImport("zui", zui);
+    // That a picture was opened is written where Files and Text Editor write it.
+    const shared = b.createModule(.{ .root_source_file = b.path("../shared/root.zig") });
+    shared.addImport("zui", zui);
+    module.addImport("shared", shared);
     const exe = b.addExecutable(.{ .name = "glance", .root_module = module });
     exe.pie = true;
     b.installArtifact(exe);

@@ -86,7 +86,7 @@ fn typing(ui: *Ui, app: *App, pal: *const Pal, r: Rect) void {
         const a = look.wide(ui, s, text[0..p[0]]);
         look.box(ui, .{ .x = x + a, .y = mid - 14, .w = look.wide(ui, s, text[0..p[1]]) - a, .h = 28 }, .{ .radius = 4, .fill = pal.cool.withAlpha(0.35) });
     }
-    _ = if (text.len == 0) put(ui, s, "Search apps, files and folders", x + 3, mid, .left, room.w - 3, pal.dim) else put(ui, s, text, x, mid, .left, null, pal.ink);
+    _ = if (text.len == 0) put(ui, s, if (app.desk.colors != null) "Search apps, files, settings and copied text" else "Search apps, files and folders", x + 3, mid, .left, room.w - 3, pal.dim) else put(ui, s, text, x, mid, .left, null, pal.ink);
     if (f.caret == f.mark) look.box(ui, .{ .x = look.onPixel(ui.info.scale, x + at), .y = mid - 12, .w = 2 * look.thin(ui), .h = 24 }, .{ .fill = pal.hot });
 }
 
@@ -137,6 +137,8 @@ fn one(ui: *Ui, app: *App, pal: *const Pal, w: *const engine.Row, i: usize, r: R
     const kind = switch (w.kind) {
         .app => "App",
         .folder => "Folder",
+        .thing => "",
+        .copied => "Copied",
         .file => words.day(w.time, app.now, &b),
     };
     end -= put(ui, style(.text, 12.5), kind, end, mid, .right, 120, pal.sub) + 18;
@@ -146,7 +148,12 @@ fn one(ui: *Ui, app: *App, pal: *const Pal, w: *const engine.Row, i: usize, r: R
     title(ui, app, pal, t, x, mid - 9, end - x, picked);
     var p: [4200]u8 = undefined;
     var q: [4200]u8 = undefined;
-    _ = put(ui, style(.text, 12), words.readable(words.folderOf(w.path, app.home, &p), &q), x, mid + 9.5, .left, end - x, pal.sub);
+    const where = switch (w.kind) {
+        .thing => w.place,
+        .copied => words.day(w.time, app.now, &b),
+        else => words.folderOf(w.path, app.home, &p),
+    };
+    _ = put(ui, style(.text, 12), words.readable(where, &q), x, mid + 9.5, .left, end - x, pal.sub);
 }
 
 /// A name, what was typed in it brighter.
@@ -173,11 +180,11 @@ fn part(ui: *Ui, s: zui.text.Style, t: []const u8, from: usize, to: usize, x: f3
 
 fn drawIcon(ui: *Ui, app: *App, pal: *const Pal, w: *const engine.Row, r: Rect) void {
     const px: u32 = @intFromFloat(@round(icon * ui.info.scale.factor()));
-    if (app.icons) |icons| switch (icons.get(switch (w.kind) {
-        .app => .app,
+    if (w.kind != .copied) if (app.icons) |icons| switch (icons.get(switch (w.kind) {
+        .app, .thing, .copied => .app,
         .folder => .folder,
         .file => .file,
-    }, if (w.kind == .app) w.icon else w.title, px)) {
+    }, if (w.kind == .app or w.kind == .thing) w.icon else w.title, px)) {
         // It comes with one of the next pictures.
         .coming => return,
         .none => {},
@@ -187,9 +194,10 @@ fn drawIcon(ui: *Ui, app: *App, pal: *const Pal, w: *const engine.Row, r: Rect) 
         },
     };
     look.symbol(ui, switch (w.kind) {
-        .app => .app,
+        .app, .thing => .app,
         .folder => .folder,
         .file => .file,
+        .copied => .copied,
     }, r.x + 3, r.y + r.h / 2, 22, pal.sub);
 }
 
@@ -225,8 +233,9 @@ fn footer(ui: *Ui, app: *App, pal: *const Pal, r: Rect) void {
         return;
     }
     if (app.rows.len == 0) return;
-    const app_row = app.pick < app.rows.len and app.rows[app.pick].kind == .app;
-    for ([_][2][]const u8{ .{ "Enter", "Open" }, .{ "Ctrl Enter", "Show in folder" }, .{ "Esc", "Close" } }) |k| {
+    const kind = if (app.pick < app.rows.len) app.rows[app.pick].kind else .file;
+    const app_row = kind != .file and kind != .folder;
+    for ([_][2][]const u8{ .{ "Enter", if (kind == .copied) "Paste" else "Open" }, .{ "Ctrl Enter", "Show in folder" }, .{ "Esc", "Close" } }) |k| {
         if (app_row and k[1].len > 5) continue;
         x += put(ui, style(.medium, 12), k[0], x, mid, .left, null, pal.txt) + 6;
         x += put(ui, s, k[1], x, mid, .left, null, pal.sub) + 20;
