@@ -303,9 +303,7 @@ fn openAs(a: *App, path: []const u8, may_be_new: bool) bool {
     const t = addTab(a, full, if (found == .file) found.file.bytes else "", if (found == .file) found.file.identity else null) catch return noMemory(a);
     if (!front(a, t.id)) return false;
     if (old.blank()) removeTab(a, old);
-    if (found == .new) a.say(.info, "\"{s}\" [New]", .{t.name}) else if (a.gpa.dupe(u8, full)) |opened| {
-        a.opened.append(a.gpa, opened) catch a.gpa.free(opened);
-    } else |_| {}
+    if (found == .new) a.say(.info, "\"{s}\" [New]", .{t.name}) else noteOpened(a, full);
     tellRescued(a, t);
     return true;
 }
@@ -946,7 +944,10 @@ fn write(a: *App, t: *Tab, force: bool) Wrote {
         return .no;
     };
     saved(a, t, id, state, new, &report);
-    if (new) refreshAround(a, t.full);
+    if (new) {
+        refreshAround(a, t.full);
+        noteOpened(a, t.full);
+    }
     return .yes;
 }
 
@@ -1261,6 +1262,7 @@ pub fn openBeside(a: *App) void {
     a.relay();
     a.after(false);
     tellRescued(a, t);
+    if (t.identity != null) noteOpened(a, t.full);
 }
 
 /// Opens the folder used last. Without one, asks for a folder, once `offer` has nothing to ask.
@@ -1389,6 +1391,11 @@ pub fn sessionDue(a: *App, now: u64) ?u64 {
 }
 
 const opened_ns = 300 * std.time.ns_per_ms;
+/// It was opened, or is there now: that is written down in a moment.
+fn noteOpened(a: *App, full: []const u8) void {
+    const mine = a.gpa.dupe(u8, full) catch return;
+    a.opened.append(a.gpa, mine) catch a.gpa.free(mine);
+}
 /// What was opened goes into the list of files used lately, which all programs share.
 pub fn tellOpened(a: *App) void {
     a.opened_due = null;

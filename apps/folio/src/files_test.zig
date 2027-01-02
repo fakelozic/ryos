@@ -2503,3 +2503,29 @@ test "Glow's light: only in its own themes, and only with room under the files" 
         if (!x[0].glow) try testing.expect(w.app.shell.glow == null);
     }
 }
+
+test "every file that is opened is among the files used lately, the first one and a new one too" {
+    var w: World = undefined;
+    try w.init(&.{ .{ "first.md", "a" }, .{ "second.md", "b" }, .{ "third.md", "c" } });
+    defer w.deinit();
+    try w.start(.{ .files = &.{ "first.md", "second.md", "missing.md" } });
+    w.wait();
+    var buf: [4200]u8 = undefined;
+    try testing.expect(w.app.openFile(w.path(&buf, "third.md")));
+    w.wait();
+    const Lately = struct {
+        fn has(world: *World, name: []const u8) !bool {
+            const text = try world.tmp.dir.readFileAlloc(testing.io, "home/.local/share/recently-used.xbel", gpa, .limited(1 << 20));
+            defer gpa.free(text);
+            var b: [100]u8 = undefined;
+            return std.mem.find(u8, text, try std.fmt.bufPrint(&b, "/home/{s}\"", .{name})) != null;
+        }
+    };
+    for ([_][]const u8{ "first.md", "second.md", "third.md" }) |name| try testing.expect(try Lately.has(&w, name));
+    try testing.expect(!try Lately.has(&w, "missing.md"));
+    // Once it is saved, it is one.
+    try testing.expect(w.app.openOrNew(w.path(&buf, "missing.md")));
+    w.keys("\x1b:w\r");
+    w.wait();
+    try testing.expect(try Lately.has(&w, "missing.md"));
+}
