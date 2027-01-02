@@ -705,6 +705,12 @@ pub const Frame = struct {
         }
     }
 
+    /// How many lines `wrapped` takes for these words.
+    pub fn linesOf(f: *Frame, s: text.Style, words: []const u8, room: f32) f32 {
+        if (words.len == 0) return 0;
+        var lines: [most_lines][]const u8 = undefined;
+        return @floatFromInt(@min(text.wrap(f.ui.fonts, s, words, room, &lines), most_lines));
+    }
     /// A card's ground.
     pub fn card(f: *Frame, r: Rect) void {
         f.box(r, .{ .radius = round.card, .exponent = round.curve, .fill = f.pal.flat });

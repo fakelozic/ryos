@@ -57,7 +57,8 @@ package_ryo-apps() {
     ryo-desktop libpng
     opusfile    # Lull
     ffmpeg      # Files: how long a film or a song is, and what is in it
-    udisks2     # Files: USB sticks and other drives
+    udisks2     # Files and Disks: USB sticks and other drives
+    exfatprogs dosfstools ntfs-3g btrfs-progs # Disks: making, checking and repairing what is on a drive
     gvfs gvfs-mtp # Files: phones
     libarchive # Files: zip files and other archives
   )

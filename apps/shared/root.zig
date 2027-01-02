@@ -13,6 +13,12 @@ pub const readings = @import("readings.zig");
 pub const recent = @import("recent.zig");
 /// Calls to the desktop's services and the system's, for a thread that may wait.
 pub const bus = @import("bus.zig");
+/// The system's disk service: what disks there are, opening them and letting go of them.
+pub const udisks = @import("udisks.zig");
+/// A file the person chooses, in the desktop's own window.
+pub const choose = @import("choose.zig");
+/// How much fits on a disk, in words, and how full one is.
+pub const amount = @import("amount.zig");
 /// How an app's window came to its end, and whether that is a fault.
 pub const ended = @import("ended.zig");
 /// The colour themes: Glow, Gruvbox, Tokyo Night and others, for any app that lets one choose.
@@ -24,6 +30,8 @@ pub const civil = @import("civil.zig");
 pub const zone = @import("zone.zig");
 /// Times as people say them.
 pub const when = @import("when.zig");
+/// Starting an app at a certain time while it is closed.
+pub const rouse = @import("rouse.zig");
 /// One message in one line of text, as the desktop's parts talk (ryo-cage/parts/line in Ryokenstein, the same file).
 pub const line_words = @import("line_words.zig");
 /// The corner of a window.
@@ -44,6 +52,9 @@ test {
     _ = trash;
     _ = light;
     _ = bus;
+    _ = udisks;
+    _ = amount;
+    _ = choose;
     _ = ended;
     _ = readings;
     _ = recent;
@@ -52,6 +63,7 @@ test {
     _ = civil;
     _ = zone;
     _ = when;
+    _ = rouse;
     _ = line_words;
     _ = icons;
     _ = icon_theme;

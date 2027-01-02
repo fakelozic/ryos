@@ -24,6 +24,8 @@ pub const Bus = struct {
     which: enum { system, session },
     conn: ?dbus.Conn = null,
     buffers: dbus.conn.Buffers = undefined,
+    /// Answers may carry open files (`callForFile`).
+    files: bool = false,
     /// When it last couldn't be reached.
     failed: u64 = 0,
     /// Set by another thread: nobody waits any more.
@@ -63,6 +65,7 @@ pub const Bus = struct {
         if (b.conn == null) {
             b.buffers = dbus.conn.Buffers.alloc(b.gpa, .{ .in = 1 << 20, .out = 16 << 10, .scratch = 16 << 10 }) catch return error.NoBus;
             b.conn = .init(b.buffers);
+            if (b.files) b.conn.?.files = .ask;
         }
         const c = &b.conn.?;
         switch (b.which) {
@@ -84,6 +87,68 @@ pub const Bus = struct {
 
     /// The answer, good until the next call. `Refused` when the other end said no: `why`.
     pub fn call(b: *Bus, what: Call, comptime signature: []const u8, args: anytype) Error!Message {
+        return b.hear(what, try b.say(what, signature, args));
+    }
+    /// The same for a call whose answer is an open file, which is the caller's then. `what.asks` and all else as with `call`.
+    ///
+    /// AFTER ZUI 0.5.0: `Conn` can only send files; if it can receive them by then, `takeFile` goes.
+    pub fn callForFile(b: *Bus, what: Call, comptime signature: []const u8, args: anytype) Error!sys.fd_t {
+        const c = try b.open();
+        if (c.files != .yes) return error.NoBus;
+        const serial = try b.say(what, signature, args);
+        const until = b.patienceOf(what);
+        var file: ?sys.fd_t = null;
+        errdefer if (file) |x| sys.close(x);
+        while (true) {
+            while (c.next() catch return error.NoBus) |m| if (m.reply_serial == serial) {
+                if (m.kind == .reply) return file orelse error.Refused;
+                b.keepWhy(&m);
+                return error.Refused;
+            };
+            if (sys.monoNs() > until or b.stopped()) {
+                c.close();
+                return error.NoBus;
+            }
+            c.flush() catch return error.NoBus;
+            var fds = [_]std.os.linux.pollfd{c.pollfd()};
+            sys.poll(&fds, slice) catch return error.NoBus;
+            if (fds[0].revents != 0) takeFile(c, &file) catch {
+                c.close();
+                return error.NoBus;
+            };
+        }
+    }
+    /// Reads what has come, and keeps the file that came with it.
+    fn takeFile(c: *dbus.Conn, file: *?sys.fd_t) !void {
+        const linux = std.os.linux;
+        std.mem.copyForwards(u8, c.in[0 .. c.in_end - c.in_start], c.in[c.in_start..c.in_end]);
+        c.in_end -= c.in_start;
+        c.in_start = 0;
+        var into: std.posix.iovec = .{ .base = c.in[c.in_end..].ptr, .len = c.in.len - c.in_end };
+        if (into.len == 0) return error.TooBig;
+        const head = @sizeOf(linux.cmsghdr);
+        // Room for more than one: what isn't asked for is closed.
+        var control: [head + dbus.Conn.most_files * @sizeOf(sys.fd_t)]u8 align(@alignOf(linux.cmsghdr)) = undefined;
+        var m: linux.msghdr = .{ .name = null, .namelen = 0, .iov = @ptrCast(&into), .iovlen = 1, .control = &control, .controllen = control.len, .flags = 0 };
+        const rc = linux.recvmsg(c.fd, &m, linux.MSG.DONTWAIT | linux.MSG.CMSG_CLOEXEC);
+        switch (linux.errno(rc)) {
+            .SUCCESS => {},
+            .AGAIN, .INTR => return,
+            else => return error.Closed,
+        }
+        if (rc == 0) return error.Closed;
+        c.in_end += rc;
+        if (m.controllen < head) return;
+        const first: *const linux.cmsghdr = @ptrCast(&control);
+        if (first.level != linux.SOL.SOCKET or first.type != 1) return; // SCM_RIGHTS
+        const all = std.mem.bytesAsSlice(sys.fd_t, control[head..@min(first.len, m.controllen)]);
+        for (all) |x| if (file.* == null) {
+            file.* = x;
+        } else sys.close(x);
+    }
+
+    /// Sends it, and gives its number.
+    fn say(b: *Bus, what: Call, comptime signature: []const u8, args: anytype) Error!u32 {
         b.why = "";
         const c = try b.open();
         var w = c.writer();
@@ -95,10 +160,27 @@ pub const Bus = struct {
                 w.endArray(w.beginArray(8));
                 continue;
             }
+            // One that writes itself: options with values of several types.
+            if (@typeInfo(@TypeOf(arg)) == .@"struct" and @hasDecl(@TypeOf(arg), "write")) {
+                arg.write(&w);
+                continue;
+            }
             w.value(signature[at..][0..comptime dbus.wire.singleLength(signature[at..])], arg);
         }
         if (!c.send(&w)) return error.NoBus;
-        const until = sys.monoNs() + @as(u64, if (what.asks) 10 * std.time.ns_per_min else b.patience);
+        return serial;
+    }
+    fn patienceOf(b: *const Bus, what: Call) u64 {
+        return sys.monoNs() + @as(u64, if (what.asks) 10 * std.time.ns_per_min else b.patience);
+    }
+    fn keepWhy(b: *Bus, m: *const Message) void {
+        const n = @min(m.error_name.len, b.why_buf.len);
+        @memcpy(b.why_buf[0..n], m.error_name[0..n]);
+        b.why = b.why_buf[0..n];
+    }
+    fn hear(b: *Bus, what: Call, serial: u32) Error!Message {
+        const c = &b.conn.?;
+        const until = b.patienceOf(what);
         while (true) {
             const m = c.waitReply(serial, slice) catch |e| {
                 if (e == error.Timeout and sys.monoNs() < until and !b.stopped()) continue;
@@ -107,9 +189,7 @@ pub const Bus = struct {
                 return error.NoBus;
             };
             if (m.kind == .reply) return m;
-            const n = @min(m.error_name.len, b.why_buf.len);
-            @memcpy(b.why_buf[0..n], m.error_name[0..n]);
-            b.why = b.why_buf[0..n];
+            b.keepWhy(&m);
             return error.Refused;
         }
     }

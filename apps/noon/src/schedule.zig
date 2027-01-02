@@ -7,21 +7,20 @@ const zui = @import("zui");
 const civil = @import("shared").civil;
 const state_mod = @import("state.zig");
 const Zone = @import("shared").zone.Zone;
+const rouse = @import("shared").rouse;
+const moment = rouse.moment;
+const Files = rouse.Rouse("noon", "noon.service");
 
 const sys = zui.os.sys;
 const spawn = zui.os.spawn;
 const State = state_mod.State;
 const Writer = std.Io.Writer;
 
-const timer_name = "noon.timer";
-const service_name = "noon.service";
-
 /// The timer's file, or nothing when nothing will ring. `now` in milliseconds.
 pub fn timerText(w: *Writer, s: *const State, zone: *const Zone, now: i64) Writer.Error!void {
     var any = false;
     const sec = @divFloor(now, 1000);
-    // Without the limit systemd refuses the sixth change within ten seconds, and nothing rings.
-    const top = "[Unit]\nDescription=Alarms and timers of the clock (written by noon)\nStartLimitIntervalSec=0\n\n[Timer]\n";
+    const top = "[Unit]\nDescription=Alarms and timers of the clock (written by noon)\n" ++ rouse.no_limit ++ "\n[Timer]\n";
     for (s.alarms.all()) |*a| {
         const next = a.regular(zone, sec);
         const again = a.on and a.snooze > sec;
@@ -57,41 +56,20 @@ pub fn timerText(w: *Writer, s: *const State, zone: *const Zone, now: i64) Write
         try moment(w, s.timer.end);
     }
     if (!any) return;
-    // As exact as it can be: systemd's own idea is within a minute. After the PC was off it starts
-    // once, to tell what was missed.
-    // When the clock or the time zone is set it starts too, and moves what runs.
-    try w.writeAll("AccuracySec=20ms\nPersistent=true\nOnClockChange=yes\nOnTimezoneChange=yes\n");
+    try w.writeAll(rouse.exact);
     if (s.wake) try w.writeAll("WakeSystem=true\n");
-    try w.writeAll("\n[Install]\nWantedBy=timers.target\n");
-}
-
-fn moment(w: *Writer, ms: i64) Writer.Error!void {
-    const t = @divFloor(ms, 1000);
-    const d = civil.fromDays(civil.dayOf(t));
-    const s = civil.secondOf(t);
-    try w.print("OnCalendar={d:0>4}-{d:0>2}-{d:0>2} {d:0>2}:{d:0>2}:{d:0>2}.{d:0>3} UTC\n", .{ @as(u32, @intCast(d.year)), d.month, d.day, s / 3600, s / 60 % 60, s % 60, @as(u32, @intCast(@mod(ms, 1000))) });
+    try w.writeAll(rouse.install);
 }
 
 pub fn serviceText(w: *Writer, program: []const u8) Writer.Error!void {
-    try w.writeAll("[Unit]\nDescription=Rings for the clock's alarms and timers (written by noon)\nStartLimitIntervalSec=0\n\n[Service]\nType=exec\nExecStart=\"");
-    for (program) |c| switch (c) {
-        // What systemd would take for something else.
-        '%', '$' => try w.writeAll(&.{ c, c }),
-        '"', '\\' => try w.writeAll(&.{ '\\', c }),
-        else => try w.writeByte(c),
-    };
-    try w.writeAll("\" --ring\n");
+    try rouse.serviceText(w, "Rings for the clock's alarms and timers (written by noon)", program, "--ring");
 }
-
-const start_it = "systemctl --user daemon-reload && systemctl --user restart noon.timer && systemctl --user is-active --quiet noon.timer";
-const stop_it = "systemctl --user stop noon.timer; systemctl --user daemon-reload";
 
 /// Writes the files when they aren't what they should be, and has systemd read them.
 pub const Schedule = struct {
     gpa: std.mem.Allocator,
     env: sys.Environ,
-    /// systemd's folder for this user, or null: there is no home.
-    folder: ?sys.Path,
+    files: Files,
     program: []const u8,
     /// `systemctl`, while it runs, and what tells when it has ended.
     child: ?spawn.pid_t = null,
@@ -106,10 +84,7 @@ pub const Schedule = struct {
     asked_wake: bool = false,
 
     pub fn init(gpa: std.mem.Allocator, env: sys.Environ, program: []const u8) Schedule {
-        return .{ .gpa = gpa, .env = env, .program = program, .folder = folderOf(env) };
-    }
-    fn folderOf(env: sys.Environ) ?sys.Path {
-        return sys.appFolder(env, "XDG_CONFIG_HOME", ".config", "systemd/user") catch null;
+        return .{ .gpa = gpa, .env = env, .program = program, .files = .init(env) };
     }
     pub fn deinit(s: *Schedule) void {
         if (s.child_fd >= 0) sys.close(s.child_fd);
@@ -171,48 +146,20 @@ pub const Schedule = struct {
         }
         s.works = good;
         // Nothing half done is left for the next time to find in order.
-        if (!good) s.forget();
+        if (!good) s.files.forget();
     }
-    fn forget(s: *Schedule) void {
-        const f = &(s.folder orelse return);
-        for ([_][]const u8{ timer_name, "timers.target.wants/" ++ timer_name }) |n| if (sys.Path.join(&.{ f.slice(), n })) |p| sys.removeIfThere(p.z()) catch {} else |_| {};
-    }
-
     /// Writes what is different. The command that tells systemd, or null when all is as it was.
     fn write(s: *Schedule, state: *const State, zone: *const Zone, now: i64) !?[:0]const u8 {
-        const f = &(s.folder orelse return error.NoHome);
         var want: Writer.Allocating = .init(s.gpa);
         defer want.deinit();
         var mine = state.*;
         if (s.no_wake) mine.wake = false;
         try timerText(&want.writer, &mine, zone, now);
         s.asked_wake = mine.wake;
-        const timer = try sys.Path.join(&.{ f.slice(), timer_name });
-        const wants = try sys.Path.join(&.{ f.slice(), "timers.target.wants" });
-        const link = try sys.Path.join(&.{ wants.slice(), timer_name });
-        const service = try sys.Path.join(&.{ f.slice(), service_name });
-        const is: ?[]u8 = zui.os.private_file.readAlloc(s.gpa, timer.z(), 1 << 20, null) catch null;
-        defer if (is) |b| s.gpa.free(b);
-        if (want.written().len == 0) {
-            if (is == null) return null;
-            try sys.removeIfThere(link.z());
-            try sys.removeIfThere(timer.z());
-            try sys.removeIfThere(service.z());
-            return stop_it;
-        }
         var run: Writer.Allocating = .init(s.gpa);
         defer run.deinit();
         try serviceText(&run.writer, s.program);
-        const was: ?[]u8 = zui.os.private_file.readAlloc(s.gpa, service.z(), 1 << 16, null) catch null;
-        defer if (was) |b| s.gpa.free(b);
-        const same = is != null and was != null and std.mem.eql(u8, is.?, want.written()) and std.mem.eql(u8, was.?, run.written());
-        if (same and (sys.versionAt(link.z()) == .file)) return null;
-        try sys.makePath(wants.slice(), 0o755);
-        try zui.os.private_file.replaceQuick(service.slice(), run.written());
-        try zui.os.private_file.replaceQuick(timer.slice(), want.written());
-        try sys.removeIfThere(link.z());
-        _ = try sys.check(std.os.linux.symlink("../" ++ timer_name, link.z()));
-        return start_it;
+        return s.files.put(s.gpa, want.written(), run.written());
     }
 };
 

@@ -5,7 +5,7 @@
 const std = @import("std");
 
 /// The folders. The program of each is called ryo- and its name.
-const apps = [_][]const u8{ "crashes", "info", "tips" };
+const apps = [_][]const u8{ "crashes", "disks", "info", "tips" };
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
@@ -20,6 +20,16 @@ pub fn build(b: *std.Build) void {
     const shared = make.module("../shared/root.zig");
     const frame = make.module("frame/root.zig");
     frame.addImport("shared", shared);
+    // Entries and reminders, for the two apps that show them and the program that rings.
+    const agenda = make.module("agenda/root.zig");
+    agenda.addImport("shared", shared);
+    const rings = make.module("agenda/main.zig");
+    rings.addImport("shared", shared);
+    rings.addImport("agenda", agenda);
+    rings.addOptions("version", version);
+    const agenda_exe = b.addExecutable(.{ .name = "ryo-agenda", .root_module = rings });
+    agenda_exe.pie = true;
+    b.installArtifact(agenda_exe);
     for (apps) |name| {
         const logo = b.path(b.fmt("{s}/ryo-{s}-64.png", .{ name, name }));
         const own = struct {
@@ -44,7 +54,7 @@ pub fn build(b: *std.Build) void {
         step.dependOn(&exe.step);
         all.dependOn(step);
     }
-    for ([_]struct { []const u8, *std.Build.Module }{ .{ "frame", frame }, .{ "shared", shared } }) |x| {
+    for ([_]struct { []const u8, *std.Build.Module }{ .{ "frame", frame }, .{ "shared", shared }, .{ "agenda", agenda } }) |x| {
         const step = b.step(b.fmt("test-{s}", .{x[0]}), b.fmt("Run the tests of {s}", .{x[0]}));
         step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = x[0], .root_module = x[1], .filters = filters })).step);
         all.dependOn(step);

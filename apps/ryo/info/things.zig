@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const frame = @import("frame");
+const amount = frame.shared.amount;
 pub const Readings = frame.shared.readings.Readings;
 pub const Sign = frame.Sign;
 
@@ -124,12 +125,8 @@ pub fn said(t: []const u8) bool {
 
 /// As it stands on the box of a disk: "1 TB", "240 GB", "1.9 TB".
 pub fn disk(r: Readings, bytes: u64) []const u8 {
-    var v: f64 = @floatFromInt(bytes);
-    for ([_][]const u8{ "bytes", "kB", "MB", "GB", "TB", "PB" }, 0..) |unit, i| {
-        if (v < 999.5 or i == 5) return if (v < 9.95 and i > 1 and @abs(v - @round(v)) > 0.05) r.say("{d:.1} {s}", .{ v, unit }) else r.say("{d:.0} {s}", .{ v, unit });
-        v /= 1000;
-    }
-    unreachable;
+    var b: [16]u8 = undefined;
+    return r.say("{s}", .{amount.disk(&b, bytes)});
 }
 /// Memory is counted in powers of two: 8589934592 bytes are "8 GB".
 pub fn memory(r: Readings, bytes: u64) []const u8 {

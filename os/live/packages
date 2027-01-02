@@ -7,8 +7,6 @@ intel-ucode
 amd-ucode
 nvidia-open
 nvidia-utils
-exfatprogs
-ntfs-3g
 ryo-os
 ryo-desktop
 ryo-apps

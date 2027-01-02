@@ -4,7 +4,8 @@ const std = @import("std");
 const zui = @import("zui");
 const far = @import("away.zig").far;
 const recent = @import("recent.zig");
-const trash = @import("shared").trash;
+const shared = @import("shared");
+const trash = shared.trash;
 
 const sys = zui.os.sys;
 const linux = std.os.linux;
@@ -92,23 +93,14 @@ fn textOf(bytes: []const u8, more: bool) ?[]const u8 {
     return if (std.unicode.utf8ValidateSlice(s)) s else null;
 }
 
-pub const Space = struct { free: u64, total: u64 };
+pub const Space = shared.amount.Space;
 
 /// What is free for the user on the disk that `path` is on, and what there is in all.
 pub fn space(path: [:0]const u8) ?Space {
     return if (far(path)) null else spaceOf(path);
 }
 /// The same of a place that may take its time, for a thread that has it.
-pub fn spaceOf(path: [:0]const u8) ?Space {
-    // struct statfs on 64-bit Linux.
-    const Info = extern struct { type: i64, block: i64, blocks: u64, free: u64, available: u64, files: u64, files_free: u64, id: [2]i32, name: i64, fragment: i64, flags: i64, spare: [4]i64 };
-    comptime std.debug.assert(@sizeOf(Info) == 120);
-    var i: Info = undefined;
-    _ = sys.check(linux.syscall2(.statfs, @intFromPtr(path.ptr), @intFromPtr(&i))) catch return null;
-    const unit: u64 = @intCast(if (i.fragment > 0) i.fragment else i.block);
-    if (i.blocks == 0) return null;
-    return .{ .free = i.available *| unit, .total = i.blocks *| unit };
-}
+pub const spaceOf = shared.amount.space;
 
 const testing = std.testing;
 const data_tests = @import("data_tests.zig");

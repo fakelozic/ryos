@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Disks
+GenericName=Disk manager
+Comment=See how your disks are doing, check them and erase them
+Exec=ryo-disks
+Icon=ryo-disks
+Terminal=false
+Categories=System;Filesystem;
+Keywords=disk;drive;usb;stick;format;erase;partition;image;iso;write;burn;health;smart;storage;space;
+StartupWMClass=ryo-disks
+SingleMainWindow=true
