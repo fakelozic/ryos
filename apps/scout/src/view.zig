@@ -3,6 +3,7 @@
 const std = @import("std");
 const zui = @import("zui");
 const look = @import("look.zig");
+const shape = @import("shape");
 const glow = @import("glow.zig");
 const words = @import("words.zig");
 const app_mod = @import("app.zig");
@@ -24,9 +25,9 @@ const foot = 46;
 pub const size: [2]u32 = .{ 660, head + 6 + shown * step + 3 + foot };
 /// Room round it for its shadow.
 pub const margin = 40;
-const radius = 14;
-/// The corners' shape, as every RyOS window has it.
-const exponent = 2.3784142;
+/// The corner every window of RyOS has.
+const radius = shape.window;
+const exponent = shape.curve;
 const icon = 28;
 const typed_size = 20;
 /// Where what is typed starts, and names below it.

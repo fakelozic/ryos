@@ -3,6 +3,7 @@
 const std = @import("std");
 const zui = @import("zui");
 const look = @import("look.zig");
+const shape = @import("shape");
 const glow = @import("glow.zig");
 
 const Ui = zui.Ui;
@@ -46,16 +47,16 @@ pub const Card = struct {
         _ = ui.place(all[0], all[1]);
         const m: f32 = if (c.floats) margin else 0;
         const r: Rect = .{ .x = m, .y = m, .w = all[0] - 2 * m, .h = all[1] - 2 * m };
-        const radius: f32 = if (c.floats) 14 else 0;
+        const radius: f32 = if (c.floats) shape.window else 0;
         const h = ui.handle("card", r);
         while (ui.dragged(h)) |d| if (d.phase == .grab) {
             c.move_asked = true;
         };
         look.element(ui, "card");
-        ui.list.box(r, .{ .radius = radius, .fill = pal.bg }, if (c.floats) .{ .dy = 10, .blur = 30, .color = zui.draw.Color.black.withAlpha(if (pal.light) 0.25 else 0.5) } else null) catch |e| ui.fail(e);
+        ui.list.box(r, .{ .radius = radius, .exponent = shape.curve, .fill = pal.bg }, if (c.floats) .{ .dy = 10, .blur = 30, .color = zui.draw.Color.black.withAlpha(if (pal.light) 0.25 else 0.5) } else null) catch |e| ui.fail(e);
         c.picture(ui, &pal, .{ .x = r.x, .y = r.bottom() - 190, .w = r.w, .h = 190 }, radius);
         look.element(ui, "frame");
-        look.box(ui, r, .{ .radius = radius, .fill = pal.bg.withAlpha(0), .border = .{ .width = if (c.floats) 1 else 0, .color = pal.track } });
+        look.box(ui, r, .{ .radius = radius, .exponent = shape.curve, .fill = pal.bg.withAlpha(0), .border = .{ .width = if (c.floats) 1 else 0, .color = pal.track } });
 
         const mid = r.x + r.w / 2;
         look.element(ui, "big");
@@ -99,7 +100,7 @@ pub const Card = struct {
             c.painted = now;
         }
         look.element(ui, "picture");
-        ui.list.image(.{ .rect = r, .radius = radius, .image = .{ .pixels = c.painter.pixels, .width = pic.width, .height = pic.height, .id = now } }) catch |e| ui.fail(e);
+        ui.list.image(.{ .rect = r, .radius = radius, .exponent = shape.curve, .image = .{ .pixels = c.painter.pixels, .width = pic.width, .height = pic.height, .id = now } }) catch |e| ui.fail(e);
     }
 };
 

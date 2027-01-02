@@ -26,6 +26,7 @@ pub fn build(b: *std.Build) void {
                 .stack_protector = if (o != .debug) true else null,
             });
             m.addImport("zui", lib);
+            m.addImport("shape", owner.createModule(.{ .root_source_file = owner.path("../shared/shape.zig") }));
             return m;
         }
     };

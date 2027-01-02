@@ -16,6 +16,8 @@ pub const bus = @import("bus.zig");
 pub const themes = @import("themes.zig");
 /// The app's own icon in its title bar.
 pub const logo = @import("logo.zig");
+/// The corner of a window.
+pub const shape = @import("shape.zig");
 /// The small signs on buttons and rows.
 pub const signs = @import("signs.zig");
 
