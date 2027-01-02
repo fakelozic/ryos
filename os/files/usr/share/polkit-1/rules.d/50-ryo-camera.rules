@@ -1,0 +1,8 @@
+// Whoever sits at the computer turns cameras off without a question. To turn them on again a password is asked for, so that
+// no program does it by itself.
+polkit.addRule(function(action, subject) {
+  if (action.id != "org.freedesktop.systemd1.manage-units" || action.lookup("verb") != "start") return;
+  var unit = action.lookup("unit");
+  if (unit == "ryo-camera@off.service" && subject.local && subject.active) return polkit.Result.YES;
+  if (unit == "ryo-camera@on.service" && subject.local && subject.active) return polkit.Result.AUTH_ADMIN_KEEP;
+});

@@ -144,7 +144,7 @@ pub const Engine = struct {
         defer sys.close(pair[1]);
         errdefer sys.close(pair[0]);
         const p = e.program.z();
-        e.pid = try spawn.spawn(p, &.{ p, "serve", e.names.z(), e.picks.z() }, .{ .environ = e.env, .stdin = pair[1], .stdout = pair[1], .own_session = true });
+        e.pid = try spawn.spawn(p, &.{ p, "serve", e.names.z(), e.picks.z() }, .{ .environ = e.env, .stdin = pair[1], .stdout = pair[1], .stderr = 2, .own_session = true });
         e.fd = pair[0];
         e.inbox.clearRetainingCapacity();
     }
@@ -155,7 +155,7 @@ pub const Engine = struct {
         const home = sys.Path.from(e.home) catch return;
         const p = e.program.z();
         e.before = sys.versionAt(e.names.z());
-        const pid = spawn.spawn(p, &.{ p, "refresh", home.z(), e.names.z() }, .{ .environ = e.env, .own_session = true }) catch return;
+        const pid = spawn.spawn(p, &.{ p, "refresh", home.z(), e.names.z() }, .{ .environ = e.env, .stderr = 2, .own_session = true }) catch return;
         // Whatever else the PC does comes first.
         _ = linux.syscall3(.setpriority, 0, @intCast(pid), 10);
         e.reader = pid;

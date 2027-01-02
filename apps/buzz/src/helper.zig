@@ -134,7 +134,7 @@ pub const Helper = struct {
         defer sys.close(ends[1]);
         errdefer sys.close(ends[0]);
         // Nothing of the environment: it may hold secrets, and the helper needs none of it.
-        const pid = try zui.os.spawn.spawn(h.program, &.{ "buzz", argument }, .{ .environ = .empty, .stdin = ends[1], .stdout = fd });
+        const pid = try zui.os.spawn.spawn(h.program, &.{ "buzz", argument }, .{ .environ = .empty, .stdin = ends[1], .stdout = fd, .stderr = 2 });
         // Whoever collects every child of Buzz's may collect this one too, so it goes by a
         // descriptor from here on, not by a number that could be another's by then.
         const process = zui.os.spawn.exitFd(pid) catch |err| {

@@ -7,7 +7,7 @@ const zui = @import("zui");
 const view_mod = @import("view.zig");
 const app_mod = @import("app.zig");
 const fonts_mod = @import("fonts.zig");
-const Icons = @import("icons.zig").Icons;
+const Icons = @import("shared").icons.Icons;
 const App = app_mod.App;
 const Row = app_mod.Row;
 
@@ -250,7 +250,7 @@ pub fn main(init: std.process.Init) !void {
     var fonts: zui.text.Fonts = .{};
     if (fonts_mod.desktop(&fonts, .of(init.minimal.environ))) |_| {} else |_| fonts = fonts_mod.forTests();
     for (scenes) |scene| {
-        var icons: ?Icons = Icons.init(gpa, .of(init.minimal.environ)) catch null;
+        var icons: ?Icons = Icons.init(gpa, .of(init.minimal.environ), "scout") catch null;
         defer if (icons) |*i| i.deinit();
         var h: Harness = undefined;
         var app: App = undefined;

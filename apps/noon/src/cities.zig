@@ -142,7 +142,7 @@ test "every line is a city with a zone Linux has" {
         try testing.expect(c.name.len > 0 and c.name.len < 48 and c.country.len > 0);
         try testing.expect(@abs(c.lat) <= 90 and @abs(c.lon) <= 180);
         for (c.plain) |x| try testing.expect(x < 0x80);
-        var z = @import("zone.zig").Zone.named(gpa, c.zone) catch |e| {
+        var z = @import("shared").zone.Zone.named(gpa, c.zone) catch |e| {
             std.debug.print("{s}: {t}\n", .{ c.zone, e });
             return e;
         };

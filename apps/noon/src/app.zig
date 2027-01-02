@@ -5,9 +5,9 @@ const std = @import("std");
 const zui = @import("zui");
 const state_mod = @import("state.zig");
 const alarm_mod = @import("alarm.zig");
-const zone_mod = @import("zone.zig");
+const zone_mod = @import("shared").zone;
 const cities = @import("cities.zig");
-const civil = @import("civil.zig");
+const civil = @import("shared").civil;
 const glow = @import("glow.zig");
 const Field = zui.Field;
 

@@ -13,7 +13,7 @@ const std = @import("std");
 const zui = @import("zui");
 const state_mod = @import("state.zig");
 const cities = @import("cities.zig");
-const Zone = @import("zone.zig").Zone;
+const Zone = @import("shared").zone.Zone;
 
 const sys = zui.os.sys;
 const Writer = std.Io.Writer;

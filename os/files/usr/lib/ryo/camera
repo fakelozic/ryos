@@ -1,0 +1,51 @@
+#!/bin/bash
+# camera on|off: every camera of this computer, for all apps at once. Settings › Privacy starts it as ryo-camera@on or @off.
+#
+# Most apps take a camera straight from Linux, which has one right for all programs of a person. So that right goes.
+# A camera at USB goes altogether, as if it were unplugged, also for an app that films at this moment; the microphone in
+# the same case stays. One that isn't at USB can't be taken from an app that already has it: that one keeps it until it
+# closes it. What was chosen is the rule itself: it is there while cameras are off, and also counts for one that is
+# plugged in later, and after a restart.
+set -eu
+rule=/etc/udev/rules.d/72-ryo-camera.rules
+
+# The parts of USB devices that say they are for video (class 0e).
+each() {
+  for i in /sys/bus/usb/devices/*:*; do
+    [ "$(cat "$i/bInterfaceClass" 2>/dev/null)" = 0e ] && "$1" "$i"
+  done
+  return 0
+}
+forbid() { echo 0 >"$1/authorized"; }
+allow() { echo 1 >"$1/authorized"; }
+# One that was forbidden has lost its driver, and isn't given to one by itself.
+wake() { [ -e "$1/driver" ] || echo "${1##*/}" >/sys/bus/usb/drivers_probe || true; }
+
+case ${1-} in
+off)
+  mkdir -p "${rule%/*}"
+  cat >"$rule.new" <<'RULE'
+# Cameras are off (Settings › Privacy). /usr/lib/ryo/camera on takes this away again.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_interface", ATTR{bInterfaceClass}=="0e", ATTR{authorized}="0"
+SUBSYSTEM=="video4linux", TAG-="uaccess", OWNER="root", GROUP="root", MODE="0600"
+SUBSYSTEM=="media", TAG-="uaccess", OWNER="root", GROUP="root", MODE="0600"
+RULE
+  mv "$rule.new" "$rule"
+  udevadm control --reload
+  each forbid
+  ;;
+on)
+  rm -f "$rule"
+  udevadm control --reload
+  # All of a camera first: its driver wants them together.
+  each allow
+  each wake
+  ;;
+*)
+  echo "camera: say on or off" >&2
+  exit 2
+  ;;
+esac
+# "add", as if they were plugged in now: only then Linux gives them their usual rights again.
+udevadm trigger --action=add --subsystem-match=video4linux --subsystem-match=media
+udevadm settle --timeout=5

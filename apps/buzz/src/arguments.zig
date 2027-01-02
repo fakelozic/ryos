@@ -178,7 +178,7 @@ pub const Terminal = struct {
 };
 
 const testing = std.testing;
-const Fixture = @import("icon_theme.zig").Fixture;
+const Fixture = @import("shared").icon_theme.Fixture;
 
 /// Types that count how often they were wanted.
 const Counted = struct {

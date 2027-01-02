@@ -42,10 +42,12 @@ export XDG_CONFIG_DIRS="$state/looks/config:${XDG_CONFIG_DIRS:-/etc/xdg}"
 export XDG_DATA_DIRS="$state/looks/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 export QT_QPA_PLATFORMTHEME=kde KDE_SESSION_VERSION=6
 export XDG_CURRENT_DESKTOP=Ryokenstein XDG_SESSION_DESKTOP=ryokenstein XDG_SESSION_TYPE=wayland
+# So that ryo-faults can say in which RyOS something broke first.
+. /usr/lib/ryo/os-release && echo "$VERSION_ID" | /usr/bin/systemd-cat --identifier=ryo-release
 for try in 1 2 3; do
 	began=$(now)
 	# What it and the apps say goes into the journal (journalctl -t ryokenstein), not onto the text screen behind it.
-	/usr/bin/systemd-cat --identifier=ryokenstein /usr/bin/ryo-cage --screen --parts /usr/lib/ryo/parts/ryo-start --panel /usr/lib/ryo/panel --lock /usr/bin/ryo-lock --screenshots /usr/bin/snip
+	/usr/bin/systemd-cat --identifier=ryokenstein /usr/bin/ryo-cage --screen --parts /usr/lib/ryo/parts/ryo-start --panel /usr/lib/ryo/panel --clipboard /usr/lib/ryo/parts/ryo-clipboard --lock /usr/bin/ryo-lock --screenshots /usr/bin/snip
 	code=$?
 	# What was started for this session ends with it.
 	systemctl --user stop ryo-session.target

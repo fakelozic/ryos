@@ -713,21 +713,21 @@ test "the title shows unsaved changes as KDE's apps do, and not once saved (revi
     try f.init("abc\n");
     defer f.deinit();
     var buf: [300]u8 = undefined;
-    try testing.expectEqualStrings("binsar.md \u{2014} folio", f.app.title(&buf));
+    try testing.expectEqualStrings("binsar.md \u{2014} Text Editor", f.app.title(&buf));
     f.typeText("i");
     f.typeText("x");
-    try testing.expectEqualStrings("binsar.md * \u{2014} folio", f.app.title(&buf));
+    try testing.expectEqualStrings("binsar.md * \u{2014} Text Editor", f.app.title(&buf));
     f.keyDown(input.keys.keysym.escape, .escape, .{}, 1);
     f.typeText(":");
     f.typeText("w");
     f.keyDown(input.keys.keysym.enter, .enter, .{}, 2);
-    try testing.expectEqualStrings("binsar.md \u{2014} folio", f.app.title(&buf));
+    try testing.expectEqualStrings("binsar.md \u{2014} Text Editor", f.app.title(&buf));
     // Undone past the save: unsaved again.
     f.typeText("u");
-    try testing.expectEqualStrings("binsar.md * \u{2014} folio", f.app.title(&buf));
+    try testing.expectEqualStrings("binsar.md * \u{2014} Text Editor", f.app.title(&buf));
     // No room: just the app's name.
     var small: [8]u8 = undefined;
-    try testing.expectEqualStrings("folio", f.app.title(&small));
+    try testing.expectEqualStrings("Text Editor", f.app.title(&small));
 }
 
 /// A clipboard that holds a text, and answers at once or when told to.

@@ -59,10 +59,14 @@ P
 cp -r "$here/files/." "$out/desktop"
 # What the processor has to be, for who puts it on a disk (install.sh) and for the login screen (files/usr/lib/ryo/login).
 echo "${cpu//_/-}" | tee "$out/processor" >"$out/desktop/usr/lib/ryo/processor"
-for f in ryo-cage ryo-panel ryo-settings ryo-lock ryo-board ryo-password ryo-passwd ryo-site ryo-greet ryo-cast ryo-turn ryo-ask ryo-part; do install -m755 "$root/out/real/$f" "$out/desktop/usr/bin"; done
+for f in ryo-cage ryo-panel ryo-settings ryo-lock ryo-board ryo-password ryo-passwd ryo-site ryo-greet ryo-cast ryo-turn ryo-ask ryo-part ryo-faults; do install -m755 "$root/out/real/$f" "$out/desktop/usr/bin"; done
 # Udev asks it, not people.
 install -m755 "$root/out/real/ryo-card" "$out/desktop/usr/lib/ryo"
 install -Dm755 -t "$out/desktop/usr/lib/ryo/parts" "$root"/out/real/parts/ryo-*
+# What WirePlumber does for it: who hears the microphone, and who used it.
+install -Dm644 -t "$out/desktop/usr/share/wireplumber/wireplumber.conf.d" "$root"/parts/uses/wireplumber/*.conf
+install -Dm644 -t "$out/desktop/usr/share/wireplumber/scripts/ryo" "$root"/parts/uses/wireplumber/{microphone,uses}.lua
+install -Dm644 -t "$out/desktop/usr/share/wireplumber/scripts/lib" "$root/parts/uses/wireplumber/ryo-app.lua"
 cp "$root/out/real/ryo-settings.desktop" "$out/desktop/usr/share/applications"
 # What Search finds inside Settings.
 install -Dm644 -t "$out/desktop/usr/share/scout/things" "$root/out/real/ryo-settings.things"
@@ -80,7 +84,23 @@ for a in buzz folio ghost-kitty glance lull noon scout snip tally watchtower; do
   sed -E "s|\"?@BIN@\"?|$a|" "$from/$a.desktop" >"$out/apps/usr/share/applications/$a.desktop"
   install -Dm644 -t "$out/apps/usr/share/icons/hicolor/scalable/apps" "$from/$a.svg"
 done
-strip "$out/apps/usr/bin/ghost-kitty"
+# Our small ones, each a folder in one package.
+for from in "$here"/../apps/ryo/*/ryo-*.desktop; do
+  a=$(basename "$from" .desktop)
+  install -m755 "$apps/$a" "$out/apps/usr/bin"
+  install -m644 "$from" "$out/apps/usr/share/applications"
+  install -Dm644 -t "$out/apps/usr/share/icons/hicolor/scalable/apps" "${from%.desktop}.svg"
+done
+# What a part says and what an app reads is described once in each repo, and has to be the same.
+cmp "$here/../apps/shared/line_words.zig" "$root/parts/line/words.zig"
+cmp "$here/../apps/ryo/crashes/words.zig" "$root/parts/faults/words.zig"
+# Which programs are ours, for ryo-faults: of others it only tells that they broke. What begins with ryo- is ours anyway.
+(cd "$apps" && ls) >"$out/desktop/usr/lib/ryo/ours"
+# The panel sends what these complain of into the log, and what others say nowhere.
+sed -i '0,/^Exec=/s//X-Ryokenstein-Log=true\nExec=/' "$out"/apps/usr/share/applications/*.desktop "$out/desktop/usr/share/applications/ryo-settings.desktop"
+# AFTER ZUI 0.5.0: Focus Sounds writes there too when all is well, and nothing tells one from the other. Its crashes are in
+# the log all the same.
+sed -i '/^X-Ryokenstein-Log=/d' "$out/apps/usr/share/applications/lull.desktop"
 desktop-file-validate "$out"/apps/usr/share/applications/*.desktop
 # An entry for another desktop's name is in no menu and no search of ours (Settings was not, until 2027).
 name=$(sed -n 's/.*XDG_CURRENT_DESKTOP=\([^ ]*\).*/\1/p' "$here/files/usr/lib/ryo/login")
@@ -93,6 +113,7 @@ install -Dm644 -t "$out/apps/usr/share/xdg-desktop-portal/portals" "$here/../app
 install -Dm644 -t "$out/apps/usr/share/dbus-1/services" "$here"/../apps/buzz/packaging/org.freedesktop.*.service
 # Search asks a program of its own, beside it.
 install -m755 "$apps/scout-engine" "$out/apps/usr/bin"
+strip --strip-debug "$out"/apps/usr/bin/*
 python3 "$here/../icons/theme/build.py" "$out/icons/usr/share/icons/Ember" /usr/share/icons
 python3 "$here/../icons/theme/build.py" "$out/icons/usr/share/icons/Ember-Muted" /usr/share/icons
 # An app in a sandbox sees our icons in another place: each link must get there from where it lies.

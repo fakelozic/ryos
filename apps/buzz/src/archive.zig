@@ -140,7 +140,7 @@ pub const Reader = struct {
         errdefer sys.close(pipe[0]);
         // More in one go, where it is allowed.
         _ = linux.fcntl(pipe[1], linux.F.SETPIPE_SZ, 1 << 20);
-        const pid = try zui.os.spawn.spawn(program, &.{ "buzz", argument }, .{ .environ = .empty, .stdin = ends[1], .stdout = pipe[1] });
+        const pid = try zui.os.spawn.spawn(program, &.{ "buzz", argument }, .{ .environ = .empty, .stdin = ends[1], .stdout = pipe[1], .stderr = 2 });
         const process = zui.os.spawn.exitFd(pid) catch |err| {
             zui.os.spawn.kill(pid);
             _ = zui.os.spawn.wait(pid) catch {};

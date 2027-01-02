@@ -1,8 +1,8 @@
 //! An alarm, and when it rings.
 
 const std = @import("std");
-const civil = @import("civil.zig");
-const Zone = @import("zone.zig").Zone;
+const civil = @import("shared").civil;
+const Zone = @import("shared").zone.Zone;
 
 /// Later than this it doesn't ring any more: the PC was off or asleep, and it is only told.
 pub const late_s = 30 * 60;

@@ -9,7 +9,7 @@ const app_mod = @import("app.zig");
 const state_mod = @import("state.zig");
 const card_mod = @import("card.zig");
 const fonts_mod = @import("fonts.zig");
-const Zone = @import("zone.zig").Zone;
+const Zone = @import("shared").zone.Zone;
 const App = app_mod.App;
 const Card = card_mod.Card;
 

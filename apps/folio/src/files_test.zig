@@ -2218,7 +2218,7 @@ test "a name that isn't UTF-8 opens, and the window's title is text all the same
     try testing.expect(w.app.openFile(w.path(&path, "caf\xe9.md")));
     try w.expectText("x\n");
     var buf: [300]u8 = undefined;
-    try testing.expectEqualStrings("caf\u{fffd}.md \u{2014} folio", w.app.title(&buf));
+    try testing.expectEqualStrings("caf\u{fffd}.md \u{2014} Text Editor", w.app.title(&buf));
     try w.frame();
 }
 

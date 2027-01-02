@@ -21,6 +21,7 @@ pub fn build(b: *std.Build) void {
                 .target = t,
                 .optimize = o,
                 .strip = cut,
+                .error_tracing = o == .debug,
                 .link_libc = true,
                 .stack_protector = if (o != .debug) true else null,
             });

@@ -16,8 +16,23 @@ pub const bus = @import("bus.zig");
 pub const themes = @import("themes.zig");
 /// The app's own icon in its title bar.
 pub const logo = @import("logo.zig");
+/// Days and dates, and how clocks are set in a place.
+pub const civil = @import("civil.zig");
+pub const zone = @import("zone.zig");
+/// Times as people say them.
+pub const when = @import("when.zig");
+/// One message in one line of text, as the desktop's parts talk (ryo-cage/parts/line in Ryokenstein, the same file).
+pub const line_words = @import("line_words.zig");
 /// The corner of a window.
 pub const shape = @import("shape.zig");
+/// Apps' icons, and those of folders and files, drawn beside the window.
+pub const icons = @import("icons.zig");
+/// Apps' names and icons, by their `.desktop` files.
+pub const entries = @import("entries.zig");
+/// Which file an icon's name means, by the desktop's theme.
+pub const icon_theme = @import("icon_theme.zig");
+/// What kind a file is, by its name.
+pub const types = @import("types.zig");
 /// The small signs on buttons and rows.
 pub const signs = @import("signs.zig");
 
@@ -29,5 +44,13 @@ test {
     _ = recent;
     _ = logo;
     _ = signs;
+    _ = civil;
+    _ = zone;
+    _ = when;
+    _ = line_words;
+    _ = icons;
+    _ = icon_theme;
+    _ = entries;
+    _ = types;
     _ = themes;
 }

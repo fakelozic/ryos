@@ -251,7 +251,7 @@ pub const Keeper = struct {
         defer sys.close(theirs);
         const near, k.second = try pair();
         defer sys.close(near);
-        k.pid = try spawn.spawn(argv[0], argv, .{ .environ = env, .stdin = near, .stdout = theirs });
+        k.pid = try spawn.spawn(argv[0], argv, .{ .environ = env, .stdin = near, .stdout = theirs, .stderr = 2 });
     }
 
     /// The line for "Inspect", once for each helper; whoever takes it closes it.

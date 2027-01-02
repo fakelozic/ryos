@@ -4,7 +4,7 @@
 
 const std = @import("std");
 const zui = @import("zui");
-const theme = @import("icon_theme.zig");
+const theme = @import("shared").icon_theme;
 const Pack = @import("icon_pack.zig").Pack;
 const trash = @import("shared").trash;
 const fs = @import("shared").fs;

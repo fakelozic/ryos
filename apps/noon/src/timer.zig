@@ -5,7 +5,7 @@ const zui = @import("zui");
 const look = @import("look.zig");
 const words = @import("words.zig");
 const glow = @import("glow.zig");
-const civil = @import("civil.zig");
+const civil = @import("shared").civil;
 const view_mod = @import("view.zig");
 
 const Body = view_mod.Body;

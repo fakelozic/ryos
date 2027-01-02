@@ -422,12 +422,12 @@ pub fn useState(a: *App, env: sys.Environ) void {
     a.relay();
 }
 
-/// The window's title: "binsar.md — folio", and "binsar.md * — folio" while there are unsaved
+/// The window's title: "binsar.md — Text Editor", and "binsar.md * — Text Editor" while there are unsaved
 /// changes, as KDE's apps show it (KXmlGui's caption ends in "[*]", which Qt turns into "*" for
 /// a modified window: "notes.txt * — KWrite"). Review A13.
 pub fn title(a: *const App, buf: []u8) []const u8 {
     const mark = if (a.tab.doc.dirty()) " *" else "";
-    return std.fmt.bufPrint(buf, "{f}{s} \u{2014} folio", .{ std.unicode.fmtUtf8(a.tab.name), mark }) catch "folio";
+    return std.fmt.bufPrint(buf, "{f}{s} \u{2014} Text Editor", .{ std.unicode.fmtUtf8(a.tab.name), mark }) catch "Text Editor";
 }
 
 /// Says something in the status bar.

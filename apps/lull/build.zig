@@ -21,6 +21,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .strip = strip,
+        .error_tracing = optimize == .debug,
         .link_libc = true,
         .sanitize_thread = tsan,
         // Canaries on stack buffers, the way C programs are built with -fstack-protector-strong.

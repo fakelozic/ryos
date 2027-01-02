@@ -100,7 +100,8 @@ pub const Use = struct {
     /// In microseconds since 1970.
     when: i64,
 };
-const head =
+/// One without files.
+pub const head =
     \\<?xml version="1.0" encoding="UTF-8"?>
     \\<xbel version="1.0"
     \\      xmlns:bookmark="http://www.freedesktop.org/standards/desktop-bookmarks"

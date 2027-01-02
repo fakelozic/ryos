@@ -11,6 +11,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .strip = b.option(bool, "strip", "Leave out symbols (default: in release builds)") orelse release,
+        .error_tracing = optimize == .debug,
         .link_libc = true,
         .stack_protector = if (release) true else null,
     });

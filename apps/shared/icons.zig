@@ -1,5 +1,5 @@
-//! From Watchtower. The apps' own icons, and those of folders and files: from the desktop's icon theme, or the file a .desktop file names. Each is
-//! drawn once at the exact size and kept in ~/.cache/scout, so later starts only read it.
+//! The apps' own icons, and those of folders and files: from the desktop's icon theme, or the file a .desktop file names.
+//! Each is drawn once at the exact size and kept in the app's own folder in ~/.cache, so later starts only read it.
 
 const std = @import("std");
 const zui = @import("zui");
@@ -91,8 +91,9 @@ pub const Icons = struct {
     const Slot = struct { done: bool = false, image: ?Image = null };
     pub const Answer = union(enum) { coming, none, image: Image };
 
-    pub fn init(gpa: std.mem.Allocator, env: sys.Environ) !Icons {
-        return .{ .gpa = gpa, .keys = .init(gpa), .maker = try .init(gpa, env) };
+    /// `app` is what its folder in ~/.cache is called.
+    pub fn init(gpa: std.mem.Allocator, env: sys.Environ, app: []const u8) !Icons {
+        return .{ .gpa = gpa, .keys = .init(gpa), .maker = try .init(gpa, env, app) };
     }
 
     pub fn deinit(s: *Icons) void {
@@ -175,13 +176,13 @@ const Maker = struct {
     const Wanted = struct { key: []const u8, kind: Kind, name: []const u8, px: u32, turn: u32 };
     const Made = struct { key: []const u8, image: ?Image };
 
-    fn init(gpa: std.mem.Allocator, env: sys.Environ) !Maker {
+    fn init(gpa: std.mem.Allocator, env: sys.Environ, app: []const u8) !Maker {
         var arena: std.heap.ArenaAllocator = .init(gpa);
         errdefer arena.deinit();
         const a = arena.allocator();
         const bases: theme.Bases = try .fromEnv(a, env.folder("HOME"), env.folder("XDG_DATA_HOME"), env.get("XDG_DATA_DIRS"));
         const name = themeName(a, env) orelse theme.named(a, try theme.configFolders(a, env), bases) orelse theme.defaultTheme(bases);
-        const cache = sys.appFolder(env, "XDG_CACHE_HOME", ".cache", "scout") catch null;
+        const cache = sys.appFolder(env, "XDG_CACHE_HOME", ".cache", app) catch null;
         const more: zui.os.sync.Bell = try .open();
         errdefer more.close();
         return .{ .gpa = gpa, .more = more, .done = try .open(), .arena = arena, .bases = bases, .name = name, .cache = cache };

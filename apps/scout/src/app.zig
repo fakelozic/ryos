@@ -5,7 +5,7 @@ const zui = @import("zui");
 const Field = zui.Field;
 const engine = @import("engine.zig");
 const glow = @import("glow.zig");
-const Icons = @import("icons.zig").Icons;
+const Icons = @import("shared").icons.Icons;
 const copies = @import("copies.zig");
 
 pub const Row = engine.Row;

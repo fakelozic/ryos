@@ -33,7 +33,7 @@ const sys = zui.os.sys;
 const disk = core.disk;
 
 /// Less memory in every thread (see `zui.os.signal_stack_size`).
-pub const std_options: std.Options = .{ .signal_stack_size = zui.os.signal_stack_size };
+pub const std_options: std.Options = .{ .enable_segfault_handler = false, .allow_stack_tracing = false, .signal_stack_size = zui.os.signal_stack_size };
 
 const usage =
     \\Usage: folio [FOLDER | FILE...]

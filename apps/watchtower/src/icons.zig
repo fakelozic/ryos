@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const zui = @import("zui");
-const theme = @import("icon_theme.zig");
+const theme = @import("shared").icon_theme;
 const sys = zui.os.sys;
 const load = zui.os.load;
 const linux = std.os.linux;

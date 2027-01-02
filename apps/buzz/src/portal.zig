@@ -183,7 +183,7 @@ const Portal = struct {
         const F_SETPIPE_SZ = 1031;
         _ = linux.fcntl(in[1], F_SETPIPE_SZ, 1 << 20);
         sys.setNonblocking(in[1], true) catch {};
-        const pid = try spawn.spawn(p.exe, &.{ p.exe, "--choose" }, .{ .environ = p.env, .stdin = in[0], .stdout = out[1], .own_session = true });
+        const pid = try spawn.spawn(p.exe, &.{ p.exe, "--choose" }, .{ .environ = p.env, .stdin = in[0], .stdout = out[1], .stderr = 2, .own_session = true });
         sys.writeAll(in[1], words.written()) catch |err| {
             spawn.kill(pid);
             return err;

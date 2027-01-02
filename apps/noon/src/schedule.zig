@@ -4,9 +4,9 @@
 
 const std = @import("std");
 const zui = @import("zui");
-const civil = @import("civil.zig");
+const civil = @import("shared").civil;
 const state_mod = @import("state.zig");
-const Zone = @import("zone.zig").Zone;
+const Zone = @import("shared").zone.Zone;
 
 const sys = zui.os.sys;
 const spawn = zui.os.spawn;

@@ -21,7 +21,7 @@ const View = view_mod.View;
 const ms = std.time.ns_per_ms;
 
 /// Less memory in every thread (see `zui.os.signal_stack_size`).
-pub const std_options: std.Options = .{ .signal_stack_size = zui.os.signal_stack_size };
+pub const std_options: std.Options = .{ .enable_segfault_handler = false, .allow_stack_tracing = false, .signal_stack_size = zui.os.signal_stack_size };
 
 const ink: draw.Color = .hex(0x0c0d10);
 /// Around the picture in a window: glass, blurred by the compositor.

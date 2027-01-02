@@ -22,11 +22,14 @@ pub fn build(b: *std.Build) void {
                 .target = t,
                 .optimize = o,
                 .strip = cut,
+                .error_tracing = o == .debug,
                 .link_libc = true,
                 .stack_protector = if (o != .debug) true else null,
             });
             m.addImport("zui", lib);
-            m.addImport("shape", owner.createModule(.{ .root_source_file = owner.path("../shared/shape.zig") }));
+            const shared = owner.createModule(.{ .root_source_file = owner.path("../shared/root.zig") });
+            shared.addImport("zui", lib);
+            m.addImport("shared", shared);
             return m;
         }
     };
@@ -36,7 +39,7 @@ pub fn build(b: *std.Build) void {
     exe.pie = true;
     b.installArtifact(exe);
 
-    const engine_module = b.createModule(.{ .root_source_file = b.path("engine/main.zig"), .target = target, .optimize = optimize, .strip = strip });
+    const engine_module = b.createModule(.{ .root_source_file = b.path("engine/main.zig"), .target = target, .optimize = optimize, .strip = strip, .error_tracing = optimize == .debug });
     // Of zui only the part that talks to Linux. The window asks for the C library by itself.
     const os = zui.import_table.get("os").?;
     os.link_libc = false;

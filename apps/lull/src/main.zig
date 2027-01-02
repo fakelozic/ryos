@@ -27,7 +27,7 @@ const Keeper = @import("timer/keeper.zig").Keeper;
 const rate = @import("timecode.zig").rate;
 
 /// Less memory in every thread (see zui's `os.signal_stack_size`).
-pub const std_options: std.Options = .{ .signal_stack_size = @import("zui").os.signal_stack_size };
+pub const std_options: std.Options = .{ .enable_segfault_handler = false, .allow_stack_tracing = false, .signal_stack_size = @import("zui").os.signal_stack_size };
 
 /// A panic is logged first, then reported as usual.
 pub const panic = std.debug.FullPanic(struct {

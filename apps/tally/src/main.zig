@@ -24,7 +24,7 @@ const runner = zui.runner;
 const Ui = zui.Ui;
 
 /// Less memory in every thread (see `zui.os.signal_stack_size`).
-pub const std_options: std.Options = .{ .signal_stack_size = zui.os.signal_stack_size };
+pub const std_options: std.Options = .{ .enable_segfault_handler = false, .allow_stack_tracing = false, .signal_stack_size = zui.os.signal_stack_size };
 
 /// How far one notch of a mouse wheel moves the history or the last sums, in its own pixels: a little under two
 /// of its rows, as GTK's `pow(page, 2/3)` gives for a list this tall.

@@ -2,7 +2,7 @@
 //! degree, which is more than a picture needs.
 
 const std = @import("std");
-const civil = @import("civil.zig");
+const civil = @import("shared").civil;
 
 const rad = std.math.pi / 180.0;
 

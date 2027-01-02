@@ -29,7 +29,7 @@ const POLL = std.os.linux.POLL;
 const button = input.pointer.button;
 
 /// The library tells of every sequence it doesn't know; that is nothing for the person.
-pub const std_options: std.Options = .{ .signal_stack_size = zui.os.signal_stack_size, .log_level = .err };
+pub const std_options: std.Options = .{ .enable_segfault_handler = false, .allow_stack_tracing = false, .signal_stack_size = zui.os.signal_stack_size, .log_level = .err };
 
 extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, over: c_int) c_int;
 extern "c" fn unsetenv(name: [*:0]const u8) c_int;

@@ -1,7 +1,7 @@
 //! Times as people say them.
 
 const std = @import("std");
-const civil = @import("civil.zig");
+const civil = @import("shared").civil;
 const print = std.fmt.bufPrint;
 
 extern "c" fn setlocale(c_int, [*:0]const u8) ?[*:0]const u8;

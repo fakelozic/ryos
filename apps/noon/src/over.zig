@@ -4,10 +4,10 @@ const std = @import("std");
 const zui = @import("zui");
 const look = @import("look.zig");
 const words = @import("words.zig");
-const civil = @import("civil.zig");
+const civil = @import("shared").civil;
 const view_mod = @import("view.zig");
 const app_mod = @import("app.zig");
-const Zone = @import("zone.zig").Zone;
+const Zone = @import("shared").zone.Zone;
 
 const Ui = zui.Ui;
 const Rect = zui.draw.Rect;

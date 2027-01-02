@@ -46,6 +46,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .strip = strip,
+        .error_tracing = optimize == .debug,
         .link_libc = true, // libxkbcommon is loaded with dlopen
         .stack_protector = if (release) true else null,
     });

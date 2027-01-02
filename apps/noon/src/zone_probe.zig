@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const zui = @import("zui");
-const Zone = @import("zone.zig").Zone;
+const Zone = @import("shared").zone.Zone;
 
 pub fn main(init: std.process.Init) !void {
     const gpa = init.gpa;

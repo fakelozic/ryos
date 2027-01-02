@@ -7,7 +7,7 @@ const sys = os.sys;
 
 /// Whoever starts it sees that it stopped. A report would make up a third of the program.
 pub const panic = std.debug.no_panic;
-pub const std_options: std.Options = .{ .signal_stack_size = null, .enable_segfault_handler = false };
+pub const std_options: std.Options = .{ .signal_stack_size = null, .enable_segfault_handler = false, .allow_stack_tracing = false };
 
 /// Zig 0.17.1 stops at the start of a program without the C library whose own memory for each thread
 /// isn't aligned to 8 bytes or more.

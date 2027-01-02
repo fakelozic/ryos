@@ -34,7 +34,7 @@ const runner = zui.runner;
 const Ui = zui.Ui;
 
 /// Less memory in every thread (see `zui.os.signal_stack_size`).
-pub const std_options: std.Options = .{ .signal_stack_size = zui.os.signal_stack_size };
+pub const std_options: std.Options = .{ .enable_segfault_handler = false, .allow_stack_tracing = false, .signal_stack_size = zui.os.signal_stack_size };
 
 /// How far one notch of the wheel moves a list.
 const wheel_step: f32 = 60;
@@ -560,7 +560,6 @@ test {
     _ = stop;
     _ = read;
     _ = view;
-    _ = @import("icon_theme.zig");
     _ = @import("icons.zig");
     _ = @import("scenes.zig");
     _ = facts;

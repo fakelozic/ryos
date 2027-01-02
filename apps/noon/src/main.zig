@@ -12,7 +12,7 @@ const fonts_mod = @import("fonts.zig");
 const ring = @import("ring.zig");
 const Schedule = @import("schedule.zig").Schedule;
 const Moment = @import("moment.zig").Moment;
-const zone_mod = @import("zone.zig");
+const zone_mod = @import("shared").zone;
 
 const text = zui.text;
 const draw = zui.draw;
@@ -25,7 +25,7 @@ const linux = std.os.linux;
 const POLL = linux.POLL;
 
 /// Less memory in every thread (see `zui.os.signal_stack_size`).
-pub const std_options: std.Options = .{ .signal_stack_size = zui.os.signal_stack_size };
+pub const std_options: std.Options = .{ .enable_segfault_handler = false, .allow_stack_tracing = false, .signal_stack_size = zui.os.signal_stack_size };
 
 /// systemd is told once nothing was changed for so long.
 const settle_ns = 400 * std.time.ns_per_ms;
@@ -210,7 +210,7 @@ const Main = struct {
             m.child = null;
         }
         const p = sys.Path.from(m.schedule.program) catch return;
-        m.child = spawn.spawn(p.z(), &.{ p.z(), word }, .{ .environ = m.env, .own_session = true }) catch null;
+        m.child = spawn.spawn(p.z(), &.{ p.z(), word }, .{ .environ = m.env, .stderr = 2, .own_session = true }) catch null;
     }
 
     /// Keeps systemd knowing what rings when.
@@ -481,8 +481,6 @@ pub fn main(init: std.process.Init.Minimal) !void {
 }
 
 test {
-    _ = @import("civil.zig");
-    _ = @import("zone.zig");
     _ = @import("alarm.zig");
     _ = @import("state.zig");
     _ = @import("schedule.zig");

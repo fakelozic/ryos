@@ -19,7 +19,7 @@ const Share = zui.dbus.files.Share;
 const fs = @import("shared").fs;
 const arguments = @import("arguments.zig");
 const icons_mod = @import("icons.zig");
-const icon_theme = @import("icon_theme.zig");
+const icon_theme = @import("shared").icon_theme;
 const jobs = @import("jobs.zig");
 const list = @import("list.zig");
 const look = @import("look.zig");
@@ -47,7 +47,7 @@ const cwd = linux.AT.FDCWD;
 const ms = std.time.ns_per_ms;
 
 /// Less memory in every thread (see `zui.os.signal_stack_size`).
-pub const std_options: std.Options = .{ .signal_stack_size = zui.os.signal_stack_size };
+pub const std_options: std.Options = .{ .enable_segfault_handler = false, .allow_stack_tracing = false, .signal_stack_size = zui.os.signal_stack_size };
 
 const watched = linux.IN.CREATE | linux.IN.DELETE | linux.IN.MOVED_FROM | linux.IN.MOVED_TO | linux.IN.CLOSE_WRITE | linux.IN.ATTRIB | linux.IN.DELETE_SELF | linux.IN.MOVE_SELF | linux.IN.ONLYDIR;
 
@@ -533,7 +533,7 @@ pub const Main = struct {
         defer sys.close(names);
         for (paths) |p| try sys.writeAll(names, p[0 .. p.len + 1]);
         _ = try sys.check(linux.lseek(names, 0, linux.SEEK.SET));
-        _ = try zui.os.spawn.spawn(m.exe, &.{ m.exe, about_argument }, .{ .environ = m.env, .stdin = names, .own_session = true, .own_group = true, .remove = &.{ "XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID" } });
+        _ = try zui.os.spawn.spawn(m.exe, &.{ m.exe, about_argument }, .{ .environ = m.env, .stdin = names, .stderr = 2, .own_session = true, .own_group = true, .remove = &.{ "XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID" } });
     }
 
     // ── Pasting ──

@@ -33,7 +33,7 @@ const wl = zui.wl;
 const POLL = std.os.linux.POLL;
 
 /// Less memory in every thread (see `zui.os.signal_stack_size`).
-pub const std_options: std.Options = .{ .signal_stack_size = zui.os.signal_stack_size };
+pub const std_options: std.Options = .{ .enable_segfault_handler = false, .allow_stack_tracing = false, .signal_stack_size = zui.os.signal_stack_size };
 
 /// A window's own picture that doesn't come: what was seen of it is taken then.
 const face_ns = std.time.ns_per_s;

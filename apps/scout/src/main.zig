@@ -11,7 +11,7 @@ const engine_mod = @import("engine.zig");
 const fonts_mod = @import("fonts.zig");
 const open = @import("open.zig");
 const copies_mod = @import("copies.zig");
-const Icons = @import("icons.zig").Icons;
+const Icons = @import("shared").icons.Icons;
 
 const text = zui.text;
 const draw = zui.draw;
@@ -24,7 +24,7 @@ const linux = std.os.linux;
 const POLL = linux.POLL;
 
 /// Less memory in every thread (see `zui.os.signal_stack_size`).
-pub const std_options: std.Options = .{ .signal_stack_size = zui.os.signal_stack_size };
+pub const std_options: std.Options = .{ .enable_segfault_handler = false, .allow_stack_tracing = false, .signal_stack_size = zui.os.signal_stack_size };
 
 /// Rows a notch of the wheel moves.
 const notch = 3;
@@ -429,7 +429,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     fonts.emoji = text.desktop.emoji(env);
     var cache: text.GlyphCache = try .init(gpa, .{});
     defer cache.deinit();
-    var icons: ?Icons = Icons.init(gpa, env) catch null;
+    var icons: ?Icons = Icons.init(gpa, env, "scout") catch null;
     defer if (icons) |*i| i.deinit();
     if (icons) |*i| app.icons = i;
 
@@ -496,9 +496,6 @@ test {
     _ = @import("glow.zig");
     _ = @import("words.zig");
     _ = @import("symbols.zig");
-    _ = @import("types.zig");
-    _ = @import("icons.zig");
-    _ = @import("icon_theme.zig");
     _ = open;
     _ = engine_mod;
     _ = app_mod;

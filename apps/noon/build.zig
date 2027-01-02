@@ -20,11 +20,14 @@ pub fn build(b: *std.Build) void {
                 .target = t,
                 .optimize = o,
                 .strip = cut,
+                .error_tracing = o == .debug,
                 .link_libc = true,
                 .stack_protector = if (o != .debug) true else null,
             });
             m.addImport("zui", lib);
-            m.addImport("shape", owner.createModule(.{ .root_source_file = owner.path("../shared/shape.zig") }));
+            const shared = owner.createModule(.{ .root_source_file = owner.path("../shared/root.zig") });
+            shared.addImport("zui", lib);
+            m.addImport("shared", shared);
             return m;
         }
     };

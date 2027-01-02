@@ -1249,7 +1249,7 @@ test "the title is set again when the text becomes unsaved or saved, not on ever
     try r.typeAscii("ix");
     try r.pump();
     try testing.expectEqual(1, r.window.retitles);
-    try testing.expectEqualStrings("note.md * \u{2014} folio", r.window.titled[0..r.window.titled_len]);
+    try testing.expectEqualStrings("note.md * \u{2014} Text Editor", r.window.titled[0..r.window.titled_len]);
     try r.typeAscii("yz");
     try r.pump();
     try testing.expectEqual(1, r.window.retitles);
@@ -1261,12 +1261,12 @@ test "the title is set again when the text becomes unsaved or saved, not on ever
     try r.pump();
     try testing.expect(!r.app.tab.doc.dirty());
     try testing.expectEqual(2, r.window.retitles);
-    try testing.expectEqualStrings("note.md \u{2014} folio", r.window.titled[0..r.window.titled_len]);
+    try testing.expectEqualStrings("note.md \u{2014} Text Editor", r.window.titled[0..r.window.titled_len]);
     // Undo: unsaved again.
     try r.typeAscii("u");
     try r.pump();
     try testing.expectEqual(3, r.window.retitles);
-    try testing.expectEqualStrings("note.md * \u{2014} folio", r.window.titled[0..r.window.titled_len]);
+    try testing.expectEqualStrings("note.md * \u{2014} Text Editor", r.window.titled[0..r.window.titled_len]);
 }
 
 test "the clipboard over the wire: another app's text comes in pieces while typing goes on, and ours goes out" {

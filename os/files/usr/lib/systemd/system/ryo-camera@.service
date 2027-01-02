@@ -1,0 +1,7 @@
+# Cameras on or off for every app: systemctl start ryo-camera@off. Who may: /usr/share/polkit-1/rules.d/50-ryo-camera.rules.
+[Unit]
+Description=Turn cameras %i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/ryo/camera %i

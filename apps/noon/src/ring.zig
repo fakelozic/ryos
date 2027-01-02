@@ -8,13 +8,13 @@ const state_mod = @import("state.zig");
 const alarm_mod = @import("alarm.zig");
 const app_mod = @import("app.zig");
 const words = @import("words.zig");
-const civil = @import("civil.zig");
+const civil = @import("shared").civil;
 const fonts_mod = @import("fonts.zig");
 const card_mod = @import("card.zig");
 const Schedule = @import("schedule.zig").Schedule;
 const Moment = @import("moment.zig").Moment;
 const Sound = @import("sound.zig").Sound;
-const zone_mod = @import("zone.zig");
+const zone_mod = @import("shared").zone;
 const Zone = zone_mod.Zone;
 const Card = card_mod.Card;
 

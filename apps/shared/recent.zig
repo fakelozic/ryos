@@ -23,6 +23,7 @@ pub fn add(gpa: std.mem.Allocator, env: sys.Environ, app: App, paths: []const []
 }
 fn write(gpa: std.mem.Allocator, env: sys.Environ, app: App, paths: []const []const u8, kind: []const u8) !void {
     const at = where(env) orelse return;
+    if (!wanted(env)) return;
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -43,8 +44,61 @@ fn write(gpa: std.mem.Allocator, env: sys.Environ, app: App, paths: []const []co
     try files.replace(at.slice(), text);
 }
 
+/// Whether a person wants that at all. It is said where KDE has it, `UseRecent` in `kdeglobals`: what is in their own file counts
+/// before what the desktop says. RyOS writes the same (Settings › Privacy).
+fn wanted(env: sys.Environ) bool {
+    const name = "kdeglobals";
+    if (sys.appFolder(env, "XDG_CONFIG_HOME", ".config", name) catch null) |at| if (said(at)) |yes| return yes;
+    var dirs = std.mem.tokenizeScalar(u8, env.get("XDG_CONFIG_DIRS") orelse "/etc/xdg", ':');
+    while (dirs.next()) |dir| if (sys.Path.join(&.{ dir, name })) |at| {
+        if (said(at)) |yes| return yes;
+    } else |_| {};
+    return true;
+}
+/// Null: nothing is said about it there.
+fn said(at: sys.Path) ?bool {
+    var buf: [64 << 10]u8 = undefined;
+    const text = files.read(at.z(), &buf) catch return null;
+    var here = false;
+    var lines = std.mem.tokenizeAny(u8, text, "\r\n");
+    while (lines.next()) |line| {
+        if (line[0] == '[') {
+            here = std.mem.eql(u8, std.mem.trimEnd(u8, line, " \t"), "[RecentDocuments]");
+        } else if (here) {
+            const key, const value = std.mem.cutScalar(u8, line, '=') orelse continue;
+            if (std.mem.eql(u8, std.mem.trim(u8, key, " \t"), "UseRecent")) return !std.ascii.eqlIgnoreCase(std.mem.trim(u8, value, " \t"), "false");
+        }
+    }
+    return null;
+}
+
 test {
     _ = list;
+}
+
+test "who doesn't want it isn't written down, and their own word counts before the desktop's" {
+    const t = std.testing;
+    const dir = try files.testing_dir.make("ryos-recent-wanted");
+    defer files.testing_dir.removeTree(dir.slice()) catch {};
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const block = [_:null]?[*:0]const u8{
+        (try a.printSentinel("XDG_DATA_HOME={s}/data", .{dir.slice()}, 0)).ptr,
+        (try a.printSentinel("XDG_CONFIG_HOME={s}/mine", .{dir.slice()}, 0)).ptr,
+        (try a.printSentinel("XDG_CONFIG_DIRS={s}/looks:/etc/xdg", .{dir.slice()}, 0)).ptr,
+    };
+    const env: sys.Environ = .{ .block = &block };
+    const app: App = .{ .id = "folio", .exec = "folio" };
+    const off = "[General]\nUseRecent=true\n\n[RecentDocuments]\nUseRecent=false\n";
+    const looks, const mine = .{ try sys.Path.join(&.{ dir.slice(), "looks" }), try sys.Path.join(&.{ dir.slice(), "mine" }) };
+    for ([_]sys.Path{ looks, mine }) |folder| try sys.makePath(folder.slice(), 0o700);
+    try files.replace((try sys.Path.join(&.{ looks.slice(), "kdeglobals" })).slice(), off);
+    add(t.allocator, env, app, &.{"/h/a.txt"}, "text/plain");
+    try t.expectError(error.NotFound, sys.stat(where(env).?.z(), true));
+    try files.replace((try sys.Path.join(&.{ mine.slice(), "kdeglobals" })).slice(), "[RecentDocuments]\nUseRecent=true\n");
+    add(t.allocator, env, app, &.{"/h/a.txt"}, "text/plain");
+    _ = try sys.stat(where(env).?.z(), true);
 }
 
 test "a file that was opened is in the list, and a list that can't be read stays" {
