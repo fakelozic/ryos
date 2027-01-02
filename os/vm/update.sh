@@ -2,7 +2,8 @@
 # RyOS is on the drive already: only our own packages become new, as an update of pacman's does it, with the way back it
 # takes before (BACK.md). For a drive of this computer that cannot be started just now:
 #   ONTO=/dev/disk/by-id/... machine.py install vm/update.sh
-# Nobody's files can change: they are there only for reading. Nothing is downloaded.
+# Nobody's files can change: they are there only for reading. What our programs newly need comes from Arch; no other package
+# changes.
 exec >/dev/ttyS0 2>&1
 set -euxo pipefail
 trap 'sync; umount -R /mnt || true; poweroff' EXIT
@@ -35,7 +36,8 @@ installed() { run pacman -Q ryo-os ryo-desktop ryo-apps ryo-icons; }
 installed
 files() { run pacman -Qlq ryo-os ryo-desktop ryo-apps ryo-icons | sort; }
 had=$(files)
-others=$(run pacman -Q | grep -v '^ryo-')
+others() { run pacman -Q | grep -v '^ryo-' | sort; }
+others=$(others)
 # In memory: neither the drive nor the snapshot has to keep what the packages are made of.
 run sh -euxc "cd /tmp && curl -fsS $base/ryo.tar | tar -x && chown -R nobody ryo && cd ryo &&
   runuser -u nobody -- env HOME=/tmp/ryo makepkg --nodeps PKGEXT=.pkg.tar && pacman -U --noconfirm /tmp/ryo/*.pkg.tar"
@@ -43,7 +45,9 @@ installed
 echo "Files that came (>) and went (<):"
 diff <(echo "$had") <(files) || true
 run ryo-back list
-[ "$(run pacman -Q | grep -v '^ryo-')" = "$others" ]
+echo "Packages that came with it:"
+comm -13 <(echo "$others") <(others)
+[ -z "$(comm -23 <(echo "$others") <(others))" ]
 [ "$(number)" = "$before" ]
 ls $to/boot/loader/entries
 sync
