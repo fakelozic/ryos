@@ -111,7 +111,7 @@ fn tools(ui: *Ui, app: *App, pal: *const Pal, W: f32, edge: f32, mid: f32) void 
     look.symbol(ui, .sliders, cr.x + 6.5, mid, 18, if (c.over) pal.ink else pal.sub);
     var right = cr.x - 10;
     right = search(ui, app, pal, W, "Search or filter", @max(taken, right - std.math.clamp(W * 0.26, 165, 260)), right, mid) - 10;
-    taken = graphButton(ui, app, pal, taken, right - if (app.sort_by != null) @as(f32, 112) else 0, mid);
+    if (ui.info.size[1] >= @import("activity.zig").graph_from) taken = graphButton(ui, app, pal, taken, right - if (app.sort_by != null) @as(f32, 112) else 0, mid);
 
     if (app.sort_by) |by| {
         const say = "Reset sort";

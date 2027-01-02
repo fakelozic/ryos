@@ -37,9 +37,12 @@ pub fn device(app: *App, m: Metric) []const u8 {
     };
 }
 
+/// Lower than this the graph, its five numbers and the heads leave no three rows for the list: it is as if it were hidden.
+pub const graph_from = 680;
+
 pub fn view(ui: *Ui, app: *App, pal: *const Pal, W: f32, H: f32) void {
     const edge = edgeOf(W);
-    if (!app.settings.graph) {
+    if (!app.settings.graph or H < graph_from) {
         strip(ui, app, pal, W, edge);
         return table.view(ui, app, pal, W, H, edge, top + strip_height + 28);
     }

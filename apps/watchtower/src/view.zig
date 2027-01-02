@@ -20,7 +20,9 @@ const put = look.put;
 const style = look.style;
 
 pub const start_size: [2]u32 = .{ 900, 700 };
-pub const min_size: [2]u32 = .{ 620, 680 };
+/// Low enough for a small laptop, and for 1080 lines at 200 %: a window can't be lower than this, so what is over would
+/// lie below the screen.
+pub const min_size: [2]u32 = .{ 620, 440 };
 
 /// The same in every app.
 pub const bar_height = 36;

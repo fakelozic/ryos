@@ -486,7 +486,8 @@ pub const scenes = [_]Scene{
     .{ .name = "hour", .seconds = 1900, .run = hour },
     .{ .name = "first-look", .seconds = 0 },
     .{ .name = "after-9-seconds", .seconds = 9 },
-    .{ .name = "small", .size = view_mod.min_size, .run = openPicked },
+    .{ .name = "small", .size = .{ 620, 680 }, .run = openPicked },
+    .{ .name = "low", .size = view_mod.min_size, .run = openPicked },
     .{ .name = "wide", .size = .{ 1500, 1000 }, .dark = false },
     .{ .name = "scale-1.25", .scale = .{ .per120 = 150 } },
     .{ .name = "scale-2", .scale = .whole(2), .dark = false },
@@ -1696,6 +1697,16 @@ test "without the graph the list has its place, and it is remembered" {
     var at: f32 = view_mod.edgeOf(r.p.width()) + 150;
     while (!r.app.settings.graph and at < 500) : (at += 20) try r.p.click(at, r.p.tools());
     try testing.expect(r.app.settings.graph and r.app.list.h == before);
+}
+
+test "in a low window the list keeps its room, whether the graph is wanted or not" {
+    for ([_]u32{ view_mod.min_size[1], @import("activity.zig").graph_from - 1, @import("activity.zig").graph_from, 720 }) |high| {
+        var r: Rig = .{};
+        try r.start(.{ .name = "t", .seconds = 8, .size = .{ view_mod.min_size[0], high } });
+        defer r.deinit();
+        try testing.expect(r.app.settings.graph);
+        try testing.expect(r.app.list.h >= 3 * r.app.row_height and r.app.list.bottom() <= @as(f32, @floatFromInt(high)) + 0.5);
+    }
 }
 
 test "an open app is held at the top: it folds from there, and stays under the pointer" {
