@@ -113,7 +113,7 @@ pub fn main(init: std.process.Init) !void {
     const gpa = std.heap.c_allocator;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     const env: sys.Environ = .of(init.minimal.environ);
-    var letters: fonts_mod.Letters = try .load(env, "");
+    var letters: fonts_mod.Letters = try .load(env, "", null);
     defer letters.close();
     var cache: zui.text.GlyphCache = try .init(gpa, .{});
     defer cache.deinit();

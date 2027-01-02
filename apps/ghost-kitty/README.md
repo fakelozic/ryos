@@ -38,20 +38,28 @@ RyOS's terminal, version 0.1. It is young: what it can't do yet is in the [to-do
 
 ## Settings
 
-Ctrl+, opens them: a small file, `~/.config/ghost-kitty/config`, which explains itself. What is saved
-there shows at once in every window. A line that is wrong is told in the window, and the others count.
+They are in a small file, `~/.config/ghost-kitty/config`. It is there from the first start, explains itself, and
+Ctrl+, opens it. What is saved there shows at once in every window. A line that is wrong is told in the window, and the others count.
 
     font = JetBrains Mono
     font-size = 14
+    font-style = medium
     theme = gruvbox
     blur = yes
     opacity = 85
+    behind = windows
 
 Without a theme the window is as light or dark as the desktop, and changes with it while it is open; on RyOS
 it takes the desktop's colours too. Programs that ask are told, so an editor can change with it.
 
+`behind` says what shines through: the wallpaper, or the windows behind it. Without that line it is as Settings has it for all
+apps. Only RyOS can show the wallpaper alone.
+
 The themes: `glow` (RyOS's own), `glow-light`, `gruvbox`, `tokyo-night`, `nord`, `everforest`,
-`catppuccin`, `rose-pine-dawn`. Each colour can be changed by itself. Also there: the cursor's shape, how
+`catppuccin-mocha`, `rose-pine-dawn`. The moon or sun at the top of the window opens the list of them. Its first row, Config,
+is what the file says. A theme picked there counts in every window, also tomorrow, and the file stays as it was; it is over when
+Config is picked, or when the file's own theme changes. The colours are in [`apps/shared/themes`](../shared/themes), one file for
+each theme, for all our apps. Each colour can be changed by itself. Also there: the cursor's shape, how
 much is remembered to scroll back to, and whether the two questions are asked.
 
 ## How it is fast and small
@@ -69,6 +77,11 @@ much is remembered to scroll back to, and whether the two questions are asked.
 
 `zig build bench -Doptimize=safe -- FILE...` says how long each step takes, without a window. What else it can
 measure is at the top of `src/bench.zig`.
+
+## Testing
+
+`zig build test -Doptimize=safe` runs the unit tests. `scripts/window-test.sh zig-out/bin/ghost-kitty` opens the window on an
+invisible desktop, and clicks and types in it.
 
 ## Building
 

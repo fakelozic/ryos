@@ -13,5 +13,5 @@
             .hash = "ghostty-1.4.1-dev-5UdBC0n-sAV1w3oCmlaLfBkZ4L21i7oHVMbcI-tYlmGl",
         },
     },
-    .paths = .{ "build.zig", "build.zig.zon", "src", "packaging", "README.md" },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "protocols", "scripts", "packaging", "README.md" },
 }

@@ -12,7 +12,7 @@ roughly that of how much it is missed.
 - [ ] **Input methods**, to type those languages. zui can't do that yet either.
 - [ ] **Arabic and Hebrew** from right to left, with joined letters. Each letter stands by itself today.
 - [ ] **Italic letters.** They are drawn upright today.
-- [ ] **A test of the window that runs by itself**, as Folio has.
+- [ ] **More in the test of the window** (`scripts/window_test.py`): tabs, selecting, pasting. It has the themes and the settings so far.
 
 ## Later
 
@@ -24,7 +24,7 @@ roughly that of how much it is missed.
 - [ ] Pictures in the terminal.
 - [ ] Jumping from prompt to prompt, and choosing all a command printed.
 - [ ] Splitting a window. Nobody has asked for it yet.
-- [ ] Settings in a window of their own, for those who don't want to write them in a file.
+- [ ] A settings page, for those who don't want to write them in a file.
 
 ## Speed
 

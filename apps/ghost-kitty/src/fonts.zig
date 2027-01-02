@@ -42,14 +42,15 @@ pub const Letters = struct {
     name_len: usize = 0,
 
     /// `family` may be empty: the desktop's.
-    pub fn load(env: sys.Environ, family: []const u8) !Letters {
+    /// `weight`: how thick, 100 to 900; null for the desktop's. Bold is always thicker than that.
+    pub fn load(env: sys.Environ, family: []const u8, weight: ?u16) !Letters {
         var l: Letters = .{ .env = env };
         errdefer l.close();
         const own = [_][]const u8{family};
         const families: []const []const u8 = if (family.len > 0) &own else &.{};
         const loaded = try text.desktop.load(&l.fonts, env, &.{
-            .{ .kind = .mono, .families = families },
-            .{ .kind = .mono, .weight = 700, .families = families },
+            .{ .kind = .mono, .weight = weight, .families = families },
+            .{ .kind = .mono, .weight = @min(@max(700, (weight orelse 400) + 200), 900), .families = families },
             .{ .kind = .sans },
         }, text.desktop.limit_ns);
         l.late = loaded.late;
@@ -239,7 +240,7 @@ fn untilFound(l: *Letters) !usize {
 
 test "a letter no font here has is looked for beside the window, and found or given up" {
     const t = std.testing;
-    var l: Letters = try .load(.of(t.environ), "");
+    var l: Letters = try .load(.of(t.environ), "", null);
     defer l.close();
     const c = 'अ';
     if (l.fonts.get(0).font.glyphIndex(c) != 0) return error.SkipZigTest;
@@ -307,7 +308,7 @@ test "another font takes the place of the one before, and nothing of that stays 
     const t = std.testing;
     const before = try mapped();
     for (0..6) |i| {
-        var l: Letters = try .load(.of(t.environ), if (i % 2 == 0) "DejaVu Sans Mono" else "Noto Sans Mono");
+        var l: Letters = try .load(.of(t.environ), if (i % 2 == 0) "DejaVu Sans Mono" else "Noto Sans Mono", null);
         // One of another font too, if there is one that can be read.
         _ = l.faceFor(.mono, 'अ');
         _ = try untilFound(&l);
@@ -320,7 +321,7 @@ test "another font takes the place of the one before, and nothing of that stays 
 
 test "a rare Chinese letter is looked for, and an emoji isn't" {
     const t = std.testing;
-    var l: Letters = try .load(.of(t.environ), "");
+    var l: Letters = try .load(.of(t.environ), "", null);
     defer l.close();
     const rare = 0x20000;
     if (l.whoHas(rare) != null) return error.SkipZigTest;

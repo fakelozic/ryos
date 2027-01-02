@@ -51,6 +51,9 @@ pub const Hit = union(enum) {
     /// The empty part of the bar.
     bar,
     button: WindowButton,
+    /// The button that opens the list of themes, and a row of it: 0 is "Config".
+    themes,
+    theme: usize,
     /// A letter.
     cell,
     copy,
@@ -71,6 +74,16 @@ pub const Question = struct {
     /// The words it is about.
     quote: ?[]const u8 = null,
     yes: []const u8,
+};
+
+/// The list of themes: first what the settings say, then every theme there is.
+pub const Themes = struct {
+    own: *const theme.Scheme,
+    /// Which row is in use, and which one the arrow keys or the pointer are at.
+    now: usize,
+    at: usize,
+
+    pub const rows = 1 + theme.all.len;
 };
 
 /// The box in which one says what to look for.
@@ -203,7 +216,20 @@ pub const Look = struct {
     }
 
     /// What is open over the letters.
-    pub const Above = struct { menu: ?[2]f32 = null, question: ?*const Question = null, notice: ?[]const u8 = null, finder: ?Finder = null };
+    fn themeButton(l: *const Look) Rect {
+        const own: WindowButtons = .{ .width = l.size[0] };
+        return .{ .x = l.size[0] - own.room() - 4 - plus_w, .y = 5, .w = plus_w, .h = slot };
+    }
+
+    fn themesBox(l: *const Look) struct { box: Rect, row: f32 } {
+        const w = 230;
+        const y = bar + 4;
+        // In a window too low for them the rows stand closer.
+        const row = @max(@min(menu_row, @floor((l.size[1] - y - 6 - 10) / Themes.rows)), 9);
+        return .{ .box = .{ .x = @max(l.themeButton().right() - w, 6), .y = y, .w = w, .h = Themes.rows * row + 10 }, .row = row };
+    }
+
+    pub const Above = struct { menu: ?[2]f32 = null, themes: ?Themes = null, question: ?*const Question = null, notice: ?[]const u8 = null, finder: ?Finder = null };
 
     const FinderAt = struct { box: Rect, field: Rect, older: Rect, newer: Rect, close: Rect };
     const finder_h = 36;
@@ -262,6 +288,14 @@ pub const Look = struct {
             const row = (y - box.y - 5) / menu_row;
             return if (row < 0 or row >= menu_rows.len) .menu else if (row < 1) .copy else if (row < 2) .paste else .find;
         }
+        if (above.themes != null) {
+            const at = l.themesBox();
+            if (at.box.contains(x, y)) {
+                const row = (y - at.box.y - 5) / at.row;
+                return if (row < 0 or row >= Themes.rows) .menu else .{ .theme = @intFromFloat(row) };
+            }
+            return if (l.themeButton().contains(x, y)) .themes else .none;
+        }
         if (above.notice) |words| if (l.noticeBox(words).contains(x, y)) return .notice;
         if (above.finder) |*d| {
             const at = l.finderAt(d.count, d.low);
@@ -270,6 +304,7 @@ pub const Look = struct {
         }
         if (y >= bar) return .cell;
         if (WindowButtons.under(&.{ .width = l.size[0] }, x, y)) |b| return .{ .button = b };
+        if (l.themeButton().contains(x, y)) return .themes;
         if (l.tabs == 0) return .bar;
         for (l.places[0..l.tabs], 0..) |*p, i| if (x >= p.x and x < p.x + p.w)
             return if (x > p.x + p.w - 10 - icon - 4) .{ .tab_close = i } else .{ .tab = i };
@@ -305,13 +340,21 @@ pub const Look = struct {
             const over = s.over == .button and s.over.button == which;
             try window_buttons.draw(list, which, r, .{ .ink = c.muted(), .lit = .hex(c.accent), .plate = c.picked(), .active = s.active, .maximized = s.maximized, .over = if (over) 1 else 0 });
         }
-        l.arrange(s.tabs, w - starts - own.room() - 40 - plus_w, resized, s.now);
+        {
+            const r = l.themeButton();
+            const on = s.over == .themes or s.above.themes != null;
+            try list.element(key(.bar, 8));
+            if (on) try curved(list, r, 5, c.picked());
+            try svg(list, if (c.light()) sun else moon, r.x + 8, r, 1.26 * small, if (on) .hex(c.accent) else c.muted());
+        }
+        l.arrange(s.tabs, w - starts - own.room() - 40 - 2 * plus_w, resized, s.now);
         try l.paintTabs(list, s);
         const elsewhere = s.above.question != null or if (s.above.finder) |*d| d.typing else false;
         if (s.shown) |tab| try l.paintLetters(list, tab, s.active and !elsewhere);
         if (s.above.finder) |*d| try l.paintFinder(list, d, s.over, s.active and s.above.question == null);
         if (s.above.notice) |words| try l.paintNotice(list, words, s.over == .notice);
         if (s.above.menu) |at| try l.paintMenu(list, at, s.over, s.tabs[s.front].t.screens.active.selection != null);
+        if (s.above.themes) |*d| try l.paintThemes(list, d);
         if (s.above.question) |q| try l.paintQuestion(list, q, s.over);
     }
 
@@ -402,6 +445,28 @@ pub const Look = struct {
             if (on) try curved(list, r, 5, c.picked());
             _ = try l.put(list, r.x + 10, r, small, if (!able) c.faint().fade(0.7) else if (on) .hex(c.accent) else c.ink(), row[0], null);
             _ = try l.put(list, r.right() - 10 - l.width(hint, row[1]), r, hint, c.faint().fade(if (able) 0.85 else 0.6), row[1], null);
+        }
+    }
+
+    const sun = "M16.5 12a4.5 4.5 0 1 1-9 0 4.5 4.5 0 1 1 9 0M12 2.25v1.5M12 20.25v1.5M2.25 12h1.5M20.25 12h1.5M5.1 5.1l1.1 1.1M17.8 17.8l1.1 1.1M5.1 18.9l1.1-1.1M17.8 6.2l1.1-1.1";
+    const moon = "M20.7 14.1A9 9 0 0 1 9.9 3.3a9 9 0 1 0 10.8 10.8z";
+
+    /// As Text Editor's: the one in use has a line in front, and each shows four of its colours.
+    fn paintThemes(l: *const Look, list: *draw.List, d: *const Themes) !void {
+        const c = &l.scheme;
+        const at = l.themesBox();
+        try list.element(key(.themes, 0));
+        try l.sheet(list, at.box);
+        for (0..Themes.rows) |i| {
+            const s = if (i == 0) d.own else &theme.all[i - 1];
+            const r: Rect = .{ .x = at.box.x + 5, .y = at.box.y + 5 + at.row * f(i), .w = at.box.w - 10, .h = at.row };
+            const mid = r.y + r.h / 2;
+            try list.element(key(.themes, i + 1));
+            if (d.at == i) try curved(list, r, 5, c.hover());
+            if (d.now == i) try list.box(.{ .x = r.x, .y = mid - 8, .w = 2, .h = 16 }, .{ .radius = 1, .fill = .hex(c.accent) }, null);
+            _ = try l.put(list, r.x + 12, r, small, if (d.now == i) .hex(c.accent) else c.ink(), if (i == 0) "Config" else s.name, null);
+            for ([_]u24{ s.accent, s.ansi[5], s.ansi[6], s.quiet }, 0..) |one, k|
+                try list.box(.{ .x = r.right() - 10 - 9 * f(4 - k) + 2, .y = mid - 5, .w = 7, .h = 10 }, .{ .radius = 1, .fill = .hex(one) }, null);
         }
     }
 
@@ -715,7 +780,7 @@ fn f(n: usize) f32 {
     return @floatFromInt(n);
 }
 
-fn key(kind: enum(u8) { bar, tab, menu, row, scroll, question, notice, finder }, n: u64) u64 {
+fn key(kind: enum(u8) { bar, tab, menu, row, scroll, question, notice, finder, themes }, n: u64) u64 {
     return @as(u64, @backingInt(kind)) << 48 | n;
 }
 

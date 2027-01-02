@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="ryo_frost">
+  <copyright>
+    Part of ryo-cage, the window program of RyOS: the two interfaces any app may use, from its ryo-desk-v1.xml.
+  </copyright>
+
+  <interface name="ryo_frost_manager_v1" version="3">
+    <description summary="glass that softens what lies behind it">
+      Any app may ask for it. Without a graphics card there is none, and an app draws a solid ground.
+    </description>
+    <enum name="error">
+      <entry name="taken" value="0" summary="the surface has one already"/>
+    </enum>
+    <request name="destroy" type="destructor"/>
+    <request name="get_frost">
+      <arg name="id" type="new_id" interface="ryo_frost_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+    <event name="can">
+      <description summary="whether it is seen">Sent at once, and when it changes.</description>
+      <arg name="on" type="uint"/>
+    </event>
+  </interface>
+
+  <interface name="ryo_frost_v1" version="3">
+    <description summary="the glass of one surface">
+      It lies under the surface's picture. All that is said here counts with the surface's next commit.
+      Lengths are in surface units.
+    </description>
+    <enum name="error">
+      <entry name="bad_value" value="0" summary="a number that makes no sense"/>
+    </enum>
+    <enum name="source">
+      <entry name="below" value="0" summary="all that lies below the surface"/>
+      <entry name="desktop" value="1" summary="only the desktop picture: cheaper, and calmer behind a window"/>
+    </enum>
+    <request name="destroy" type="destructor">
+      <description summary="the glass goes with the surface's next commit"/>
+    </request>
+    <request name="set_shape">
+      <description summary="where the glass is">A width or height of 0: nowhere.</description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="radius" type="fixed"/>
+      <arg name="exponent" type="fixed" summary="of the corners: 2 is a circle's, more is squarer"/>
+    </request>
+    <request name="set_glass">
+      <arg name="blur" type="fixed" summary="how far colours run into each other: the sigma of the curve"/>
+      <arg name="saturation" type="fixed" summary="1: as it is"/>
+      <arg name="brightness" type="fixed" summary="1: as it is"/>
+      <arg name="source" type="uint" enum="source"/>
+    </request>
+    <request name="set_bounds" since="2">
+      <description summary="how dark and how bright the glass may get">
+        A white window behind dark glass is a bright patch in it, however far it is blurred. What comes
+        near a bound is held back softly, before the brightness counts; its colour stays. 0 and 1: as it is.
+      </description>
+      <arg name="least" type="fixed"/>
+      <arg name="most" type="fixed"/>
+    </request>
+    <request name="set_source" since="3">
+      <description summary="only what shines through the window">
+        For a window that asks for its blur the standard way (ext_background_effect_v1). How strong that is stays the window
+        program's; this says what is seen through it, whatever the person chose for all apps. 2: as they chose.
+      </description>
+      <arg name="source" type="uint"/>
+    </request>
+  </interface>
+</protocol>

@@ -14,6 +14,7 @@ const Helper = @import("helper.zig").Helper;
 const drop = @import("drop.zig");
 const queue = @import("queue.zig");
 const Find = @import("find.zig").Find;
+const frost = @import("frost");
 
 const Tab = tab_mod.Tab;
 const Look = look_mod.Look;
@@ -116,12 +117,17 @@ const Main = struct {
     /// The window has been seen; before that it waits for the prompt.
     shown: bool = false,
     glass: ?bool = null,
+    /// RyOS's window program takes this window's word for what shines through it. 0: there is none.
+    frost: u32 = 0,
+    behind: config.Behind = .settings,
     // The mouse.
     edge: u32 = 0,
     at: [2]f32 = .{ 0, 0 },
     over: Hit = .none,
     /// Where the menu was asked for.
     menu: ?[2]f32 = null,
+    /// The list of themes is open, at this row.
+    themes: ?usize = null,
     ask: ?Ask = null,
     question: look_mod.Question = undefined,
     detail_buf: [160]u8 = undefined,
@@ -191,6 +197,7 @@ const Main = struct {
         m.onlyHere();
         if (m.tab().settled) m.before = m.tab().id;
         m.menu = null;
+        m.themes = null;
         m.from = null;
         m.selecting = false;
         m.changed = true;
@@ -272,6 +279,7 @@ const Main = struct {
         m.ask = ask;
         m.question = question;
         m.menu = null;
+        m.themes = null;
         m.from = null;
         m.selecting = false;
         m.over = m.look.hit(m.at[0], m.at[1], m.above());
@@ -301,7 +309,32 @@ const Main = struct {
     }
 
     fn above(m: *Main) look_mod.Look.Above {
-        return .{ .menu = m.menu, .question = if (m.ask != null) &m.question else null, .notice = if (m.notice_len > 0) m.notice_buf[0..m.notice_len] else null, .finder = m.finder() };
+        return .{ .menu = m.menu, .themes = if (m.themes) |i| .{ .own = &m.config.own, .now = m.themeNow(), .at = i } else null, .question = if (m.ask != null) &m.question else null, .notice = if (m.notice_len > 0) m.notice_buf[0..m.notice_len] else null, .finder = m.finder() };
+    }
+
+    // ── Themes ──
+
+    /// The row in use: 0 is what the settings say.
+    fn themeNow(m: *const Main) usize {
+        return if (m.config.picked) |i| 1 + @as(usize, i) else 0;
+    }
+
+    fn openThemes(m: *Main) void {
+        m.menu = null;
+        m.themes = m.themeNow();
+        m.changed = true;
+    }
+
+    fn closeThemes(m: *Main) void {
+        m.themes = null;
+        m.over = m.look.hit(m.at[0], m.at[1], m.above());
+        m.changed = true;
+    }
+
+    fn pickTheme(m: *Main, row: usize) void {
+        m.closeThemes();
+        m.file.pick(&m.config, if (row == 0) null else @intCast(row - 1)) catch return m.notify("The theme couldn’t be saved", .{});
+        m.dress(m.file.read(m.gpa, m.desk.now));
     }
 
     fn finder(m: *Main) ?look_mod.Finder {
@@ -330,8 +363,8 @@ const Main = struct {
         m.chrome.glass = new.blur;
         m.chrome.outline = outline(&new);
         for (m.tabs.items) |t| t.dress(&new.scheme);
-        if (!std.mem.eql(u8, old.font(), new.font())) {
-            if (fonts_mod.Letters.load(m.env, new.font())) |l| {
+        if (!std.mem.eql(u8, old.font(), new.font()) or old.font_style != new.font_style) {
+            if (fonts_mod.Letters.load(m.env, new.font(), weightOf(&new))) |l| {
                 for (m.letters.late.pids[0..m.letters.late.count]) |pid| m.leave(pid);
                 m.letters.close();
                 m.letters.* = l;
@@ -421,6 +454,20 @@ const Main = struct {
             return;
         }
         if (k.down()) {
+            if (m.themes) |i| {
+                const n = look_mod.Themes.rows;
+                switch (k.key) {
+                    .up => m.themes = (i + n - 1) % n,
+                    .down => m.themes = (i + 1) % n,
+                    .enter, .kp_enter => m.pickTheme(i),
+                    else => m.closeThemes(),
+                }
+                m.changed = true;
+                switch (k.key) {
+                    .up, .down, .enter, .kp_enter, .escape => return,
+                    else => {},
+                }
+            }
             if (m.menu != null) {
                 m.menu = null;
                 m.changed = true;
@@ -714,6 +761,7 @@ const Main = struct {
         if (!std.meta.eql(over, m.over)) {
             m.over = over;
             m.changed = true;
+            if (over == .theme and m.themes != null) m.themes = over.theme;
         }
         const t = m.tab();
         const tells = m.ask == null and t.t.flags.mouse_event != .none and !m.seat.keyboard.mods.shift;
@@ -775,6 +823,13 @@ const Main = struct {
             // Outside of it the click only puts it away, but a right click asks again where it is.
             if (code != button.right or over != .none) return;
         }
+        if (m.themes != null) {
+            const over = m.over;
+            if (over == .theme and code == button.left) return m.pickTheme(over.theme);
+            if (over == .menu) return;
+            m.closeThemes();
+            if (code != button.right or over != .none) return;
+        }
         const again = code == button.left and time -% m.clicked < twice_ms;
         switch (m.over) {
             .button => |b| if (code == button.left) switch (b) {
@@ -790,6 +845,7 @@ const Main = struct {
             .tab => |i| if (code == button.left) m.show(i) else if (code == button.middle) m.askClose(i),
             .tab_close => |i| if (code == button.left) m.askClose(i),
             .plus => if (code == button.left) try m.open(),
+            .themes => if (code == button.left) m.openThemes(),
             .finder => |part| if (code == button.left) {
                 m.clicked = time;
                 m.findPress(part, again);
@@ -1046,6 +1102,11 @@ const Main = struct {
             m.changed = true;
         }
         if (try m.chrome.blur(&m.window)) s.damageAll();
+        if (m.frost != 0 and m.behind != m.config.behind) {
+            m.behind = m.config.behind;
+            try frost.ryo_frost_v1.set_source(&m.display.conn, m.frost, @backingInt(m.behind));
+            s.damageAll();
+        }
         const glass = m.chrome.glassy(&m.window);
         try m.chrome.markOpaque(&m.window, m.background(glass).a == 1);
         if (m.glass != glass) {
@@ -1174,6 +1235,10 @@ fn mix(pixels: []u32, before: []const u32, old: u32) void {
     }
 }
 
+fn weightOf(c: *const config.Config) ?u16 {
+    return if (c.font_style) |s| @backingInt(s) else null;
+}
+
 /// The faint line around the window, which must be seen on either ground.
 fn outline(c: *const config.Config) draw.Color {
     return if (c.scheme.light()) draw.Color.black.withAlpha(0.14) else draw.Color.white.withAlpha(0.09);
@@ -1262,7 +1327,7 @@ pub fn main(init: std.process.Init) !void {
     const start: tab_mod.Start = .{ .argv = argv, .shell = args.len == 1, .scrollback = wanted.scrollback, .cursor = wanted.cursor };
     const first: *Tab = try .open(gpa, init.io, 1, start, null, .{ .cols = 98, .rows = 25, .w = 9, .h = 20 }, &wanted.scheme);
 
-    var letters: fonts_mod.Letters = try .load(env, wanted.font());
+    var letters: fonts_mod.Letters = try .load(env, wanted.font(), weightOf(&wanted));
     defer letters.close();
     // RyOS has answered by now.
     desk.settle(zui.dbus.look.limit_ns);
@@ -1321,10 +1386,13 @@ pub fn main(init: std.process.Init) !void {
     if (wanted.trouble()) |what| m.notify("{s}", .{what}) else m.checkFont();
     try m.window.init(&display, .{ .title = "ghost-kitty", .app_id = "ghost-kitty", .size = size, .min_size = .{ 320, 160 }, .decorations = .client, .surface = .{ .format = .argb8888 } });
     defer m.window.deinit();
+    if (try display.bindRange(frost.ryo_frost_manager_v1, 3, 3)) |manager| m.frost = try frost.ryo_frost_manager_v1.get_frost(&display.conn, manager, m.window.surface.id);
     var loop: surface.Loop = .init(&display.conn);
     m.clipboard_slot = try loop.add(m.clipboard.fd, POLL.IN);
     if (file.fd >= 0) m.file_slot = try loop.add(file.fd, POLL.IN);
     if (desk.fd >= 0) m.desk_slot = try loop.add(desk.fd, POLL.IN);
+    // After the window is on its way: whoever looks for the settings finds the file, without asking for it first.
+    _ = file.make();
     try loop.run(&m);
 }
 
