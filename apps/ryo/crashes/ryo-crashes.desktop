@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Crashes
+GenericName=Crash log
+Comment=See which apps crashed in the last 30 days, and why
+Exec=ryo-crashes
+Icon=ryo-crashes
+Terminal=false
+Categories=System;Monitor;
+Keywords=crash;error;fault;problem;broken;log;report;coredump;
+StartupWMClass=ryo-crashes
+SingleMainWindow=true

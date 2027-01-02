@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+<title>Crashes and Errors</title>
+<defs><linearGradient id="r" gradientUnits="userSpaceOnUse" x1="0" y1="12" x2="0" y2="108"><stop offset="0" stop-color="#ffb3a6"/><stop offset=".42" stop-color="#ee4b45"/><stop offset="1" stop-color="#b3152f"/></linearGradient>
+<path id="t" d="M50 21C56 10.500 72 10.500 78 21L115 86C121 96.500 113.500 108 101.500 108H26.500C14.500 108 7 96.500 13 86Z"/></defs>
+<use href="#t" transform="translate(0 6)" fill="#0b0c2c" opacity=".22"/><use href="#t" transform="translate(0 3.800)" fill="#6f0d24"/><use href="#t" fill="url(#r)"/>
+<path fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-opacity=".6" d="M34 51L51 21.600C56.600 12 71.400 12 77 21.600L94 51"/>
+<g fill="#6f0d24" stroke="#6f0d24" opacity=".55" transform="translate(0 2.600)"><path fill="none" stroke-width="11" stroke-linecap="round" d="M64 42V67"/><circle cx="64" cy="87" r="6.500" stroke="none"/></g>
+<path fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round" d="M64 42V67"/><circle cx="64" cy="87" r="6.500" fill="#fff"/>
+</svg>
