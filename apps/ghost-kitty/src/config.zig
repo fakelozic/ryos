@@ -13,48 +13,111 @@ const Look = zui.dbus.look.Look;
 /// What the file is made of when there is none.
 pub const template =
     \\# ghost-kitty's settings. What you save here shows at once.
-    \\# Take the # away from a line to use it.
+    \\# Lines that start with # only explain. Change the words after "=".
     \\
-    \\# The font, by its name. Without this line it is the desktop's.
-    \\# font = JetBrains Mono
-    \\# font-size = 14
-    \\# thin, extra-light, light, regular, medium, semibold, bold, extra-bold or black.
-    \\# font-style = regular
+    \\# The name of a font, such as JetBrains Mono, or "desktop" for the one all apps have.
+    \\font = desktop
+    \\font-size = 14
+    \\# desktop, thin, extra-light, light, regular, medium, semibold, bold, extra-bold or black.
+    \\font-style = desktop
     \\
-    \\# glow, glow-light, gruvbox, tokyo-night, nord, everforest, catppuccin-mocha or rose-pine-dawn.
-    \\# Without this line the window is as light or dark as the desktop.
-    \\# The button at the top of the window chooses one too. "Config" there is what this file says,
-    \\# and it is that again as soon as this line is changed.
-    \\# theme = glow
+    \\# glow, glow-light, gruvbox, tokyo-night, nord, everforest, catppuccin-mocha or rose-pine-dawn;
+    \\# or "desktop": as light or dark as the desktop, and in its colours.
+    \\# The button at the top of the window chooses one too. "Config" there is what this file says.
+    \\theme = desktop
     \\
-    \\# Blur what is behind the window, and how solid the window is (30 to 100).
-    \\# blur = yes
-    \\# opacity = 85
-    \\# What shines through it: wallpaper, or windows for those behind it. Without this line it is as
-    \\# Settings has it for all apps. Only RyOS can show the wallpaper alone; elsewhere it is always both.
-    \\# behind = wallpaper
+    \\# How solid the window is, from 30 to 100. "auto" is 85, or 100 where nothing can be blurred.
+    \\opacity = auto
+    \\# Whether what is behind it is blurred: yes or no.
+    \\blur = yes
+    \\# What is behind it: wallpaper, or windows for all of them. "settings": as chosen in Settings for
+    \\# all apps, and without blur the windows. Only RyOS can show the wallpaper alone.
+    \\behind = settings
     \\
     \\# block, bar or underline. It counts for new tabs.
-    \\# cursor = block
+    \\cursor = block
     \\
     \\# How much each tab remembers to scroll back to, in megabytes. It counts for new tabs.
-    \\# scrollback = 10
+    \\scrollback = 10
     \\
     \\# Ask before a tab is closed in which something still runs, and before text is
     \\# pasted that would run at once.
-    \\# ask-before-closing = yes
-    \\# ask-before-pasting = yes
+    \\ask-before-closing = yes
+    \\ask-before-pasting = yes
     \\
-    \\# Colours of your own, over those of the theme.
-    \\# background = #181b1d
-    \\# foreground = #dfe3e5
-    \\# cursor-color = #dfe3e5
-    \\# selection = #2a3058
-    \\# accent = #ff8045
-    \\# color0 = #343b3f
-    \\# (up to color15)
+    \\# Colours of your own, such as #181b1d, in place of those of the theme.
+    \\background = theme
+    \\foreground = theme
+    \\cursor-color = theme
+    \\selection = theme
+    \\accent = theme
+    \\# The sixteen that programs use: black, red, green, yellow, blue, magenta, cyan and white, then the
+    \\# bright ones in the same order.
+    \\color0 = theme
+    \\color1 = theme
+    \\color2 = theme
+    \\color3 = theme
+    \\color4 = theme
+    \\color5 = theme
+    \\color6 = theme
+    \\color7 = theme
+    \\color8 = theme
+    \\color9 = theme
+    \\color10 = theme
+    \\color11 = theme
+    \\color12 = theme
+    \\color13 = theme
+    \\color14 = theme
+    \\color15 = theme
     \\
 ;
+
+/// Until January 2027 every setting had a # in front of it, and who changed one without taking that away changed nothing.
+/// Such a file is known by this line, and is written anew with what it was meant to say (`renewed`).
+const old_mark = "# Take the # away from a line to use it.";
+/// What stood in it as an example.
+const old_examples = [_][2][]const u8{
+    .{ "font", "JetBrains Mono" }, .{ "font-size", "14" },           .{ "font-style", "regular" },     .{ "theme", "glow" },
+    .{ "blur", "yes" },            .{ "opacity", "85" },             .{ "behind", "wallpaper" },       .{ "cursor", "block" },
+    .{ "scrollback", "10" },       .{ "ask-before-closing", "yes" }, .{ "ask-before-pasting", "yes" }, .{ "background", "#181b1d" },
+    .{ "foreground", "#dfe3e5" },  .{ "cursor-color", "#dfe3e5" },   .{ "selection", "#2a3058" },      .{ "accent", "#ff8045" },
+    .{ "color0", "#343b3f" },
+};
+
+/// The new file for an old one: each setting as somebody wrote it there, with or without the #. Null: it isn't an old one.
+fn renewed(gpa: std.mem.Allocator, old: []const u8) error{OutOfMemory}!?[]u8 {
+    if (std.mem.find(u8, old, old_mark) == null) return null;
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(gpa);
+    var lines = std.mem.splitScalar(u8, template, '\n');
+    while (lines.next()) |line| {
+        if (out.items.len > 0) try out.append(gpa, '\n');
+        const it = Config.split(line) orelse {
+            try out.appendSlice(gpa, line);
+            continue;
+        };
+        try out.print(gpa, "{s} = {s}", .{ it[0], meant(old, it[0]) orelse it[1] });
+    }
+    return try out.toOwnedSlice(gpa);
+}
+fn meant(old: []const u8, name: []const u8) ?[]const u8 {
+    var said: ?[]const u8 = null;
+    var with_mark: ?[]const u8 = null;
+    var lines = std.mem.splitScalar(u8, old, '\n');
+    while (lines.next()) |line| {
+        if (Config.split(line)) |it| {
+            if (std.mem.eql(u8, it[0], name)) said = it[1];
+        } else if (Config.asleepIn(line)) |it| {
+            if (std.mem.eql(u8, it[0], name) and !isExample(it)) with_mark = it[1];
+        }
+    }
+    return said orelse with_mark;
+}
+fn isExample(it: [2][]const u8) bool {
+    return for (old_examples) |e| {
+        if (std.mem.eql(u8, e[0], it[0]) and std.mem.eql(u8, e[1], it[1])) break true;
+    } else false;
+}
 
 pub const Cursor = enum { block, bar, underline };
 /// What shines through the window. The numbers are those of `ryo_frost_v1`.
@@ -63,6 +126,7 @@ pub const Behind = enum(u32) { windows = 0, wallpaper = 1, settings = 2 };
 pub const Style = enum(u16) { thin = 100, @"extra-light" = 200, light = 300, regular = 400, medium = 500, semibold = 600, bold = 700, @"extra-bold" = 800, black = 900 };
 pub const sizes = [2]f32{ 6, 60 };
 const most_read = 64 << 10;
+const eql = std.ascii.eqlIgnoreCase;
 
 pub const Config = struct {
     font_buf: [64]u8 = @splat(0),
@@ -88,6 +152,10 @@ pub const Config = struct {
     /// What is wrong with the file, for the person.
     trouble_buf: [120]u8 = @splat(0),
     trouble_len: u8 = 0,
+    /// A setting with a # in front of it, so that it doesn't count, though no other line says it: its line, and a sum
+    /// of what it says, which changes with it. 0: none.
+    asleep: u32 = 0,
+    asleep_sum: u64 = 0,
 
     pub fn font(c: *const Config) []const u8 {
         return c.font_buf[0..c.font_len];
@@ -112,7 +180,7 @@ pub const Config = struct {
         var ink: ?u24 = null;
         var lines = std.mem.splitScalar(u8, words, '\n');
         while (lines.next()) |raw| if (split(raw)) |it| {
-            if (std.mem.eql(u8, it[0], "theme")) chosen = theme.indexOf(it[1]) orelse chosen;
+            if (std.mem.eql(u8, it[0], "theme")) chosen = if (eql(it[1], "desktop")) null else theme.indexOf(it[1]) orelse chosen;
             if (std.mem.eql(u8, it[0], "background")) ground = color(it[1]) catch ground;
             if (std.mem.eql(u8, it[0], "foreground")) ink = color(it[1]) catch ink;
         };
@@ -124,7 +192,14 @@ pub const Config = struct {
         while (lines.next()) |raw| {
             n += 1;
             const line = std.mem.trim(u8, raw, " \t\r");
-            if (line.len == 0 or line[0] == '#') continue;
+            if (line.len == 0) continue;
+            if (line[0] == '#') {
+                if (c.asleep == 0) if (asleepIn(line)) |it| if (!saidIn(words, it[0])) {
+                    c.asleep = @intCast(n);
+                    c.asleep_sum = std.hash.Wyhash.hash(0, line);
+                };
+                continue;
+            }
             const it = split(raw) orelse {
                 c.tell(n, "it needs a name, \"=\" and a value", .{});
                 continue;
@@ -165,36 +240,63 @@ pub const Config = struct {
         return .{ std.mem.trim(u8, name, " \t"), v };
     }
 
+    /// A setting behind a #, if it would be a good one.
+    fn asleepIn(raw: []const u8) ?[2][]const u8 {
+        const line = std.mem.trim(u8, raw, " \t\r");
+        if (line.len == 0 or line[0] != '#') return null;
+        const it = split(std.mem.trimStart(u8, line, "# \t")) orelse return null;
+        var scratch: Config = .{};
+        scratch.set(it[0], it[1]) catch return null;
+        return it;
+    }
+    fn saidIn(words: []const u8, name: []const u8) bool {
+        var lines = std.mem.splitScalar(u8, words, '\n');
+        while (lines.next()) |line| if (split(line)) |it| if (std.mem.eql(u8, it[0], name)) return true;
+        return false;
+    }
+
     fn set(c: *Config, name: []const u8, v: []const u8) error{ Unknown, Value }!void {
         const Name = enum { font, @"font-size", @"font-style", theme, blur, opacity, behind, cursor, scrollback, @"ask-before-closing", @"ask-before-pasting", background, foreground, @"cursor-color", selection, accent };
         const which = std.meta.stringToEnum(Name, name) orelse {
             const digits = std.mem.cutPrefix(u8, name, "color") orelse return error.Unknown;
             const i = std.fmt.parseInt(u8, digits, 10) catch return error.Unknown;
             if (i > 15) return error.Unknown;
-            c.scheme.ansi[i] = try color(v);
+            if (!eql(v, "theme")) c.scheme.ansi[i] = try color(v);
             return;
         };
         switch (which) {
-            .font => {
+            .font => if (eql(v, "desktop")) {
+                c.font_len = 0;
+            } else {
                 if (v.len > c.font_buf.len) return error.Value;
                 @memcpy(c.font_buf[0..v.len], v);
                 c.font_len = @intCast(v.len);
             },
             .@"font-size" => c.font_size = try number(v, sizes[0], sizes[1]),
-            .@"font-style" => c.font_style = std.meta.stringToEnum(Style, v) orelse return error.Value,
-            .theme => if (theme.indexOf(v) == null) return error.Value,
+            .@"font-style" => c.font_style = if (eql(v, "desktop")) null else std.meta.stringToEnum(Style, v) orelse return error.Value,
+            .theme => if (!eql(v, "desktop") and theme.indexOf(v) == null) return error.Value,
             .blur => c.blur = try yes(v),
             .behind => c.behind = std.meta.stringToEnum(Behind, v) orelse return error.Value,
-            .opacity => c.opacity = try number(v, 30, 100) / 100,
+            .opacity => c.opacity = if (eql(v, "auto")) null else try number(v, 30, 100) / 100,
             .cursor => c.cursor = std.meta.stringToEnum(Cursor, v) orelse return error.Value,
             .scrollback => c.scrollback = @as(usize, @intFromFloat(try number(v, 0, 1000))) * 1_000_000,
             .@"ask-before-closing" => c.ask_close = try yes(v),
             .@"ask-before-pasting" => c.ask_paste = try yes(v),
-            .background => c.scheme.background = try color(v),
-            .foreground => c.scheme.foreground = try color(v),
-            .@"cursor-color" => c.scheme.cursor = try color(v),
-            .selection => c.scheme.selection = try color(v),
-            .accent => c.scheme.accent = try color(v),
+            .background => if (!eql(v, "theme")) {
+                c.scheme.background = try color(v);
+            },
+            .foreground => if (!eql(v, "theme")) {
+                c.scheme.foreground = try color(v);
+            },
+            .@"cursor-color" => if (!eql(v, "theme")) {
+                c.scheme.cursor = try color(v);
+            },
+            .selection => if (!eql(v, "theme")) {
+                c.scheme.selection = try color(v);
+            },
+            .accent => if (!eql(v, "theme")) {
+                c.scheme.accent = try color(v);
+            },
         }
     }
 
@@ -259,6 +361,23 @@ pub const File = struct {
     fn parent(path: []const u8) ?sys.Path {
         const i = std.mem.findScalarLast(u8, path, '/') orelse return null;
         return if (i > 0) sys.Path.from(path[0..i]) catch null else null;
+    }
+
+    /// An old file is written anew (`old_mark`); how it was stays beside it. One that is a link is somebody's own way of
+    /// keeping it, and is left alone.
+    pub fn renew(f: *File, gpa: std.mem.Allocator) void {
+        const path = if (f.path) |*p| p else return;
+        const folder = if (f.folder) |*d| d else return;
+        var link: [1]u8 = undefined;
+        if (linux.errno(linux.readlink(path.z(), &link, 1)) == .SUCCESS) return;
+        const buf = gpa.alloc(u8, most_read) catch return;
+        defer gpa.free(buf);
+        const old = private_file.read(path.z(), buf) catch return;
+        const new = (renewed(gpa, old) catch return) orelse return;
+        defer gpa.free(new);
+        const before = sys.Path.join(&.{ folder.slice(), "config.before" }) catch return;
+        private_file.replace(before.slice(), old) catch return;
+        private_file.replace(path.slice(), new) catch {};
     }
 
     /// The settings as they are now. Without a file, the ones we chose.
@@ -353,17 +472,57 @@ test "without a theme the colours are the desktop's, and still can be read when 
     try t.expect(Config.parse("background = black", light).scheme.light());
 }
 
-test "every line of the template is a setting" {
-    var lines = std.mem.splitScalar(u8, template, '\n');
+test "the file we write has every setting with what is so without it, and none behind a #" {
+    const t = std.testing;
+    const c: Config = .parse(template, .{});
+    try t.expectEqual(Config.parse("", .{}), c);
+    try t.expectEqual(0, c.asleep);
     var found: usize = 0;
+    var lines = std.mem.splitScalar(u8, template, '\n');
     while (lines.next()) |line| {
-        if (std.mem.find(u8, line, " = ") == null) continue;
-        found += 1;
-        const c: Config = .parse(std.mem.trimStart(u8, line, "# "), .{});
-        if (c.trouble()) |what| std.debug.print("{s}\n", .{what});
-        try std.testing.expect(c.trouble() == null);
+        found += @intFromBool(Config.split(line) != null);
+        try t.expect(Config.asleepIn(line) == null);
     }
-    try std.testing.expect(found >= 14);
+    try t.expectEqual(old_examples.len + 15, found);
+    // On a light desktop as well.
+    const light: Look = zui.dbus.look.sample(false);
+    try t.expectEqual(Config.parse("", light), Config.parse(template, light));
+}
+
+test "a setting behind a # is told once it is changed, unless another line says it" {
+    const t = std.testing;
+    const c: Config = .parse("font-size = 12\n# only words\n#blur = no\n", .{});
+    try t.expect(c.asleep == 3 and c.blur);
+    try t.expect(c.asleep_sum != Config.parse("\n\n# blur = yes", .{}).asleep_sum);
+    for ([_][]const u8{ "# blur = no\nblur = yes", "# blur = perhaps", "# something = no", "# a = b = c" }) |words| try t.expectEqual(0, Config.parse(words, .{}).asleep);
+}
+
+test "an old file is written anew with what was meant in it, and how it was is kept" {
+    const t = std.testing;
+    const dir = try private_file.testing_dir.make("ghost-kitty-old");
+    defer private_file.testing_dir.removeTree(dir.slice()) catch {};
+    var room: [200]u8 = undefined;
+    const block = [_:null]?[*:0]const u8{(try std.fmt.bufPrintSentinel(&room, "XDG_CONFIG_HOME={s}", .{dir.slice()}, 0)).ptr};
+    var f: File = .init(.{ .block = &block });
+    defer f.deinit();
+    f.renew(t.allocator);
+    _ = f.make().?;
+    const old = "# ghost-kitty's settings. What you save here shows at once.\n" ++ old_mark ++ "\n# font = JetBrains Mono\nfont-size = 16\n# font-size = 20\n# theme = nord\n# blur = no\n# opacity = 30\n# opacity = 900\n# behind = windows\n# accent = #ff8045\n# color3 = #010203\n";
+    try private_file.replace(f.path.?.slice(), old);
+    f.renew(t.allocator);
+    const c = f.read(t.allocator, .{});
+    try t.expect(c.font_size == 16 and !c.blur and c.opacity.? == 0.3 and c.behind == .windows and c.font_len == 0);
+    try t.expectEqual(theme.indexOf("nord").?, c.own_theme.?);
+    try t.expectEqual(theme.all[c.own_theme.?].accent, c.scheme.accent);
+    try t.expectEqual(0x010203, c.scheme.ansi[3]);
+    try t.expect(c.trouble() == null and c.asleep == 0);
+    var buf: [8192]u8 = undefined;
+    try t.expectEqualStrings(old, try private_file.read((try sys.Path.join(&.{ f.folder.?.slice(), "config.before" })).z(), &buf));
+    // Once. What is behind a # from now on was put there by somebody.
+    const now = try t.allocator.dupe(u8, try private_file.read(f.path.?.z(), &buf));
+    defer t.allocator.free(now);
+    f.renew(t.allocator);
+    try t.expectEqualStrings(now, try private_file.read(f.path.?.z(), &buf));
 }
 
 test "a theme picked in the list counts until Config is picked, or the settings name another" {

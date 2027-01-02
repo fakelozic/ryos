@@ -38,22 +38,23 @@ RyOS's terminal, version 0.1. It is young: what it can't do yet is in the [to-do
 
 ## Settings
 
-They are in a small file, `~/.config/ghost-kitty/config`. It is there from the first start, explains itself, and
-Ctrl+, opens it. What is saved there shows at once in every window. A line that is wrong is told in the window, and the others count.
+They are in a small file, `~/.config/ghost-kitty/config`. It is there from the first start with every setting in it, explains
+itself, and Ctrl+, opens it. What is saved there shows at once in every window. A line that is wrong is told in the window, and
+the others count; so is a changed line that starts with `#` and doesn't count.
 
     font = JetBrains Mono
     font-size = 14
     font-style = medium
     theme = gruvbox
-    blur = yes
-    opacity = 85
+    opacity = 70
+    blur = no
     behind = windows
 
-Without a theme the window is as light or dark as the desktop, and changes with it while it is open; on RyOS
+With `theme = desktop` the window is as light or dark as the desktop, and changes with it while it is open; on RyOS
 it takes the desktop's colours too. Programs that ask are told, so an editor can change with it.
 
-`behind` says what shines through: the wallpaper, or the windows behind it. Without that line it is as Settings has it for all
-apps. Only RyOS can show the wallpaper alone.
+`behind` says what shines through, blurred or not: the wallpaper, or the windows behind it. With `settings` it is as Settings has
+it for all apps, and without blur it is the windows. Only RyOS can show the wallpaper alone.
 
 The themes: `glow` (RyOS's own), `glow-light`, `gruvbox`, `tokyo-night`, `nord`, `everforest`,
 `catppuccin-mocha`, `rose-pine-dawn`. The moon or sun at the top of the window opens the list of them. Its first row, Config,

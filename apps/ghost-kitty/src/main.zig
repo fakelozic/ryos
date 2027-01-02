@@ -119,6 +119,8 @@ const Main = struct {
     glass: ?bool = null,
     /// RyOS's window program takes this window's word for what shines through it. 0: there is none.
     frost: u32 = 0,
+    /// The glass of our own that was asked for last.
+    pane: ?Pane = null,
     behind: config.Behind = .settings,
     // The mouse.
     edge: u32 = 0,
@@ -356,7 +358,8 @@ const Main = struct {
         if (std.meta.eql(old, new)) return;
         m.config = new;
         m.notice_len = 0;
-        if (new.trouble()) |what| m.notify("{s}", .{what});
+        if (new.trouble()) |what| m.notify("{s}", .{what}) else if (new.asleep > 0 and new.asleep_sum != old.asleep_sum)
+            m.notify("Line {d} of the settings starts with #, so it doesn’t count", .{new.asleep});
         m.start.scrollback = new.scrollback;
         m.start.cursor = new.cursor;
         m.look.scheme = new.scheme;
@@ -1108,6 +1111,12 @@ const Main = struct {
             s.damageAll();
         }
         const glass = m.chrome.glassy(&m.window);
+        const pane: ?Pane = if (!m.config.blur and m.config.behind == .wallpaper and m.background(glass).a < 1) .{ .size = size, .round = round } else null;
+        if (m.frost != 0 and !std.meta.eql(m.pane, pane)) {
+            m.pane = pane;
+            try m.putPane();
+            s.damageAll();
+        }
         try m.chrome.markOpaque(&m.window, m.background(glass).a == 1);
         if (m.glass != glass) {
             m.glass = glass;
@@ -1192,6 +1201,16 @@ const Main = struct {
         };
     }
 
+    /// Without blur nothing is asked for, and every window behind this one is seen. For the wallpaper alone the window
+    /// asks for glass of its own, which softens nothing.
+    fn putPane(m: *Main) !void {
+        const conn = &m.display.conn;
+        const F = frost.ryo_frost_v1;
+        const pane = m.pane orelse return F.set_shape(conn, m.frost, 0, 0, 0, 0, .fromInt(0), .fromInt(2));
+        try F.set_shape(conn, m.frost, 0, 0, @intCast(pane.size[0]), @intCast(pane.size[1]), .fromFloat(if (pane.round) m.chrome.radius else 0), .fromFloat(m.chrome.exponent));
+        try F.set_glass(conn, m.frost, .fromInt(0), .fromInt(1), .fromInt(1), desktop_only);
+    }
+
     /// What lies behind everything. Without blur it is solid, unless the settings say how solid.
     fn background(m: *const Main, glass: bool) draw.Color {
         const c: draw.Color = .hex(m.config.scheme.background);
@@ -1211,6 +1230,10 @@ const Main = struct {
         try m.window.setTitle(title[0..end]);
     }
 };
+
+const Pane = struct { size: [2]u32, round: bool };
+/// `desktop` of the sources in ryo-frost-v1.xml.
+const desktop_only = 1;
 
 /// The first line of `words` that isn't empty, as it would be pasted, and how many lines there are.
 fn preview(buf: []u8, words: []const u8) struct { line: []const u8, lines: usize } {
@@ -1302,6 +1325,7 @@ pub fn main(init: std.process.Init) !void {
     // Without a theme in the settings the colours follow the desktop.
     var desk: zui.dbus.look.Follow = .init(gpa, env);
     defer desk.deinit();
+    file.renew(gpa);
     var wanted = file.read(gpa, desk.now);
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     var argv: [:null]?[*:0]const u8 = undefined;

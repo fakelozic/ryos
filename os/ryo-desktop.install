@@ -4,6 +4,7 @@ post_install() {
   # A new password is the new one of the safe too (GNOME Keyring), as the login opens it. `passwd` reads only this file.
   grep -q pam_gnome_keyring /etc/pam.d/passwd ||
     echo '-password optional pam_gnome_keyring.so use_authtok' >>/etc/pam.d/passwd
+  /usr/lib/ryo/shell-colours
 }
 
 post_upgrade() {

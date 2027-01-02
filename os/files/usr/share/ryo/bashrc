@@ -1,0 +1,18 @@
+#
+# ~/.bashrc: what every new terminal does first. RyOS put it here, and it is yours to change.
+#
+
+# Only where somebody types.
+[[ $- != *i* ]] && return
+
+# The colours are the sixteen of the terminal's theme, so another theme changes them all.
+eval "$(dircolors -b)"
+alias ls='ls --color=auto'
+alias grep='grep --color=auto'
+alias diff='diff --color=auto'
+alias ip='ip --color=auto'
+# The pages of "man": headings bold in blue, and what is underlined in green.
+export MANPAGER='less -R --use-color -Dd+b -Du+g' MANROFFOPT='-P -c'
+
+# Who and where in green, the folder in blue.
+PS1='[\[\e[32m\]\u@\h\[\e[m\] \[\e[34m\]\W\[\e[m\]]\$ '

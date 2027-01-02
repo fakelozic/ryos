@@ -1,0 +1,21 @@
+#!/bin/bash
+# Colours in the terminal: for new accounts, and for those who never changed their ~/.bashrc. Whoever wrote one line in it
+# keeps it as it is. Runs as root when the desktop is installed or updated (ryo-desktop.install).
+ours=/usr/share/ryo/bashrc
+# The .bashrc that comes with Arch's bash, all of it.
+arch=959bc596166c9758fdd68836581f6b8f1d6fdb947d580bf24dce607998a077b8
+
+fresh() { [ -f "$1" ] && [ ! -L "$1" ] && [ "$(sha256sum <"$1" | cut -d ' ' -f 1)" = $arch ]; }
+
+fresh /etc/skel/.bashrc && cat $ours >/etc/skel/.bashrc
+# As that person: root writes nothing in somebody's home.
+export ours arch
+export -f fresh
+getent passwd | while IFS=: read -r name _ id _ _ home shell; do
+  [ "$id" -ge 1000 ] && [ "$id" -lt 60000 ] && [[ $shell == */bash ]] && [ -d "$home" ] || continue
+  runuser -u "$name" -- bash -c 'fresh "$1/.bashrc" && cat "$ours" >"$1/.bashrc"' - "$home" </dev/null
+done
+
+# nano has colours for most kinds of files, and leaves them off.
+[ -f /etc/nanorc ] && sed -i 's|^# *include /usr/share/nano/\*\.nanorc$|include /usr/share/nano/*.nanorc|' /etc/nanorc
+exit 0
