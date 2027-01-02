@@ -104,3 +104,14 @@ test "recent: at most 200" {
     try testing.expectEqualStrings(try home.at("259"), got[0].path);
     try testing.expectEqualStrings(try home.at("60"), got[199].path);
 }
+
+test "recent: an app that opens a file is named as it names itself, without .desktop" {
+    var home: data_tests.Home = try .init();
+    defer home.deinit();
+    const a = home.arena.allocator();
+    _ = try home.file("a.txt", "", 1);
+    const app: @import("apps.zig").App = .{ .id = "edit.desktop", .name = "Edit", .exec = "/usr/bin/true %F", .icon = "", .kinds = "", .terminal = false };
+    try testing.expect(@import("apps.zig").open(testing.allocator, home.env, &app, &.{try home.at("a.txt")}, "text/plain", null));
+    const text = try zui.os.private_file.readAlloc(a, file(home.env).?.z(), 1 << 20, null);
+    try testing.expect(std.mem.find(u8, text, "name=\"edit\"") != null);
+}

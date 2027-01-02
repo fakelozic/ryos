@@ -301,7 +301,8 @@ pub fn open(gpa: std.mem.Allocator, env: sys.Environ, app: *const App, files: []
     if (!start(a, env, argv, app.terminal, in)) return false;
     defer if (a.alloc([]const u8, files.len)) |all| {
         for (all, files) |*o, f| o.* = f;
-        recent.add(gpa, env, .{ .id = app.id, .exec = app.exec }, all, kind);
+        // Without the ending, as the app itself writes it: else it would stand there twice.
+        recent.add(gpa, env, .{ .id = std.mem.cutSuffix(u8, app.id, ".desktop") orelse app.id, .exec = app.exec }, all, kind);
     } else |_| {};
     if (one and files.len > 1) for (files[1..@min(files.len, 20)]) |f| {
         _ = start(a, env, words(a, app, &.{f}, &one) catch return true, app.terminal, in);
