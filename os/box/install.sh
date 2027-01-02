@@ -17,15 +17,7 @@ Name=VirtualBox copy and paste
 Exec=/usr/bin/VBoxClient --session-type wayland --clipboard
 NoDisplay=true
 P
-  # A machine in a window has nothing to save by sleeping, and in VirtualBox no key wakes it up again. And its "shutdown
-  # signal" is the power button: that means off here.
-  install -Dm644 /dev/stdin /mnt/etc/systemd/sleep.conf.d/box.conf <<'P' || ok=
-[Sleep]
-AllowSuspend=no
-AllowHibernation=no
-AllowHybridSleep=no
-AllowSuspendThenHibernate=no
-P
+  # Its "shutdown signal" is the power button: that means off here.
   install -Dm644 /dev/stdin /mnt/home/ryo/.config/ryo/settings.zon <<<'.{ .rest = .{ .button = .off } }' || ok=
   arch-chroot /mnt chown -R ryo:ryo /home/ryo/.config || ok=
   # Each machine is one of its own: these are made new at the first start.

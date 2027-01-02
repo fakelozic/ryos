@@ -83,6 +83,13 @@ echo "MODULES+=(${drivers[*]})" >$to/etc/mkinitcpio.conf.d/ryo-hardware.conf
 # linux-lts is the kernel that starts when a new one doesn't. The last three only put our own packages together.
 pacstrap -K $to "${packages[@]}" linux-lts snapper "${hardware[@]}" ${MORE:-} fakeroot debugedit binutils
 cat /tmp/fstab >>$to/etc/fstab
+# A virtual machine saves nothing by sleeping, and doesn't wake well. Deep sleep hangs in QEMU, and no key wakes VirtualBox.
+# In light sleep its clock goes on, so after three minutes systemd takes its own login service for stuck and ends it on
+# waking: then nobody says that the night is over, and screen and network stay off.
+if [ "${PC:-}" = virtual ]; then
+  mkdir -p $to/etc/systemd/sleep.conf.d
+  printf '%s\n' '[Sleep]' AllowSuspend=no AllowHibernation=no AllowHybridSleep=no AllowSuspendThenHibernate=no >$to/etc/systemd/sleep.conf.d/virtual.conf
+fi
 
 run() { arch-chroot $to "$@"; }
 # Our packages, before the person: a new home folder starts as /etc/skel.
