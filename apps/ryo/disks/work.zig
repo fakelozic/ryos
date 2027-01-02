@@ -229,8 +229,8 @@ pub const Work = struct {
 
     // ── what can't be taken back ─────────────────────────────────────────────────────────────
 
-    /// The disk that was meant, as it is now, all its files closed.
-    fn mine(w: *Work, a: Gpa, bus: *Bus, d: Target) Error!*const udisks.Block {
+    /// The disk that was meant, as it is now, all its files closed. Of it: something on it is opened when the system starts.
+    fn mine(w: *Work, a: Gpa, bus: *Bus, d: Target) Error!bool {
         const now = try a.create(udisks.System);
         now.* = try udisks.system(a, bus);
         const all = disks.of(a, now, .{ .full = disks.nobody }) catch return error.OutOfMemory;
@@ -240,18 +240,23 @@ pub const Work = struct {
         // Another card in the same reader, another stick at the same place.
         if (!std.mem.eql(u8, disk.block, d.block) or !std.mem.eql(u8, disk.device, d.device) or disk.size != d.size) return error.Other;
         if (!disk.erases()) return error.Other;
-        const b = now.block(d.block) orelse return error.Gone;
-        try w.close(a, bus, now, null, now.unit(b) orelse return error.Gone);
-        return b;
+        const unit = now.unit(now.block(d.block) orelse return error.Gone) orelse return error.Gone;
+        try w.close(a, bus, now, null, unit);
+        w.at(.begin);
+        return for (now.blocks) |*b| {
+            if (b.at_start and now.unit(b) == unit) break true;
+        } else false;
     }
     fn erase(w: *Work, a: Gpa, bus: *Bus, d: Target, name: []const u8, format: Format) Error!void {
-        _ = try w.mine(a, bus, d);
+        const at_start = try w.mine(a, bus, d);
         if (w.progress.stop.load(.acquire)) return error.Stopped;
         w.at(.erase);
         // Old computers, televisions and cars only know the old way of dividing a disk. It ends at 2 TB.
         const old = format == .any and d.size < 2_000_000_000_000;
         const face = udisks.service ++ ".Block";
-        _ = bus.call(.{ .to = udisks.service, .path = d.block, .interface = face, .member = "Format", .asks = true }, "sa{sv}", .{ if (old) "dos" else "gpt", options(.{ .tear_down = true }) }) catch |e| return udisks.failed(bus, e);
+        // What is opened at the start has to be forgotten there, or the computer waits for it each time. That asks for the
+        // password once more, so only where it is needed.
+        _ = bus.call(.{ .to = udisks.service, .path = d.block, .interface = face, .member = "Format", .asks = true }, "sa{sv}", .{ if (old) "dos" else "gpt", options(.{ .tear_down = at_start }) }) catch |e| return udisks.failed(bus, e);
         const purpose = if (old) "0x07" else switch (format) {
             .any => "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7",
             .linux => "0fc63daf-8483-4772-8e79-3d69d8477de4",

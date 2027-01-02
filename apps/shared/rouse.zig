@@ -12,7 +12,10 @@ const Writer = std.Io.Writer;
 /// What a timer needs besides its times to be as exact as it can be: systemd's own idea is within a minute. After the PC
 /// was off it starts once, to tell what was missed, and when the clock or the time zone is set it starts too.
 pub const exact = "AccuracySec=20ms\nPersistent=true\nOnClockChange=yes\nOnTimezoneChange=yes\n";
-pub const install = "\n[Install]\nWantedBy=timers.target\n";
+/// It waits for the desktop, and not only for the login: what it starts opens a window or asks the desktop something, and
+/// whoever asks before that brings up the portal, which then knows no desktop until the next login.
+const session = "graphical-session.target";
+pub const install = "\n[Install]\nWantedBy=" ++ session ++ "\n";
 /// Without this line systemd refuses the sixth change within ten seconds, and nothing rings.
 pub const no_limit = "StartLimitIntervalSec=0\n";
 
@@ -44,7 +47,9 @@ pub fn Rouse(comptime name: []const u8, comptime service: []const u8) type {
         folder: ?sys.Path,
 
         const timer = name ++ ".timer";
-        const wants = "timers.target.wants";
+        const wants = session ++ ".wants";
+        /// Where it hung until January 2027.
+        const before = "timers.target.wants";
         /// For /bin/sh. They end with 0 when systemd did it.
         pub const start_it = "systemctl --user daemon-reload && systemctl --user restart " ++ timer ++ " && systemctl --user is-active --quiet " ++ timer;
         pub const stop_it = "systemctl --user stop " ++ timer ++ "; systemctl --user daemon-reload";
@@ -61,6 +66,7 @@ pub fn Rouse(comptime name: []const u8, comptime service: []const u8) type {
             const beside = try sys.Path.join(&.{ f.slice(), wants });
             const link = try sys.Path.join(&.{ beside.slice(), timer });
             const run = try sys.Path.join(&.{ f.slice(), service });
+            try sys.removeIfThere((try sys.Path.join(&.{ f.slice(), before, timer })).z());
             const is: ?[]u8 = private_file.readAlloc(gpa, at.z(), 1 << 20, null) catch null;
             defer if (is) |b| gpa.free(b);
             if (timer_text.len == 0) {

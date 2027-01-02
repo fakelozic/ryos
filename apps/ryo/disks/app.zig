@@ -597,7 +597,8 @@ pub const App = struct {
             var hit = false;
             if (stops) right = f.button("stop", 0, if (w.order == .scrub) "Hide" else "Cancel", right, r.y + 24, .{ .can = !w.progress.stop.load(.monotonic) }, &hit) - 14;
             if (hit) w.stop();
-            const title: []const u8 = switch (w.order) {
+            // Files that were put on it lately may still wait in Linux's memory: closing it writes them.
+            const title: []const u8 = if (at == .close) "Writing the last of it…" else switch (w.order) {
                 .open, .choose => "",
                 .eject => "Writing the last of it…",
                 .check => f.fmt("Checking “{s}”…", .{w.name}),
@@ -609,7 +610,7 @@ pub const App = struct {
             };
             const total = w.progress.total.load(.monotonic);
             const done = w.progress.done.load(.monotonic);
-            const much = if (w.order == .write and total > 0) f.fmt("{s} of {s}", .{ sizeOf(f, done), sizeOf(f, total) }) else if (w.order == .scrub) "You can go on working. It also goes on without this window." else if (total > 0 and w.order == .test_self) f.fmt("{d} %", .{@divFloor(done * 100, total)}) else "";
+            const much = if (w.order == .write and total > 0) f.fmt("{s} of {s}", .{ sizeOf(f, done), sizeOf(f, total) }) else if (w.order == .scrub) "It goes on without this window." else if (total > 0 and w.order == .test_self) f.fmt("{d} %", .{@divFloor(done * 100, total)}) else "";
             const used = f.put(style(.text, 13), much, right, r.y + 24, .right, right - x, f.pal.sub);
             _ = f.put(style(.medium, 14), title, x, r.y + 24, .left, right - x - used - 16, f.pal.ink);
             const line: Rect = .{ .x = x, .y = r.bottom() - 18, .w = r.w - 28, .h = 4 };
@@ -642,9 +643,9 @@ pub const App = struct {
 
     /// What is lost, as well as it is known.
     fn loss(f: *Frame, d: *const Disk) []const u8 {
-        if (d.parts.len == 0) return "It is empty.";
-        const t = d.taken() orelse return "Everything on it will be gone for good.";
-        return if (t < 1 << 20) "There are no files on it." else f.fmt("Everything on it will be gone for good: {s}.", .{sizeOf(f, t)});
+        if (d.parts.len == 0) return "The disk is empty.";
+        const t = d.taken() orelse return "Everything on the disk will be gone for good.";
+        return if (t < 1 << 20) "There are no files on the disk." else f.fmt("Everything on the disk will be gone for good: {s}.", .{sizeOf(f, t)});
     }
     const wide = 400;
     const label_high = 24;

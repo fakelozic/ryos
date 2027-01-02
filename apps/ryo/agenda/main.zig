@@ -152,7 +152,7 @@ fn alone(told: *const plan.Told) ?sys.fd_t {
 }
 
 /// So long somebody who shows messages may take to come after the person logged in.
-const patience = 10 * std.time.ns_per_min;
+const patience = std.time.ns_per_min;
 
 /// Tells of everything that came due, and stays while one of the messages does. What comes due meanwhile is told from here:
 /// systemd doesn't start a program a second time while it runs.
@@ -163,14 +163,12 @@ fn ring(gpa: std.mem.Allocator, env: sys.Environ, s: *Store, program: []const u8
     var bus: shared.bus.Bus = .{ .gpa = gpa, .env = env, .which = .session };
     defer bus.close();
     const c = try bus.open();
-    var r: Ringer = .{ .gpa = gpa, .s = s, .c = c, .twelve = shared.when.twelveHours(gpa, env) };
+    var r: Ringer = .{ .gpa = gpa, .s = s, .c = c, .twelve = undefined };
     defer r.deinit();
     if (!r.listen()) return error.NoBus;
-    if (!try agenda.ring.isThere(c)) {
-        // At login systemd is up before the desktop is. It is started again then, and knows by that time where windows open.
-        if (try agenda.ring.comes(c, patience)) replan(gpa, env, s, program);
-        return;
-    }
+    // Right after the login the one who shows messages may still be on its way.
+    if (!try agenda.ring.isThere(c) and !try agenda.ring.comes(c, patience)) return;
+    r.twelve = shared.when.twelveHours(gpa, env);
     const timer: sys.fd_t = @intCast(try sys.check(linux.timerfd_create(.REALTIME, .{ .CLOEXEC = true, .NONBLOCK = true })));
     defer sys.close(timer);
     s.listen();

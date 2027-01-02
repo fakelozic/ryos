@@ -135,6 +135,16 @@ test "erasing closes the files first, divides the disk anew and opens what was m
     try t.expectEqual(.good, w.end);
     try t.expectEqualStrings("Format sdb, (gpt) CreatePartitionAndFormat sdb, (0fc63daf-8483-4772-8e79-3d69d8477de4 ext4 label= take-ownership) Mount made, ", d.told.items);
 }
+test "only a disk that is opened when the computer starts is taken out of what is written down for that" {
+    var b = blocks();
+    b[8].at_start = true;
+    var u = units();
+    const d: *Fake = try .start(&b, &u);
+    defer d.deinit();
+    var w = try order(d, .{ .erase = .{ .disk = stick, .name = "A", .format = .any } });
+    defer w.deinit();
+    try t.expectEqualStrings("Unmount sdb1, Format sdb, (dos tear-down) CreatePartitionAndFormat sdb, (0x07 exfat label=A) Mount made, ", d.told.items);
+}
 test "a disk that isn't the one that was asked about, or that the system runs from, is left alone" {
     var b = blocks();
     var u = units();

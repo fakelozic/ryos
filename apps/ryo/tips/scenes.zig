@@ -107,7 +107,7 @@ test "a tip opens, leads to the next and back again, and its button opens what i
     try p.click("tip", @backingInt(tips.Id.type_less));
     try t.expectEqual(tips.Id.type_less, p.app.at.tip);
     try p.click("open", 0);
-    try t.expectEqualStrings("shorts", p.f.window.open[1]);
+    try t.expectEqualStrings("shorts", p.f.window.open.word(1).?);
     try p.click("next", 0);
     try t.expectEqual(tips.Id.file_in_dock, p.app.at.tip);
     try p.key(.escape, .{});

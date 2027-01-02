@@ -457,13 +457,13 @@ fn sameRule(a: ?Rule, b: ?Rule) bool {
     b.?.write(&w[1]) catch return false;
     return std.mem.eql(u8, w[0].buffered(), w[1].buffered());
 }
-/// "Saturday, 2 January", with the year when it is far away. "Today" and "Tomorrow" before it.
+/// "Sat, 2 January", with the year when it is far away: there isn't room for more in the field. "Today" and "Tomorrow" before it.
 fn dayWords(f: *Frame, day: i32, today: i32) []const u8 {
     var b: [60]u8 = undefined;
     return f.fmt("{s}, {s}", .{ switch (day - today) {
         0 => "Today",
         1 => "Tomorrow",
-        else => civil.day_names[civil.weekday(day)],
+        else => civil.day_names[civil.weekday(day)][0..3],
     }, when.date(day, today, &b) });
 }
 fn ruleWordsSmall(b: []u8, r: *const Rule, start: i64) []const u8 {

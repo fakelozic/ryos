@@ -59,8 +59,8 @@ pub const Window = struct {
     /// To be put on the clipboard.
     copy: ?[]u8 = null,
     paste: bool = false,
-    /// A program to be opened, and its arguments. They are only good for this picture.
-    open: []const []const u8 = &.{},
+    /// A program to be opened.
+    open: @import("opening.zig").Words = .{},
     close: bool = false,
 };
 
@@ -994,7 +994,7 @@ pub const Frame = struct {
 
     /// Opens another program, such as `f.open(&.{ "ryo-settings", "privacy" })`, in front of this window.
     pub fn open(f: *Frame, argv: []const []const u8) void {
-        f.window.open = f.arena.allocator().dupe([]const u8, argv) catch return;
+        f.window.open.set(argv);
     }
     /// To the clipboard, when the picture is done.
     pub fn copy(f: *Frame, words: []const u8) void {

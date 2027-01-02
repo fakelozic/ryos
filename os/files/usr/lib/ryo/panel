@@ -3,5 +3,5 @@
 # and which desktop this is, before anything asks for them.
 dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE \
 	XDG_CONFIG_DIRS XDG_DATA_DIRS QT_QPA_PLATFORMTHEME KDE_SESSION_VERSION
-systemctl --user start --no-block ryo-session.target
-exec /usr/bin/ryo-panel
+# The target stands for "the desktop is there": what hangs on it may ask the desktop anything.
+exec /usr/bin/ryo-panel --ready "systemctl --user start --no-block ryo-session.target"

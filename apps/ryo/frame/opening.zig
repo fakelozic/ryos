@@ -11,30 +11,53 @@ const patience = 150 * std.time.ns_per_ms;
 /// More than one started each second for a minute.
 const most = 64;
 
+/// A program and its arguments, held here: what was pressed in one picture is done after the next ones.
+pub const Words = struct {
+    /// Each ends with a 0.
+    buf: [4096]u8 = undefined,
+    len: usize = 0,
+
+    const most_words = 8;
+
+    /// More than there is room for is nothing at all.
+    pub fn set(w: *Words, argv: []const []const u8) void {
+        w.len = 0;
+        if (argv.len > most_words) return;
+        var at: usize = 0;
+        for (argv) |x| {
+            if (at + x.len + 1 > w.buf.len) return;
+            @memcpy(w.buf[at..][0..x.len], x);
+            w.buf[at + x.len] = 0;
+            at += x.len + 1;
+        }
+        w.len = at;
+    }
+    /// The one at `n`.
+    pub fn word(w: *const Words, n: usize) ?[:0]const u8 {
+        var left = w.buf[0..w.len];
+        var i: usize = 0;
+        while (std.mem.findScalar(u8, left, 0)) |end| : (i += 1) {
+            if (i == n) return left[0..end :0];
+            left = left[end + 1 ..];
+        }
+        return null;
+    }
+};
+
 pub const Opening = struct {
     env: sys.Environ,
     /// Started without it at this time.
     until: ?u64 = null,
-    words: [8][]const u8 = undefined,
-    count: usize = 0,
-    buf: [4096]u8 = undefined,
+    words: Words = .{},
     /// Who ended is asked now and then: Linux keeps its number until then.
     running: [most]spawn.pid_t = undefined,
     alive: usize = 0,
 
     /// True: ask for a token now.
-    pub fn want(o: *Opening, argv: []const []const u8, now: u64) bool {
+    pub fn want(o: *Opening, words: *const Words, now: u64) bool {
         // Two quick clicks are one.
-        if (o.until != null or argv.len == 0 or argv.len > o.words.len) return false;
-        var at: usize = 0;
-        for (argv, 0..) |w, i| {
-            if (at + w.len + 1 > o.buf.len) return false;
-            @memcpy(o.buf[at..][0..w.len], w);
-            o.buf[at + w.len] = 0;
-            o.words[i] = o.buf[at..][0..w.len];
-            at += w.len + 1;
-        }
-        o.count = argv.len;
+        if (o.until != null or words.len == 0) return false;
+        o.words = words.*;
         o.until = now + patience;
         return true;
     }
@@ -49,13 +72,14 @@ pub const Opening = struct {
     pub fn start(o: *Opening, token: []const u8) ?[]const u8 {
         if (o.until == null) return null;
         o.until = null;
-        const name = o.words[0];
-        var argv: [8][*:0]const u8 = undefined;
-        for (o.words[0..o.count], 0..) |w, i| argv[i] = w.ptr[0..w.len :0].ptr;
+        var argv: [Words.most_words][*:0]const u8 = undefined;
+        var n: usize = 0;
+        while (o.words.word(n)) |w| : (n += 1) argv[n] = w.ptr;
+        const name = o.words.word(0).?;
         const path = (if (std.mem.findScalar(u8, name, '/') != null) sys.Path.from(name) catch null else spawn.onPath(o.env, name)) orelse return name;
         const gone = [_][]const u8{ "XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID" };
         const vars = [_]spawn.Var{.{ .name = "XDG_ACTIVATION_TOKEN", .value = token }};
-        const pid = spawn.spawn(path.z(), argv[0..o.count], .{ .environ = o.env, .stderr = 2, .own_session = true, .remove = &gone, .set = if (token.len > 0) &vars else &.{} }) catch return name;
+        const pid = spawn.spawn(path.z(), argv[0..n], .{ .environ = o.env, .stderr = 2, .own_session = true, .remove = &gone, .set = if (token.len > 0) &vars else &.{} }) catch return name;
         o.reap();
         if (o.alive < most) {
             o.running[o.alive] = pid;
@@ -89,15 +113,22 @@ test "a program gets the token, without one it starts a moment later, and one th
     _ = try sys.check(std.os.linux.chmod(tool.z(), 0o700));
     var line: [300]u8 = undefined;
     const block = [_:null]?[*:0]const u8{ (try std.fmt.bufPrintSentinel(&line, "PATH={s}:/usr/bin:/bin", .{dir.slice()}, 0)).ptr, "XDG_ACTIVATION_TOKEN=old" };
+    const W = struct {
+        fn of(argv: []const []const u8) Words {
+            var w: Words = .{};
+            w.set(argv);
+            return w;
+        }
+    };
     var o: Opening = .{ .env = .{ .block = &block } };
-    try t.expect(o.want(&.{ "tool", "privacy" }, 0));
-    try t.expect(!o.want(&.{ "tool", "again" }, 1));
+    try t.expect(o.want(&W.of(&.{ "tool", "privacy" }), 0));
+    try t.expect(!o.want(&W.of(&.{ "tool", "again" }), 1));
     try t.expectEqual(null, o.late(patience - 1));
     try t.expectEqual(null, o.start("abc"));
     _ = try spawn.wait(o.running[0]);
     o.reap();
     try t.expectEqual(0, o.alive);
-    try t.expect(o.want(&.{ "tool", "a b" }, 0));
+    try t.expect(o.want(&W.of(&.{ "tool", "a b" }), 0));
     try t.expectEqual(null, o.late(patience));
     _ = try spawn.wait(o.running[0]);
     // The token comes after all: nothing is started twice.
@@ -105,6 +136,22 @@ test "a program gets the token, without one it starts a moment later, and one th
     const said = try files.readAlloc(t.allocator, (try sys.Path.join(&.{ dir.slice(), "said" })).z(), 100, null);
     defer t.allocator.free(said);
     try t.expectEqualStrings("privacy:abc\na b:\n", said);
-    try t.expect(o.want(&.{"ryo-nothing"}, 0));
+    try t.expect(o.want(&W.of(&.{"ryo-nothing"}), 0));
     try t.expectEqualStrings("ryo-nothing", o.late(patience).?);
+}
+
+test "the words are kept as they were, and too many of them are none" {
+    const t = std.testing;
+    var b = "shorts".*;
+    var w: Words = .{};
+    w.set(&.{ "ryo-settings", &b, "" });
+    @memset(&b, 'x');
+    try t.expectEqualStrings("ryo-settings", w.word(0).?);
+    try t.expectEqualStrings("shorts", w.word(1).?);
+    try t.expectEqualStrings("", w.word(2).?);
+    try t.expectEqual(null, w.word(3));
+    w.set(&@as([9][]const u8, @splat("a")));
+    try t.expectEqual(null, w.word(0));
+    w.set(&.{ "a", &@as([4096]u8, @splat('a')) });
+    try t.expectEqual(null, w.word(0));
 }

@@ -31,7 +31,7 @@ pub const Disks = struct {
     disk: sys.fd_t = -1,
     changed: std.atomic.Value(bool) = .init(false),
 
-    pub const Block = struct { name: []const u8, drive: []const u8 = "", label: []const u8 = "", size: u64 = 32_000_000_000, usage: []const u8 = "filesystem", files: bool = true, parts: bool = false, ignore: bool = false, mount: []const u8 = "", to: []const u8 = "", crypt: bool = false, inside: []const u8 = "", backing: []const u8 = "", kind: []const u8 = "", device: []const u8 = "", part_of: []const u8 = "", offset: u64 = 0, purpose: []const u8 = "", part_name: []const u8 = "", read_only: bool = false, swap: bool = false };
+    pub const Block = struct { name: []const u8, drive: []const u8 = "", label: []const u8 = "", size: u64 = 32_000_000_000, usage: []const u8 = "filesystem", files: bool = true, parts: bool = false, ignore: bool = false, mount: []const u8 = "", to: []const u8 = "", crypt: bool = false, inside: []const u8 = "", backing: []const u8 = "", kind: []const u8 = "", device: []const u8 = "", part_of: []const u8 = "", offset: u64 = 0, purpose: []const u8 = "", part_name: []const u8 = "", read_only: bool = false, swap: bool = false, at_start: bool = false };
     pub const Unit = struct { name: []const u8, bus: []const u8 = "usb", removable: bool = true, powers_off: bool = true, optical: bool = false, model: []const u8 = "", vendor: []const u8 = "", turns: i32 = -1, watch: @FieldType(@import("udisks.zig").Watch, "kind") = .none, failing: bool = false, heat: f64 = 0, tested: []const u8 = "", left: i32 = -1 };
 
     pub fn start(blocks: []Block, held: []Unit) !*Disks {
@@ -82,6 +82,16 @@ pub const Disks = struct {
         defer t.allocator.destroy(f);
         f.* = .{ .fd = fd };
         d.serve(f) catch {};
+    }
+    fn options(d: *Disks, r: *dbus.wire.Reader) !void {
+        const end = try r.arrayEnd(8);
+        while (r.pos < end) {
+            try r.alignTo(8);
+            const name = try r.string();
+            const sig = try r.variant();
+            if (std.mem.eql(u8, sig, "s")) try d.told.print(t.allocator, " {s}={s}", .{ name, try r.string() }) else if (!std.mem.eql(u8, sig, "b")) try r.skip(sig) else if (try r.boolean()) try d.told.print(t.allocator, " {s}", .{name});
+        }
+        try d.told.print(t.allocator, ") ", .{});
     }
     fn serve(d: *Disks, f: *dbus.testing.FakeBus) !void {
         _ = try f.readLine();
@@ -153,7 +163,8 @@ pub const Disks = struct {
             },
             .Format => {
                 var r = m.body();
-                try d.told.print(t.allocator, "({s}) ", .{try r.string()});
+                try d.told.print(t.allocator, "({s}", .{try r.string()});
+                try d.options(&r);
                 empty(f, m);
             },
             .CreatePartitionAndFormat => {
@@ -164,14 +175,7 @@ pub const Disks = struct {
                 _ = try r.string();
                 try r.skip("a{sv}");
                 try d.told.print(t.allocator, "({s} {s}", .{ purpose, try r.string() });
-                const end = try r.arrayEnd(8);
-                while (r.pos < end) {
-                    try r.alignTo(8);
-                    try d.told.print(t.allocator, " {s}", .{try r.string()});
-                    const sig = try r.variant();
-                    if (std.mem.eql(u8, sig, "s")) try d.told.print(t.allocator, "={s}", .{try r.string()}) else try r.skip(sig);
-                }
-                try d.told.print(t.allocator, ") ", .{});
+                try d.options(&r);
                 var w = f.reply(m, "o");
                 w.string("/org/freedesktop/UDisks2/block_devices/made");
                 f.send(&w);
@@ -264,6 +268,18 @@ pub const Disks = struct {
                 w.entry("HintIgnore", "b", b.ignore);
                 w.entry("IdType", "s", b.kind);
                 w.entry("ReadOnly", "b", b.read_only);
+                {
+                    w.beginStruct();
+                    w.string("Configuration");
+                    w.variant("a(sa{sv})");
+                    const all_ = w.beginArray(8);
+                    if (b.at_start) {
+                        w.beginStruct();
+                        w.string("fstab");
+                        w.endArray(w.beginArray(8));
+                    }
+                    w.endArray(all_);
+                }
                 if (b.device.len > 0) {
                     w.beginStruct();
                     w.string("Device");

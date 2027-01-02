@@ -160,8 +160,8 @@ fn Main(comptime App: type) type {
                 m.clipboard.copy(.{ .text = words }, m.seat.lastSerial()) catch |e| std.log.warn("can't copy: {t}", .{e});
             }
             if (w.open.len > 0) {
-                defer w.open = &.{};
-                if (m.opening.want(w.open, now)) try m.window.requestToken(.{ .serial = m.seat.lastSerial(), .seat = m.seat.id }, null);
+                defer w.open.len = 0;
+                if (m.opening.want(&w.open, now)) try m.window.requestToken(.{ .serial = m.seat.lastSerial(), .seat = m.seat.id }, null);
             }
             if (w.paste) {
                 w.paste = false;

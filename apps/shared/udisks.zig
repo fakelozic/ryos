@@ -55,6 +55,8 @@ pub const Block = struct {
     /// Linux keeps memory on it just now.
     swap: bool = false,
     read_only: bool = false,
+    /// It is written down somewhere that the system opens it when it starts (fstab, crypttab).
+    at_start: bool = false,
 };
 /// The thing one can hold in the hand.
 pub const Unit = struct {
@@ -166,7 +168,7 @@ pub fn parse(a: Gpa, r: *Reader, env: ?sys.Environ) !System {
                         .{ "Drive", &b.drive },        .{ "CryptoBackingDevice", &b.backing }, .{ "IdLabel", &b.label },
                         .{ "HintName", &b.hint },      .{ "IdUsage", &b.usage },               .{ "IdType", &b.kind },
                         .{ "Device", &b.device },      .{ "Size", &b.size },                   .{ "HintIgnore", &b.ignore },
-                        .{ "ReadOnly", &b.read_only },
+                        .{ "ReadOnly", &b.read_only }, .{ "Configuration", &b.at_start },
                     }),
                     .PartitionTable => try one(a, r, sig, name, .{.{ "Type", &b.table }}),
                     .Partition => try one(a, r, sig, name, .{ .{ "Table", &b.part_of }, .{ "Offset", &b.offset }, .{ "Type", &b.purpose }, .{ "Name", &b.part_name } }),
@@ -212,6 +214,13 @@ fn one(a: Gpa, r: *Reader, sig: []const u8, name: []const u8, into: anytype) !vo
         const T = @TypeOf(x[1].*);
         if (T == bool and std.mem.eql(u8, sig, "b")) {
             x[1].* = try r.boolean();
+            return;
+        }
+        // A list, of which only counts whether there is anything in it.
+        if (T == bool and std.mem.eql(u8, sig, "a(sa{sv})")) {
+            const end = try r.arrayEnd(8);
+            x[1].* = r.pos < end;
+            r.pos = end;
             return;
         }
         if (T == u64) {

@@ -440,27 +440,7 @@ fn show(r: *Ring, env: sys.Environ) !void {
     if (m.going) return error.CardGone;
 }
 
-/// systemd may have started before the desktop did, and then doesn't know its name.
-fn withDisplay(env: sys.Environ, arena: std.mem.Allocator) sys.Environ {
-    if (env.get("WAYLAND_DISPLAY") != null or env.get("WAYLAND_SOCKET") != null) return env;
-    const run = env.folder("XDG_RUNTIME_DIR") orelse return env;
-    for (0..10) |i| {
-        const name = std.fmt.allocPrint(arena, "wayland-{d}", .{i}) catch return env;
-        const p = sys.Path.join(&.{ run, name }) catch return env;
-        if (sys.versionAt(p.z()) != .file) continue;
-        var list: std.ArrayList(?[*:0]const u8) = .empty;
-        for (env.block) |v| list.append(arena, v) catch return env;
-        list.append(arena, (std.fmt.allocPrintSentinel(arena, "WAYLAND_DISPLAY={s}", .{name}, 0) catch return env).ptr) catch return env;
-        list.append(arena, null) catch return env;
-        return .{ .block = list.items[0 .. list.items.len - 1 :null] };
-    }
-    return env;
-}
-
 pub fn main(gpa: std.mem.Allocator, env: sys.Environ, folder: ?sys.Path, program: []const u8, trial: bool) !void {
-    var arena_state: std.heap.ArenaAllocator = .init(gpa);
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
     // One at a time: the one that rings looks for what comes after it. A trial only looks whether
     // one rings, and never keeps a real one from it.
     var alone: sys.fd_t = -1;
@@ -511,7 +491,7 @@ pub fn main(gpa: std.mem.Allocator, env: sys.Environ, folder: ?sys.Path, program
     }
     app.store.listen();
     while (true) {
-        untilAnswered(&r, env, arena);
+        untilAnswered(&r, env);
         r.quiet();
         if (trial) return;
         schedule.update(app.state(), &app.home, wallMs());
@@ -522,11 +502,11 @@ pub fn main(gpa: std.mem.Allocator, env: sys.Environ, folder: ?sys.Path, program
     }
 }
 
-/// Without a desktop it only sounds, and looks for one each second.
-fn untilAnswered(r: *Ring, env: sys.Environ, arena: std.mem.Allocator) void {
+/// While no window can be opened it only sounds, and tries again each second.
+fn untilAnswered(r: *Ring, env: sys.Environ) void {
     const patience = sys.monoNs() + 20 * std.time.ns_per_min;
     while (true) {
-        show(r, withDisplay(env, arena)) catch {
+        show(r, env) catch {
             sys.sleepNs(std.time.ns_per_s);
             _ = r.app.heard();
             r.woke();
@@ -605,19 +585,4 @@ test "what else is due is counted, and never what rings already" {
     try testing.expectEqual(4, waiting(&s, &z, what, (seven + 300) * 1000));
     // Too late to ring.
     try testing.expectEqual(0, waiting(&s, &z, what, (seven + 3 * 3600) * 1000));
-}
-
-test "a desktop nobody told systemd about is found" {
-    const dir = try zui.os.private_file.testing_dir.make("noon-run");
-    defer zui.os.private_file.testing_dir.removeTree(dir.slice()) catch {};
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const block = [_:null]?[*:0]const u8{ "HOME=/x", (try a.printSentinel("XDG_RUNTIME_DIR={s}", .{dir.slice()}, 0)).ptr };
-    const env: sys.Environ = .{ .block = &block };
-    try testing.expect(withDisplay(env, a).get("WAYLAND_DISPLAY") == null);
-    try zui.os.private_file.replaceQuick((try sys.Path.join(&.{ dir.slice(), "wayland-1" })).slice(), "");
-    const with = withDisplay(env, a);
-    try testing.expectEqualStrings("wayland-1", with.get("WAYLAND_DISPLAY").?);
-    try testing.expectEqualStrings("/x", with.get("HOME").?);
 }

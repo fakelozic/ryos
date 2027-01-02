@@ -205,7 +205,7 @@ test "a line for everything that rings, and no timer for nothing" {
         \\WakeSystem=true
         \\
         \\[Install]
-        \\WantedBy=timers.target
+        \\WantedBy=graphical-session.target
         \\
     , texts(&s, &z, now, &b));
     s = .{ .wake = false };
@@ -264,7 +264,7 @@ test "the files come, change and go, and systemd is told each time once" {
     try testing.expect(s.works);
     const once = "daemon-reload\nrestart\nis-active\n";
     try testing.expectEqualStrings(once ++ once, try Log.take(&asked, a));
-    const link = try sys.Path.join(&.{ dir.slice(), "systemd/user/timers.target.wants/noon.timer" });
+    const link = try sys.Path.join(&.{ dir.slice(), "systemd/user/graphical-session.target.wants/noon.timer" });
     const read = try zui.os.private_file.readAlloc(a, link.z(), 4096, null);
     try testing.expect(std.mem.find(u8, read, "07:06:00") != null);
     s.update(&state, &z, now);
