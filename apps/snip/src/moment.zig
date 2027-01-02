@@ -12,7 +12,7 @@ const Area = choose.Area;
 const Image = zui.draw.canvas.Image;
 
 /// No screen and no window is larger, in pixels to a side.
-const longest = 32768;
+pub const longest = 32768;
 
 /// Blue, green, red and alpha, multiplied, in memory that somebody else filled.
 pub const Picture = struct {
@@ -40,6 +40,7 @@ pub const Picture = struct {
 
 pub const Moment = struct {
     gpa: std.mem.Allocator,
+    /// Comes after the rest: the window program shows it meanwhile.
     screen: ?Picture = null,
     width: u32 = 0,
     height: u32 = 0,
@@ -80,11 +81,9 @@ pub const Moment = struct {
         return null;
     }
 
-    pub fn image(m: *const Moment) Image {
-        return .{ .pixels = m.screen.?.pixels(), .width = m.width, .height = m.height, .id = 2 };
-    }
-    pub fn ground(m: *const Moment) ink.Ground {
-        return .{ .pixels = m.screen.?.pixels(), .width = m.width, .height = m.height };
+    pub fn ground(m: *const Moment) ?ink.Ground {
+        const p = m.screen orelse return null;
+        return .{ .pixels = p.pixels(), .width = m.width, .height = m.height };
     }
     pub fn scale(m: *const Moment) f32 {
         return @as(f32, @floatFromInt(m.per120)) / 120;

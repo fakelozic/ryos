@@ -96,6 +96,12 @@ pub const After = struct {
         if (a.theirs) return answer(.failed);
         a.say(.{ .title = "Screenshot failed", .body = "There was not enough memory for it.", .passing = false });
     }
+    /// The window program still is the one of before an update.
+    pub fn older(a: *After) void {
+        a.told = true;
+        if (a.theirs) return answer(.failed);
+        a.say(.{ .title = "Restart to take screenshots", .body = "RyOS was updated. Screenshots work again after a restart.", .passing = false });
+    }
     pub fn say(a: *After, what: @import("tell.zig").What) void {
         a.until = sys.monoNs() + most_told;
         if (a.tell == null) a.tell = .open(a.gpa, a.env);

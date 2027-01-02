@@ -1,5 +1,7 @@
-//! What is seen while something is chosen: the frozen screen, dark where it isn't chosen, the line around what is, and the
-//! bar at the bottom with the ways to take a picture. Nothing in the bar moves when the way is another one.
+//! What is seen over the frozen screen while something is chosen: the dark where it isn't chosen, the line around what is, and
+//! the bar at the bottom with the ways to take a picture. Nothing in the bar moves when the way is another one.
+//!
+//! The frozen screen itself is shown by the window program, below us. Painting it here as well took longer than all the rest.
 
 const std = @import("std");
 const zui = @import("zui");
@@ -29,7 +31,12 @@ pub fn view(ui: *Ui, app: *App) void {
     const c = &app.choose;
     const all = c.whole();
     const much = app.slide(ui, &app.shade, app.darkness());
-    ground(ui, app, m.image(), if (c.way == .area) c.area orelse .{} else .{}, much);
+    dark(ui, app, switch (c.way) {
+        .area => c.area orelse .{},
+        // Until its own picture comes: what was seen of it.
+        .window => if (c.window) |i| (if (m.pictureOf(i) == null) c.windows[i].place.meet(all) else .{}) else .{},
+        else => .{},
+    }, much);
     if (app.pointer and c.way != .colour) if (m.pointer) |*p| {
         kit.element(ui, "pointer");
         ui.list.image(.{ .rect = app.toUnits(p.place), .image = p.image() }) catch |e| ui.fail(e);
@@ -49,10 +56,8 @@ fn px(app: *const App, units: f32) f32 {
     return @as(f32, @floatFromInt(app.choose.px(units))) / app.scale;
 }
 
-fn ground(ui: *Ui, app: *App, image: Image, hole: Area, much: f32) void {
+fn dark(ui: *Ui, app: *App, hole: Area, much: f32) void {
     const wide = app.choose.size;
-    kit.element(ui, "screen");
-    ui.list.image(.{ .rect = app.toUnits(app.choose.whole()), .image = image }) catch |e| return ui.fail(e);
     if (much == 0) return;
     const shade: Color = Color.black.withAlpha(much);
     const side = tileOf(wide);
@@ -73,15 +78,6 @@ fn ground(ui: *Ui, app: *App, image: Image, hole: Area, much: f32) void {
             }) |q| if (!q.empty()) kit.box(ui, app.toUnits(q), .{ .fill = shade });
         }
     }
-}
-/// That part of it, without copying it.
-fn part(of: Image, r: Area) Image {
-    const stride = if (of.stride == 0) of.width else of.stride;
-    const x: usize = @intCast(r.x0);
-    const y: usize = @intCast(r.y0);
-    const w: u32 = @intCast(r.width());
-    const h: u32 = @intCast(r.height());
-    return .{ .pixels = of.pixels[y * stride + x ..][0 .. (h - 1) * stride + w], .width = w, .height = h, .stride = @intCast(stride), .id = of.id *% 1_000_003 +% (y << 16 | x) };
 }
 
 fn area(ui: *Ui, app: *App, a: Area) void {
@@ -129,13 +125,7 @@ fn window(ui: *Ui, app: *App, i: usize) void {
     const t = px(app, 2);
     kit.elementN(ui, "window", w.number);
     const round: f32 = if (w.round) m.round() else 0;
-    if (m.pictureOf(i)) |image| {
-        ui.list.image(.{ .rect = r, .image = image }) catch |e| ui.fail(e);
-    } else {
-        // Until it comes: what was seen of it.
-        const q = w.place.meet(app.choose.whole());
-        if (!q.empty()) kit.image(ui, app.toUnits(q), part(m.image(), q), round);
-    }
+    if (m.pictureOf(i)) |image| ui.list.image(.{ .rect = r, .image = image }) catch |e| ui.fail(e);
     kit.element(ui, "edge");
     kit.box(ui, .{ .x = r.x - t, .y = r.y - t, .w = r.w + 2 * t, .h = r.h + 2 * t }, .{ .radius = if (round > 0) round + t else 0, .exponent = look.exponent, .border = .{ .width = t, .color = app.pal.cool } });
 }

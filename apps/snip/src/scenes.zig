@@ -209,7 +209,7 @@ pub fn momentOf(gpa: std.mem.Allocator, fonts: *const zui.text.Fonts, per120: u3
 pub fn play(gpa: std.mem.Allocator, s: *const Scene, check: bool, context: anytype, then: fn (@TypeOf(context), *Play) anyerror!void) !void {
     const fonts = fonts_mod.forTests();
     var h: Harness = undefined;
-    try h.init(gpa, .{ .size = units, .scale = .{ .per120 = s.scale }, .fonts = &fonts, .check_every_frame = check });
+    try h.init(gpa, .{ .format = if (s.page == null) .argb8888 else .xrgb8888, .size = units, .scale = .{ .per120 = s.scale }, .fonts = &fonts, .check_every_frame = check });
     defer h.deinit();
     var app: App = .init(gpa, &fonts);
     defer app.deinit();
@@ -319,6 +319,12 @@ pub fn main(init: std.process.Init.Minimal) !void {
         try play(gpa, s, false, To{ .dir = dir, .name = s.name }, struct {
             fn f(to: To, p: *Play) anyerror!void {
                 var b: [4096]u8 = undefined;
+                // The window program shows the screen below it.
+                if (p.app.moment) |m| for (p.h.pixels, m.screen.?.pixels()) |*over, below| {
+                    var both = [1]u32{below};
+                    zui.draw.canvas.overRow(.argb8888, &both, over[0..1]);
+                    over.* = both[0];
+                };
                 const png = try p.h.png(p.gpa);
                 defer p.gpa.free(png);
                 try zui.os.private_file.replace(try std.fmt.bufPrint(&b, "{s}/{s}.png", .{ to.dir, to.name }), png);

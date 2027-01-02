@@ -34,6 +34,9 @@ Snip doesn't read the screen by itself. RyOS's window program keeps the picture 
 this program alone, which it starts for that (`protocols/ryo-still-v1.xml`). So on other desktops Snip can draw on a picture,
 and not take one.
 
+While you choose, the window program shows the picture itself, out of the graphics card. Snip only draws what lies over it: the
+dark, the lines and the bar. It asks for the pixels once those are on the screen, so you don't wait for them.
+
 An app that asks for a screenshot or a colour over the desktop's portal gets it the same way: you choose, and only that app
 gets it.
 

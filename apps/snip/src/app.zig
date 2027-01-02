@@ -91,6 +91,11 @@ pub const App = struct {
         a.knob.jump(if (a.pointer) 1 else 0) catch {};
         a.stir();
     }
+    /// The pixels of the screen came.
+    pub fn grounded(a: *App) void {
+        a.ground = a.moment.?.ground();
+        a.stir();
+    }
     /// How dark it is around what is chosen.
     pub fn darkness(a: *const App) f32 {
         const c = &a.choose;

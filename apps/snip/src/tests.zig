@@ -400,7 +400,7 @@ fn memory(bytes: usize) !sys.fd_t {
     return sys.sharedMemory("snip", bytes);
 }
 fn says(comptime on_bind: fn (*Fake, u32) anyerror!void, comptime on_request: ?*const fn (*Fake, wl.Message) anyerror!bool, then: fn (*Ear, *wl.Conn) anyerror!void) !void {
-    var server: Fake = .{ .globals = &.{.{ .interface = &S.interface, .version = 1 }}, .on_request = on_request, .on_bind = struct {
+    var server: Fake = .{ .globals = &.{.{ .interface = &S.interface, .version = S.version }}, .on_request = on_request, .on_bind = struct {
         fn f(s: *Fake, b: wl.testing.Bound) !void {
             if (b.interface == &S.interface) try on_bind(s, b.id);
         }
@@ -420,15 +420,16 @@ fn says(comptime on_bind: fn (*Fake, u32) anyerror!void, comptime on_request: ?*
     try server.join();
 }
 fn sends(s: *Fake, id: u32, bytes: usize, w: u32, h: u32) !void {
+    try s.post(S, id, .{ .moment = .{ .width = w, .height = h, .scale = 150 } });
     const fd = try memory(bytes);
-    try s.post(S, id, .{ .screen = .{ .picture = @fromBackingInt(fd), .width = w, .height = h, .scale = 150 } });
+    try s.post(S, id, .{ .screen = .{ .picture = @fromBackingInt(fd) } });
 }
 
 test "the moment comes as the window program says it, and a window's picture when it is asked for" {
     try says(struct {
         fn f(s: *Fake, id: u32) !void {
             try s.post(S, id, .{ .wanted = .{ .way = S.Way.window, .at_once = 0 } });
-            try sends(s, id, 200 * 100 * 4, 200, 100);
+            try s.post(S, id, .{ .moment = .{ .width = 200, .height = 100, .scale = 150 } });
             try s.post(S, id, .{ .room = .{ .x = 0, .y = 10, .width = 200, .height = 80 } });
             try s.post(S, id, .{ .window = .{ .number = 7, .x = -5, .y = 10, .width = 50, .height = 40, .flags = S.Flags.round } });
             try s.post(S, id, .{ .window = .{ .number = 9, .x = 20, .y = 20, .width = 50, .height = 40, .flags = S.Flags.in_use } });
@@ -438,6 +439,10 @@ test "the moment comes as the window program says it, and a window's picture whe
         fn f(s: *Fake, m: wl.Message) !bool {
             if (!m.is(S)) return false;
             var args: [4]wl.Arg = undefined;
+            if (std.mem.eql(u8, m.info().?.name, "screen")) {
+                try s.post(S, m.id, .{ .screen = .{ .picture = @fromBackingInt(try memory(200 * 100 * 4)) } });
+                return true;
+            }
             if (!std.mem.eql(u8, m.info().?.name, "picture")) return false;
             const number = (try m.args(&args))[0].uint;
             if (number == 9) {
@@ -462,6 +467,12 @@ test "the moment comes as the window program says it, and a window's picture whe
             try t.expectEqual(4, e.n);
             try t.expectEqual(50, s.moment.pictureOf(0).?.width);
             try t.expect(s.moment.faces.items[1] == .none and s.moment.pictureOf(1) == null);
+            // The pixels of the screen only when they are wanted, and once.
+            try t.expect(s.moment.ground() == null);
+            for (0..2) |_| s.bring();
+            try c.roundtrip(e);
+            try t.expect(e.n == 5 and e.news[4] == .screen and !s.failed);
+            try t.expectEqual(200 * 100, s.moment.ground().?.pixels.len);
         }
     }.f);
 }
@@ -474,7 +485,7 @@ test "a picture that is shorter than was said isn't touched, and it is told" {
         }
     }.f, null, struct {
         fn f(e: *Ear, _: *wl.Conn) !void {
-            try t.expect(e.still.?.failed and e.still.?.moment.screen == null and e.news[0] == .ready);
+            try t.expect(e.still.?.failed and e.still.?.moment.screen == null and e.news[0] == .screen and e.news[1] == .ready);
         }
     }.f);
     for ([_][2]u32{ .{ 0, 10 }, .{ 10, 0 }, .{ 40000, 10 }, .{ 10, 1 << 31 } }) |size| try t.expectError(error.Refused, moment_mod.Picture.of(try memory(4096), size[0], size[1]));

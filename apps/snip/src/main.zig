@@ -88,8 +88,8 @@ const Main = struct {
             .window => |*w| &w.surface,
         };
     }
-    /// `clear`: what is behind it is seen.
-    fn show(m: *Main, clear: bool) !void {
+    /// `light`: it only lights up, and the person goes on with what is below.
+    fn show(m: *Main, light: bool) !void {
         if (m.display.layer_shell != 0) {
             m.on = .{ .layer = undefined };
             errdefer m.on = .nothing;
@@ -98,9 +98,10 @@ const Main = struct {
                 .namespace = "screenshot",
                 .anchor = .all,
                 .exclusive_zone = -1,
-                .keyboard = if (clear) .none else .exclusive,
-                .input = if (clear) &.{} else null,
-                .surface = .{ .format = if (clear) .argb8888 else .xrgb8888 },
+                .keyboard = if (light) .none else .exclusive,
+                .input = if (light) &.{} else null,
+                // Over the frozen screen only what we add to it. A picture out of a file has nothing below it.
+                .surface = .{ .format = if (m.app.page == null) .argb8888 else .xrgb8888 },
             });
         } else {
             m.on = .{ .window = undefined };
@@ -146,20 +147,22 @@ const Main = struct {
                 if (m.have) return;
                 m.have = true;
                 const w = m.wanted orelse Wanted{ .way = .area, .at_once = false };
-                if (s.failed or s.moment.screen == null) {
-                    m.after.fail();
-                    m.closing = true;
-                    return;
-                }
+                if (s.failed or s.moment.width == 0 or s.moment.height == 0) return m.fails();
                 m.app.freeze(&s.moment, w.way);
                 if (!w.at_once) return m.show(false);
+                s.bring();
                 // Without a window it is the whole screen.
                 if (w.way == .window and m.app.choose.window == null) m.app.go(.screen);
                 m.app.take();
             },
             .face => m.app.stir(),
+            .screen => if (s.moment.screen != null) m.app.grounded() else m.fails(),
             .over => m.closing = true,
         }
+    }
+    fn fails(m: *Main) void {
+        m.after.fail();
+        m.closing = true;
     }
 
     fn take(m: *Main, event: input.Event) !void {
@@ -243,6 +246,8 @@ const Main = struct {
     fn takes(m: *Main, loop: *surface.Loop, now: u64) !void {
         const app = m.app;
         const way = app.choose.way;
+        // Somebody was quicker than 14 MB. It goes on when they are there.
+        if (app.ground == null) return m.still.?.bring();
         if (m.still) |s| if (way == .window) if (app.choose.window) |i| {
             s.ask(i);
             if (s.moment.faces.items[i] == .asked) {
@@ -367,6 +372,8 @@ const Main = struct {
                 var canvas = frame.canvas();
                 draw.replay(&canvas, &m.ui.list, frame.redraw.items(), .{ .background = .transparent, .text = m.renderer.textRenderer() });
                 try on.present(&frame);
+                // Now that there is something to see.
+                if (m.still) |still| still.bring();
             },
         }
     }
@@ -480,10 +487,12 @@ pub fn main(init: std.process.Init.Minimal) !void {
         var still: ?Still = if (file == null) try .init(gpa, &display.conn, &display.globals) else null;
         defer if (still) |*s| s.deinit();
         if (page == null and still == null) {
-            try sys.writeAll(2, usage);
-            std.process.exit(2);
-        }
-        try choosing(gpa, env, &display, &seat, &clip, &after, if (still) |*s| s else null, page);
+            // The desk is not to wait for us, nor to end us before that was read.
+            if (try Still.turnDown(&display.conn, &display.globals)) after.older() else {
+                try sys.writeAll(2, usage);
+                std.process.exit(2);
+            }
+        } else try choosing(gpa, env, &display, &seat, &clip, &after, if (still) |*s| s else null, page);
         if (after.theirs and after.job == null and !after.told) after_mod.answer(.cancelled);
     }
     if (after.job == null and !after.told) return;

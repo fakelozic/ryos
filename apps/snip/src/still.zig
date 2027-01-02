@@ -18,6 +18,8 @@ pub const News = union(enum) {
     ready,
     /// A window's own picture came, or there is none.
     face,
+    /// The pixels of the screen came, or there are none.
+    screen,
     /// The screen is locked or gone.
     over,
 };
@@ -28,12 +30,22 @@ pub const Still = struct {
     moment: Moment,
     /// The window program still keeps the moment for us.
     held: bool = true,
+    /// The pixels of the screen were asked for.
+    asked: bool = false,
     /// Without memory for a part of it there is no picture.
     failed: bool = false,
 
     pub fn init(gpa: std.mem.Allocator, conn: *wl.Conn, globals: *const wl.Globals) !?Still {
-        const id = try globals.bind(conn, P, 1) orelse return null;
+        // The window program of before an update speaks the older one until the computer is restarted: `turnDown`.
+        if ((globals.find(P) orelse return null).version < P.version) return null;
+        const id = try globals.bind(conn, P, P.version) orelse return null;
         return .{ .conn = conn, .id = id, .moment = .{ .gpa = gpa } };
+    }
+    /// Lets go of a moment that is offered in the older way. False: there is none.
+    pub fn turnDown(conn: *wl.Conn, globals: *const wl.Globals) !bool {
+        const id = try globals.bind(conn, P, 1) orelse return false;
+        try P.destroy(conn, id);
+        return true;
     }
     pub fn deinit(s: *Still) void {
         s.release();
@@ -53,6 +65,15 @@ pub const Still = struct {
         f.* = .asked;
     }
 
+    /// Has the pixels of the screen brought. Only when something needs them: what is seen first doesn't wait for 14 MB.
+    pub fn bring(s: *Still) void {
+        if (s.asked) return;
+        s.asked = true;
+        P.screen(s.conn, s.id) catch {
+            s.failed = true;
+        };
+    }
+
     pub fn handle(s: *Still, msg: wl.Message) !?News {
         if (msg.id != s.id or !msg.is(P)) return null;
         const m = &s.moment;
@@ -64,9 +85,18 @@ pub const Still = struct {
                 else => .area,
             }, .at_once = e.at_once != 0 } },
             .screen => |e| {
-                const p = s.take(@backingInt(e.picture), e.width, e.height) orelse return null;
-                if (m.screen) |old| old.deinit();
-                m.screen = p;
+                if (s.take(@backingInt(e.picture), m.width, m.height)) |p| {
+                    if (m.screen) |old| old.deinit();
+                    m.screen = p;
+                }
+                return .screen;
+            },
+            .no_screen => {
+                s.failed = true;
+                return .screen;
+            },
+            .moment => |e| {
+                if (e.width > moment_mod.longest or e.height > moment_mod.longest) return null;
                 m.width = e.width;
                 m.height = e.height;
                 m.per120 = std.math.clamp(e.scale, 60, 960);

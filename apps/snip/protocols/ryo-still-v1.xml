@@ -10,9 +10,13 @@
 
     The window program keeps the moment, and nothing else: what is chosen in it, drawn on it and done with it is the
     program's.
+
+    While the person chooses, the screen shows that moment by itself. The program only draws what lies over it, and is seen
+    sooner: it needs the pixels of the screen only for what it looks at closely, and for what is taken in the end. So it has
+    to ask for them.
   </description>
 
-  <interface name="ryo_still_v1" version="1">
+  <interface name="ryo_still_v1" version="2">
     <enum name="error">
       <entry name="no_window" value="0" summary="there is no window of that number"/>
     </enum>
@@ -38,6 +42,10 @@
       <description summary="the answer to the question whether it is well"/>
     </request>
 
+    <request name="screen" since="2">
+      <description summary="the pixels of the whole screen">Once. Answered by "screen" or "no_screen".</description>
+    </request>
+
     <event name="wanted">
       <description summary="what the person wants">
         First of all, and again when they press another of these keys meanwhile. "at_once": nothing is asked, it is taken as
@@ -46,11 +54,8 @@
       <arg name="way" type="uint" enum="way"/>
       <arg name="at_once" type="uint"/>
     </event>
-    <event name="screen">
-      <description summary="the whole screen">
-        Four bytes for each pixel, blue, green, red and 255, row by row and without gaps. The mouse pointer isn't in it.
-      </description>
-      <arg name="picture" type="fd"/>
+    <event name="moment">
+      <description summary="how large the screen is">In pixels. It doesn't come if there is no picture of it.</description>
       <arg name="width" type="uint"/>
       <arg name="height" type="uint"/>
       <arg name="scale" type="uint" summary="120 pixels are so many units"/>
@@ -110,6 +115,16 @@
         The screen was locked, has gone dark or is another one. What is shown over it has to go, and this object too, within two
         seconds.
       </description>
+    </event>
+
+    <event name="screen" since="2">
+      <description summary="the whole screen">
+        Four bytes for each pixel, blue, green, red and 255, row by row and without gaps. The mouse pointer isn't in it.
+      </description>
+      <arg name="picture" type="fd"/>
+    </event>
+    <event name="no_screen" since="2">
+      <description summary="the other answer">There was no memory for it, or the card gave nothing.</description>
     </event>
   </interface>
 </protocol>

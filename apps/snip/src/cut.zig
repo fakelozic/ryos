@@ -20,7 +20,7 @@ pub const Cut = struct {
     }
 };
 
-/// The colour that is chosen.
+/// The colour that is chosen. The pixels of the screen have to be there, here and below.
 pub fn colour(app: *const App) u24 {
     const p = app.choose.spot;
     return app.ground.?.at(@floatFromInt(p[0]), @floatFromInt(p[1]));
@@ -43,10 +43,10 @@ pub fn of(app: *App, renderer: *zui.text.Renderer) error{OutOfMemory}!Cut {
     const h: u32 = @intCast(r.height());
     const c: Cut = .{ .pixels = try pages.alloc(u32, @as(usize, w) * h), .width = w, .height = h };
     errdefer c.deinit();
-    const from = face orelse m.image();
+    const from: []const u32, const wide: usize = if (face) |f| .{ f.pixels, f.width } else .{ m.screen.?.pixels(), m.width };
     const x0: usize = if (face == null) @intCast(r.x0) else 0;
     const y0: usize = if (face == null) @intCast(r.y0) else 0;
-    for (0..h) |y| @memcpy(c.pixels[y * w ..][0..w], from.pixels[(y0 + y) * from.width + x0 ..][0..w]);
+    for (0..h) |y| @memcpy(c.pixels[y * w ..][0..w], from[(y0 + y) * wide + x0 ..][0..w]);
     if (app.pointer) if (m.pointer) |*p| over(c, r, p.picture.pixels(), p.place);
     if (app.choose.way == .area) try ink.into(app.gpa, renderer, c.pixels, w, h, .{ @floatFromInt(r.x0), @floatFromInt(r.y0) }, s.view.per, s.things.items, &app.ground.?);
     return c;
