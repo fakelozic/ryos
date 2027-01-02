@@ -164,6 +164,19 @@ pub fn bar(gpa: Allocator, s: *const Store, now: i64) Allocator.Error![]Shown {
     return out.toOwnedSlice(gpa);
 }
 
+/// When `all`, which `bar` gave at `now`, would be another by itself: who shows it asks again then, and not before.
+pub fn until(s: *const Store, all: []const Shown, now: i64) i64 {
+    const home = s.home();
+    const here = home.local(now);
+    var then = (@divFloor(here, day_s) + 1) * day_s;
+    for (all) |*x| {
+        const o = &x.o;
+        const over = if (x.missed or o.whole()) continue else if (o.entry.kind == .todo) o.start + grace else @max(o.end, o.start + 1);
+        if (over > here) then = @min(then, over);
+    }
+    return @max(home.instant(then).t, now + 1);
+}
+
 // ── what is done with one ────────────────────────────────────────────────────────────────────
 
 pub const Later = enum {
@@ -228,17 +241,17 @@ pub fn hide(s: *Store, uid: []const u8, at: i64, now: i64) Error!void {
     const one = for (e.changed) |*c| {
         if (c.of.? == at) break c;
     } else e;
-    var until = now;
+    var heard = now;
     // One that is still to come today must not come back at its hour.
     if (entry.current(e, s.home(), s.home().local(now))) |o| {
         const begins = o.moment(s.home());
-        until = @max(until, begins);
+        heard = @max(heard, begins);
         for (one.bells) |b| switch (b) {
-            .from => |x| until = @max(until, begins + x),
+            .from => |x| heard = @max(heard, begins + x),
             .at => {},
         };
     }
-    try entry.setHeard(a, one.part, until);
+    try entry.setHeard(a, one.part, heard);
     try entry.touch(a, one.part, now);
     try s.save(f);
 }
@@ -288,6 +301,11 @@ const Try = struct {
             try w.print("{s}{s} {s}", .{ if (i > 0) ", " else "", x_.o.entry.title, shared.when.moment(x_.moment, start_, false, &c) });
         }
         try t.expectEqualStrings(want, w.buffered());
+    }
+    fn expectUntil(x: *Try, now: i64, want: i64) !void {
+        const r = try bar(t.allocator, &x.s, now);
+        defer t.allocator.free(r);
+        try t.expectEqual(want, until(&x.s, r, now));
     }
     fn expectBar(x: *Try, now: i64, want: []const u8) !void {
         const r = try bar(t.allocator, &x.s, now);
@@ -340,6 +358,10 @@ test "under the clock: missed first, then what is left of today, and what is don
     try x.expectBar(hour(12), "Bins!, Fair, Offer, Milk, Read");
     try x.expectBar(hour(18) + 60, "Bins!, Fair, Offer, Milk, Read");
     try x.expectBar(hour(18) + grace, "Bins!, Milk!, Fair, Offer, Read");
+    // And when that is: the call is over, the milk counts as missed, the day ends.
+    try x.expectUntil(hour(10), hour(12));
+    try x.expectUntil(hour(12), hour(18) + grace);
+    try x.expectUntil(hour(22), hour(24));
     const now = hour(18) + grace;
     try hide(s, "b", s.find("b").?.at.?, now);
     try x.expectBar(now, "Milk!, Fair, Offer, Read");

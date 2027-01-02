@@ -18,13 +18,15 @@ pub const std_options: std.Options = .{ .enable_segfault_handler = false, .allow
 const usage =
     \\Usage: ryo-agenda COMMAND…
     \\What your calendar and reminders have for today, and the program that rings for them.
-    \\  --today             what was missed and what is still to come today, a line each, with tabs between:
+    \\  --today             first "until" and the second at which this will be another by itself. Then what was missed and
+    \\                      what is still to come today, a line each, with tabs between:
     \\                      missed, todo or event; its name; which one; when it begins; 1 if all day; colour; title
     \\  --done UID AT       that reminder is done
     \\  --open UID AT       it isn't done after all
     \\  --later UID AT WHEN moves it: 10m, evening, tomorrow or week
     \\  --hide UID AT       takes it out of the top bar, without doing it
     \\  --add WORDS…        a new reminder, as in: --add Call Anna tomorrow at 6 pm
+    \\                      says "added", when it is (0: no day was said), and 1 if all day
     \\  --plan              has systemd start this program when something rings next
     \\  --ring              what systemd starts
     \\
@@ -70,7 +72,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
             const l = for (s.lists.items) |l| {
                 if (!l.fixed) break l;
             } else return refuse("no list can be written to");
-            _ = due.add(&s, l, &said, now) catch |e| return refused(e);
+            const e = due.add(&s, l, &said, now) catch |e| return refused(e);
+            var b: [64]u8 = undefined;
+            const o = agenda.entry.ofRow(e, e, s.home());
+            try sys.writeAll(1, try std.fmt.bufPrint(&b, "added\t{d}\t{d}\n", .{ if (e.at == null) 0 else o.moment(s.home()), @intFromBool(e.whole()) }));
             return replan(gpa, env, &s, program);
         } else {
             const which = std.meta.stringToEnum(enum { @"--done", @"--open", @"--later", @"--hide" }, what) orelse return wrong();
@@ -129,6 +134,7 @@ fn today(gpa: std.mem.Allocator, s: *const Store, now: i64) !void {
     defer gpa.free(all);
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
+    try out.writer.print("until\t{d}\n", .{due.until(s, all, now)});
     for (all) |*x| try agenda.words.line(&out.writer, x, s.home());
     try sys.writeAll(1, out.written());
 }
