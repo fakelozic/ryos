@@ -912,6 +912,7 @@ pub const Main = struct {
             const change = try m.scene.next(&m.app, scale, size, at);
             s.damageChange(&change, m.chrome.edges(&m.window));
         }
+        m.app.shown = true;
         // What moves goes on with the next picture, also when nothing of it can be seen in this one.
         s.animate(due or m.app.moving(at));
         return true;

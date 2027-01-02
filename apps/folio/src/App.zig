@@ -224,6 +224,11 @@ size: [2]f32 = .{ 0, 0 },
 focus: bool = false,
 /// In a narrow window the files lie over the text, and only while they are asked for.
 side_over: bool = false,
+/// The window has shown a picture: from then on its inside doesn't jump when its size changes.
+shown: bool = false,
+/// The window went past the width where the files stand beside the text, and what changes there is on its way: from how
+/// much of it, and since when. Null for the time until the clock is asked.
+folding: ?struct { from: f32, since: ?u64 = null, now: f32 } = null,
 
 /// The process's variables, for where folio's own folders are.
 env: sys.Environ = .empty,
@@ -449,7 +454,12 @@ pub fn rowEdge(ctx: *anyopaque, at: usize, end: bool) usize {
 
 /// The window's logical size changed.
 pub fn resize(a: *App, width: f32, height: f32) void {
+    const was = a.narrow();
     a.size = .{ width, height };
+    if (a.shown and !a.focus and !a.desk.still and a.narrow() != was) {
+        const now: f32 = if (a.folding) |f| f.now else if (was) 0 else 1;
+        a.folding = .{ .from = now, .now = now };
+    }
     a.shell.show_tab = true;
     a.relay();
 }
@@ -469,9 +479,10 @@ pub fn sideShown(a: *const App) bool {
 pub fn relay(a: *App) void {
     a.view.setMarkdown(&a.tab.doc, a.tab.ed.cursor, a.tab.kind == .markdown);
     a.view.resize(&a.tab.doc, a.tab.ed.cursor, a.size[0], a.size[1], .{
-        .side = a.sideShown(),
+        .side = if (a.folding != null) a.tree != null and a.state.settings.files else a.sideShown(),
         .focus = a.focus,
         .numbers = a.state.settings.numbers,
+        .folding = if (a.folding) |f| f.now else null,
     });
     a.after(true);
 }
@@ -1956,7 +1967,7 @@ fn wholePixels(a: *App, dy: f32) f32 {
 pub fn tick(a: *App, now: u64) ?u64 {
     if (a.quit) return null;
     var next: ?u64 = null;
-    for ([_]?u64{ a.scrollOn(now), a.keepCopies(now), files.lookDue(a, now), files.sessionDue(a, now), a.tipDue(now), a.countWords(now), a.findOn(now), a.foundDue(now), files.goneDue(a, now) }) |t| if (t) |at| {
+    for ([_]?u64{ a.scrollOn(now), a.foldOn(now), a.keepCopies(now), files.lookDue(a, now), files.sessionDue(a, now), a.tipDue(now), a.countWords(now), a.findOn(now), a.foundDue(now), files.goneDue(a, now) }) |t| if (t) |at| {
         next = @min(next orelse at, at);
     };
     return next;
@@ -2035,6 +2046,30 @@ fn keepCopies(a: *App, now: u64) ?u64 {
     }
     if (all_kept) a.troubled = false;
     return next;
+}
+
+/// How long it takes: as the list in Settings does.
+const fold_ns = 180 * std.time.ns_per_ms;
+/// A step is asked for this often when no picture was needed for the last one.
+const fold_step_ns = 16 * std.time.ns_per_ms;
+
+/// What changes as the window gets narrow or wide, a step further with every picture.
+fn foldOn(a: *App, now: u64) ?u64 {
+    const f = if (a.folding) |*f| f else return null;
+    const since = f.since orelse now;
+    f.since = since;
+    const t = @as(f32, @floatFromInt(now -| since)) / fold_ns;
+    if (t >= 1) {
+        a.folding = null;
+        a.relay();
+        return null;
+    }
+    // The last step is not on the screen yet: the next waits for it.
+    if (!a.changed) {
+        f.now = f.from + (@as(f32, if (a.narrow()) 0 else 1) - f.from) * zui.motion.curve.easeOut(f32, t);
+        a.relay();
+    }
+    return now + fold_step_ns;
 }
 
 /// While a selection is dragged past the edge the text scrolls.

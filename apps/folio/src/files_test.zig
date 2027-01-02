@@ -1549,6 +1549,46 @@ test "a narrow window: the files lie over the text, and go when a file is picked
     try testing.expect(w.app.sideShown());
 }
 
+test "made narrow by its edge, the files beside the text close over several pictures, and open again" {
+    var w: World = undefined;
+    try w.init(&two);
+    defer w.deinit();
+    try w.start(.{ .folder = "one" });
+    const a = &w.app;
+    a.resize(700, 700);
+    a.shown = true;
+    const ms = std.time.ns_per_ms;
+    try testing.expectEqual(240, a.view.m.main_x);
+    for ([_]struct { f32, f32 }{ .{ 600, 0 }, .{ 700, 240 } }) |c| {
+        const from = a.view.m.main_x;
+        a.resize(c[0], 700);
+        // The window goes past the width: nothing in it has moved yet.
+        try testing.expectEqual(from, a.view.m.main_x);
+        var last = from;
+        var steps: usize = 0;
+        for (0..40) |i| {
+            a.changed = false;
+            const again = a.tick(5000 * ms + i * 8 * ms);
+            const x = a.view.m.main_x;
+            try testing.expect(@abs(x - c[1]) <= @abs(last - c[1]));
+            try testing.expect(@abs(x - last) <= 40);
+            try testing.expectEqual(c[0], x + a.view.m.main_w);
+            if (x != last) steps += 1;
+            last = x;
+            if (a.folding == null) break;
+            try testing.expect(again != null);
+            try w.frame();
+        }
+        try testing.expectEqual(null, a.folding);
+        try testing.expectEqual(c[1], last);
+        try testing.expect(steps >= 8);
+    }
+    // Who wants nothing to move has it at once.
+    a.desk.still = true;
+    a.resize(600, 700);
+    try testing.expectEqual(0, a.view.m.main_x);
+}
+
 test "the files and tabs scroll, and a click on a row that has moved since does nothing" {
     var w: World = undefined;
     try w.init(&.{.{ "n/a.md", "" }});

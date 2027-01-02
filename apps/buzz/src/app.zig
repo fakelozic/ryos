@@ -204,6 +204,8 @@ pub const Tip = struct {
 
 /// The menu beside another one stays this long after the pointer went to another line.
 const linger_ns = 220 * ms;
+/// How long what goes or comes at some widths of the window takes: as the list in Settings does.
+const fold_ns = 180 * ms;
 /// A folder that takes longer to read is told of.
 const slow_ns = 200 * ms;
 /// Between the two.
@@ -431,6 +433,10 @@ pub const App = struct {
     choice: usize = 0,
     dirty: bool = true,
     awake_until: u64 = 0,
+    /// A picture of the window has been shown: from then on nothing in it jumps when its size changes.
+    shown: bool = false,
+    /// What changes at some widths of the window, on its way since `since` from `from`.
+    folding: ?struct { from: layout_mod.Amounts, since: u64 } = null,
     now: u64 = 0,
 
     pub fn deinit(app: *App) void {
@@ -669,7 +675,13 @@ pub const App = struct {
     /// The window is this large now. The second folder goes while there is no room for it, and comes back.
     pub fn sized(app: *App, size: [2]f32) void {
         const had = app.other();
+        const from = app.amounts();
+        const crossed = !std.meta.eql(layout_mod.Amounts.settled(size), layout_mod.Amounts.settled(app.size));
         app.size = size;
+        if (app.shown and crossed) {
+            app.folding = .{ .from = from, .since = app.now };
+            app.animate(fold_ns);
+        }
         app.closeMenu();
         if (app.other() == had) return;
         app.under = null;
@@ -677,6 +689,12 @@ pub const App = struct {
         app.sweep = null;
         app.grab = null;
         app.reloadAll();
+    }
+    /// How much of what only wider windows have is there now.
+    fn amounts(app: *const App) layout_mod.Amounts {
+        const to: layout_mod.Amounts = .settled(app.size);
+        const f = app.folding orelse return to;
+        return f.from.mix(to, app.progress(f.since, fold_ns));
     }
     /// The side the pointer is at: the one in hand, unless it is over the other's files.
     fn sideAt(app: *const App, p: [2]f32) *Pane {
@@ -991,6 +1009,7 @@ pub const App = struct {
         const two = app.other() != null;
         return layout_mod.of(.{
             .size = app.size,
+            .amounts = app.amounts(),
             .panes = app.panesOf(p),
             .view = p.view,
             .art = app.art,

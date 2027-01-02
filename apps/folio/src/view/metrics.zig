@@ -13,7 +13,15 @@ pub const Parts = struct {
     /// Focus mode: nothing but the text, in a column in the middle.
     focus: bool = false,
     numbers: bool = true,
+    /// While the window goes past `narrow`: how much there is of the files beside the text and of the wider margins, from
+    /// 0 to 1. Null when nothing is on its way.
+    folding: ?f32 = null,
 };
+
+/// Exactly `a` at 0 and exactly `b` at 1.
+fn blend(a: f32, b: f32, t: f32) f32 {
+    return a * (1 - t) + b * t;
+}
 
 /// Up to here the window is so narrow that the files lie over the text.
 pub const narrow = 610;
@@ -93,12 +101,13 @@ pub const Metrics = struct {
         const doc: f32 = doc_size;
         const small: f32 = small_size;
         const num_size = 0.93 * doc;
-        const pads: [2]f32 = if (width > narrow) .{ 1.2, 1.5 } else .{ 0.45, 0.94 };
+        const wide: f32 = parts.folding orelse if (width > narrow) 1 else 0;
+        const pads: [2]f32 = .{ blend(0.45, 1.2, wide), blend(0.94, 1.5, wide) };
         const foot = 0.94 * small;
-        const gap_em: f32 = if (width > 960) 1.4 else if (width > narrow) 1 else 0.7;
-        const over = width <= narrow;
+        const gap_em: f32 = if (width > 960) 1.4 else blend(0.7, 1, wide);
+        const over = width <= narrow and parts.folding == null;
         const side_w: f32 = if (!parts.side or parts.focus) 0 else if (over) 208 else 240;
-        const beside = if (over) 0 else side_w;
+        const beside = if (over) 0 else @round(side_w * wide);
         const main_w = if (parts.focus) @min(width, 84 * doc * 0.6) else width - beside;
         // The reference gives focus mode the looser lines it had before they were made compact.
         const line: f32 = if (parts.focus) 1.69 else 1.56;
@@ -118,7 +127,7 @@ pub const Metrics = struct {
             .line_h = @round(line * doc),
             .pad_top = @round(0.82 * doc),
             .pad_bottom = 10 * doc,
-            .pad_right = (if (over) @as(f32, 0.7) else 1) * doc,
+            .pad_right = blend(0.7, 1, wide) * doc,
             .num_size = num_size,
             .num_pad_left = pads[0] * num_size,
             .num_pad_right = pads[1] * num_size,
@@ -140,7 +149,11 @@ pub const Metrics = struct {
 
     /// The files lie over the text.
     pub fn overlay(m: *const Metrics) bool {
-        return m.side_w > 0 and m.width <= narrow;
+        return m.side_w > 0 and m.width <= narrow and m.parts.folding == null;
+    }
+    /// The files stand beside the text and aren't all there: it lies over their right end.
+    pub fn covered(m: *const Metrics) bool {
+        return m.side_w > m.main_x and !m.overlay() and !m.parts.focus;
     }
 
     /// The editor's area: under the top bar, over the status bar.

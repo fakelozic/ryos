@@ -800,8 +800,8 @@ fn headingAt(app: *const App, l: *const Layout, k: list.Sort.Key) ?Rect {
     const w = (if (named) @as(f32, 14) else 10) + width(app, .{ .face = if (named) strong else medium, .size = 12 }, headingWords(app, l, k)) + @as(f32, if (app.sorted().key == k) 20 else 0);
     const x = switch (k) {
         .name => l.headings.x + l.edge - 5,
-        .size => if (l.size_w > 0) l.sizeEnd(row) + 5 - w else return null,
-        .when => if (l.when_w > 0) l.whenEnd(row) + 5 - w else return null,
+        .size => if (l.size_seen) l.sizeEnd(row) + 5 - w else return null,
+        .when => if (l.when_seen) l.whenEnd(row) + 5 - w else return null,
     };
     // A long name stops before the next column.
     const end = if (!named) x + w else if (l.view == .grid) l.headings.right() - 10 else l.nameIn(row).right() - 24;
@@ -952,10 +952,10 @@ fn items(p: Pen) void {
         }
         var buf: [32]u8 = undefined;
         const beside = (if (i.picked) c.label else c.secondary).withAlpha(dim);
-        if (l.size_w > 0) {
+        if (l.size_seen) {
             if (i.folder) p.writeEnd(words, l.sizeEnd(r), mid, if (i.picked) beside else c.faint.withAlpha(dim), contents(app, i, &buf)) else p.writeEnd(sizes, l.sizeEnd(r), mid, beside, list.size(&buf, i.size));
         }
-        if (l.when_w > 0) p.writeEnd(words, l.whenEnd(r), mid, beside, age(i, now, &buf));
+        if (l.when_seen) p.writeEnd(words, l.whenEnd(r), mid, beside, age(i, now, &buf));
     }
     p.sheet.part([2]usize{ @intFromPtr(app.here), n });
     if (hand) if (app.sweep) |from| if (app.pointer) |at| {

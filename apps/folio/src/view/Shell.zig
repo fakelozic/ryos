@@ -386,6 +386,11 @@ pub fn paint(s: *Shell, list: *draw.List, m: *const Metrics, scene: *const Scene
     try list.box(whole, .{ .fill = if (focus) p.t.bg else p.t.strip }, null);
     const area: Rect = .{ .x = m.main_x, .y = m.editorTop(), .w = m.main_w, .h = m.editorHeight() };
     if (!focus) try list.box(area, .{ .fill = p.t.bg }, null);
+    if (m.covered()) {
+        try paintSide(&p);
+        try list.box(.{ .x = m.main_x, .y = 0, .w = m.main_w, .h = m.bar_h }, .{ .fill = p.t.strip }, null);
+        try list.box(area, .{ .fill = p.t.bg }, null);
+    }
     try s.zone(.bar, .{ .x = 0, .y = 0, .w = m.width, .h = m.bar_h });
     try s.zone(.text, area);
     if (!focus) try paintBar(&p);
@@ -393,7 +398,7 @@ pub fn paint(s: *Shell, list: *draw.List, m: *const Metrics, scene: *const Scene
     if (focus) {
         if (scene.message.len > 0 or scene.gone.len > 0) try paintMessage(&p);
     } else try paintStatus(&p);
-    if (m.side_w > 0) try paintSide(&p);
+    if (m.side_w > 0 and !m.covered()) try paintSide(&p);
     switch (scene.over) {
         .none => {},
         .menu => |*menu| try paintMenu(&p, menu),
@@ -423,7 +428,7 @@ fn paintBar(p: *const Pen) !void {
     const pad = padBar(m);
     const icon_w = icon_em * m.small + 2 * pad;
     try element(p.list, .bar, 0);
-    const left = m.main_x + if (m.side_w > 0 and !thin) @as(f32, 0) else m.inset;
+    const left = m.main_x + if (m.side_w > 0 and !m.overlay()) m.inset * (1 - m.main_x / m.side_w) else m.inset;
     const panel_w = try p.button(.panel, .panel, left, y, pad);
 
     // From the right: the window's three, more, theme, search.

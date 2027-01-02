@@ -482,6 +482,7 @@ fn build(w: *Window) !void {
     s.damageChange(&change, chrome.edges(&w.toplevel));
     // Only now: a failure above leaves the view to be drawn again.
     w.app.changed = false;
+    w.app.shown = true;
     w.built = .{ size[0], size[1], scale.per120 };
 }
 
