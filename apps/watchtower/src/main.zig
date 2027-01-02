@@ -469,7 +469,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     defer app.deinit();
     app.icons = &icons;
     app.settings = settings.load(env);
-    app.twelve = @import("shared").when.twelveHours(gpa, env);
+    app.twelve = @import("shared").when.twelveHours(gpa, env, @import("shared").when.hurry);
     app.me = @intCast(std.os.linux.getpid());
 
     var display: surface.Display = undefined;

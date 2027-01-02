@@ -47,7 +47,7 @@ pub const App = struct {
             .broken = .{ .arena = .init(gpa) },
             .names = .init(gpa),
             .zone = shared.zone.Zone.at(gpa, shared.zone.home_path) catch .utc,
-            .twelve = when.twelveHours(gpa, env),
+            .twelve = when.twelveHours(gpa, env, when.hurry),
         };
     }
     pub fn deinit(a: *App) void {

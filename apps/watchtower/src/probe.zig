@@ -183,7 +183,7 @@ fn draw(io: std.Io, gpa: std.mem.Allocator, env: sys.Environ, s: *read.Sampler, 
     var icons: Icons = try .init(gpa, env);
     app.icons = &icons;
     app.desk.dark = true;
-    app.twelve = @import("shared").when.twelveHours(gpa, env);
+    app.twelve = @import("shared").when.twelveHours(gpa, env, @import("shared").when.hurry);
     for (0..12) |_| {
         try s.take(out, sys.monoNs());
         try app.take(out, h.now);

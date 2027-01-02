@@ -22,7 +22,7 @@ pub const Desk = struct {
     minute: i64 = 0,
 
     pub fn init(gpa: std.mem.Allocator, env: sys.Environ) !Desk {
-        var d: Desk = .{ .gpa = gpa, .env = env, .store = try .open(gpa, env), .twelve = shared.when.twelveHours(gpa, env) };
+        var d: Desk = .{ .gpa = gpa, .env = env, .store = try .open(gpa, env), .twelve = shared.when.twelveHours(gpa, env, shared.when.hurry) };
         d.store.sure = false;
         d.store.listen();
         return d;

@@ -464,7 +464,7 @@ pub fn main(gpa: std.mem.Allocator, env: sys.Environ, folder: ?sys.Path, program
     app.store.patience_ms = 3000;
     app.wall = wallMs();
     _ = app.findHome();
-    app.desk_twelve = @import("shared").when.twelveHours(gpa, env);
+    app.desk_twelve = @import("shared").when.twelveHours(gpa, env, @import("shared").when.no_hurry);
     var desk: zui.dbus.look.Follow = .init(gpa, env);
     defer desk.deinit();
     desk.settle(zui.dbus.look.limit_ns);

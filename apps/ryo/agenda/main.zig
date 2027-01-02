@@ -168,7 +168,7 @@ fn ring(gpa: std.mem.Allocator, env: sys.Environ, s: *Store, program: []const u8
     if (!r.listen()) return error.NoBus;
     // Right after the login the one who shows messages may still be on its way.
     if (!try agenda.ring.isThere(c) and !try agenda.ring.comes(c, patience)) return;
-    r.twelve = shared.when.twelveHours(gpa, env);
+    r.twelve = shared.when.twelveHours(gpa, env, shared.when.no_hurry);
     const timer: sys.fd_t = @intCast(try sys.check(linux.timerfd_create(.REALTIME, .{ .CLOEXEC = true, .NONBLOCK = true })));
     defer sys.close(timer);
     s.listen();

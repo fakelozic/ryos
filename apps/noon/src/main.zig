@@ -418,7 +418,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var app: app_mod.App = .init(gpa, folder);
     defer app.deinit();
     app.wall = wallMs();
-    app.desk_twelve = @import("shared").when.twelveHours(gpa, env);
+    app.desk_twelve = @import("shared").when.twelveHours(gpa, env, @import("shared").when.hurry);
     _ = app.findHome();
     // Its files may be gone, or name an older place of this program.
     app.rings_changed = true;

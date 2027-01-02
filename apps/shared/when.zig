@@ -10,16 +10,21 @@ const print = std.fmt.bufPrint;
 extern "c" fn setlocale(c_int, [*:0]const u8) ?[*:0]const u8;
 extern "c" fn nl_langinfo(c_int) [*:0]const u8;
 
+/// A window doesn't come later than this for it.
+pub const hurry = zui.dbus.look.limit_ns;
+/// Right after the login whoever answers is only being started, which took 0.4 seconds in a virtual machine.
+pub const no_hurry = 10 * std.time.ns_per_s;
+
 /// Whether times are said as 3:05 PM and not as 15:05: as chosen in the desktop's settings, or else as its language has it.
-/// Asks the desktop and waits for it, so once, before there is a window.
+/// Asks the desktop and waits for it, so once: `hurry` before there is a window, `no_hurry` where nobody looks yet.
 /// AFTER ZUI 0.5.0: `zui.dbus.look.Follow` has the line to the desktop open already, and would hear it when it changes.
-pub fn twelveHours(gpa: std.mem.Allocator, env: zui.os.Environ) bool {
-    return asChosen(gpa, env) orelse asLanguage();
+pub fn twelveHours(gpa: std.mem.Allocator, env: zui.os.Environ, patience: u64) bool {
+    return asChosen(gpa, env, patience) orelse asLanguage();
 }
 
 /// RyOS and GNOME say what was chosen. KDE has it in its language.
-fn asChosen(gpa: std.mem.Allocator, env: zui.os.Environ) ?bool {
-    var bus: Bus = .{ .gpa = gpa, .env = env, .which = .session, .patience = zui.dbus.look.limit_ns };
+fn asChosen(gpa: std.mem.Allocator, env: zui.os.Environ, patience: u64) ?bool {
+    var bus: Bus = .{ .gpa = gpa, .env = env, .which = .session, .patience = patience };
     defer bus.close();
     const m = bus.call(.{ .to = portal.portal_name, .path = portal.portal_path, .interface = portal.settings_interface, .member = "ReadOne" }, "ss", .{ @as([]const u8, "org.gnome.desktop.interface"), @as([]const u8, "clock-format") }) catch return null;
     var r = m.body();
@@ -117,5 +122,5 @@ test "the desktop's word for how times are said, and no answer where there is no
     try std.testing.expectEqual(false, chosen("24h"));
     try std.testing.expectEqual(null, chosen("locale-default"));
     const none = [_:null]?[*:0]const u8{"DBUS_SESSION_BUS_ADDRESS=unix:path=/nowhere"};
-    try std.testing.expectEqual(null, asChosen(std.testing.allocator, .{ .block = &none }));
+    try std.testing.expectEqual(null, asChosen(std.testing.allocator, .{ .block = &none }, hurry));
 }
