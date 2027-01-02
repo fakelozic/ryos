@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Reminders
+GenericName=To-do list
+Comment=Write down what is to be done, and be reminded of it
+Exec=ryo-reminders
+Icon=ryo-reminders
+Terminal=false
+Categories=Office;ProjectManagement;
+Keywords=todo;to-do;task;reminder;list;alarm;shopping;
+StartupWMClass=ryo-reminders
+SingleMainWindow=true

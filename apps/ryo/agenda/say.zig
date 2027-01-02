@@ -300,10 +300,11 @@ const Parser = struct {
         const first = clockOf(p.word(k)) orelse return null;
         var n: usize = k - i + 1;
         var h = first[0];
-        if (!h.sure) if (half(p.word(k + 1))) |late| {
-            h = with(h, late) orelse return null;
+        // "10:30 pm" too: two digits before the sign aren't always what a clock of 24 hours shows.
+        if (half(p.word(k + 1))) |late| {
+            if (with(h, late)) |x| h = x else if (h.h < 13) return null;
             n += 1;
-        };
+        }
         var firm = h.sure or first[1] or after;
         // "11:30-12", "11:30 to 12:00", "9 - 10"
         var end: ?Hour = first[2];
@@ -311,11 +312,11 @@ const Parser = struct {
             end = e[0];
             firm = firm or e[1];
             n += 2;
-            if (half(p.word(i + n))) |late| if (!end.?.sure) {
-                end = with(end.?, late) orelse return null;
+            if (half(p.word(i + n))) |late| {
+                if (with(end.?, late)) |x| end = x else if (end.?.h < 13) return null;
                 firm = true;
                 n += 1;
-            };
+            }
         };
         // "5" alone, and "5 to 6", may be anything.
         if (!firm) return null;
@@ -549,6 +550,8 @@ test "as people say it" {
     try expect("call grandma tomorrow at 5", "call grandma | Sun 3 January 17:00");
     try expect("buy milk", "buy milk |");
     try expect("Buy milk at 18:00", "Buy milk | Sat 2 January 18:00");
+    try expect("film at 10:30 pm", "film | Sat 2 January 22:30");
+    try expect("wake up tomorrow at 12:05 AM", "wake up | Sun 3 January 00:05");
     try expect("buy milk at 6", "buy milk | Sat 2 January 18:00");
     try expect("take the bins out tonight", "take the bins out | Sat 2 January 20:00");
     try expect("tonight at 8 take the bins out", "take the bins out | Sat 2 January 20:00");

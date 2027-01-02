@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Calendar
+GenericName=Calendar
+Comment=See what is on today, this week and this year, and add to it
+Exec=ryo-calendar %f
+Icon=ryo-calendar
+Terminal=false
+Categories=Office;Calendar;
+Keywords=date;day;week;month;appointment;event;meeting;birthday;ics;
+MimeType=text/calendar;application/ics;
+StartupWMClass=ryo-calendar
+SingleMainWindow=true

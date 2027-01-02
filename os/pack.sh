@@ -91,6 +91,8 @@ for from in "$here"/../apps/ryo/*/ryo-*.desktop; do
   install -m644 "$from" "$out/apps/usr/share/applications"
   install -Dm644 -t "$out/apps/usr/share/icons/hicolor/scalable/apps" "${from%.desktop}.svg"
 done
+# It rings and tells what is due, and has no window.
+install -m755 "$apps/ryo-agenda" "$out/apps/usr/bin"
 # What a part says and what an app reads is described once in each repo, and has to be the same.
 cmp "$here/../apps/shared/line_words.zig" "$root/parts/line/words.zig"
 cmp "$here/../apps/ryo/crashes/words.zig" "$root/parts/faults/words.zig"

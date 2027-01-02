@@ -51,6 +51,8 @@ const say_button_ns = 8 * second;
 pub const Window = struct {
     active: bool = true,
     maximized: bool = false,
+    /// Nobody can see it: it is minimized or behind others.
+    hidden: bool = false,
     /// Asked by the page; done after the picture.
     move: bool = false,
     button: ?zui.ui.window_buttons.Button = null,
@@ -159,6 +161,9 @@ pub const Frame = struct {
     dialog_open: bool = false,
     was_open: bool = false,
     menu_open: u64 = 0,
+    /// It was drawn in this picture: one whose page is gone is closed.
+    menu_seen: bool = false,
+    menu_was: bool = false,
     menu_at: [2]f32 = .{ 0, 0 },
     menu_pick: ?usize = null,
     said: Said = .{},
@@ -193,6 +198,7 @@ pub const Frame = struct {
         f.stops.clearRetainingCapacity();
         f.first_stop = 0;
         f.field_seen = false;
+        f.menu_seen = false;
         f.had_caret = f.editing;
         f.field_did = .{};
         f.take();
@@ -238,6 +244,8 @@ pub const Frame = struct {
         if (!f.dialog_open and f.was_open) ui.refresh();
         // Its field isn't there any more. Who got the caret in this picture is drawn with it in the next.
         if (!f.field_seen and f.editing == f.had_caret) f.editing = null;
+        if (!f.menu_seen and f.menu_was) f.menu_open = 0;
+        f.menu_was = f.menu_open != 0;
         f.tab();
         ui.end();
         if (f.typed_count > 0) ui.refresh();
@@ -331,7 +339,7 @@ pub const Frame = struct {
         return true;
     }
     /// The same for what lies over the page.
-    fn keyHere(f: *Frame, key: input.Key) bool {
+    pub fn keyHere(f: *Frame, key: input.Key) bool {
         const k = f.key_now orelse return false;
         if (k.key != key or k.mods.ctrl or k.mods.alt or k.mods.super) return false;
         f.key_now = null;
@@ -427,6 +435,7 @@ pub const Frame = struct {
         if (more.len > 0 and f.right - f.left > 60) f.left += 10 + f.put(style(.text, 13), more, f.left + 10, mid, .left, f.right - f.left - 24, f.pal.sub);
         f.left += 8;
     }
+    pub const bar_mid = bar_height / 2;
     pub const End = enum { left, right };
     /// Only a sign, for what its picture says: back, forward, search, add.
     pub fn barSign(f: *Frame, name: []const u8, sign_: Sign, at: End, can: bool) bool {
@@ -444,8 +453,11 @@ pub const Frame = struct {
         return p.hit;
     }
     pub fn barButton(f: *Frame, name: []const u8, words: []const u8, sign_: ?Sign, can: bool) bool {
+        return f.barButtonAt(name, words, sign_, .right, can);
+    }
+    pub fn barButtonAt(f: *Frame, name: []const u8, words: []const u8, sign_: ?Sign, at: End, can: bool) bool {
         const w = f.buttonWidth(words, sign_, 11);
-        const r = f.barPlace(w, 6, .right);
+        const r = f.barPlace(w, 6, at);
         return f.buttonIn(name, 0, words, sign_, r, .{ .can = can });
     }
     fn barPlace(f: *Frame, w: f32, gap: f32, at: End) Rect {
@@ -640,6 +652,31 @@ pub const Frame = struct {
         return right - w;
     }
 
+    /// A button that shows what is chosen and opens a menu below it: `if (f.pickIn(…)) f.openMenu(name, r.x, r.bottom() + 4)`.
+    pub fn pickIn(f: *Frame, name: []const u8, words: []const u8, tone: ?Tone, r: Rect, can: bool) bool {
+        const p: Press = if (can) f.press(name, 0, r) else .{};
+        f.element(name, 1);
+        f.box(r, .{ .radius = round.button, .exponent = round.curve, .fill = f.pal.button });
+        if (p.over) f.box(r, .{ .radius = round.button, .exponent = round.curve, .fill = if (p.down) f.pal.button else f.pal.over });
+        const mid = r.y + r.h / 2;
+        var x = r.x + 11;
+        if (tone) |t| {
+            f.circle(x + 4.5, mid, 4.5, t.on(&f.pal));
+            x += 9 + 9;
+        }
+        _ = f.put(style(.medium, 13), words, x, mid, .left, r.right() - 30 - x, if (can) f.pal.ink else f.pal.sub);
+        if (can) f.sign(.expand, r.right() - 15, mid, 13, f.pal.sub);
+        if (p.ring) f.ring(r, round.button);
+        return p.hit;
+    }
+    /// A round place for a tick, of something that can be on or off or done. `c` is its colour.
+    pub fn tick(f: *Frame, x: f32, mid: f32, on: bool, c: Color) void {
+        const r = 9;
+        if (!on) return f.hoop(x, mid, r, 1.5, c);
+        f.circle(x, mid, r, c);
+        f.sign(.check, x, mid, 12, f.pal.bg);
+    }
+
     /// The caret goes into it.
     pub fn edit(f: *Frame, field_: *Field) void {
         f.editing = field_;
@@ -769,7 +806,8 @@ pub const Frame = struct {
             away.* = true;
             ui.refresh();
         };
-        if (f.keyHere(.escape) or f.field_did.escape) away.* = true;
+        // With a menu open over it the key is for that.
+        if (f.menu_open == 0 and (f.keyHere(.escape) or f.field_did.escape)) away.* = true;
         f.element("behind", 0);
         f.box(all, .{ .fill = Color.black.withAlpha(if (f.pal.light) 0.3 else 0.45) });
         const r: Rect = .{ .x = @round((f.size[0] - w) / 2), .y = @round((f.size[1] - h) / 2), .w = w, .h = h };
@@ -807,10 +845,34 @@ pub const Frame = struct {
         if (!one and f.buttonIn("no", 0, q.no, null, .{ .x = a.x, .y = by, .w = bw, .h = 32 }, .{})) a.said = .no;
         if (f.buttonIn("yes", 0, q.yes, null, if (one) .{ .x = a.x, .y = by, .w = a.w, .h = 32 } else .{ .x = a.x + bw + 10, .y = by, .w = bw, .h = 32 }, .{ .how = if (q.danger) .danger else .main, .can = q.can })) a.said = .yes;
         // Enter means the button that does it, unless that can't be taken back.
-        if (!q.danger and q.can and (f.keyHere(.enter) or f.field_did.enter)) a.said = .yes;
+        if (!q.danger and q.can and f.menu_open == 0 and (f.keyHere(.enter) or f.field_did.enter)) a.said = .yes;
         if (away) a.said = .no;
         if (a.said != .nothing) f.ui.refresh();
         return a;
+    }
+
+    /// A question with more than two answers, one below the other, and Cancel. Gives which; null while nobody said. `away` is
+    /// set by Cancel, Escape and a press beside it.
+    pub fn choose(f: *Frame, title: []const u8, words: []const u8, answers: []const []const u8, danger: bool, away: *bool) ?usize {
+        const pad = 22;
+        const w = 340;
+        const room = w - 2 * pad;
+        const s = style(.text, 13.5);
+        const text_high = 20 * f.linesOf(s, words, room);
+        const step = 32 + 8;
+        const r = f.dialog(w, pad + 24 + 6 + text_high + 14 + step * @as(f32, @floatFromInt(answers.len + 1)) - 8 + pad, away);
+        _ = f.put(style(.strong, 16), title, r.x + pad, r.y + pad + 11, .left, room, f.pal.ink);
+        _ = f.wrapped(s, words, r.x + pad, r.y + pad + 40, room, 20, 6, f.pal.sub);
+        var y = r.y + pad + 24 + 6 + text_high + 14;
+        var got: ?usize = null;
+        for (answers, 0..) |a, i| {
+            if (f.buttonIn("answer", i, a, null, .{ .x = r.x + pad, .y = y, .w = room, .h = 32 }, .{ .how = if (danger) .danger else if (i == 0) .main else .plain })) got = i;
+            y += step;
+        }
+        if (f.buttonIn("answer", answers.len, "Cancel", null, .{ .x = r.x + pad, .y = y, .w = room, .h = 32 }, .{ .how = if (danger) .plain else .bare })) away.* = true;
+        if (!danger and f.keyHere(.enter)) got = 0;
+        if (got != null or away.*) f.ui.refresh();
+        return got;
     }
 
     pub const Line = struct { words: []const u8 = "", sign: ?Sign = null, tone: ?Tone = null, on: bool = false, bad: bool = false, can: bool = true };
@@ -824,27 +886,41 @@ pub const Frame = struct {
     pub fn menuIsOpen(f: *const Frame, name: []const u8) bool {
         return f.menu_open == idOf(name, 0);
     }
+    /// What lies over everything as long as the menu `name` is open, `w` × `h`: its plate. Null: it is closed. Escape and a
+    /// press beside it close it.
+    pub fn over(f: *Frame, name: []const u8, w: f32, h: f32) ?Rect {
+        if (!f.menuIsOpen(name)) return null;
+        const ui = f.ui;
+        f.menu_seen = true;
+        f.dialog_open = true;
+        f.first_stop = f.stops.items.len;
+        const r: Rect = .{ .x = @round(std.math.clamp(f.menu_at[0], 6, @max(6, f.size[0] - w - 6))), .y = @round(std.math.clamp(f.menu_at[1], 6, @max(6, f.size[1] - h - 6))), .w = w, .h = h };
+        const away = ui.handle("away", .{ .x = 0, .y = 0, .w = f.size[0], .h = f.size[1] });
+        while (ui.dragged(away)) |d| if (d.phase == .grab) f.closeMenu();
+        f.sheet("menu", r, round.menu);
+        if (f.keyHere(.escape)) f.closeMenu();
+        return r;
+    }
+    pub fn closeMenu(f: *Frame) void {
+        f.menu_open = 0;
+        f.ui.refresh();
+    }
     /// The menu, if it is open. Gives the line that was chosen. Words that are empty are a line between two parts.
     pub fn menu(f: *Frame, name: []const u8, lines: []const Line) ?usize {
         if (!f.menuIsOpen(name)) return null;
         const ui = f.ui;
-        f.dialog_open = true;
-        f.first_stop = f.stops.items.len;
         const s = style(.medium, 13);
         var w: f32 = 140;
         var h: f32 = 10;
+        // Without a sign before any of them the words begin at the edge.
+        const inset: f32 = for (lines) |*l| {
+            if (l.sign != null or l.tone != null) break 36;
+        } else 13;
         for (lines) |*l| {
-            w = @max(w, @ceil(f.wide(s, l.words)) + 36 + 16 + 10);
+            w = @max(w, @ceil(f.wide(s, l.words)) + inset + 16 + 10);
             h += if (l.words.len == 0) 9 else 32;
         }
-        const r: Rect = .{ .x = @round(std.math.clamp(f.menu_at[0], 6, @max(6, f.size[0] - w - 6))), .y = @round(std.math.clamp(f.menu_at[1], 6, @max(6, f.size[1] - h - 6))), .w = w, .h = h };
-        const away = ui.handle("away", .{ .x = 0, .y = 0, .w = f.size[0], .h = f.size[1] });
-        while (ui.dragged(away)) |d| if (d.phase == .grab) {
-            f.menu_open = 0;
-            ui.refresh();
-        };
-        f.sheet("menu", r, round.menu);
-        if (f.keyHere(.escape)) f.menu_open = 0;
+        const r = f.over(name, w, h).?;
         for ([_]input.Key{ .down, .up }, [_]isize{ 1, -1 }) |key, by| if (f.keyHere(key)) {
             var i: isize = if (f.menu_pick) |p| @intCast(p) else if (by > 0) -1 else @intCast(lines.len);
             for (lines) |_| {
@@ -871,12 +947,9 @@ pub const Frame = struct {
             const ink = if (!l.can) f.pal.dim.withAlpha(0.5) else if (l.bad) f.pal.bad else if (p.over) f.pal.ink else f.pal.txt;
             const mid = b.y + 16;
             if (l.tone) |t| f.circle(b.x + 18, mid, 4.5, t.on(&f.pal)) else if (l.sign) |g| f.sign(g, b.x + 18, mid, 16, ink);
-            _ = f.put(s, l.words, b.x + 36, mid, .left, b.w - 40, ink);
+            _ = f.put(s, l.words, b.x + inset, mid, .left, b.w - inset - 4, ink);
         }
-        if (got != null) {
-            f.menu_open = 0;
-            ui.refresh();
-        }
+        if (got != null) f.closeMenu();
         return got;
     }
 

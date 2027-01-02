@@ -65,6 +65,11 @@ pub const Job = struct {
         return end.success();
     }
 
+    /// It goes on alone: what it says isn't heard any more.
+    pub fn leave(j: *Job) void {
+        if (j.runs()) sys.close(j.fd);
+        j.fd = -1;
+    }
     /// It isn't needed any more.
     pub fn stop(j: *Job) void {
         if (!j.runs()) return;

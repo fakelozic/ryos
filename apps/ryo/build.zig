@@ -5,7 +5,7 @@
 const std = @import("std");
 
 /// The folders. The program of each is called ryo- and its name.
-const apps = [_][]const u8{ "crashes", "disks", "info", "tips" };
+const apps = [_][]const u8{ "calendar", "crashes", "disks", "info", "reminders", "tips" };
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
@@ -23,6 +23,9 @@ pub fn build(b: *std.Build) void {
     // Entries and reminders, for the two apps that show them and the program that rings.
     const agenda = make.module("agenda/root.zig");
     agenda.addImport("shared", shared);
+    const planner = make.module("planner/root.zig");
+    planner.addImport("frame", frame);
+    planner.addImport("agenda", agenda);
     const rings = make.module("agenda/main.zig");
     rings.addImport("shared", shared);
     rings.addImport("agenda", agenda);
@@ -30,22 +33,25 @@ pub fn build(b: *std.Build) void {
     const agenda_exe = b.addExecutable(.{ .name = "ryo-agenda", .root_module = rings });
     agenda_exe.pie = true;
     b.installArtifact(agenda_exe);
+    // Only the two that show entries know of them.
+    const both = [_]std.Build.Module.Import{ .{ .name = "frame", .module = frame }, .{ .name = "agenda", .module = agenda }, .{ .name = "planner", .module = planner } };
     for (apps) |name| {
+        const with: []const std.Build.Module.Import = if (std.mem.eql(u8, name, "calendar") or std.mem.eql(u8, name, "reminders")) &both else both[0..1];
         const logo = b.path(b.fmt("{s}/ryo-{s}-64.png", .{ name, name }));
         const own = struct {
-            fn own(m: Make, root: []const u8, frame_: *std.Build.Module, logo_: std.Build.LazyPath, version_: *std.Build.Step.Options) *std.Build.Module {
+            fn own(m: Make, root: []const u8, knows: []const std.Build.Module.Import, logo_: std.Build.LazyPath, version_: *std.Build.Step.Options) *std.Build.Module {
                 const it = m.module(root);
-                it.addImport("frame", frame_);
+                for (knows) |x| it.addImport(x.name, x.module);
                 it.addAnonymousImport("logo", .{ .root_source_file = logo_ });
                 it.addOptions("version", version_);
                 return it;
             }
         }.own;
-        const main = own(make, b.fmt("{s}/main.zig", .{name}), frame, logo, version);
+        const main = own(make, b.fmt("{s}/main.zig", .{name}), with, logo, version);
         const exe = b.addExecutable(.{ .name = b.fmt("ryo-{s}", .{name}), .root_module = main });
         exe.pie = true;
         b.installArtifact(exe);
-        const shots = b.addExecutable(.{ .name = b.fmt("shots-{s}", .{name}), .root_module = own(make, b.fmt("{s}/scenes.zig", .{name}), frame, logo, version) });
+        const shots = b.addExecutable(.{ .name = b.fmt("shots-{s}", .{name}), .root_module = own(make, b.fmt("{s}/scenes.zig", .{name}), with, logo, version) });
         const run = b.addRunArtifact(shots);
         run.addPassthruArgs();
         b.step(b.fmt("shots-{s}", .{name}), b.fmt("Draw {s} into a folder of PNGs", .{name})).dependOn(&run.step);
@@ -54,7 +60,7 @@ pub fn build(b: *std.Build) void {
         step.dependOn(&exe.step);
         all.dependOn(step);
     }
-    for ([_]struct { []const u8, *std.Build.Module }{ .{ "frame", frame }, .{ "shared", shared }, .{ "agenda", agenda } }) |x| {
+    for ([_]struct { []const u8, *std.Build.Module }{ .{ "frame", frame }, .{ "shared", shared }, .{ "agenda", agenda }, .{ "planner", planner } }) |x| {
         const step = b.step(b.fmt("test-{s}", .{x[0]}), b.fmt("Run the tests of {s}", .{x[0]}));
         step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = x[0], .root_module = x[1], .filters = filters })).step);
         all.dependOn(step);

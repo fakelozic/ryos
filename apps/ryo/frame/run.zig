@@ -210,6 +210,7 @@ fn Main(comptime App: type) type {
             try m.pasting(loop, now);
             m.opened(m.opening.late(now));
             f.clock = wall();
+            f.window.hidden = m.window.states.suspended;
             if (m.icons_slot) |i| if (loop.ready(i) != 0 and m.frame.icons.?.take()) m.ui.refresh();
             if (@hasDecl(App, "step")) try m.app.step(f, &m.waits);
             const s = &m.window.surface;

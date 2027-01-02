@@ -415,6 +415,23 @@ pub const Store = struct {
         f.root = it.root;
         return .{ .file = f, .part = it.part, .calendar = it.root.parts.items[0] };
     }
+    /// Puts an entry that came from elsewhere into `l`: `calendar` has it with all that belongs to it. One that is here already
+    /// under its name is replaced where it is.
+    pub fn bring(s: *Store, l: *List, uid: []const u8, calendar: *const ics.Part) Error!void {
+        const old = if (s.find(uid)) |e| (if (e.file.?.entries.len == 1) e.file.? else return error.Failed) else null;
+        const f = old orelse blk: {
+            var id: [40]u8 = undefined;
+            var name: [48]u8 = undefined;
+            break :blk try s.addFile(l, std.fmt.bufPrint(&name, "{s}.ics", .{try newId(&id)}) catch unreachable);
+        };
+        errdefer if (old == null) s.drop(f);
+        const a = f.arena.allocator();
+        const root = try a.create(ics.Part);
+        root.* = .{};
+        try root.parts.append(a, try calendar.copy(a));
+        f.root = root;
+        try s.save(f);
+    }
     /// The file goes, and is no longer shown.
     pub fn remove(s: *Store, f: *File) Error!void {
         try s.remember(f.list, f.name);

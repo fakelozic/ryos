@@ -15,6 +15,8 @@ pub const store = @import("store.zig");
 pub const say = @import("say.zig");
 
 pub const due = @import("due.zig");
+pub const edit = @import("edit.zig");
+pub const bring = @import("bring.zig");
 pub const words = @import("words.zig");
 pub const ring = @import("ring.zig");
 pub const plan = @import("plan.zig");
@@ -27,6 +29,8 @@ test {
     _ = store;
     _ = say;
     _ = due;
+    _ = edit;
+    _ = bring;
     _ = words;
     _ = ring;
     _ = plan;

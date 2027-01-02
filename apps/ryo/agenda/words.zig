@@ -59,14 +59,15 @@ pub fn rule(w: *Writer, r: *const repeat.Rule, start: i64) Writer.Error!void {
     if (r.often == .year and plain and days.len == 0) try w.print(" on {d} {s}", .{ d.day, civil.month_names[d.month - 1] });
 }
 
-/// Of a reminder: "18:00", "Yesterday, 20:00", "Before the day ends", with how often: "21:00, every day".
-pub fn reminder(w: *Writer, o: *const entry.Occurrence, now: i64, twelve: bool) Writer.Error!void {
+/// Of a reminder: "18:00", "Yesterday, 20:00", "Before the day ends", with how often: "21:00, every day". `under`: a day that
+/// is told already, by words over it.
+pub fn reminder(w: *Writer, o: *const entry.Occurrence, now: i64, under: ?i32, twelve: bool) Writer.Error!void {
     var b: [60]u8 = undefined;
     const day = civil.dayOf(o.start);
     const today = civil.dayOf(now);
     if (o.whole()) {
-        try w.writeAll(if (day == today) "Before the day ends" else when.day(day, today, &b));
-    } else try w.writeAll(if (day == today) when.clock(civil.secondOf(o.start), twelve, &b) else when.moment(o.start, now, twelve, &b));
+        try w.writeAll(if (day == today) "Before the day ends" else if (day == under) "All day" else when.day(day, today, &b));
+    } else try w.writeAll(if (day == today or day == under) when.clock(civil.secondOf(o.start), twelve, &b) else when.moment(o.start, now, twelve, &b));
     try often(w, o);
 }
 pub fn often(w: *Writer, o: *const entry.Occurrence) Writer.Error!void {

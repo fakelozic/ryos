@@ -300,6 +300,12 @@ fn occurrence(row: *const Entry, e: *const Entry, at: i64, home: *const Zone) ?O
     return .{ .entry = e, .row = row, .at = at, .start = start, .end = if (e.kind == .todo) start else home.local(moment + e.long) };
 }
 
+/// One of a row that was changed alone, such as one that is done, or `row` itself. It has no times when it has no day.
+pub fn ofRow(row: *const Entry, e: *const Entry, home: *const Zone) Occurrence {
+    const none: Occurrence = .{ .entry = e, .row = row, .at = 0, .start = 0, .end = 0 };
+    return occurrence(row, e, e.of orelse e.at orelse return none, home) orelse none;
+}
+
 /// Every time it comes that touches `from` … `to`, as the clock here shows them. They aren't in order.
 pub fn between(gpa: Allocator, e: *const Entry, home: *const Zone, from: i64, to: i64, out: *std.ArrayList(Occurrence)) Allocator.Error!void {
     if (e.at == null or e.off) return;
