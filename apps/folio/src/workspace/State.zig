@@ -207,9 +207,7 @@ pub fn parseSettings(gpa: std.mem.Allocator, all: []const u8) error{ OutOfMemory
     while (lines.next()) |line| {
         const name, const value = std.mem.cutScalar(u8, line, ' ') orelse continue;
         if (std.mem.eql(u8, name, "theme")) {
-            for (theme.all, 0..) |t, i| if (std.mem.eql(u8, t.id, value)) {
-                s.theme = @intCast(i);
-            };
+            if (theme.indexOf(value)) |i| s.theme = i;
         } else if (std.mem.eql(u8, name, "vim")) {
             s.vim = !std.mem.eql(u8, value, "no");
         } else if (std.mem.eql(u8, name, "numbers")) {

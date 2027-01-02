@@ -1,0 +1,32 @@
+// Nord, by Arctic Ice Studio and Sven Greb.
+// What each line means is in ../themes.zig.
+.{
+    .id = "nord",
+    .name = "Nord",
+    .bg = 0x2e3440,
+    .side = 0x292f3a,
+    .strip = 0x232933,
+    .line = 0x464f62,
+    .text = 0xe5e9f0,
+    .muted = 0xbdc7d9,
+    .dim = 0x8492a9,
+    .amber = 0x88c0d0,
+    .gold = 0xebcb8b,
+    .blue = 0x89acd7,
+    .pink = 0xb48ead,
+    .green = 0xa3be8c,
+    .red = 0xbf616a,
+    .aqua = 0xa3be8c,
+    .sel = 0x434c5e,
+    .current = 0x3b4252,
+    .picked = 0x3b4252,
+    .hover = 0x343a44,
+    .accent = 0x88c0d0,
+    .on = 0x242933,
+    .mode = 0x8fbcbb,
+    .cursor = 0xe5e9f0,
+    .ansi = .{
+        0x3b4252, 0xd57780, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x88c0d0, 0xe5e9f0,
+        0x8893a8, 0xd57780, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x8fbcbb, 0xeceff4,
+    },
+}

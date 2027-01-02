@@ -450,7 +450,7 @@ fn paintBar(p: *const Pen) !void {
         try element(p.list, .theme, 0);
         const on = p.hot(.theme) or p.scene.over == .themes;
         if (on) try p.curved(r, m.tab_radius, t.picked);
-        const sun = t == &theme_mod.gruvbox or t.light;
+        const sun = t == theme_mod.gruvbox or t.light;
         try p.icon(if (sun) .sun else .moon, r.x + pad2, y, r.h, icon_w2, t.accent);
         if (!short) {
             const x = r.x + pad2 + icon_w2 + in;

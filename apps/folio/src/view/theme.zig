@@ -1,19 +1,15 @@
-//! The six colour schemes of design/write.html, copied once into typed tokens, and Glow, dark and light, the
-//! look of our other apps (`zui.draw.glow`). The names are the reference's CSS variables (`--bg`, `--strip`,
-//! ...). `Alt T` and the theme list choose among them. Until somebody chooses one it is Glow, dark or light as the
-//! desktop is (`glowOf`); one that was chosen stays as it is.
-//!
-//! The reference builds each scheme from the base `#app` values plus the scheme's own block, so a
-//! scheme that leaves a variable out keeps the base one (Tokyo Night keeps Gruvbox's `--on`).
+//! The colour themes as Folio uses them. The colours themselves are in `shared/themes`, where every app of ours finds
+//! them; here is what an editor makes of them. `Alt T` and the theme list choose among them. Until somebody chooses one it is
+//! Glow, dark or light as the desktop is (`glowOf`); one that was chosen stays as it is.
 
 const std = @import("std");
 const zui = @import("zui");
 
+const shared = @import("shared").themes;
 const Color = zui.draw.Color;
 const Tone = @import("../markdown/source.zig").Tone;
 
 pub const Theme = struct {
-    /// The reference's `data-scheme` id.
     id: []const u8,
     /// What the theme menu calls it.
     name: []const u8,
@@ -57,6 +53,16 @@ pub const Theme = struct {
     light: bool = false,
     /// With Glow's light at the foot of the files.
     glow: bool = false,
+
+    fn from(comptime it: shared.Theme) Theme {
+        var t: Theme = undefined;
+        for (std.meta.fieldNames(Theme)) |name| @field(t, name) = switch (@FieldType(Theme, name)) {
+            Color => hex(@field(it, name)),
+            ?Color => if (@field(it, name)) |c| hex(c) else null,
+            else => @field(it, name),
+        };
+        return t;
+    }
 
     /// The block cursor as the reference draws it: `cursor` at 82% opacity, blended with
     /// `mix-blend-mode: difference` over `under`. Each channel is 0.82·|under − cursor| + 0.18·under.
@@ -123,240 +129,28 @@ fn hex(h: u24) Color {
     return .hex(h);
 }
 
-/// Gruvbox Hard, the reference's default: `#app` with the `gruvbox` block.
-pub const gruvbox: Theme = .{
-    .id = "gruvbox",
-    .name = "Gruvbox Hard",
-    .bg = hex(0x1d2021),
-    .side = hex(0x191b1c),
-    .strip = hex(0x161819),
-    .line = hex(0x343535),
-    .text = hex(0xebdbb2),
-    .muted = hex(0xaf9f88),
-    .dim = hex(0x827968),
-    .amber = hex(0xfabd2f),
-    .gold = hex(0xfe8019),
-    .blue = hex(0x83a598),
-    .pink = hex(0xd3869b),
-    .green = hex(0xb8bb26),
-    .red = hex(0xfb4934),
-    .aqua = hex(0x8ec07c),
-    .sel = hex(0x393832),
-    .current = hex(0x292b2a),
-    .picked = hex(0x33322e),
-    .hover = hex(0x2b2c28),
-    .accent = hex(0xfabd2f),
-    .on = hex(0x1d2021),
-    .mode = hex(0xb8bb26),
-    .cursor = hex(0xebdbb2),
+/// Every theme, in the order of the list. The colours are in `shared/themes`, for all our apps.
+pub const all: [shared.all.len]*const Theme = blk: {
+    var out: [shared.all.len]*const Theme = undefined;
+    for (&out, shared.all) |*to, it| {
+        const one: Theme = .from(it);
+        to.* = &one;
+    }
+    break :blk out;
 };
-
-/// Tokyo Night (`night`). It keeps the base `--on`.
-pub const night: Theme = .{
-    .id = "night",
-    .name = "Tokyo Night",
-    .bg = hex(0x1a1b26),
-    .side = hex(0x161722),
-    .strip = hex(0x12131d),
-    .line = hex(0x292e42),
-    .text = hex(0xc0caf5),
-    .muted = hex(0x9aa5ce),
-    .dim = hex(0x606c93),
-    .amber = hex(0xe0af68),
-    .gold = hex(0xff9e64),
-    .blue = hex(0x7dcfff),
-    .pink = hex(0xbb9af7),
-    .green = hex(0x9ece6a),
-    .red = hex(0xf7768e),
-    .aqua = hex(0x73daca),
-    .sel = hex(0x283457),
-    .current = hex(0x232538),
-    .picked = hex(0x2b2e3c),
-    .hover = hex(0x262835),
-    .accent = hex(0x7aa2f7),
-    .on = hex(0x1d2021),
-    .mode = hex(0x7aa2f7),
-    .cursor = hex(0xc0caf5),
-};
-
-pub const nord: Theme = .{
-    .id = "nord",
-    .name = "Nord",
-    .bg = hex(0x2e3440),
-    .side = hex(0x292f3a),
-    .strip = hex(0x232933),
-    .line = hex(0x464f62),
-    .text = hex(0xe5e9f0),
-    .muted = hex(0xbdc7d9),
-    .dim = hex(0x8492a9),
-    .amber = hex(0x88c0d0),
-    .gold = hex(0xebcb8b),
-    .blue = hex(0x89acd7),
-    .pink = hex(0xb48ead),
-    .green = hex(0xa3be8c),
-    .red = hex(0xbf616a),
-    .aqua = hex(0xa3be8c),
-    .sel = hex(0x434c5e),
-    .current = hex(0x3b4252),
-    .picked = hex(0x3b4252),
-    .hover = hex(0x343a44),
-    .accent = hex(0x88c0d0),
-    .on = hex(0x242933),
-    .mode = hex(0x8fbcbb),
-    .cursor = hex(0xe5e9f0),
-};
-
-/// Everforest (`forest`).
-pub const forest: Theme = .{
-    .id = "forest",
-    .name = "Everforest",
-    .bg = hex(0x272e33),
-    .side = hex(0x22292d),
-    .strip = hex(0x1e2529),
-    .line = hex(0x414c50),
-    .text = hex(0xd3c6aa),
-    .muted = hex(0xafbaa9),
-    .dim = hex(0x859289),
-    .amber = hex(0xdbbc7f),
-    .gold = hex(0xe69875),
-    .blue = hex(0x83c092),
-    .pink = hex(0xd699b6),
-    .green = hex(0xa7c080),
-    .red = hex(0xe67e80),
-    .aqua = hex(0xa7c080),
-    .sel = hex(0x475258),
-    .current = hex(0x323c41),
-    .picked = hex(0x323c41),
-    .hover = hex(0x313636),
-    .accent = hex(0xa7c080),
-    .on = hex(0x232a2e),
-    .mode = hex(0xa7c080),
-    .cursor = hex(0xd3c6aa),
-};
-
-/// Catppuccin Mocha (`mocha`).
-pub const mocha: Theme = .{
-    .id = "mocha",
-    .name = "Catppuccin Mocha",
-    .bg = hex(0x1e1e2e),
-    .side = hex(0x181825),
-    .strip = hex(0x11111b),
-    .line = hex(0x363649),
-    .text = hex(0xcdd6f4),
-    .muted = hex(0xa6adc8),
-    .dim = hex(0x7f849c),
-    .amber = hex(0xf5c2e7),
-    .gold = hex(0xfab387),
-    .blue = hex(0x89b4fa),
-    .pink = hex(0xcba6f7),
-    .green = hex(0xa6e3a1),
-    .red = hex(0xf38ba8),
-    .aqua = hex(0x94e2d5),
-    .sel = hex(0x45475a),
-    .current = hex(0x2b2b40),
-    .picked = hex(0x2b2b40),
-    .hover = hex(0x262733),
-    .accent = hex(0xcba6f7),
-    .on = hex(0x181825),
-    .mode = hex(0xcba6f7),
-    .cursor = hex(0xcdd6f4),
-};
-
-/// Rosé Pine Dawn (`dawn`), the light one. Its block cursor and its badge have their own colours.
-pub const dawn: Theme = .{
-    .id = "dawn",
-    .name = "Rosé Pine Dawn",
-    .bg = hex(0xfaf4ed),
-    .side = hex(0xfffaf3),
-    .strip = hex(0xf0e8e1),
-    .line = hex(0xd7cec9),
-    .text = hex(0x575279),
-    .muted = hex(0x6e6a86),
-    .dim = hex(0x8c8496),
-    .amber = hex(0xb4637a),
-    .gold = hex(0xa35527),
-    .blue = hex(0x286983),
-    .pink = hex(0x785c95),
-    .green = hex(0x497569),
-    .red = hex(0xb4637a),
-    .aqua = hex(0x397875),
-    .sel = hex(0xdfd6df),
-    .current = hex(0xede4df),
-    .picked = hex(0xcec7ca),
-    .hover = hex(0xdcd4d3),
-    .accent = hex(0x904365),
-    .on = hex(0xfffaf3),
-    .mode = hex(0x907aa9),
-    .cursor = hex(0xa3977a),
-    .badge = hex(0x725c8e),
-    .light = true,
-};
+/// By its id, its name, or what an older version wrote.
+pub const indexOf = shared.indexOf;
+pub const gruvbox = all[indexOf("gruvbox").?];
+pub const nord = all[indexOf("nord").?];
+pub const glow_dark = all[indexOf("glow").?];
+pub const glow_light = all[indexOf("glow-light").?];
 
 const glow = zui.draw.glow;
-
-/// Glow: blue and one orange on a blue-grey night.
-pub const glow_dark: Theme = .{
-    .id = "glow",
-    .name = "Glow",
-    .bg = glow.dark.bg,
-    .side = glow.dark.pop,
-    .strip = hex(0x1d2123),
-    .line = glow.dark.hair,
-    .text = hex(0xdfe3e5),
-    .muted = hex(0xb5bcc1),
-    .dim = hex(0x858d93),
-    .amber = glow.dark.hot,
-    .gold = hex(0xffb38a),
-    .blue = glow.dark.cool,
-    .pink = hex(0xff7ab8),
-    .green = glow.dark.good,
-    .red = glow.dark.bad,
-    .aqua = hex(0xa9b6ff),
-    .sel = hex(0x2a3058),
-    .current = hex(0x202427),
-    .picked = hex(0x343b3f),
-    .hover = hex(0x2b3033),
-    .accent = glow.dark.hot,
-    .on = glow.dark.hot_ink,
-    .mode = glow.dark.hot,
-    .cursor = glow.dark.ink,
-    .glow = true,
-};
-
-/// Glow on a pale day.
-pub const glow_light: Theme = .{
-    .id = "glow-light",
-    .name = "Glow Light",
-    .bg = glow.light.bg,
-    .side = glow.light.pop,
-    .strip = hex(0xe9eced),
-    .line = glow.light.track,
-    .text = hex(0x22272a),
-    .muted = glow.light.sub,
-    .dim = hex(0x788087),
-    .amber = hex(0xb93c0c),
-    .gold = hex(0x9a4a12),
-    .blue = glow.light.cool,
-    .pink = hex(0xb3186a),
-    .green = glow.light.good,
-    .red = glow.light.bad,
-    .aqua = hex(0x4353b8),
-    .sel = hex(0xccd4f7),
-    .current = hex(0xe6e9eb),
-    .picked = hex(0xc3cace),
-    .hover = hex(0xd3d8db),
-    .accent = hex(0xb93c0c),
-    .on = glow.light.hot_ink,
-    .mode = hex(0xb93c0c),
-    .cursor = hex(0x353b3f),
-    .light = true,
-    .glow = true,
-};
 
 /// Glow as the desktop looks now: its dark or light, and in RyOS its colours. What is only for telling Markdown's parts apart
 /// and has no colour in RyOS stays, and the others are made from RyOS's two.
 pub fn glowOf(look: zui.dbus.look.Look) Theme {
-    var t = if (look.dark) glow_dark else glow_light;
+    var t = (if (look.dark) glow_dark else glow_light).*;
     t.id = follows;
     const c: glow.Accent = if (look.colors) |own| .from(own) else glow.softBlue(look.dark);
     const hot = hex(c.hot);
@@ -377,19 +171,8 @@ pub fn glowOf(look: zui.dbus.look.Look) Theme {
 pub const follows = "system";
 pub const follows_name = "Same as system";
 
-/// Every scheme: the reference's in its menu order, then Glow.
-pub const all = [_]*const Theme{ &gruvbox, &night, &nord, &forest, &mocha, &dawn, &glow_dark, &glow_light };
-
-test "the reference's six schemes with their ids, Gruvbox first, then Glow" {
-    const ids = [_][]const u8{ "gruvbox", "night", "nord", "forest", "mocha", "dawn", "glow", "glow-light" };
-    for (all, ids) |t, id| {
-        try std.testing.expectEqualStrings(id, t.id);
-        try std.testing.expectEqual(t == &dawn or t == &glow_light, t.light);
-    }
-}
-
 test "Glow's words read at 4.5:1 or better on every ground they are on" {
-    for ([_]*const Theme{ &glow_dark, &glow_light }) |t| {
+    for ([_]*const Theme{ glow_dark, glow_light }) |t| {
         for ([_]Color{ t.bg, t.side, t.strip }) |under|
             for ([_]Color{ t.text, t.muted, t.amber, t.gold, t.blue, t.pink, t.green, t.red, t.aqua, t.accent }) |over| try std.testing.expect(contrast(over, under) >= 4.5);
         for ([_]Color{ t.mode, t.blue, t.pink, t.accent }) |under| try std.testing.expect(contrast(t.on, under) >= 4.5);

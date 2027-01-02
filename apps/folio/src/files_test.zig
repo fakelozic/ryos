@@ -1340,17 +1340,17 @@ test "themes: the picker shows each at once, Escape takes it back, Enter keeps i
     try testing.expectEqual(&w.app.glow, w.app.view.theme);
     w.keys(":colo\r");
     w.down(ks.up, .up, .{});
-    try testing.expectEqual(&themes.glow_light, w.app.view.theme);
+    try testing.expectEqual(themes.glow_light, w.app.view.theme);
     w.keys("\r");
-    try testing.expectEqual(&themes.glow_light, w.app.view.theme);
+    try testing.expectEqual(themes.glow_light, w.app.view.theme);
     w.alt('t');
     try testing.expectEqual(&w.app.glow, w.app.view.theme);
     w.down('t', .t, .{ .alt = true, .shift = true });
-    try testing.expectEqual(&themes.glow_light, w.app.view.theme);
+    try testing.expectEqual(themes.glow_light, w.app.view.theme);
     w.keys(":colo nope\r");
     try w.expectSaid("E185: Cannot find color scheme 'nope'");
     try w.start(.{ .files = &.{"two/notes.md"} });
-    try testing.expectEqual(&themes.glow_light, w.app.view.theme);
+    try testing.expectEqual(themes.glow_light, w.app.view.theme);
     w.keys(":colo nord\r");
     try testing.expectEqualStrings("nord", w.app.view.theme.id);
 }
@@ -1371,11 +1371,11 @@ test "until somebody chooses a theme it is Glow and looks like the desktop; a ch
     try testing.expectEqualStrings("Glow", w.app.view.theme.name);
     // Chosen, it is itself, whatever the desktop does, and the next time too.
     w.keys(":colo glow light\r");
-    try testing.expectEqual(&themes.glow_light, w.app.view.theme);
+    try testing.expectEqual(themes.glow_light, w.app.view.theme);
     w.app.follow(zui.dbus.look.sample(true));
-    try testing.expectEqual(&themes.glow_light, w.app.view.theme);
+    try testing.expectEqual(themes.glow_light, w.app.view.theme);
     try w.start(.{ .files = &.{"one/notes.md"} });
-    try testing.expectEqual(&themes.glow_light, w.app.view.theme);
+    try testing.expectEqual(themes.glow_light, w.app.view.theme);
     // The first line of the list goes back.
     w.keys(":colo system\r");
     try testing.expectEqual(&w.app.glow, w.app.view.theme);
@@ -2487,8 +2487,8 @@ test "Glow's light: only in its own themes, and only with room under the files" 
     defer w.deinit();
     try w.start(.{ .folder = "one" });
     const looks = [_]struct { *const themes.Theme, f32, bool }{
-        .{ &themes.gruvbox, 800, false },   .{ &themes.glow_dark, 800, true }, .{ &themes.glow_dark, 150, false },
-        .{ &themes.glow_light, 800, true }, .{ &themes.nord, 800, false },
+        .{ themes.gruvbox, 800, false },   .{ themes.glow_dark, 800, true }, .{ themes.glow_dark, 150, false },
+        .{ themes.glow_light, 800, true }, .{ themes.nord, 800, false },
     };
     for (looks) |x| {
         w.app.view.theme = x[0];

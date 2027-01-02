@@ -1,0 +1,33 @@
+// Catppuccin Mocha, by the Catppuccin organisation.
+// What each line means is in ../themes.zig.
+.{
+    .id = "catppuccin-mocha",
+    .name = "Catppuccin Mocha",
+    .also = .{ "mocha", "catppuccin" },
+    .bg = 0x1e1e2e,
+    .side = 0x181825,
+    .strip = 0x11111b,
+    .line = 0x363649,
+    .text = 0xcdd6f4,
+    .muted = 0xa6adc8,
+    .dim = 0x7f849c,
+    .amber = 0xf5c2e7,
+    .gold = 0xfab387,
+    .blue = 0x89b4fa,
+    .pink = 0xcba6f7,
+    .green = 0xa6e3a1,
+    .red = 0xf38ba8,
+    .aqua = 0x94e2d5,
+    .sel = 0x45475a,
+    .current = 0x2b2b40,
+    .picked = 0x2b2b40,
+    .hover = 0x262733,
+    .accent = 0xcba6f7,
+    .on = 0x181825,
+    .mode = 0xcba6f7,
+    .cursor = 0xcdd6f4,
+    .ansi = .{
+        0x45475a, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xbac2de,
+        0x7f849c, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xcdd6f4,
+    },
+}

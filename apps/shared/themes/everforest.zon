@@ -1,0 +1,33 @@
+// Everforest, dark and hard, by sainnhe.
+// What each line means is in ../themes.zig.
+.{
+    .id = "everforest",
+    .name = "Everforest",
+    .also = .{ "forest" },
+    .bg = 0x272e33,
+    .side = 0x22292d,
+    .strip = 0x1e2529,
+    .line = 0x414c50,
+    .text = 0xd3c6aa,
+    .muted = 0xafbaa9,
+    .dim = 0x859289,
+    .amber = 0xdbbc7f,
+    .gold = 0xe69875,
+    .blue = 0x83c092,
+    .pink = 0xd699b6,
+    .green = 0xa7c080,
+    .red = 0xe67e80,
+    .aqua = 0xa7c080,
+    .sel = 0x475258,
+    .current = 0x323c41,
+    .picked = 0x323c41,
+    .hover = 0x313636,
+    .accent = 0xa7c080,
+    .on = 0x232a2e,
+    .mode = 0xa7c080,
+    .cursor = 0xd3c6aa,
+    .ansi = .{
+        0x414b50, 0xe67e80, 0xa7c080, 0xdbbc7f, 0x7fbbb3, 0xd699b6, 0x83c092, 0xd3c6aa,
+        0x9aa79d, 0xe67e80, 0xa7c080, 0xdbbc7f, 0x7fbbb3, 0xd699b6, 0x83c092, 0xe6dcc6,
+    },
+}

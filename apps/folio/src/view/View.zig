@@ -57,7 +57,7 @@ family: Family = .jb,
 markdown: bool = false,
 fences: source.Fences = .{},
 painter: source.Painter = .{},
-theme: *const theme_mod.Theme = &theme_mod.gruvbox,
+theme: *const theme_mod.Theme = theme_mod.gruvbox,
 m: metrics.Metrics = metrics.Metrics.forSize(0, 0, .{}),
 gutter: metrics.Gutter = .{ .width = 0, .numbers_right = 0 },
 /// It was told its size. Before, nothing is laid out (a long line takes a while), and nothing scrolls.

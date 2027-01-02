@@ -1,0 +1,32 @@
+// Gruvbox, hard contrast, by Pavel Pertsev (morhetz).
+// What each line means is in ../themes.zig.
+.{
+    .id = "gruvbox",
+    .name = "Gruvbox Hard",
+    .bg = 0x1d2021,
+    .side = 0x191b1c,
+    .strip = 0x161819,
+    .line = 0x343535,
+    .text = 0xebdbb2,
+    .muted = 0xaf9f88,
+    .dim = 0x827968,
+    .amber = 0xfabd2f,
+    .gold = 0xfe8019,
+    .blue = 0x83a598,
+    .pink = 0xd3869b,
+    .green = 0xb8bb26,
+    .red = 0xfb4934,
+    .aqua = 0x8ec07c,
+    .sel = 0x393832,
+    .current = 0x292b2a,
+    .picked = 0x33322e,
+    .hover = 0x2b2c28,
+    .accent = 0xfabd2f,
+    .on = 0x1d2021,
+    .mode = 0xb8bb26,
+    .cursor = 0xebdbb2,
+    .ansi = .{
+        0x3c3836, 0xfb4934, 0x98971a, 0xd79921, 0x83a598, 0xd3869b, 0x689d6a, 0xd5c4a1,
+        0x928374, 0xfb4934, 0xb8bb26, 0xfabd2f, 0x83a598, 0xd3869b, 0x8ec07c, 0xebdbb2,
+    },
+}

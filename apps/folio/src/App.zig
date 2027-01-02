@@ -928,9 +928,7 @@ fn command(a: *App, c: Editor.Command) void {
         .trash => files.askTrash(a, null),
         .@"export" => if (words.len == 0) a.askExport() else files.exportTo(a, words, c.force),
         .font => if (words.len == 0) a.openFonts() else if (Family.from(words)) |f| a.setFont(f) else a.say(.err, "There is no font {s}: jb, inter, geist or ubuntu", .{words}),
-        .theme => if (words.len == 0) a.openThemes() else for (a.themeList(), 0..) |t, i| {
-            if (std.ascii.eqlIgnoreCase(t.id, words) or std.ascii.eqlIgnoreCase(if (i == 0) themes.follows_name else t.name, words)) break a.setTheme(i);
-        } else a.say(.err, "E185: Cannot find color scheme '{s}'", .{words}),
+        .theme => if (words.len == 0) a.openThemes() else if (std.ascii.eqlIgnoreCase(words, themes.follows) or std.ascii.eqlIgnoreCase(words, themes.follows_name)) a.setTheme(0) else if (themes.indexOf(words)) |i| a.setTheme(1 + @as(usize, i)) else a.say(.err, "E185: Cannot find color scheme '{s}'", .{words}),
         .zen => a.toggleFocus(),
         .explore => a.toggleFiles(),
         .files => a.openFinder(.notes),

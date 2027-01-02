@@ -12,6 +12,8 @@ pub const light = @import("light.zig");
 pub const recent = @import("recent.zig");
 /// Calls to the desktop's services and the system's, for a thread that may wait.
 pub const bus = @import("bus.zig");
+/// The colour themes: Glow, Gruvbox, Tokyo Night and others, for any app that lets one choose.
+pub const themes = @import("themes.zig");
 /// The app's own icon in its title bar.
 pub const logo = @import("logo.zig");
 /// The small signs on buttons and rows.
@@ -25,4 +27,5 @@ test {
     _ = recent;
     _ = logo;
     _ = signs;
+    _ = themes;
 }

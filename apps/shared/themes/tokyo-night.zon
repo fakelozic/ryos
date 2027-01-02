@@ -1,0 +1,33 @@
+// Tokyo Night, by Folke Lemaitre after enkia's.
+// What each line means is in ../themes.zig.
+.{
+    .id = "tokyo-night",
+    .name = "Tokyo Night",
+    .also = .{ "night" },
+    .bg = 0x1a1b26,
+    .side = 0x161722,
+    .strip = 0x12131d,
+    .line = 0x292e42,
+    .text = 0xc0caf5,
+    .muted = 0x9aa5ce,
+    .dim = 0x606c93,
+    .amber = 0xe0af68,
+    .gold = 0xff9e64,
+    .blue = 0x7dcfff,
+    .pink = 0xbb9af7,
+    .green = 0x9ece6a,
+    .red = 0xf7768e,
+    .aqua = 0x73daca,
+    .sel = 0x283457,
+    .current = 0x232538,
+    .picked = 0x2b2e3c,
+    .hover = 0x262835,
+    .accent = 0x7aa2f7,
+    .on = 0x1d2021,
+    .mode = 0x7aa2f7,
+    .cursor = 0xc0caf5,
+    .ansi = .{
+        0x292e42, 0xf7768e, 0x9ece6a, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0xa9b1d6,
+        0x737aa2, 0xf7768e, 0x9ece6a, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0xc0caf5,
+    },
+}
