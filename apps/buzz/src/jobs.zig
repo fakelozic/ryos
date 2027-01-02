@@ -532,7 +532,7 @@ const Doing = struct {
         const w = d.writer();
         const there = try fs.joinPath(d.a, t.to, fs.baseName(path));
         const here = std.mem.eql(u8, there, path);
-        if (here and moving) return d.places.append(d.a, path);
+        if (here and moving) return d.places.append(d.a, try d.a.dupeSentinel(u8, path, 0));
         const old = t.clash == .replace and !here and fs.exists(cwd, there);
         // Not a folder that the thing itself is in.
         if (old and fs.isIn(path, there)) return error.IntoItself;
@@ -558,7 +558,7 @@ const Doing = struct {
         const b = try fs.infoAt(to, "", linux.AT.EMPTY_PATH);
         const here = a.dev == b.dev and a.ino == b.ino;
         // Moved to where it is already: done.
-        if (here and moving) return d.places.append(d.a, path);
+        if (here and moving) return d.places.append(d.a, try d.a.dupeSentinel(u8, path, 0));
         const replace = t.clash == .replace and !here and fs.exists(to, from.name);
         if (replace) {
             const there = try fs.info(to, from.name);

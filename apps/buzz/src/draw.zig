@@ -125,6 +125,8 @@ pub const Button = struct {
     how: enum { over, tool, crumb, place, eject, beside, heading, small, word, accept, picture, slider, window, tab, close, jobs },
     symbol: ?Symbol = null,
     size: f32 = 16,
+    /// The names of the icon it has instead, where there is one.
+    icon: []const []const u8 = &.{},
     words: []const u8 = "",
     /// Can't be used now.
     off: bool = false,
@@ -247,9 +249,9 @@ fn paintButton(p: Pen, b: Button, lit_: bool, open: bool, into: bool) void {
             row.w += b.tail;
             if (into) p.target(rowPlate(row), 5) else if (if (b.on) c.picked else over) |fill| p.plate(rowPlate(row), 5, fill);
             if (b.on) p.mark(rowPlate(row));
-            p.symbol(b.symbol.?, .{ .x = b.r.x + p.l.place_pad, .y = b.r.y, .w = b.size, .h = b.r.h }, b.size, (if (b.on or into) c.hot else c.secondary).withAlpha(@max(dim, 0.5)));
+            placeIcon(p, b.icon, b.symbol.?, .{ .x = b.r.x + p.l.place_pad, .y = mid - b.size / 2, .w = b.size, .h = b.size }, if (b.on or into) c.hot else c.secondary, @max(dim, 0.5));
             const x = b.r.x + p.l.place_pad + b.size + p.l.place_gap;
-            _ = p.write(.{ .face = nav, .size = navSize(p.l) }, x, mid, (if (b.on or lit) c.ink else c.label).withAlpha(@max(dim, 0.5)), b.words, b.r.right() - (if (b.tail > 0) 2 else p.l.place_pad) - x);
+            _ = p.write(.{ .face = nav, .size = p.l.place_text }, x, mid, (if (b.on or lit) c.ink else c.label).withAlpha(@max(dim, 0.5)), b.words, b.r.right() - (if (b.tail > 0) 2 else p.l.place_pad) - x);
         },
         .eject => {
             if (lit) p.plate(.{ .x = b.r.x, .y = mid - 11, .w = 22, .h = 22 }, 4, c.button);
@@ -363,6 +365,14 @@ pub const max_crumbs = 24;
 const house = 26;
 const between = 14;
 
+/// A real icon and no thin sign, as small signs are elsewhere: these are folders and disks themselves, and the same ones
+/// stand in the list beside them.
+fn placeIcon(p: Pen, names: []const []const u8, symbol: Symbol, r: Rect, sign: Color, alpha: f32) void {
+    const px = p.px(r.w);
+    if (p.app.icons.get(names, px)) |image| return p.sheet.image(p.exact(r.x, r.y, px, px), 0, round, image, alpha);
+    const size = r.w - 4;
+    p.symbol(symbol, r, size, sign.withAlpha(alpha));
+}
 fn navSize(l: *const Layout) f32 {
     return switch (l.wide) {
         .full => 13.5,
@@ -669,7 +679,7 @@ fn pinning(p: Pen) void {
     const style: text.Style = .{ .face = strong, .size = 13 };
     const r: Rect = .{ .x = @round(at[0] + 12), .y = @round(at[1] + 8), .w = @ceil(width(app, style, place.name)) + 42, .h = 30 };
     p.sheet.card(r, .{ .radius = 7, .exponent = round, .fill = p.c.popup, .border = p.c.raised(1) }, .{ .blur = 14, .dy = 4, .color = p.c.shadow });
-    p.symbol(place.symbol, .{ .x = r.x + 9, .y = r.y, .w = 16, .h = r.h }, 16, p.c.hot);
+    placeIcon(p, if (place.looks.len > 0) place.looks else place.icon, place.symbol, .{ .x = r.x + 8, .y = r.y + (r.h - 18) / 2, .w = 18, .h = 18 }, p.c.hot, 1);
     _ = p.write(style, r.x + 32, r.y + r.h / 2, p.c.ink, place.name, null);
 }
 
@@ -686,7 +696,7 @@ fn sideButtons(app: *const App, l: *const Layout, out: *Buttons) void {
             const groups = app.groups(&buf);
             for (app.places, 0..) |*place, i| {
                 const row = l.placeAt(groups, i).offset(0, -app.here.side_top);
-                var b: Button = .{ .r = row, .act = .{ .go = place.path }, .how = .place, .symbol = place.symbol, .size = if (l.over(.w345)) 16 else 14, .words = place.name, .on = app.here.place == i, .in = l.side };
+                var b: Button = .{ .r = row, .act = .{ .go = place.path }, .how = .place, .symbol = place.symbol, .icon = if (place.looks.len > 0) place.looks else place.icon, .size = l.place_icon, .words = place.name, .on = app.here.place == i, .in = l.side };
                 if (place.drive) |*d| {
                     b.off = app.driving(d.block);
                     if (!b.off and (d.path != null or d.locked)) {

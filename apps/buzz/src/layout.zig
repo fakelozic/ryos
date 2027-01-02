@@ -131,6 +131,9 @@ pub const Layout = struct {
     /// From the pane's side to the first letter of a heading.
     edge: f32,
     place: f32,
+    /// How large the icons of the places are. They grow with the window.
+    place_icon: f32,
+    place_text: f32,
     place_pad: f32,
     place_gap: f32,
     side_pad: [2]f32,
@@ -309,7 +312,9 @@ pub fn of(a: Ask) Layout {
     // The same in every app.
     const top = 36;
     const foot = at(wide, .{ 36, 35, 35, 36, 36 });
-    const rail = at(wide, .{ 192, 161, 144, 120, 105 });
+    // Only where the larger rows leave room for some disks too.
+    const large = w >= 1200 and h >= 760;
+    const rail = if (large) 212 else at(wide, .{ 192, 161, 144, 120, 105 });
     const small = wide == .w520 or wide == .w345;
 
     // The bar, from both ends.
@@ -436,9 +441,11 @@ pub fn of(a: Ask) Layout {
         .row = row,
         .usual_high = usual_high,
         .edge = at(wide, .{ 18, 14, 11, 9, 9 }),
-        .place = at(wide, .{ 36, 34, 34, 34, 34 }),
+        .place = if (large) 40 else at(wide, .{ 34, 34, 34, 30, 30 }),
+        .place_text = if (large) 15 else at(wide, .{ 14, 13, 13, 12, 11.5 }),
+        .place_icon = if (large) 28 else at(wide, .{ 22, 22, 22, 18, 18 }),
         .place_pad = at(wide, .{ 12, 9, 9, 6, 3 }),
-        .place_gap = at(wide, .{ 13, 11, 8, 8, 5 }),
+        .place_gap = if (large) 12 else at(wide, .{ 10, 9, 8, 7, 5 }),
         .side_pad = if (wide == .full or wide == .w800) .{ 10, 8 } else .{ 8, 5 },
         // The preview says both; the size stays while the names have room beside it.
         // Of two folders, each says as much as it has room for.
@@ -569,8 +576,8 @@ test "places: a line between groups, disks at the bottom, scrolled when short" {
     const l = of(.{ .size = .{ 958, 600 } });
     try expectEqual(46, l.placeAt(&groups, 0).y);
     // ref/downloads.png: Desktop is 19 further down than a place without a line above it.
-    try expectEqual(46 + 3 * 36 + 19, l.placeAt(&groups, 3).y);
-    try expectEqual(564 - 9 - 36, l.placeAt(&groups, 11).y);
+    try expectEqual(46 + 3 * 34 + 19, l.placeAt(&groups, 3).y);
+    try expectEqual(564 - 9 - 34, l.placeAt(&groups, 11).y);
     try expectEqual(528, l.placesTall(&groups));
     const low = of(.{ .size = .{ 958, 300 } });
     try testing.expect(low.placesTall(&groups) > low.side.h);
@@ -578,6 +585,15 @@ test "places: a line between groups, disks at the bottom, scrolled when short" {
     // The folder above stands beside the headings, the folders in it beside the rows.
     const c = of(.{ .size = .{ 958, 600 }, .panes = .columns });
     try expectEqual(c.item(0).y, c.siblingAt(1).y);
+}
+
+test "the places' icons grow with the window, and the rows still fit in it" {
+    const groups = [_]Group{ .mine, .mine, .mine, .folders, .folders, .folders, .folders, .folders, .folders, .work, .disks, .disks };
+    for ([_][3]f32{ .{ 420, 500, 18 }, .{ 700, 560, 22 }, .{ 1000, 640, 22 }, .{ 1400, 800, 28 }, .{ 1400, 640, 22 } }) |x| {
+        const l = of(.{ .size = .{ x[0], x[1] } });
+        try expectEqual(x[2], l.place_icon);
+        try testing.expect(l.placesTall(&groups) <= l.side.h);
+    }
 }
 
 test "a grid's icons at every size fit their cells, and so do the pictures" {

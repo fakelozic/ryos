@@ -661,3 +661,17 @@ test "an undo knows a thing that went to another disk and back" {
     defer u.deinit();
     try testing.expect(u.unsure and fs.exists(cwd, try b.at("y")));
 }
+
+test "what a job brought is known after the job itself is forgotten, also of what was there already" {
+    var b: Box = undefined;
+    try b.init("");
+    defer b.deinit();
+    try b.file("x", "original");
+    // The job's own memory, as it is with the thread: gone once it is done.
+    const path = try gpa.dupeSentinel(u8, try b.at("x"), 0);
+    var r = b.do(.{ .move = .{ .from = &.{path}, .to = try b.at(".") } });
+    defer r.deinit();
+    gpa.free(path);
+    try testing.expectEqual(1, r.places.len);
+    try testing.expectEqualStrings(try b.at("x"), r.places[0]);
+}

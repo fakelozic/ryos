@@ -79,6 +79,8 @@ pub fn main(init: std.process.Init) !void {
         try all.append(a, .{ .state = s, .dark = dark, .size = if (chooser) .{ 800, 560 } else .{ 958, 600 } });
     };
     for ([_]State{ .downloads, .columns }) |s| try all.append(a, .{ .state = s, .scale = 140 });
+    // The places are larger in a large window.
+    for ([_]bool{ true, false }) |dark| try all.append(a, .{ .state = .downloads, .dark = dark, .size = .{ 1400, 860 }, .scale = 120, .tag = "-w1400" });
     // Tall enough for what is at the foot of the side to stand apart.
     for ([_]bool{ true, false }) |dark| try all.append(a, .{ .state = .drives, .dark = dark, .size = .{ 958, 800 }, .tag = "-tall" });
     // What was made larger, wider or said, where there is less room, and at other scales.
