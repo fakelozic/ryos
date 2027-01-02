@@ -383,6 +383,12 @@ test "thumbs: a file written to while it is read has no picture" {
 }
 
 test "thumbs: whatever happens to the helper costs one picture" {
+    // Programs other tests started may still be ending. They aren't this one's to count.
+    const patience = sys.monoNs() + 5 * std.time.ns_per_s;
+    while (children()) {
+        if (sys.monoNs() > patience) return error.AnotherTestLeftAProcess;
+        sys.sleepNs(5 * std.time.ns_per_ms);
+    }
     const before = try data_tests.openFiles();
     var b: Bench = undefined;
     try b.init();
@@ -432,9 +438,17 @@ test "thumbs: whatever happens to the helper costs one picture" {
     b.deinit();
     try testing.expect(sys.monoNs() - closing < 400 * std.time.ns_per_ms);
     // No process left, dead or alive, and no descriptor.
-    var status: i32 = 0;
-    try testing.expectEqual(linux.E.CHILD, linux.errno(linux.wait4(-1, &status, linux.W.NOHANG, null)));
+    try testing.expect(!children());
     try testing.expectEqual(before, try data_tests.openFiles());
+}
+/// Whether any process of ours is left. Those that ended are put away.
+fn children() bool {
+    var status: i32 = 0;
+    while (true) {
+        const rc = linux.wait4(-1, &status, linux.W.NOHANG, null);
+        if (linux.errno(rc) == .CHILD) return false;
+        if (rc == 0) return true;
+    }
 }
 
 test "thumbs: the helper can't reach anything" {

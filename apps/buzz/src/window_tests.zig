@@ -319,7 +319,8 @@ test "a slow app holds up no frame, and its pipe wakes the loop" {
     for (0..10) |i| {
         if (i == 5) try sys.writeAll(fd, line[0..20]);
         const before = w.frames();
-        w.m.app.dirty = true;
+        // Everything is new: where nothing is, no picture goes up, and that is as it should be.
+        w.m.window.surface.damageAll();
         try w.pass();
         try testing.expectEqual(before + 1, w.frames());
         try testing.expect(w.loop.deadline.? <= w.m.pasting.?.reading.?.until);
