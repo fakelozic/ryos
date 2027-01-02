@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Tips
+GenericName=Tips and shortcuts
+Comment=See what RyOS can do, one thing at a time
+Exec=ryo-tips
+Icon=ryo-tips
+Terminal=false
+Categories=System;Documentation;
+Keywords=help;tips;tricks;guide;manual;shortcuts;keys;learn;welcome;
+StartupWMClass=ryo-tips
+SingleMainWindow=true

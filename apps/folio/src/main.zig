@@ -25,6 +25,7 @@ const Window = @import("platform/Window.zig");
 const files = @import("files.zig");
 const fonts_mod = @import("view/fonts.zig");
 const rescue = @import("rescue.zig");
+const ended = @import("shared").ended;
 
 const Io = std.Io;
 const surface = zui.surface;
@@ -229,12 +230,12 @@ fn run(io: Io, environ: std.process.Environ, paths: []const []const u8, started:
     if (window.stopped_by) |sig| {
         var why_buf: [40]u8 = undefined;
         const why = std.fmt.bufPrint(&why_buf, "stopped by signal {d}", .{sig}) catch "stopped by a signal";
-        return stopNow(io, env, &app, why, @intCast(128 + @as(u32, @min(sig, 127))));
+        return stopNow(io, env, &app, why, true, @intCast(128 + @as(u32, @min(sig, 127))));
     }
     ran catch |err| {
         var why_buf: [100]u8 = undefined;
         const why = std.fmt.bufPrint(&why_buf, "the window failed: {s}", .{@errorName(err)}) catch "the window failed";
-        return stopNow(io, env, &app, why, 1);
+        return stopNow(io, env, &app, why, ended.gone(env, err), 1);
     };
     const times = &window.times;
     if (trace) std.debug.print("folio: from the wake to the commit, {d} frames: p50 {d:.2}, p95 {d:.2}, p99 {d:.2}, max {d:.2} ms\n", .{ times.n, times.within(0.5), times.within(0.95), times.within(0.99), @as(f64, @floatFromInt(times.max)) / 1e6 });
@@ -242,20 +243,26 @@ fn run(io: Io, environ: std.process.Environ, paths: []const []const u8, started:
     return 0;
 }
 
-/// folio must stop now, saying `why` on stderr: unsaved changes are kept first. Returns `status`.
-fn stopNow(io: Io, env: sys.Environ, app: *App, why: []const u8, status: u8) u8 {
+/// folio must stop now, saying `why` on stderr: unsaved changes are kept first. Returns `status`. `usual`: it was told to, or the
+/// desktop closed, and so it is no fault as long as nothing is lost.
+fn stopNow(io: Io, env: sys.Environ, app: *App, why: []const u8, usual: bool, status: u8) u8 {
     var buf: [4400]u8 = undefined;
     var w: Io.Writer = .fixed(&buf);
-    keepLine(io, env, app, why, &w) catch {};
-    say(io, .stderr(), w.buffered());
+    const safe = keepLine(io, env, app, why, &w) catch false;
+    var marked: [4400]u8 = undefined;
+    say(io, .stderr(), ended.marked(usual and safe and ended.toLog(env, 2), w.buffered(), &marked));
     return status;
 }
 
-/// What stderr gets when folio must stop: `why`, then where unsaved changes went, if any.
-fn keepLine(io: Io, env: sys.Environ, app: *App, why: []const u8, w: *Io.Writer) !void {
+/// What stderr gets when folio must stop: `why`, then where unsaved changes went, if any. False: some are lost, or lie beside
+/// their file instead of where folio keeps them.
+fn keepLine(io: Io, env: sys.Environ, app: *App, why: []const u8, w: *Io.Writer) !bool {
     files.stopping(app);
     // The window was closed just before.
-    if (app.quit) return w.print("folio: {s}\n", .{why});
+    if (app.quit) {
+        try w.print("folio: {s}\n", .{why});
+        return true;
+    }
     var kept: usize = 0;
     for (app.tabs.items) |t| kept += @intFromBool(t.doc.dirty());
     const lost = app.keepAll();
@@ -273,6 +280,7 @@ fn keepLine(io: Io, env: sys.Environ, app: *App, why: []const u8, w: *Io.Writer)
         }
     };
     try w.writeAll("\n");
+    return lost == null;
 }
 
 fn oom(io: Io) u8 {
@@ -365,11 +373,11 @@ test "stopping: a clean file says why; unsaved changes are kept, or go beside th
         app.resize(920, 724);
         var buf: [4400]u8 = undefined;
         var w: Io.Writer = .fixed(&buf);
-        try keepLine(io, env, &app, "the window failed: ConnectionResetByPeer", &w);
+        try std.testing.expect(try keepLine(io, env, &app, "the window failed: ConnectionResetByPeer", &w));
         try std.testing.expectEqualStrings("folio: the window failed: ConnectionResetByPeer\n", w.buffered());
         app.typed("inot ", 1);
         w = .fixed(&buf);
-        try keepLine(io, env, &app, "stopped by signal 15", &w);
+        try std.testing.expectEqual(n == 0, try keepLine(io, env, &app, "stopped by signal 15", &w));
         if (n == 0) {
             try std.testing.expectEqualStrings("folio: stopped by signal 15. Unsaved changes are kept: they are back when folio opens again\n", w.buffered());
             app.deinit();

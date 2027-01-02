@@ -1417,7 +1417,7 @@ pub fn main(init: std.process.Init) !void {
     if (desk.fd >= 0) m.desk_slot = try loop.add(desk.fd, POLL.IN);
     // After the window is on its way: whoever looks for the settings finds the file, without asking for it first.
     _ = file.make();
-    try loop.run(&m);
+    try @import("shared").ended.by("ghost-kitty", env, loop.run(&m));
 }
 
 test {

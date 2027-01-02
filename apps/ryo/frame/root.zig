@@ -28,5 +28,6 @@ test {
     _ = look;
     _ = @import("frame.zig");
     _ = @import("job.zig");
+    _ = @import("opening.zig");
     _ = @import("tests.zig");
 }

@@ -82,16 +82,6 @@ pub fn span(secs: u64, buf: []u8) []const u8 {
 
 const Tm = extern struct { sec: c_int, min: c_int, hour: c_int, mday: c_int, mon: c_int, year: c_int, wday: c_int, yday: c_int, isdst: c_int, gmtoff: c_long, zone: ?[*:0]const u8 };
 extern "c" fn localtime_r(*const c_long, *Tm) ?*Tm;
-extern "c" fn setlocale(c_int, [*:0]const u8) ?[*:0]const u8;
-extern "c" fn nl_langinfo(c_int) [*:0]const u8;
-
-/// Whether the desktop's language says 3:05 PM and not 15:05.
-pub fn twelveHours() bool {
-    _ = setlocale(2, ""); // LC_TIME
-    const f = std.mem.span(nl_langinfo(0x2002A)); // T_FMT
-    for ([_][]const u8{ "%r", "%I", "%l", "%p" }) |x| if (std.mem.find(u8, f, x) != null) return true;
-    return false;
-}
 
 /// "3:05 PM" today, "Mon 3:05 PM" this week, "12 Dec" before.
 pub fn clock(t: i64, now: i64, twelve: bool, buf: []u8) []const u8 {

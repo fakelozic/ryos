@@ -44,6 +44,7 @@ const scenes = [_]Play.Scene{
     .{ .name = "crashes-none-light", .dark = false, .run = none },
     .{ .name = "crashes-unread", .run = unread },
     .{ .name = "crashes-one", .run = one },
+    .{ .name = "crashes-long", .run = long },
     .{ .name = "crashes-small", .size = .{ 480, 360 } },
     .{ .name = "crashes-search-light", .dark = false, .run = find },
 };
@@ -60,6 +61,17 @@ fn unread(p: *Play) !void {
 fn one(p: *Play) !void {
     try p.click("place", 2);
     try p.over("fault", 0);
+}
+const much = blk: {
+    var all: []const u8 = "";
+    for (1..13) |i| all = all ++ std.fmt.comptimePrint("{d}: changes could not be written to the folder. ", .{i});
+    break :blk all;
+};
+/// A program with much to say: as many lines as there is room for, and no more.
+fn long(p: *Play) !void {
+    try p.app.broken.hear(std.fmt.comptimePrint("from at=1\nfault program=folio kind=said ours=yes count=1 first={d} last={d} by_week=\"1,0,0,0\" since=0.1.460 release=0.1.460 text=\"" ++ much ++ "\" where=\"\"\ndone\n", .{ now - 4080, now - 4080 }));
+    try p.app.name_();
+    p.h.ui.refresh();
 }
 fn find(p: *Play) !void {
     try p.key(.f, .{ .ctrl = true });

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=System Information
+GenericName=Hardware information
+Comment=See what this computer is made of
+Exec=ryo-info
+Icon=ryo-info
+Terminal=false
+Categories=System;Monitor;
+Keywords=hardware;processor;cpu;memory;ram;graphics;gpu;disk;usb;network;sound;battery;drivers;specs;device;
+StartupWMClass=ryo-info
+SingleMainWindow=true

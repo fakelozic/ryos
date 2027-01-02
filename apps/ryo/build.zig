@@ -5,7 +5,7 @@
 const std = @import("std");
 
 /// The folders. The program of each is called ryo- and its name.
-const apps = [_][]const u8{"crashes"};
+const apps = [_][]const u8{ "crashes", "info", "tips" };
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});

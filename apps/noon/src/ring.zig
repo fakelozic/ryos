@@ -436,7 +436,7 @@ fn show(r: *Ring, env: sys.Environ) !void {
     var loop: surface.Loop = .init(&display.conn);
     if (r.app.store.notify >= 0) m.notify_slot = try loop.add(r.app.store.notify, linux.POLL.IN);
     if (r.moment.fd >= 0) m.moment_slot = try loop.add(r.moment.fd, linux.POLL.IN);
-    try loop.run(&m);
+    try @import("shared").ended.by("noon", env, loop.run(&m));
     if (m.going) return error.CardGone;
 }
 
@@ -484,7 +484,7 @@ pub fn main(gpa: std.mem.Allocator, env: sys.Environ, folder: ?sys.Path, program
     app.store.patience_ms = 3000;
     app.wall = wallMs();
     _ = app.findHome();
-    app.desk_twelve = words.twelveHours();
+    app.desk_twelve = @import("shared").when.twelveHours(gpa, env);
     var desk: zui.dbus.look.Follow = .init(gpa, env);
     defer desk.deinit();
     desk.settle(zui.dbus.look.limit_ns);

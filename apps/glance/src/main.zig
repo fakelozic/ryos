@@ -946,7 +946,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var loop: surface.Loop = .init(&display.conn);
     app.bell = try loop.add(loader.done.fd, std.os.linux.POLL.IN);
     app.fetch();
-    try loop.run(&app);
+    try @import("shared").ended.by("glance", env, loop.run(&app));
 }
 
 test "the caption's plate is whole" {

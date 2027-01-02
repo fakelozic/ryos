@@ -10,6 +10,7 @@ const zui = @import("zui");
 const shared = @import("shared");
 const frame_mod = @import("frame.zig");
 const look = @import("look.zig");
+const Opening = @import("opening.zig").Opening;
 const Frame = frame_mod.Frame;
 
 const text = zui.text;
@@ -85,6 +86,7 @@ fn Main(comptime App: type) type {
         waits: Waits = undefined,
         icons_slot: ?usize = null,
         chrome: surface.Chrome = .{ .radius = shared.shape.window, .exponent = shared.shape.curve },
+        opening: Opening,
         edge: u32 = 0,
         built: [3]u32 = .{ 0, 0, 0 },
         rounded: ?bool = null,
@@ -93,11 +95,19 @@ fn Main(comptime App: type) type {
             _ = try m.display.handle(msg);
             if (try m.window.handle(msg)) |event| switch (event) {
                 .close => m.frame.window.close = true,
+                .token => |t| m.opened(m.opening.start(t)),
                 else => {},
             };
             if (try m.seat.handle(msg)) |event| try m.take(event);
             m.letters();
             try m.clipboard.handle(msg);
+        }
+        /// `missing`: what couldn't be opened.
+        fn opened(m: *Self, missing: ?[]const u8) void {
+            const name = missing orelse return;
+            std.log.err("can't open \"{s}\"", .{name});
+            m.frame.say("It couldn’t be opened.");
+            m.ui.refresh();
         }
         fn letters(m: *Self) void {
             const c = m.seat.takeCommit() orelse return;
@@ -149,6 +159,10 @@ fn Main(comptime App: type) type {
                 defer m.gpa.free(words);
                 m.clipboard.copy(.{ .text = words }, m.seat.lastSerial()) catch |e| std.log.warn("can't copy: {t}", .{e});
             }
+            if (w.open.len > 0) {
+                defer w.open = &.{};
+                if (m.opening.want(w.open, now)) try m.window.requestToken(.{ .serial = m.seat.lastSerial(), .seat = m.seat.id }, null);
+            }
             if (w.paste) {
                 w.paste = false;
                 m.dropPaste();
@@ -158,7 +172,6 @@ fn Main(comptime App: type) type {
                     .reading => |r| m.pasted = r,
                 }
             }
-            _ = now;
         }
         fn pastedText(m: *Self, s: []u8) void {
             m.frame.put_(.{ .pasted = s });
@@ -195,6 +208,7 @@ fn Main(comptime App: type) type {
                 m.letters();
             }
             try m.pasting(loop, now);
+            m.opened(m.opening.late(now));
             f.clock = wall();
             if (m.icons_slot) |i| if (loop.ready(i) != 0 and m.frame.icons.?.take()) m.ui.refresh();
             if (@hasDecl(App, "step")) try m.app.step(f, &m.waits);
@@ -239,6 +253,7 @@ fn Main(comptime App: type) type {
                 m.chrome.finish(&m.window, frame.pixels, frame.width, frame.height, frame.scale, redraw);
                 try m.window.present(&frame);
             };
+            loop.wakeAt(m.opening.until);
             loop.wakeAt(s.deadline());
             loop.wakeAt(m.seat.deadline());
             // Nobody sees a hidden window move.
@@ -291,6 +306,7 @@ pub fn run(comptime App: type, gpa: std.mem.Allocator, env: sys.Environ, app: *A
         .frame = f,
         .clipboard = try .init(gpa, &display.conn, &display.globals, seat.id),
         .desk = desk,
+        .opening = .{ .env = env },
         .late_fonts = loaded.late,
     };
     defer m.ui.deinit();
@@ -308,7 +324,7 @@ pub fn run(comptime App: type, gpa: std.mem.Allocator, env: sys.Environ, app: *A
     m.clipboard_slot = try loop.add(m.clipboard.fd, POLL.IN);
     if (m.desk.fd >= 0) m.desk_slot = try loop.add(m.desk.fd, POLL.IN);
     if (icons) |*i| m.icons_slot = try loop.add(i.fd(), POLL.IN);
-    try loop.run(&m);
+    try shared.ended.by(o.id, env, loop.run(&m));
 }
 
 /// `--version` and `--help` on the command line: true when that was all.

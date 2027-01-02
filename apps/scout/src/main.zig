@@ -489,7 +489,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     if (listening >= 0) m.door_slot = try loop.add(listening, POLL.IN);
     if (icons) |*i| m.icons_slot = try loop.add(i.fd(), POLL.IN);
     if (engine.fd >= 0) m.engine_slot = try loop.add(engine.fd, POLL.IN);
-    try loop.run(&m);
+    try @import("shared").ended.by("scout", env, loop.run(&m));
 }
 
 test {

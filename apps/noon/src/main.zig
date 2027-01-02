@@ -418,7 +418,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var app: app_mod.App = .init(gpa, folder);
     defer app.deinit();
     app.wall = wallMs();
-    app.desk_twelve = words.twelveHours();
+    app.desk_twelve = @import("shared").when.twelveHours(gpa, env);
     _ = app.findHome();
     // Its files may be gone, or name an older place of this program.
     app.rings_changed = true;
@@ -469,7 +469,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     m.moment = .init();
     defer m.moment.deinit();
     if (m.moment.fd >= 0) m.moment_slot = try loop.add(m.moment.fd, POLL.IN);
-    try loop.run(&m);
+    try @import("shared").ended.by("noon", env, loop.run(&m));
     // What was typed last still gets its name, and systemd its times.
     app.wall = wallMs();
     app.closeEdit();

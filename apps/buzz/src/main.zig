@@ -1367,7 +1367,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     drives.begin();
     m.drives = &drives;
     m.plugged = try loop.add(drives.fd, linux.POLL.IN);
-    try loop.run(&m);
+    try @import("shared").ended.by("buzz", env, loop.run(&m));
     m.keepTabs();
     jobs.tidy(env);
 }

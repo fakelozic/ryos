@@ -4,17 +4,6 @@ const std = @import("std");
 const civil = @import("shared").civil;
 const print = std.fmt.bufPrint;
 
-extern "c" fn setlocale(c_int, [*:0]const u8) ?[*:0]const u8;
-extern "c" fn nl_langinfo(c_int) [*:0]const u8;
-
-/// Whether the desktop's language says 3:05 PM and not 15:05.
-pub fn twelveHours() bool {
-    _ = setlocale(2, ""); // LC_TIME
-    const f = std.mem.span(nl_langinfo(0x2002A)); // T_FMT
-    for ([_][]const u8{ "%r", "%I", "%l", "%p" }) |x| if (std.mem.find(u8, f, x) != null) return true;
-    return false;
-}
-
 /// "7:05", and "15:05" where the day has 24 hours.
 pub fn hm(h: u32, m: u32, twelve: bool, buf: []u8) []const u8 {
     if (twelve) return print(buf, "{d}:{d:0>2}", .{ if (h % 12 == 0) 12 else h % 12, m }) catch "";

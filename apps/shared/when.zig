@@ -1,14 +1,36 @@
 //! Times as people say them: "Today, 14:02", "28 December".
 
 const std = @import("std");
+const zui = @import("zui");
 const civil = @import("civil.zig");
+const Bus = @import("bus.zig").Bus;
+const portal = zui.dbus.portal;
 const print = std.fmt.bufPrint;
 
 extern "c" fn setlocale(c_int, [*:0]const u8) ?[*:0]const u8;
 extern "c" fn nl_langinfo(c_int) [*:0]const u8;
 
-/// Whether the desktop's language says 3:05 PM and not 15:05.
-pub fn twelveHours() bool {
+/// Whether times are said as 3:05 PM and not as 15:05: as chosen in the desktop's settings, or else as its language has it.
+/// Asks the desktop and waits for it, so once, before there is a window.
+/// AFTER ZUI 0.5.0: `zui.dbus.look.Follow` has the line to the desktop open already, and would hear it when it changes.
+pub fn twelveHours(gpa: std.mem.Allocator, env: zui.os.Environ) bool {
+    return asChosen(gpa, env) orelse asLanguage();
+}
+
+/// RyOS and GNOME say what was chosen. KDE has it in its language.
+fn asChosen(gpa: std.mem.Allocator, env: zui.os.Environ) ?bool {
+    var bus: Bus = .{ .gpa = gpa, .env = env, .which = .session, .patience = zui.dbus.look.limit_ns };
+    defer bus.close();
+    const m = bus.call(.{ .to = portal.portal_name, .path = portal.portal_path, .interface = portal.settings_interface, .member = "ReadOne" }, "ss", .{ @as([]const u8, "org.gnome.desktop.interface"), @as([]const u8, "clock-format") }) catch return null;
+    var r = m.body();
+    if (!std.mem.eql(u8, r.variant() catch return null, "s")) return null;
+    return chosen(r.string() catch return null);
+}
+fn chosen(word: []const u8) ?bool {
+    return if (std.mem.eql(u8, word, "12h")) true else if (std.mem.eql(u8, word, "24h")) false else null;
+}
+
+fn asLanguage() bool {
     const lc_time = 2;
     const t_fmt = 0x2002A;
     _ = setlocale(lc_time, "");
@@ -88,4 +110,12 @@ test "as people say them" {
     try eq("Today, 13:53", about(now, now, false, &b));
     try eq("twice", times(2, &b));
     try eq("3 times", times(3, &b));
+}
+
+test "the desktop's word for how times are said, and no answer where there is no desktop" {
+    try std.testing.expectEqual(true, chosen("12h"));
+    try std.testing.expectEqual(false, chosen("24h"));
+    try std.testing.expectEqual(null, chosen("locale-default"));
+    const none = [_:null]?[*:0]const u8{"DBUS_SESSION_BUS_ADDRESS=unix:path=/nowhere"};
+    try std.testing.expectEqual(null, asChosen(std.testing.allocator, .{ .block = &none }));
 }

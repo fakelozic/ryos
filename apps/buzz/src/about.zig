@@ -1421,7 +1421,7 @@ pub fn run(s: Start, paths: []const [:0]const u8) !void {
     // A folder half changed is finished first. The threads that only look are left where they are.
     v.subject.leave();
     s.thumbs.deinit();
-    ended catch |err| return err;
+    try @import("shared").ended.by("buzz", s.env, ended);
     std.process.exit(0);
 }
 

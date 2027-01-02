@@ -57,6 +57,8 @@ pub const Window = struct {
     /// To be put on the clipboard.
     copy: ?[]u8 = null,
     paste: bool = false,
+    /// A program to be opened, and its arguments. They are only good for this picture.
+    open: []const []const u8 = &.{},
     close: bool = false,
 };
 
@@ -728,12 +730,15 @@ pub const Frame = struct {
         const n = @min(text.wrap(f.ui.fonts, s, more, @min(440, r.w - 40), &lines), lines.len);
         for (lines[0..n], 0..) |l, i| _ = f.put(s, std.mem.trim(u8, l, " "), x, mid + 27 + 20 * @as(f32, @floatFromInt(i)), .middle, r.w - 40, f.pal.sub);
     }
+    /// More than any place for words has.
+    const most_lines = 16;
     /// Words over as many lines as they need, at most `most`, the last of which ends in … when there are more. Gives how many.
-    pub fn wrapped(f: *Frame, s: text.Style, words: []const u8, x: f32, mid: f32, room: f32, step: f32, comptime most: usize, c: Color) f32 {
-        var lines: [most][]const u8 = undefined;
-        const n = @min(text.wrap(f.ui.fonts, s, words, room, &lines), most);
+    pub fn wrapped(f: *Frame, s: text.Style, words: []const u8, x: f32, mid: f32, room: f32, step: f32, most: usize, c: Color) f32 {
+        var lines: [most_lines][]const u8 = undefined;
+        const may = std.math.clamp(most, 1, most_lines);
+        const n = @min(text.wrap(f.ui.fonts, s, words, room, lines[0..may]), may);
         for (lines[0..n], 0..) |l, i| {
-            const rest = if (i + 1 == most) words[l.ptr - words.ptr ..] else l;
+            const rest = if (i + 1 == may) words[l.ptr - words.ptr ..] else l;
             _ = f.put(s, std.mem.trim(u8, rest, " "), x, mid + @as(f32, @floatFromInt(i)) * step, .left, room, c);
         }
         return @floatFromInt(n);
@@ -908,6 +913,10 @@ pub const Frame = struct {
         }
     }
 
+    /// Opens another program, such as `f.open(&.{ "ryo-settings", "privacy" })`, in front of this window.
+    pub fn open(f: *Frame, argv: []const []const u8) void {
+        f.window.open = f.arena.allocator().dupe([]const u8, argv) catch return;
+    }
     /// To the clipboard, when the picture is done.
     pub fn copy(f: *Frame, words: []const u8) void {
         const mine = f.gpa.dupe(u8, words) catch return;

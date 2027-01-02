@@ -469,7 +469,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     defer app.deinit();
     app.icons = &icons;
     app.settings = settings.load(env);
-    app.twelve = words.twelveHours();
+    app.twelve = @import("shared").when.twelveHours(gpa, env);
     app.me = @intCast(std.os.linux.getpid());
 
     var display: surface.Display = undefined;
@@ -522,7 +522,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     m.recording_slot = try loop.add(recording.ready.fd, std.os.linux.POLL.IN);
     m.clipboard_slot = try loop.add(m.clipboard.fd, std.os.linux.POLL.IN);
     if (m.desk.fd >= 0) m.desk_slot = try loop.add(m.desk.fd, std.os.linux.POLL.IN);
-    try loop.run(&m);
+    try @import("shared").ended.by("watchtower", env, loop.run(&m));
 }
 
 test "no file to spare for a picture of a new size: the window stays, and draws when there is one" {

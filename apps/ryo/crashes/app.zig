@@ -47,7 +47,7 @@ pub const App = struct {
             .broken = .{ .arena = .init(gpa) },
             .names = .init(gpa),
             .zone = shared.zone.Zone.at(gpa, shared.zone.home_path) catch .utc,
-            .twelve = when.twelveHours(),
+            .twelve = when.twelveHours(gpa, env),
         };
     }
     pub fn deinit(a: *App) void {
@@ -171,9 +171,9 @@ pub const App = struct {
     }
     fn signOf(k: *const Known) frame.Sign {
         for ([_]struct { []const u8, frame.Sign }{
-            .{ "ryo-lamp", .sun },       .{ "ryo-sound", .music },  .{ "ryo-music", .music },
-            .{ "ryo-lock", .lock },      .{ "ryo-uses", .show },    .{ "ryo-clipboard", .paste },
-            .{ "ryo-password", .lock },  .{ "ryo-greet", .person }, .{ "ryo-site", .globe },
+            .{ "ryo-lamp", .sun },        .{ "ryo-sound", .music },   .{ "ryo-music", .music },
+            .{ "ryo-lock", .lock },       .{ "ryo-uses", .show },     .{ "ryo-clipboard", .paste },
+            .{ "ryo-password", .lock },   .{ "ryo-greet", .person },  .{ "ryo-site", .globe },
             .{ "scout-engine", .search }, .{ "ryo-turn", .pictures }, .{ "ryo-board", .desktop },
         }) |x| if (eql(u8, x[0], k.program)) return x[1];
         return .window;
@@ -254,9 +254,11 @@ pub const App = struct {
             .{ "In its own words", faults.ownWords(x.fault) },
         };
         var y = r.y + 60;
-        for (facts) |fact| if (fact[1].len > 0) {
+        for (facts, 1..) |fact, i| if (fact[1].len > 0) {
             f.fact(fact[0], "", left, y, values_at, room);
-            y += line_step * (f.wrapped(style(.medium, 13), fact[1], left + values_at, y, room - values_at, line_step, 2, f.pal.ink) - 1) + fact_step;
+            // What it said itself is the last, and has all that is left.
+            const most: usize = if (i < facts.len) 2 else @intFromFloat(@max(1, (r.bottom() - line_step - y) / line_step + 1));
+            y += line_step * (f.wrapped(style(.medium, 13), fact[1], left + values_at, y, room - values_at, line_step, most, f.pal.ink) - 1) + fact_step;
         };
         if (weeks) a.byWeek(f, x.fault, r.right() - 26 - bars_wide, r.bottom() - 24, now);
     }

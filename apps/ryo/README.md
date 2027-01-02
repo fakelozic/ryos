@@ -6,6 +6,8 @@ folder's name:
 | Folder | App | What it does |
 |---|---|---|
 | `crashes` | Crashes | Shows which apps broke in the last month, and why |
+| `info` | System Information | What this computer is made of, and how each part is doing. `ryo-info --report` writes it as text |
+| `tips` | Tips | What RyOS can do that isn’t seen at once, and every shortcut with the keys a person has for it now (asked from `ryo-settings --shortcuts`) |
 
 `frame` is what they have in common: the window with its bar and the list at the left, buttons, fields, questions and menus. An
 app gives it a `view`, and reads what it shows somewhere else. None of them draws anything in the code that reads.
